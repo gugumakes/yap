@@ -75,7 +75,7 @@ export function findFirstEmptyPostingTarget(
 }
 
 /**
- * Single consistent definition of an empty/untouched posting row (P2.3).
+ * Single consistent definition of an empty/untouched posting row.
  * A row with payee, tags, or memo is NOT empty and will neither be silently dropped on save
  * nor deleted by `Cmd+Backspace`.
  */

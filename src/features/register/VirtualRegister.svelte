@@ -18,6 +18,7 @@
     formatHeroAmount,
     parsePostingAccountDisplay,
   } from './registerLayout';
+    import { rootBarClass } from '../../lib/utils';
 
   type MaxColsOption = 2 | 3 | 4 | 5;
   const MAX_COLS_STORAGE_KEY = 'ledger-register-max-cols';
@@ -98,20 +99,6 @@
     expandedTxIds = next;
   }
 
-  function rootBarClass(rootType: AccountRootType): string {
-    switch (rootType) {
-      case 'expenses':
-        return 'bg-warning/80';
-      case 'assets':
-        return 'bg-accent/80';
-      case 'liabilities':
-        return 'bg-negative/80';
-      case 'income':
-        return 'bg-positive/80';
-      case 'equity':
-        return 'bg-exchange/80';
-    }
-  }
 
   function rootLabel(rootType: AccountRootType): string {
     switch (rootType) {

@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from "svelte";
   import type {
-    AccountRootType,
     AutoBalanceOutcome,
     IsoDate,
     PostingInput,
@@ -9,12 +8,14 @@
     TxKind,
     TxStatus,
     UpsertTransactionInput,
-  } from '../../api/types';
-  import FuzzyCombobox from '../../lib/components/FuzzyCombobox.svelte';
-  import Icon from '../../lib/components/Icon.svelte';
-  import SplitDateInput, { type SplitDatePart } from '../../lib/components/SplitDateInput.svelte';
-  import TagTokenInput from '../../lib/components/TagTokenInput.svelte';
-  import { isValidIsoDate, todayIso } from '../../lib/date';
+  } from "../../api/types";
+  import FuzzyCombobox from "../../lib/components/FuzzyCombobox.svelte";
+  import Icon from "../../lib/components/Icon.svelte";
+  import SplitDateInput, {
+    type SplitDatePart,
+  } from "../../lib/components/SplitDateInput.svelte";
+  import TagTokenInput from "../../lib/components/TagTokenInput.svelte";
+  import { isValidIsoDate, todayIso } from "../../lib/date";
   import {
     addExact,
     computeReadOnlyRatio,
@@ -30,19 +31,17 @@
     parsePostingAmountResult,
     ZERO_DECIMAL,
     type ExactDecimal,
-  } from '../../lib/decimal';
-  import type { FuzzyItem } from '../../lib/fuzzy';
+  } from "../../lib/decimal";
+  import type { FuzzyItem } from "../../lib/fuzzy";
   import {
     DOUBLE_ESC_WINDOW_MS,
     hasPrimaryMod,
     isComposing,
     isEditableTarget,
     modKeyLabel,
-  } from '../../lib/shortcuts';
-  import { ledger } from '../../state/ledger.svelte';
-  import {
-    parsePostingAccountDisplay,
-  } from '../register/registerLayout';
+  } from "../../lib/shortcuts";
+  import { ledger } from "../../state/ledger.svelte";
+  import { parsePostingAccountDisplay } from "../register/registerLayout";
   import {
     buildAutoBalanceRequest,
     findFirstEmptyPostingTarget,
@@ -50,8 +49,9 @@
     POSTING_FIELD_ORDER,
     type DraftPostingLike,
     type PostingFieldKey,
-  } from './autoBalance';
-  import { formatPostingLinkLabel } from './postingActions';
+  } from "./autoBalance";
+  import { formatPostingLinkLabel } from "./postingActions";
+  import { rootBarClass } from "../../lib/utils";
 
   interface DraftPosting extends DraftPostingLike {
     uid: number;
@@ -69,7 +69,7 @@
     refundLink = null,
   }: {
     modalSeq?: number;
-    mode: 'create' | 'edit' | 'duplicate' | 'refund';
+    mode: "create" | "edit" | "duplicate" | "refund";
     initial: TransactionDto | null;
     initialDate?: IsoDate | null;
     initialAccount?: string | null;
@@ -78,7 +78,7 @@
   } = $props();
 
   let nextUid = 1;
-  const defaultCcy = ledger.summary?.displayCurrency ?? 'CNY';
+  const defaultCcy = ledger.summary?.displayCurrency ?? "CNY";
   const seed = untrack(() => ({
     mode,
     initial,
@@ -98,61 +98,66 @@
           amount: p.amount,
           currency: p.currency,
           currencyAutoFilled: false,
-          payee: p.payee ?? '',
-          tagsInput: p.tags.join(', '),
-          links: seed.mode === 'duplicate' ? [] : [...(p.links ?? [])],
-          memo: p.memo ?? '',
+          payee: p.payee ?? "",
+          tagsInput: p.tags.join(", "),
+          links: seed.mode === "duplicate" ? [] : [...(p.links ?? [])],
+          memo: p.memo ?? "",
         }));
       }
     }
-    const prefillAcc = seed.mode === 'create' && seed.initialAccount ? seed.initialAccount : '';
+    const prefillAcc =
+      seed.mode === "create" && seed.initialAccount ? seed.initialAccount : "";
     const prefillDef = prefillAcc
       ? ledger.catalog.accounts.find((a) => a.name === prefillAcc)
       : undefined;
     const prefillCcy =
       prefillDef?.autofillCurrency ??
-      (prefillDef?.allowedCurrencies.length === 1 ? prefillDef.allowedCurrencies[0]! : '');
+      (prefillDef?.allowedCurrencies.length === 1
+        ? prefillDef.allowedCurrencies[0]!
+        : "");
     return [
       {
         uid: nextUid++,
         account: prefillAcc,
-        amount: '',
+        amount: "",
         currency: prefillCcy,
         currencyAutoFilled: Boolean(prefillCcy),
-        payee: '',
-        tagsInput: '',
+        payee: "",
+        tagsInput: "",
         links: [],
-        memo: '',
+        memo: "",
       },
       {
         uid: nextUid++,
-        account: '',
-        amount: '',
-        currency: '',
+        account: "",
+        amount: "",
+        currency: "",
         currencyAutoFilled: false,
-        payee: '',
-        tagsInput: '',
+        payee: "",
+        tagsInput: "",
         links: [],
-        memo: '',
+        memo: "",
       },
     ];
   }
 
   const initialRows = initPostings();
-  let editingId = $state<number | null>(seed.mode === 'edit' && seed.initial ? seed.initial.id : null);
+  let editingId = $state<number | null>(
+    seed.mode === "edit" && seed.initial ? seed.initial.id : null,
+  );
   let date = $state<string>(
-    seed.mode === 'edit' && seed.initial
+    seed.mode === "edit" && seed.initial
       ? seed.initial.date
       : seed.initialDate && isValidIsoDate(seed.initialDate)
         ? seed.initialDate
         : todayIso(),
   );
-  let kind = $state<TxKind>(seed.initial?.kind ?? 'standard');
-  let status = $state<TxStatus>(seed.initial?.status ?? 'cleared');
-  let project = $state<string>(seed.initial?.project ?? '');
+  let kind = $state<TxKind>(seed.initial?.kind ?? "standard");
+  let status = $state<TxStatus>(seed.initial?.status ?? "cleared");
+  let project = $state<string>(seed.initial?.project ?? "");
   let txTags = $state<string[]>(seed.initial ? [...seed.initial.tags] : []);
-  let txTagDraft = $state<string>('');
-  let memo = $state<string>(seed.initial?.memo ?? '');
+  let txTagDraft = $state<string>("");
+  let memo = $state<string>(seed.initial?.memo ?? "");
   let postings = $state<DraftPosting[]>(initialRows);
   let activeRowIdx = $state<number>(0);
   let showTradingPreview = $state<boolean>(true);
@@ -166,7 +171,9 @@
   let memoInputEl = $state<HTMLInputElement | null>(null);
   let projectInputEl = $state<HTMLInputElement | null | undefined>(undefined);
   let txTagInputEl = $state<HTMLInputElement | null | undefined>(undefined);
-  let rowFieldEls = $state<Record<string, HTMLInputElement | null | undefined>>({});
+  let rowFieldEls = $state<Record<string, HTMLInputElement | null | undefined>>(
+    {},
+  );
   let lastModalEscapeAt = 0;
 
   $effect(() => {
@@ -184,49 +191,32 @@
   const hasOwnerColumn = $derived(knownOwners.size > 0);
 
   const memoPlaceholder = $derived(
-    mode === 'edit'
-      ? 'Edit Transaction — add memo...'
-      : mode === 'duplicate'
-        ? 'Duplicate Transaction — add memo...'
-        : mode === 'refund'
-          ? 'Refund — add memo...'
-          : 'New Transaction — add memo...',
+    mode === "edit"
+      ? "Edit Transaction — add memo..."
+      : mode === "duplicate"
+        ? "Duplicate Transaction — add memo..."
+        : mode === "refund"
+          ? "Refund — add memo..."
+          : "New Transaction — add memo...",
   );
-
-  function rootBarClass(rootType: AccountRootType | null): string {
-    switch (rootType) {
-      case 'expenses':
-        return 'bg-warning/85';
-      case 'assets':
-        return 'bg-accent/85';
-      case 'liabilities':
-        return 'bg-negative/85';
-      case 'income':
-        return 'bg-positive/85';
-      case 'equity':
-        return 'bg-exchange/85';
-      default:
-        return 'bg-border';
-    }
-  }
 
   function amountToneClass(raw: string): string {
     const trimmed = raw.trim();
-    if (!trimmed) return 'text-ink';
+    if (!trimmed) return "text-ink";
     const parsed = parsePostingAmountResult(trimmed);
-    if (!parsed.ok) return 'text-negative';
-    if (isPositiveExact(parsed.value.sum)) return 'text-positive';
-    if (isNegativeExact(parsed.value.sum)) return 'text-negative';
-    return 'text-ink';
+    if (!parsed.ok) return "text-negative";
+    if (isPositiveExact(parsed.value.sum)) return "text-positive";
+    if (isNegativeExact(parsed.value.sum)) return "text-negative";
+    return "text-ink";
   }
 
-  // Autocomplete items derived from catalog (with recency + frequency metadata, §6.1)
+  // Autocomplete items derived from catalog (with recency + frequency metadata)
   const accountItems = $derived<FuzzyItem[]>(
     ledger.catalog.accounts.map((a) => ({
       value: a.name,
       sublabel:
         a.allowedCurrencies.length > 0
-          ? a.allowedCurrencies.join('/')
+          ? a.allowedCurrencies.join("/")
           : (a.autofillCurrency ?? a.rootType),
       usageCount: a.usageCount,
       lastUsedDate: a.lastUsedDate ?? null,
@@ -284,7 +274,10 @@
         return;
       }
       if (parsedRes.value.terms.length > 1) {
-        expressionPreviews.set(p.uid, formatAmountDisplay(formatExactDecimal(parsedRes.value.sum)));
+        expressionPreviews.set(
+          p.uid,
+          formatAmountDisplay(formatExactDecimal(parsedRes.value.sum)),
+        );
       }
       if (!ccy) return;
 
@@ -304,14 +297,18 @@
     const nonZero = entries.filter(([, v]) => !isZeroExact(v));
     const currenciesUsed = entries.map(([c]) => c);
 
-    const tradingLegs: { account: string; currency: string; amount: string }[] = [];
+    const tradingLegs: { account: string; currency: string; amount: string }[] =
+      [];
     for (const [currency, net] of nonZero) {
       try {
         const neg = negExact(net);
         tradingLegs.push({
           account: `Equity:Trading:${currency}`,
           currency,
-          amount: formatExactDecimal(neg, Math.max(net.scale, defaultDisplayDecimals(currency))),
+          amount: formatExactDecimal(
+            neg,
+            Math.max(net.scale, defaultDisplayDecimals(currency)),
+          ),
         });
       } catch (err) {
         if (err instanceof DecimalOverflowError) {
@@ -326,7 +323,7 @@
     const hasPosCurrency = nonZero.some(([, v]) => isPositiveExact(v));
 
     let referenceRatio: string | null = null;
-    if (kind === 'exchange' && !overflowMessage) {
+    if (kind === "exchange" && !overflowMessage) {
       const negs = nonZero.filter(([, v]) => isNegativeExact(v));
       const pos = nonZero.filter(([, v]) => isPositiveExact(v));
       if (negs.length === 1 && pos.length === 1) {
@@ -344,7 +341,10 @@
     }
 
     const isBalancedStandard =
-      invalidRows.length === 0 && !overflowMessage && nonZero.length === 0 && entries.length > 0;
+      invalidRows.length === 0 &&
+      !overflowMessage &&
+      nonZero.length === 0 &&
+      entries.length > 0;
     const isValidExchange =
       invalidRows.length === 0 &&
       !overflowMessage &&
@@ -370,14 +370,22 @@
 
   onMount(() => {
     const firstUid = postings[0]?.uid;
-    if (seed.mode === 'refund' && firstUid && rowFieldEls[fieldRefKey(firstUid, 'amount')]) {
-      const input = rowFieldEls[fieldRefKey(firstUid, 'amount')];
+    if (
+      seed.mode === "refund" &&
+      firstUid &&
+      rowFieldEls[fieldRefKey(firstUid, "amount")]
+    ) {
+      const input = rowFieldEls[fieldRefKey(firstUid, "amount")];
       input?.focus();
       input?.select();
-    } else if (seed.mode === 'create' && firstUid && rowFieldEls[fieldRefKey(firstUid, 'account')]) {
-      focusTextInput(rowFieldEls[fieldRefKey(firstUid, 'account')], 'end');
+    } else if (
+      seed.mode === "create" &&
+      firstUid &&
+      rowFieldEls[fieldRefKey(firstUid, "account")]
+    ) {
+      focusTextInput(rowFieldEls[fieldRefKey(firstUid, "account")], "end");
     } else {
-      focusDateField('year');
+      focusDateField("year");
     }
   });
 
@@ -386,31 +394,37 @@
       ...new Set(
         raw
           .split(/[,\s]+/)
-          .map((t) => t.replace(/^#/, '').trim())
+          .map((t) => t.replace(/^#/, "").trim())
           .filter(Boolean),
       ),
     ];
   }
 
   function addTxTag(raw?: string) {
-    const candidate = (raw ?? txTagDraft).replace(/^#/, '').trim();
+    const candidate = (raw ?? txTagDraft).replace(/^#/, "").trim();
     if (!candidate) return;
     if (!txTags.includes(candidate)) {
       txTags = [...txTags, candidate];
     }
-    txTagDraft = '';
+    txTagDraft = "";
   }
 
   function removeTxTag(tag: string) {
     txTags = txTags.filter((t) => t !== tag);
   }
 
-  function autofillCurrencyForAccount(idx: number, accName: string, forceFromSelect: boolean) {
+  function autofillCurrencyForAccount(
+    idx: number,
+    accName: string,
+    forceFromSelect: boolean,
+  ) {
     const row = postings[idx];
     if (!row) return;
     const def = ledger.catalog.accounts.find((a) => a.name === accName.trim());
     if (!def) return;
-    const suggested = def.autofillCurrency ?? (def.allowedCurrencies.length === 1 ? def.allowedCurrencies[0]! : null);
+    const suggested =
+      def.autofillCurrency ??
+      (def.allowedCurrencies.length === 1 ? def.allowedCurrencies[0]! : null);
     if (!suggested) return;
     if (
       forceFromSelect ||
@@ -433,11 +447,11 @@
 
   function focusTextInput(
     el: HTMLInputElement | null | undefined,
-    caret: 'start' | 'end' = 'end',
+    caret: "start" | "end" = "end",
   ): boolean {
     if (!el) return false;
     el.focus();
-    const pos = caret === 'start' ? 0 : el.value.length;
+    const pos = caret === "start" ? 0 : el.value.length;
     try {
       el.setSelectionRange(pos, pos);
     } catch {
@@ -446,7 +460,7 @@
     return true;
   }
 
-  function focusDateField(part: SplitDatePart = 'year'): boolean {
+  function focusDateField(part: SplitDatePart = "year"): boolean {
     if (!splitDateRef) return false;
     splitDateRef.focus(part);
     return true;
@@ -454,18 +468,19 @@
 
   function focusAccountRow(uid: number | undefined) {
     if (uid === undefined) return;
-    focusTextInput(rowFieldEls[fieldRefKey(uid, 'account')], 'end');
+    focusTextInput(rowFieldEls[fieldRefKey(uid, "account")], "end");
   }
 
   function focusPostingField(
     targetIdx: number,
     field: PostingFieldKey,
-    caret: 'start' | 'end' = 'end',
+    caret: "start" | "end" = "end",
   ): boolean {
     const row = postings[targetIdx];
     if (!row) return false;
     const el =
-      rowFieldEls[fieldRefKey(row.uid, field)] ?? rowFieldEls[fieldRefKey(row.uid, 'account')];
+      rowFieldEls[fieldRefKey(row.uid, field)] ??
+      rowFieldEls[fieldRefKey(row.uid, "account")];
     if (!focusTextInput(el, caret)) return false;
     activeRowIdx = targetIdx;
     return true;
@@ -474,7 +489,7 @@
   function focusFirstEmptyPosting(): boolean {
     const target = findFirstEmptyPostingTarget(postings);
     if (!target) return false;
-    return focusPostingField(target.rowIndex, target.field, 'end');
+    return focusPostingField(target.rowIndex, target.field, "end");
   }
 
   async function addPostingRow() {
@@ -483,14 +498,14 @@
       ...postings,
       {
         uid,
-        account: '',
-        amount: '',
-        currency: '',
+        account: "",
+        amount: "",
+        currency: "",
         currencyAutoFilled: false,
-        payee: '',
-        tagsInput: '',
+        payee: "",
+        tagsInput: "",
         links: [],
-        memo: '',
+        memo: "",
       },
     ];
     activeRowIdx = postings.length - 1;
@@ -504,14 +519,14 @@
     const uid = nextUid++;
     const copy: DraftPosting = {
       uid,
-      account: '',
-      amount: '',
+      account: src.account,
+      amount: "",
       currency: src.currency,
       currencyAutoFilled: src.currencyAutoFilled,
-      payee: '',
+      payee: "",
       tagsInput: src.tagsInput,
       links: [],
-      memo: '',
+      memo: "",
     };
     const next = [...postings];
     next.splice(idx + 1, 0, copy);
@@ -527,7 +542,7 @@
     if (!target) return;
     if (onlyIfEmpty && !isPostingRowEmpty(target)) {
       validationError =
-        'Cmd+Backspace deletes only completely empty rows (clear Account/Amount/Payee/Tags/Memo or click trash).';
+        "Cmd+Backspace deletes only completely empty rows (clear Account/Amount/Payee/Tags/Memo or click trash).";
       return;
     }
     validationError = null;
@@ -539,7 +554,10 @@
 
   let autoBalanceSeq = 0;
 
-  async function autoBalanceRow(targetIdx: number, focusNextOnNoop = false): Promise<boolean> {
+  async function autoBalanceRow(
+    targetIdx: number,
+    focusNextOnNoop = false,
+  ): Promise<boolean> {
     if (ledger.isMutationsLocked) return false;
     const targetRow = postings[targetIdx];
     if (!targetRow) return false;
@@ -548,7 +566,9 @@
     const seq = ++autoBalanceSeq;
     const targetUid = targetRow.uid;
     const request = buildAutoBalanceRequest(postings, targetIdx, kind);
-    const snapshot = postings.map((p) => `${p.uid}:${p.amount}:${p.currency}`).join('|');
+    const snapshot = postings
+      .map((p) => `${p.uid}:${p.amount}:${p.currency}`)
+      .join("|");
 
     let outcome: AutoBalanceOutcome;
     try {
@@ -560,38 +580,41 @@
     }
 
     if (seq !== autoBalanceSeq) return false;
-    const currentSnapshot = postings.map((p) => `${p.uid}:${p.amount}:${p.currency}`).join('|');
+    const currentSnapshot = postings
+      .map((p) => `${p.uid}:${p.amount}:${p.currency}`)
+      .join("|");
     if (currentSnapshot !== snapshot) return false;
     const liveIdx = postings.findIndex((p) => p.uid === targetUid);
     if (liveIdx < 0) return false;
 
-    if (outcome.kind === 'error') {
+    if (outcome.kind === "error") {
       validationError = outcome.message;
       return false;
     }
-    if (outcome.kind === 'switch-exchange') {
-      kind = 'exchange';
+    if (outcome.kind === "switch-exchange") {
+      kind = "exchange";
       showTradingPreview = true;
       return true;
     }
-    if (outcome.kind === 'filled') {
+    if (outcome.kind === "filled") {
       postings[liveIdx]!.currency = outcome.currency;
       postings[liveIdx]!.amount = outcome.amount;
       postings[liveIdx]!.currencyAutoFilled = false;
       return true;
     }
     if (focusNextOnNoop) {
-      focusPostingField(liveIdx, 'currency', 'end');
+      focusPostingField(liveIdx, "currency", "end");
     }
     return false;
   }
 
-  function buildInput(): { ok: true; postings: PostingInput[] } | { ok: false; error: string } {
+  function buildInput():
+    | { ok: true; postings: PostingInput[] }
+    | { ok: false; error: string } {
     if (!isValidIsoDate(date)) {
-      return { ok: false, error: 'Date must be a valid YYYY-MM-DD value.' };
+      return { ok: false, error: "Date must be a valid YYYY-MM-DD value." };
     }
 
-    // Use the single consistent empty-row predicate (P2.3): never silently drop a row that has payee/tags/memo!
     const activeRows: { rowNum: number; row: DraftPosting }[] = [];
     postings.forEach((p, idx) => {
       if (!isPostingRowEmpty(p)) {
@@ -600,13 +623,16 @@
     });
 
     if (activeRows.length < 2) {
-      return { ok: false, error: 'At least 2 postings are required.' };
+      return { ok: false, error: "At least 2 postings are required." };
     }
 
     const out: PostingInput[] = [];
     for (const { rowNum, row: r } of activeRows) {
       if (!r.account.trim()) {
-        return { ok: false, error: `Posting #${rowNum} is incomplete: account is required.` };
+        return {
+          ok: false,
+          error: `Posting #${rowNum} is incomplete: account is required.`,
+        };
       }
       const parsedRes = parsePostingAmountResult(r.amount);
       if (!parsedRes.ok) {
@@ -634,21 +660,21 @@
       return { ok: false, error: balanceAnalysis.overflowMessage };
     }
 
-    if (kind === 'standard' && !balanceAnalysis.isBalancedStandard) {
+    if (kind === "standard" && !balanceAnalysis.isBalancedStandard) {
       const diffStr = balanceAnalysis.nonZero
         .map(([c, v]) => `${formatExactDecimal(v)} ${c}`)
-        .join(', ');
+        .join(", ");
       return {
         ok: false,
-        error: `Standard transaction does not sum to zero (${diffStr || 'missing amounts'}). Press '=' to auto-balance or switch to Exchange.`,
+        error: `Standard transaction does not sum to zero (${diffStr || "missing amounts"}). Press '=' to auto-balance or switch to Exchange.`,
       };
     }
 
-    if (kind === 'exchange' && !balanceAnalysis.isValidExchange) {
+    if (kind === "exchange" && !balanceAnalysis.isValidExchange) {
       return {
         ok: false,
         error:
-          'Exchange transaction requires at least one net-negative currency and one net-positive currency.',
+          "Exchange transaction requires at least one net-negative currency and one net-positive currency.",
       };
     }
 
@@ -660,7 +686,12 @@
     validationError = null;
     splitDateRef?.commitDraft();
     if (txTagDraft.trim()) addTxTag();
-
+    const empty_idx = postings
+      .filter((row) => !!row.amount.trim())
+      .map((row) => row.uid);
+    if (empty_idx.length == 1) {
+      await autoBalanceRow(empty_idx[0], false);
+    }
     const built = buildInput();
     if (!built.ok) {
       validationError = built.error;
@@ -670,7 +701,7 @@
     saving = true;
     const mySeq = modalSeq;
     // Defensive guard (P1.1): only 'edit' mode may ever pass an existing entity id
-    const submitId = seed.mode === 'edit' ? editingId : null;
+    const submitId = seed.mode === "edit" ? editingId : null;
     try {
       const txPayload: UpsertTransactionInput = {
         id: submitId,
@@ -683,51 +714,51 @@
         postings: built.postings,
       };
       const ok =
-        seed.mode === 'refund' && seed.sourceTxUpdate
+        seed.mode === "refund" && seed.sourceTxUpdate
           ? await ledger.saveTransactionsBatch(
               {
                 sourceTxUpdate: seed.sourceTxUpdate,
                 transactions: [txPayload],
-                description: txPayload.memo || 'Refund transaction',
+                description: txPayload.memo || "Refund transaction",
               },
-              'Refund saved',
+              "Refund saved",
             )
           : await ledger.saveTransaction(txPayload);
       if (!ok) return;
 
       if (keepOpenForNext) {
         editingId = null;
-        kind = 'standard';
-        status = 'cleared';
-        project = '';
+        kind = "standard";
+        status = "cleared";
+        project = "";
         txTags = [];
-        txTagDraft = '';
-        memo = '';
+        txTagDraft = "";
+        memo = "";
         const uid1 = nextUid++;
         const uid2 = nextUid++;
         rowFieldEls = {};
         postings = [
           {
             uid: uid1,
-            account: '',
-            amount: '',
-            currency: '',
+            account: "",
+            amount: "",
+            currency: "",
             currencyAutoFilled: false,
-            payee: '',
-            tagsInput: '',
+            payee: "",
+            tagsInput: "",
             links: [],
-            memo: '',
+            memo: "",
           },
           {
             uid: uid2,
-            account: '',
-            amount: '',
-            currency: '',
+            account: "",
+            amount: "",
+            currency: "",
             currencyAutoFilled: false,
-            payee: '',
-            tagsInput: '',
+            payee: "",
+            tagsInput: "",
             links: [],
-            memo: '',
+            memo: "",
           },
         ];
         activeRowIdx = 0;
@@ -743,11 +774,17 @@
   }
 
   function handleMemoKeyDown(e: KeyboardEvent) {
-    if (isComposing(e) || e.defaultPrevented || ledger.commandPaletteOpen || ledger.shortcutsHelpOpen) return;
+    if (
+      isComposing(e) ||
+      e.defaultPrevented ||
+      ledger.commandPaletteOpen ||
+      ledger.shortcutsHelpOpen
+    )
+      return;
     if (hasPrimaryMod(e) || e.altKey || e.shiftKey) return;
 
-    if (e.key === 'ArrowDown') {
-      if (focusDateField('year')) {
+    if (e.key === "ArrowDown") {
+      if (focusDateField("year")) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -755,19 +792,25 @@
   }
 
   function handleProjectKeyDown(e: KeyboardEvent) {
-    if (isComposing(e) || e.defaultPrevented || ledger.commandPaletteOpen || ledger.shortcutsHelpOpen) return;
+    if (
+      isComposing(e) ||
+      e.defaultPrevented ||
+      ledger.commandPaletteOpen ||
+      ledger.shortcutsHelpOpen
+    )
+      return;
     if (hasPrimaryMod(e) || e.altKey || e.shiftKey) return;
 
-    if (e.key === 'ArrowUp') {
-      if (focusTextInput(memoInputEl, 'end')) {
+    if (e.key === "ArrowUp") {
+      if (focusTextInput(memoInputEl, "end")) {
         e.preventDefault();
         e.stopPropagation();
       }
       return;
     }
 
-    if (e.key === 'ArrowDown') {
-      if (focusPostingField(0, 'account', 'end')) {
+    if (e.key === "ArrowDown") {
+      if (focusPostingField(0, "account", "end")) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -775,9 +818,15 @@
   }
 
   function handleTxTagKeyDown(e: KeyboardEvent) {
-    if (isComposing(e) || e.defaultPrevented || ledger.commandPaletteOpen || ledger.shortcutsHelpOpen) return;
+    if (
+      isComposing(e) ||
+      e.defaultPrevented ||
+      ledger.commandPaletteOpen ||
+      ledger.shortcutsHelpOpen
+    )
+      return;
 
-    if ((e.key === 'Enter' || e.key === ',') && txTagDraft.trim()) {
+    if ((e.key === "Enter" || e.key === ",") && txTagDraft.trim()) {
       e.preventDefault();
       addTxTag();
       return;
@@ -785,16 +834,16 @@
 
     if (hasPrimaryMod(e) || e.altKey || e.shiftKey) return;
 
-    if (e.key === 'ArrowUp') {
-      if (focusTextInput(memoInputEl, 'end')) {
+    if (e.key === "ArrowUp") {
+      if (focusTextInput(memoInputEl, "end")) {
         e.preventDefault();
         e.stopPropagation();
       }
       return;
     }
 
-    if (e.key === 'ArrowDown') {
-      if (focusPostingField(0, 'account', 'end')) {
+    if (e.key === "ArrowDown") {
+      if (focusPostingField(0, "account", "end")) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -804,20 +853,22 @@
   function handleAmountKeyDown(idx: number, e: KeyboardEvent) {
     if (isComposing(e)) return;
 
-    if (e.key === '=' && !hasPrimaryMod(e) && !e.altKey) {
+    if (e.key === "=" && !hasPrimaryMod(e) && !e.altKey) {
       e.preventDefault();
       void autoBalanceRow(idx);
       return;
     }
 
     if (
-      e.key === 'Tab' &&
+      e.key === "Tab" &&
       !e.shiftKey &&
       !hasPrimaryMod(e) &&
       idx === postings.length - 1 &&
       !postings[idx]!.amount.trim()
     ) {
-      const hasOtherAmount = postings.some((p, i) => i !== idx && p.amount.trim().length > 0);
+      const hasOtherAmount = postings.some(
+        (p, i) => i !== idx && p.amount.trim().length > 0,
+      );
       if (hasOtherAmount && !ledger.isMutationsLocked) {
         e.preventDefault();
         void autoBalanceRow(idx, true);
@@ -825,7 +876,10 @@
     }
   }
 
-  function resolvePostingField(idx: number, target: EventTarget | null): PostingFieldKey | null {
+  function resolvePostingField(
+    idx: number,
+    target: EventTarget | null,
+  ): PostingFieldKey | null {
     const row = postings[idx];
     if (!row || !(target instanceof HTMLInputElement)) return null;
     for (const field of POSTING_FIELD_ORDER) {
@@ -837,33 +891,42 @@
   }
 
   function focusMetaRowAbovePostingField(field: PostingFieldKey): boolean {
-    if (field === 'account') {
-      return focusDateField('year');
+    if (field === "account") {
+      return focusDateField("year");
     }
-    if (field === 'payee' || field === 'tagsInput') {
-      return focusTextInput(projectInputEl, 'end');
+    if (field === "payee" || field === "tagsInput") {
+      return focusTextInput(projectInputEl, "end");
     }
-    return focusTextInput(txTagInputEl, 'end');
+    return focusTextInput(txTagInputEl, "end");
   }
 
   function handlePostingRowKeyDown(idx: number, e: KeyboardEvent) {
-    if (isComposing(e) || e.defaultPrevented || ledger.commandPaletteOpen || ledger.shortcutsHelpOpen) return;
+    if (
+      isComposing(e) ||
+      e.defaultPrevented ||
+      ledger.commandPaletteOpen ||
+      ledger.shortcutsHelpOpen
+    )
+      return;
     if (hasPrimaryMod(e) || e.altKey || e.shiftKey) return;
 
     const field = resolvePostingField(idx, e.target);
     if (!field) return;
 
-    if (e.key === 'ArrowDown') {
-      if (idx + 1 < postings.length && focusPostingField(idx + 1, field, 'end')) {
+    if (e.key === "ArrowDown") {
+      if (
+        idx + 1 < postings.length &&
+        focusPostingField(idx + 1, field, "end")
+      ) {
         e.preventDefault();
         e.stopPropagation();
       }
       return;
     }
 
-    if (e.key === 'ArrowUp') {
+    if (e.key === "ArrowUp") {
       if (idx > 0) {
-        if (focusPostingField(idx - 1, field, 'end')) {
+        if (focusPostingField(idx - 1, field, "end")) {
           e.preventDefault();
           e.stopPropagation();
         }
@@ -875,9 +938,10 @@
   }
 
   function handleModalKeyDown(e: KeyboardEvent) {
-    if (isComposing(e) || ledger.commandPaletteOpen || ledger.shortcutsHelpOpen) return;
+    if (isComposing(e) || ledger.commandPaletteOpen || ledger.shortcutsHelpOpen)
+      return;
 
-    if (e.key === 'Escape') {
+    if (e.key === "Escape") {
       if (hasPrimaryMod(e) || e.altKey || e.shiftKey) return;
       e.preventDefault();
       e.stopPropagation();
@@ -885,7 +949,8 @@
 
       const now = Date.now();
       const isDoubleEsc =
-        lastModalEscapeAt > 0 && now - lastModalEscapeAt <= DOUBLE_ESC_WINDOW_MS;
+        lastModalEscapeAt > 0 &&
+        now - lastModalEscapeAt <= DOUBLE_ESC_WINDOW_MS;
       if (isDoubleEsc) {
         lastModalEscapeAt = 0;
         ledger.closeModal(modalSeq);
@@ -907,29 +972,34 @@
       return;
     }
 
-    if (e.key !== 'Shift' && e.key !== 'Meta' && e.key !== 'Control' && e.key !== 'Alt') {
+    if (
+      e.key !== "Shift" &&
+      e.key !== "Meta" &&
+      e.key !== "Control" &&
+      e.key !== "Alt"
+    ) {
       lastModalEscapeAt = 0;
     }
 
-    if (hasPrimaryMod(e) && e.key === 'Enter') {
+    if (hasPrimaryMod(e) && e.key === "Enter") {
       e.preventDefault();
       void submitForm(e.shiftKey);
       return;
     }
 
-    if (hasPrimaryMod(e) && e.key === '.') {
+    if (hasPrimaryMod(e) && e.key === ".") {
       e.preventDefault();
-      status = status === 'cleared' ? 'pending' : 'cleared';
+      status = status === "cleared" ? "pending" : "cleared";
       return;
     }
 
-    if (hasPrimaryMod(e) && e.key.toLowerCase() === 'd') {
+    if (hasPrimaryMod(e) && e.key.toLowerCase() === "d") {
       e.preventDefault();
       void duplicateRow(activeRowIdx);
       return;
     }
 
-    if (hasPrimaryMod(e) && e.key === 'Backspace') {
+    if (hasPrimaryMod(e) && e.key === "Backspace") {
       e.preventDefault();
       void removeRow(activeRowIdx, true);
       return;
@@ -942,17 +1012,22 @@
         isEditableTarget(activeEl) &&
         Boolean(modalEl?.contains(activeEl)));
 
-    if (!anyEditFieldActive && !e.defaultPrevented && !hasPrimaryMod(e) && !e.altKey) {
+    if (
+      !anyEditFieldActive &&
+      !e.defaultPrevented &&
+      !hasPrimaryMod(e) &&
+      !e.altKey
+    ) {
       const lower = e.key.toLowerCase();
-      if (lower === 't') {
+      if (lower === "t") {
         e.preventDefault();
         e.stopPropagation();
-        focusDateField('year');
-      } else if (lower === 'p') {
+        focusDateField("year");
+      } else if (lower === "p") {
         e.preventDefault();
         e.stopPropagation();
         focusFirstEmptyPosting();
-      } else if (lower === 'a') {
+      } else if (lower === "a") {
         e.preventDefault();
         e.stopPropagation();
         void addPostingRow();
@@ -991,7 +1066,9 @@
     tabindex="-1"
   >
     <!-- Header: Editable Memo directly in the Title Slot + Sharp Segmented Kind / Status / Close -->
-    <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
+    <div
+      class="flex items-center justify-between gap-3 border-b border-border px-4 py-2"
+    >
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <span
           class="num shrink-0 rounded-[2px] border px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider {mode ===
@@ -999,9 +1076,15 @@
             ? 'border-exchange/35 bg-exchange-soft text-exchange'
             : 'border-border bg-surface-subtle text-ink-muted'}"
         >
-          {mode === 'edit' ? 'EDIT' : mode === 'duplicate' ? 'DUP' : mode === 'refund' ? 'REFUND' : 'NEW'}
+          {mode === "edit"
+            ? "EDIT"
+            : mode === "duplicate"
+              ? "DUP"
+              : mode === "refund"
+                ? "REFUND"
+                : "NEW"}
         </span>
-        {#if mode === 'refund' && seed.refundLink}
+        {#if mode === "refund" && seed.refundLink}
           <span
             class="num inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-exchange/35 bg-exchange-soft px-1.5 py-0.5 text-[9.5px] font-semibold text-exchange"
             title="^{seed.refundLink}"
@@ -1024,11 +1107,14 @@
 
       <div class="flex shrink-0 items-center gap-2">
         <!-- Kind Switch -->
-        <div class="inline-flex overflow-hidden rounded-[3px] border border-border bg-surface text-[11px]">
+        <div
+          class="inline-flex overflow-hidden rounded-[3px] border border-border bg-surface text-[11px]"
+        >
           <button
             type="button"
-            onclick={() => (kind = 'standard')}
-            class="border-r border-border px-2 py-0.5 font-medium transition-colors {kind === 'standard'
+            onclick={() => (kind = "standard")}
+            class="border-r border-border px-2 py-0.5 font-medium transition-colors {kind ===
+            'standard'
               ? 'bg-ink text-surface font-semibold'
               : 'text-ink-muted hover:text-ink'}"
           >
@@ -1036,7 +1122,7 @@
           </button>
           <button
             type="button"
-            onclick={() => (kind = 'exchange')}
+            onclick={() => (kind = "exchange")}
             class="inline-flex items-center gap-1 px-2 py-0.5 font-medium transition-colors {kind ===
             'exchange'
               ? 'bg-exchange-soft font-semibold text-exchange'
@@ -1050,7 +1136,8 @@
         <!-- Status Toggle -->
         <button
           type="button"
-          onclick={() => (status = status === 'cleared' ? 'pending' : 'cleared')}
+          onclick={() =>
+            (status = status === "cleared" ? "pending" : "cleared")}
           class="num inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider transition-colors {status ===
           'cleared'
             ? 'border-positive/35 bg-positive-soft text-positive'
@@ -1058,9 +1145,11 @@
           title="Toggle Cleared / Pending ({mod}.)"
         >
           <span
-            class="h-1.5 w-1.5 rounded-[1px] {status === 'cleared' ? 'bg-positive' : 'bg-warning'}"
+            class="h-1.5 w-1.5 rounded-[1px] {status === 'cleared'
+              ? 'bg-positive'
+              : 'bg-warning'}"
           ></span>
-          {status === 'cleared' ? 'Cleared' : 'Pending'}
+          {status === "cleared" ? "Cleared" : "Pending"}
         </button>
 
         <button
@@ -1075,7 +1164,9 @@
     </div>
 
     <!-- Single Flat Hairline Metadata Strip: Date | Project | Tx Tags (zero box-in-box) -->
-    <div class="grid grid-cols-1 divide-y divide-border border-b border-border bg-surface-subtle/35 md:grid-cols-[184px_176px_minmax(0,1fr)] md:divide-x md:divide-y-0">
+    <div
+      class="grid grid-cols-1 divide-y divide-border border-b border-border bg-surface-subtle/35 md:grid-cols-[184px_176px_minmax(0,1fr)] md:divide-x md:divide-y-0"
+    >
       <!-- Date -->
       <div
         class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 transition-colors focus-within:bg-surface"
@@ -1086,8 +1177,8 @@
           bind:this={splitDateRef}
           bind:value={date}
           containerClass="flex w-full items-center gap-0.5 text-[12px] text-ink"
-          onNavigateUp={() => void focusTextInput(memoInputEl, 'end')}
-          onNavigateDown={() => void focusPostingField(0, 'account', 'end')}
+          onNavigateUp={() => void focusTextInput(memoInputEl, "end")}
+          onNavigateDown={() => void focusPostingField(0, "account", "end")}
         />
       </div>
 
@@ -1153,14 +1244,19 @@
       <div class="divide-y divide-border/80">
         {#each postings as row, idx (row.uid)}
           {@const accInfo = row.account.trim()
-            ? parsePostingAccountDisplay(row.account.trim(), knownOwners, ownerEmojis)
+            ? parsePostingAccountDisplay(
+                row.account.trim(),
+                knownOwners,
+                ownerEmojis,
+              )
             : null}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             onfocusin={() => (activeRowIdx = idx)}
             onkeydown={(e) => handlePostingRowKeyDown(idx, e)}
             data-form-posting-row={idx + 1}
-            class="grid items-center gap-2.5 px-4 py-2 transition-colors {activeRowIdx === idx
+            class="grid items-center gap-2.5 px-4 py-2 transition-colors {activeRowIdx ===
+            idx
               ? 'bg-accent-soft/25 shadow-[inset_2.5px_0_0_0_var(--accent-primary)]'
               : 'bg-surface hover:bg-surface-subtle/40'}"
             style="grid-template-columns: {hasOwnerColumn
@@ -1169,8 +1265,10 @@
           >
             <!-- Root Type Accent Bar -->
             <span
-              class="h-[30px] w-[2.5px] rounded-[1px] {rootBarClass(accInfo?.rootType ?? null)}"
-              title={accInfo?.rootType ?? 'Account'}
+              class="h-[30px] w-[2.5px] rounded-[1px] {rootBarClass(
+                accInfo?.rootType ?? null,
+              )}"
+              title={accInfo?.rootType ?? "Account"}
             ></span>
 
             <!-- Live Per-Posting Owner Emoji -->
@@ -1191,11 +1289,15 @@
                   {accInfo.ownerFallback}
                 </span>
               {:else if accInfo?.isTrading}
-                <span class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[11px] text-exchange">
+                <span
+                  class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[11px] text-exchange"
+                >
                   ⇄
                 </span>
               {:else}
-                <span class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center font-mono text-[10px] text-ink-muted/35">
+                <span
+                  class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center font-mono text-[10px] text-ink-muted/35"
+                >
                   ·
                 </span>
               {/if}
@@ -1206,7 +1308,7 @@
               <div class="-ml-1.5">
                 <FuzzyCombobox
                   bind:value={row.account}
-                  bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'account')]}
+                  bind:inputEl={rowFieldEls[fieldRefKey(row.uid, "account")]}
                   items={accountItems}
                   placeholder="Account (e.g. Assets:Bank:CMB)"
                   ariaLabel="Posting {idx + 1} account"
@@ -1224,10 +1326,14 @@
                 <div
                   class="-ml-1.5 col-span-4 flex min-w-0 items-center gap-0.5 rounded-[3px] border border-transparent px-1.5 py-0.5 transition-colors hover:border-border focus-within:border-border-strong focus-within:bg-surface"
                 >
-                  <span class="shrink-0 select-none font-mono text-[10px] text-ink-muted/65">@</span>
+                  <span
+                    class="shrink-0 select-none font-mono text-[10px] text-ink-muted/65"
+                  >
+                    @
+                  </span>
                   <FuzzyCombobox
                     bind:value={row.payee}
-                    bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'payee')]}
+                    bind:inputEl={rowFieldEls[fieldRefKey(row.uid, "payee")]}
                     items={payeeItems}
                     placeholder="Payee"
                     ariaLabel="Posting {idx + 1} payee"
@@ -1244,7 +1350,9 @@
                 >
                   <TagTokenInput
                     bind:value={row.tagsInput}
-                    bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'tagsInput')]}
+                    bind:inputEl={
+                      rowFieldEls[fieldRefKey(row.uid, "tagsInput")]
+                    }
                     items={tagItems}
                     placeholder="#tags (comma sep)"
                     inputClass="!border-0 !bg-transparent !p-0 !text-[11px] !text-ink-secondary focus:!ring-0"
@@ -1257,7 +1365,7 @@
                 <!-- Posting Memo -->
                 <div class="col-span-4 min-w-0">
                   <input
-                    bind:this={rowFieldEls[fieldRefKey(row.uid, 'memo')]}
+                    bind:this={rowFieldEls[fieldRefKey(row.uid, "memo")]}
                     type="text"
                     bind:value={row.memo}
                     placeholder="Posting memo..."
@@ -1274,7 +1382,7 @@
                 class="flex h-[34px] items-center overflow-hidden rounded-[3px] border border-border bg-surface transition-colors focus-within:border-ink"
               >
                 <input
-                  bind:this={rowFieldEls[fieldRefKey(row.uid, 'amount')]}
+                  bind:this={rowFieldEls[fieldRefKey(row.uid, "amount")]}
                   type="text"
                   bind:value={row.amount}
                   onkeydown={(e) => handleAmountKeyDown(idx, e)}
@@ -1284,10 +1392,12 @@
                     row.amount,
                   )}"
                 />
-                <div class="h-full w-[52px] border-l border-border bg-surface-subtle/55">
+                <div
+                  class="h-full w-[52px] border-l border-border bg-surface-subtle/55"
+                >
                   <FuzzyCombobox
                     bind:value={row.currency}
-                    bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'currency')]}
+                    bind:inputEl={rowFieldEls[fieldRefKey(row.uid, "currency")]}
                     items={currencyItems}
                     placeholder={defaultCcy}
                     ariaLabel="Posting {idx + 1} currency"
@@ -1361,7 +1471,7 @@
       </button>
 
       <!-- Collapsible Exchange Trading Legs Preview -->
-      {#if kind === 'exchange' && balanceAnalysis.tradingLegs.length > 0 && showTradingPreview}
+      {#if kind === "exchange" && balanceAnalysis.tradingLegs.length > 0 && showTradingPreview}
         <div
           class="border-t border-exchange/30 bg-exchange-soft/45 px-4 py-2 text-[11.5px] text-exchange"
         >
@@ -1370,7 +1480,8 @@
               <div class="flex items-center justify-between">
                 <span class="num font-medium">{leg.account}</span>
                 <span class="num font-semibold">
-                  {formatAmountDisplay(leg.amount, { showPlus: true })} {leg.currency}
+                  {formatAmountDisplay(leg.amount, { showPlus: true })}
+                  {leg.currency}
                 </span>
               </div>
             {/each}
@@ -1390,7 +1501,9 @@
     </div>
 
     <!-- Compact Footer: Sharp Balance Status Badge + ID on Left, Primary Ink CTA on Right -->
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5">
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5"
+    >
       <div class="flex min-w-0 flex-wrap items-center gap-2">
         {#if balanceAnalysis.overflowMessage}
           <span
@@ -1405,10 +1518,11 @@
           >
             <Icon name="alert-octagon" size={12} />
             <span class="truncate">
-              Row #{balanceAnalysis.invalidRows[0]!.row}: {balanceAnalysis.invalidRows[0]!.message}
+              Row #{balanceAnalysis.invalidRows[0]!.row}: {balanceAnalysis
+                .invalidRows[0]!.message}
             </span>
           </span>
-        {:else if kind === 'standard'}
+        {:else if kind === "standard"}
           {#if balanceAnalysis.isBalancedStandard}
             <span
               data-testid="tx-balance-status"
@@ -1426,8 +1540,11 @@
               <Icon name="alert-triangle" size={12} />
               <span class="num font-semibold">
                 Δ {balanceAnalysis.nonZero
-                  .map(([c, v]) => `${formatAmountDisplay(formatExactDecimal(v), { showPlus: true })} ${c}`)
-                  .join(' · ')}
+                  .map(
+                    ([c, v]) =>
+                      `${formatAmountDisplay(formatExactDecimal(v), { showPlus: true })} ${c}`,
+                  )
+                  .join(" · ")}
               </span>
             </span>
           {:else}
@@ -1449,7 +1566,10 @@
             {#if balanceAnalysis.isValidExchange}
               <span>Exchange Mode</span>
               {#if balanceAnalysis.referenceRatio}
-                <span class="num font-semibold opacity-90" title="Read-only reference ratio">
+                <span
+                  class="num font-semibold opacity-90"
+                  title="Read-only reference ratio"
+                >
                   · {balanceAnalysis.referenceRatio}
                 </span>
               {/if}
@@ -1460,7 +1580,10 @@
                   class="inline-flex items-center gap-0.5 rounded-[2px] border border-exchange/30 bg-surface/60 px-1.5 py-0.2 text-[10px] font-semibold text-exchange hover:bg-surface"
                 >
                   {balanceAnalysis.tradingLegs.length} trading
-                  <Icon name={showTradingPreview ? 'chevron-down' : 'chevron-right'} size={10} />
+                  <Icon
+                    name={showTradingPreview ? "chevron-down" : "chevron-right"}
+                    size={10}
+                  />
                 </button>
               {/if}
             {:else}
@@ -1470,7 +1593,9 @@
         {/if}
 
         {#if editingId}
-          <span class="num text-[10.5px] text-ink-muted/75">id {editingId}</span>
+          <span class="num text-[10.5px] text-ink-muted/75">
+            id {editingId}
+          </span>
         {/if}
       </div>
 
@@ -1482,7 +1607,7 @@
         >
           Cancel
         </button>
-        {#if mode !== 'refund'}
+        {#if mode !== "refund"}
           <button
             type="button"
             disabled={saving}
@@ -1500,7 +1625,13 @@
           class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-[11.5px] font-semibold text-surface hover:opacity-90 disabled:opacity-50"
           title="Save and close ({mod}↵)"
         >
-          {saving ? 'Saving...' : mode === 'edit' ? 'Save Changes' : mode === 'refund' ? 'Save Refund' : 'Save Transaction'}
+          {saving
+            ? "Saving..."
+            : mode === "edit"
+              ? "Save Changes"
+              : mode === "refund"
+                ? "Save Refund"
+                : "Save Transaction"}
         </button>
       </div>
     </div>

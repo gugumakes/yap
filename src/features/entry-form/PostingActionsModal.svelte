@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { AccountRootType, TransactionDto } from '../../api/types';
+  import type { TransactionDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { isComposing } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
@@ -13,6 +13,7 @@
     formatPostingLinkLabel,
     getBusinessPostings,
   } from './postingActions';
+    import { rootBarClass } from '../../lib/utils';
 
   let {
     modalSeq,
@@ -28,21 +29,6 @@
   const ownerEmojis = $derived(ledger.ownerEmojis);
   const knownOwners = $derived(ledger.knownOwners);
   const hasOwnerColumn = $derived(knownOwners.size > 0);
-
-  function rootBarClass(rootType: AccountRootType): string {
-    switch (rootType) {
-      case 'expenses':
-        return 'bg-warning/85';
-      case 'assets':
-        return 'bg-accent/85';
-      case 'liabilities':
-        return 'bg-negative/85';
-      case 'income':
-        return 'bg-positive/85';
-      case 'equity':
-        return 'bg-exchange/85';
-    }
-  }
 
   onMount(() => {
     dialogEl?.focus({ preventScroll: true });
