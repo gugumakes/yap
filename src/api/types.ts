@@ -1,0 +1,415 @@
+/**
+ * Typed IPC Contract (v3.0) shared between Svelte 5 Frontend and Tauri v2 Rust Host (`src-tauri/`).
+ *
+ * Contract Invariants (§3.1 & §4.1):
+ * - All monetary amounts cross IPC as exact decimal strings (`WireDecimal = string`).
+ * - All persistent entity IDs (`EntityId = number`) and snapshot versions are strictly <= 2^53 - 1
+ *   (default creation integer: YYYYMMDD + SSSSS + RRR, e.g. 2026051451234829).
+ * - Payee lives on Posting; Tag lives on both Transaction and Posting; Project lives on Transaction.
+ * - BalanceAssertion uses End-of-Day semantics.
+ * - Display FX valuation explicitly surfaces Complete | Stale | Partial | Unvalued states.
+ */
+
+export type WireDecimal = string;
+export type EntityId = number;
+export type IsoDate = string; // YYYY-MM-DD
+
+export type AccountRootType = 'assets' | 'liabilities' | 'equity' | 'income' | 'expenses';
+export type TxKind = 'standard' | 'exchange';
+export type TxStatus = 'cleared' | 'pending';
+export type ProjectStatus = 'active' | 'completed' | 'archived';
+export type ValuationStatus = 'complete' | 'stale' | 'partial' | 'unvalued';
+export type DiagnosticSeverity = 'error' | 'warning';
+export type TagFilterScope = 'effective' | 'transaction' | 'posting';
+
+export interface CurrencyAmount {
+  currency: string;
+  amount: WireDecimal;
+}
+
+export interface AccountDto {
+  id: number;
+  name: string;
+  rootType: AccountRootType;
+  openDate: IsoDate;
+  closeDate: IsoDate | null;
+  allowedCurrencies: string[];
+}
+
+export interface ProjectDto {
+  id: number;
+  name: string;
+  status: ProjectStatus;
+  startDate: IsoDate | null;
+  endDate: IsoDate | null;
+  description: string | null;
+}
+
+export interface TagDto {
+  name: string;
+  color: string | null;
+  description: string | null;
+}
+
+export interface BalanceAssertionStatusDto {
+  id: EntityId;
+  date: IsoDate;
+  account: string;
+  currency: string;
+  expected: WireDecimal;
+  actual: WireDecimal;
+  difference: WireDecimal;
+  passed: boolean;
+}
+
+export interface AccountTreeNodeDto {
+  name: string;
+  segment: string;
+  rootType: AccountRootType;
+  isVirtual: boolean;
+  isClosed: boolean;
+  openDate: IsoDate | null;
+  closeDate: IsoDate | null;
+  allowedCurrencies: string[];
+  /** Raw ledger-signed balances booked directly to this account */
+  directBalances: CurrencyAmount[];
+  /** Raw ledger-signed rollup of this account + descendants */
+  rollupBalances: CurrencyAmount[];
+  /** Display-sign converted rollup (negated for liabilities/equity/income) */
+  displayRollupBalances: CurrencyAmount[];
+  latestAssertion: BalanceAssertionStatusDto | null;
+  children: AccountTreeNodeDto[];
+}
+
+export interface PostingDto {
+  account: string;
+  amount: WireDecimal;
+  currency: string;
+  payee: string | null;
+  tags: string[];
+  links?: string[];
+  memo: string | null;
+  autoTrading: boolean;
+}
+
+export interface TransactionDto {
+  id: EntityId;
+  date: IsoDate;
+  kind: TxKind;
+  status: TxStatus;
+  seq?: number | null;
+  project: string | null;
+  tags: string[];
+  memo: string;
+  postings: PostingDto[];
+}
+
+export interface PostingInput {
+  account: string;
+  amount: WireDecimal;
+  currency: string;
+  payee: string | null;
+  tags: string[];
+  links?: string[];
+  memo: string | null;
+}
+
+export interface UpsertTransactionInput {
+  id: EntityId | null;
+  date: IsoDate;
+  kind: TxKind;
+  status: TxStatus;
+  project: string | null;
+  tags: string[];
+  memo: string;
+  /** Business postings only; backend auto-generates Equity:Trading:<CCY> when kind === 'exchange'. */
+  postings: PostingInput[];
+}
+
+export interface CreateTransactionsBatchInput {
+  sourceTxUpdate?: UpsertTransactionInput | null;
+  transactions: UpsertTransactionInput[];
+  description?: string | null;
+}
+
+export interface BatchMutationResultDto {
+  snapshotVersion: number;
+  entityIds: EntityId[];
+  updatedSourceId: EntityId | null;
+  summary: WorkspaceSummaryDto;
+}
+
+export interface CreateBalanceAssertionInput {
+  date: IsoDate;
+  account: string;
+  amount: WireDecimal;
+  currency: string;
+}
+
+export interface RegisterFilter {
+  dateFrom: IsoDate | null;
+  dateTo: IsoDate | null;
+  accountPrefix: string | null;
+  project: string | null;
+  tag: string | null;
+  tagScope: TagFilterScope;
+  payee: string | null;
+  link?: string | null;
+  status: TxStatus | null;
+  kind: TxKind | null;
+  search: string | null;
+}
+
+export interface RegisterFilterOptions {
+  projects: string[];
+  accounts: string[];
+  tags: string[];
+  payees: string[];
+}
+
+export interface RegisterPageRequest {
+  filter: RegisterFilter;
+  offset: number;
+  limit: number;
+  sortDirection: 'desc' | 'asc';
+}
+
+export interface RegisterRowDto {
+  kind: 'transaction' | 'balance';
+  transaction: TransactionDto | null;
+  balanceAssertion: BalanceAssertionStatusDto | null;
+  /** Filtered account activity through this transaction, for the currencies it contributes. */
+  runningBalance?: CurrencyAmount[];
+}
+
+export interface RegisterPageResponse {
+  snapshotVersion: number;
+  totalCount: number;
+  offset: number;
+  rows: RegisterRowDto[];
+  /** Filtered account activity over the entire result, including all pages. */
+  finalBalance?: CurrencyAmount[];
+}
+
+export interface ValuedTotalDto {
+  displayCurrency: string;
+  amount: WireDecimal | null;
+  status: ValuationStatus;
+  oldestQuoteDate: IsoDate | null;
+  missingCurrencies: string[];
+  staleCurrencies: string[];
+  nativeBreakdown: CurrencyAmount[];
+}
+
+export interface FxQuoteDisplayDto {
+  currency: string;
+  rate: WireDecimal | null;
+  quoteDate: IsoDate | null;
+  isStale: boolean;
+}
+
+export interface DashboardMonthPointDto {
+  month: string; // YYYY-MM
+  income: ValuedTotalDto;
+  expenses: ValuedTotalDto;
+  netSavings: ValuedTotalDto;
+  netWorth: ValuedTotalDto;
+}
+
+export interface DashboardCategoryItemDto {
+  account: string;
+  label: string;
+  total: ValuedTotalDto;
+}
+
+export interface OverviewDto {
+  asOfDate: IsoDate;
+  month: string; // YYYY-MM
+  displayCurrency: string;
+  assets: ValuedTotalDto;
+  liabilities: ValuedTotalDto;
+  netWorth: ValuedTotalDto;
+  monthlyIncome: ValuedTotalDto;
+  monthlyExpenses: ValuedTotalDto;
+  monthlyNetSavings: ValuedTotalDto;
+  fxCoverageStatus: ValuationStatus;
+  oldestFxDate: IsoDate | null;
+  missingFxCurrencies: string[];
+  staleFxCurrencies: string[];
+  fxQuotes: FxQuoteDisplayDto[];
+  isFiltered: boolean;
+  matchedTxCount: number;
+  periodFrom: IsoDate | null;
+  periodTo: IsoDate;
+  monthlySeries: DashboardMonthPointDto[];
+  topExpenses: DashboardCategoryItemDto[];
+  assetAllocation: DashboardCategoryItemDto[];
+  pendingTxCount: number;
+  failedAssertions: BalanceAssertionStatusDto[];
+}
+
+export interface DiagnosticDto {
+  code: string;
+  severity: DiagnosticSeverity;
+  file: string | null;
+  message: string;
+  entityId: EntityId | null;
+}
+
+export interface WorkspaceHealthDto {
+  isValid: boolean;
+  usingLkg: boolean;
+  mutationsLocked: boolean;
+  syncConflictFiles: string[];
+  diagnostics: DiagnosticDto[];
+}
+
+export interface AutocompleteAccountItem {
+  name: string;
+  rootType: AccountRootType;
+  allowedCurrencies: string[];
+  autofillCurrency: string | null;
+  usageCount: number;
+  lastUsedDate?: IsoDate | null;
+}
+
+export interface AutocompletePayeeItem {
+  name: string;
+  usageCount: number;
+  lastUsedDate?: IsoDate | null;
+}
+
+export interface AutocompleteTagItem {
+  name: string;
+  color: string | null;
+  usageCount: number;
+  lastUsedDate?: IsoDate | null;
+}
+
+export interface AutocompleteProjectItem {
+  name: string;
+  status: ProjectStatus;
+  usageCount: number;
+  lastUsedDate?: IsoDate | null;
+}
+
+export interface AutocompleteCatalogDto {
+  accounts: AutocompleteAccountItem[];
+  payees: AutocompletePayeeItem[];
+  tags: AutocompleteTagItem[];
+  projects: AutocompleteProjectItem[];
+  currencies: string[];
+}
+
+export interface WorkspaceSummaryDto {
+  workspacePath: string;
+  displayCurrency: string;
+  snapshotVersion: number;
+  txCount: number;
+  balanceAssertionCount: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel: string | null;
+  redoLabel: string | null;
+  ownerMode: boolean;
+  ownerEmojis: Record<string, string>;
+  health: WorkspaceHealthDto;
+}
+
+export interface MutationResultDto {
+  snapshotVersion: number;
+  entityId: EntityId | null;
+  summary: WorkspaceSummaryDto;
+}
+
+export interface UndoRedoResultDto {
+  applied: boolean;
+  conflictReason: string | null;
+  summary: WorkspaceSummaryDto;
+}
+
+export interface SyncedFxRateDto {
+  currency: string;
+  rate: WireDecimal | null;
+  source: string | null;
+}
+
+export interface SyncFxRatesResultDto {
+  date: IsoDate;
+  displayCurrency: string;
+  priceFile: string;
+  provider: string | null;
+  syncedCount: number;
+  missingCurrencies: string[];
+  rates: SyncedFxRateDto[];
+  snapshotVersion: number;
+  summary: WorkspaceSummaryDto;
+}
+
+export interface SnapshotPublishedEvent {
+  snapshotVersion: number;
+}
+
+export interface AutoBalancePostingInput {
+  amount: string;
+  currency: string;
+}
+
+export interface AutoBalanceRequest {
+  postings: AutoBalancePostingInput[];
+  targetIndex: number;
+  kind: TxKind;
+}
+
+export type AutoBalanceOutcome =
+  | { kind: 'filled'; currency: string; amount: WireDecimal }
+  | { kind: 'switch-exchange' }
+  | { kind: 'noop' }
+  | { kind: 'error'; message: string };
+
+export interface LedgerApi {
+  readonly mode: 'tauri' | 'demo';
+  getWorkspaceSummary(): Promise<WorkspaceSummaryDto>;
+  getOverview(params?: {
+    asOfDate?: IsoDate;
+    month?: string;
+    filter?: RegisterFilter | null;
+  }): Promise<OverviewDto>;
+  getAccountTree(params?: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+  }): Promise<AccountTreeNodeDto[]>;
+  queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse>;
+  getRegisterFilterOptions(filter: RegisterFilter, asOfDate: IsoDate | null): Promise<RegisterFilterOptions>;
+  getAutocompleteCatalog(): Promise<AutocompleteCatalogDto>;
+  upsertTransaction(input: UpsertTransactionInput): Promise<MutationResultDto>;
+  createTransactionsBatch(input: CreateTransactionsBatchInput): Promise<BatchMutationResultDto>;
+  deleteTransaction(id: EntityId): Promise<MutationResultDto>;
+  createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto>;
+  deleteBalanceAssertion(id: EntityId): Promise<MutationResultDto>;
+  undoLastAction(): Promise<UndoRedoResultDto>;
+  redoLastAction(): Promise<UndoRedoResultDto>;
+  reloadWorkspace(): Promise<WorkspaceSummaryDto>;
+  /** Desktop folder picker. Resolves true when a different workspace is active. */
+  switchWorkspace?(): Promise<boolean>;
+  autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome>;
+  syncLatestFxRates(): Promise<SyncFxRatesResultDto>;
+  subscribeEvents(handlers: {
+    onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
+    onValidityChanged?: (health: WorkspaceHealthDto) => void;
+  }): Promise<() => void>;
+}
+
+export const EMPTY_REGISTER_FILTER: RegisterFilter = {
+  dateFrom: null,
+  dateTo: null,
+  accountPrefix: null,
+  project: null,
+  tag: null,
+  tagScope: 'effective',
+  payee: null,
+  link: null,
+  status: null,
+  kind: null,
+  search: null,
+};

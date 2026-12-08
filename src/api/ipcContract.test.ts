@@ -1,0 +1,225 @@
+import { describe, expect, mock, test } from 'bun:test';
+import { TAURI_IPC_COMMANDS, TAURI_IPC_EVENTS, TauriLedgerClient } from './client';
+import { DemoLedgerBackend } from './mockBackend';
+import { EMPTY_REGISTER_FILTER } from './types';
+
+function assertCamelCaseKeys(value: unknown, path = '$'): void {
+  if (Array.isArray(value)) {
+    value.forEach((v, idx) => assertCamelCaseKeys(v, `${path}[${idx}]`));
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, val] of Object.entries(value)) {
+      expect(key).not.toContain('_');
+      assertCamelCaseKeys(val, `${path}.${key}`);
+    }
+  }
+}
+
+describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', () => {
+  test('declares exact snake_case Tauri commands and 2 event channels', () => {
+    expect(Object.values(TAURI_IPC_COMMANDS).sort()).toEqual([
+      'auto_balance_postings',
+      'create_balance_assertion',
+      'create_transactions_batch',
+      'delete_balance_assertion',
+      'delete_transaction',
+      'get_account_tree',
+      'get_autocomplete_catalog',
+      'get_overview',
+      'get_register_filter_options',
+      'get_workspace_summary',
+      'query_register',
+      'redo_last_action',
+      'reload_workspace',
+      'switch_workspace',
+      'sync_latest_fx_rates',
+      'undo_last_action',
+      'upsert_transaction',
+    ]);
+
+    expect(TAURI_IPC_EVENTS).toEqual({
+      snapshotPublished: 'ledger:snapshot-published',
+      validityChanged: 'ledger:validity-changed',
+    });
+  });
+
+  test('TauriLedgerClient dispatches exact production invoke envelopes and event channels', async () => {
+    const invokeCalls: { cmd: string; args: unknown }[] = [];
+    const listenCalls: string[] = [];
+
+    mock.module('@tauri-apps/api/core', () => ({
+      invoke: async (cmd: string, args?: unknown) => {
+        invokeCalls.push({ cmd, args });
+        return {};
+      },
+    }));
+
+    mock.module('@tauri-apps/api/event', () => ({
+      listen: async (event: string, _cb: unknown) => {
+        listenCalls.push(event);
+        return () => {};
+      },
+    }));
+
+    const client = new TauriLedgerClient();
+
+    await client.getWorkspaceSummary();
+    await client.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
+    await client.getAccountTree({ asOfDate: '2026-11-29' });
+    const req = {
+      filter: EMPTY_REGISTER_FILTER,
+      offset: 0,
+      limit: 50,
+      sortDirection: 'desc' as const,
+    };
+    await client.queryRegister(req);
+    await client.getRegisterFilterOptions(req.filter, null);
+    await client.getAutocompleteCatalog();
+    const txInput = {
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard' as const,
+      status: 'cleared' as const,
+      project: null,
+      tags: ['daily'],
+      memo: 'Wire test',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: 'Shop', tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '10.00', currency: 'CNY', payee: 'Shop', tags: [], memo: null },
+      ],
+    };
+    await client.upsertTransaction(txInput);
+    const batchInput = {
+      sourceTxUpdate: null,
+      transactions: [txInput],
+      description: 'Installment plan',
+    };
+    await client.createTransactionsBatch(batchInput);
+    await client.deleteTransaction(2026112912345001);
+    const balInput = {
+      date: '2026-11-29',
+      account: 'Assets:Bank:CMB',
+      amount: '1000.00',
+      currency: 'CNY',
+    };
+    await client.createBalanceAssertion(balInput);
+    await client.deleteBalanceAssertion(2026112912345002);
+    await client.undoLastAction();
+    await client.redoLastAction();
+    await client.reloadWorkspace();
+    await client.switchWorkspace();
+    const abReq = {
+      postings: [
+        { amount: '22.3 + 22.4', currency: 'AUD' },
+        { amount: '', currency: '' },
+      ],
+      targetIndex: 1,
+      kind: 'standard' as const,
+    };
+    await client.autoBalancePostings(abReq);
+    await client.syncLatestFxRates();
+
+    const unsub = await client.subscribeEvents({
+      onSnapshotPublished: () => {},
+      onValidityChanged: () => {},
+    });
+    unsub();
+
+    expect(invokeCalls).toEqual([
+      { cmd: 'get_workspace_summary', args: undefined },
+      { cmd: 'get_overview', args: { asOfDate: '2026-11-29', month: '2026-11', filter: null } },
+      { cmd: 'get_account_tree', args: { asOfDate: '2026-11-29', filter: null } },
+      { cmd: 'query_register', args: { request: req } },
+      { cmd: 'get_register_filter_options', args: { filter: req.filter, asOfDate: null } },
+      { cmd: 'get_autocomplete_catalog', args: undefined },
+      { cmd: 'upsert_transaction', args: { input: txInput } },
+      { cmd: 'create_transactions_batch', args: { input: batchInput } },
+      { cmd: 'delete_transaction', args: { id: 2026112912345001 } },
+      { cmd: 'create_balance_assertion', args: { input: balInput } },
+      { cmd: 'delete_balance_assertion', args: { id: 2026112912345002 } },
+      { cmd: 'undo_last_action', args: undefined },
+      { cmd: 'redo_last_action', args: undefined },
+      { cmd: 'reload_workspace', args: undefined },
+      { cmd: 'switch_workspace', args: undefined },
+      { cmd: 'auto_balance_postings', args: { request: abReq } },
+      { cmd: 'sync_latest_fx_rates', args: undefined },
+    ]);
+
+    expect(listenCalls).toEqual(['ledger:snapshot-published', 'ledger:validity-changed']);
+  });
+
+  test('serialized JSON payloads preserve camelCase keys, WireDecimal strings, and safe-int IDs', async () => {
+    const api = new DemoLedgerBackend();
+
+    const summary = JSON.parse(JSON.stringify(await api.getWorkspaceSummary()));
+    const overview = JSON.parse(
+      JSON.stringify(await api.getOverview({ asOfDate: '2026-11-29', month: '2026-11' })),
+    );
+    const tree = JSON.parse(JSON.stringify(await api.getAccountTree({ asOfDate: '2026-11-29' })));
+    const register = JSON.parse(
+      JSON.stringify(
+        await api.queryRegister({
+          filter: EMPTY_REGISTER_FILTER,
+          offset: 0,
+          limit: 50,
+          sortDirection: 'desc',
+        }),
+      ),
+    );
+    const catalog = JSON.parse(JSON.stringify(await api.getAutocompleteCatalog()));
+    const abRes = JSON.parse(
+      JSON.stringify(
+        await api.autoBalancePostings({
+          postings: [
+            { amount: '22.3 + 22.4', currency: 'AUD' },
+            { amount: '', currency: '' },
+          ],
+          targetIndex: 1,
+          kind: 'standard',
+        }),
+      ),
+    );
+
+    const fxSyncRes = JSON.parse(JSON.stringify(await api.syncLatestFxRates()));
+
+    assertCamelCaseKeys(summary);
+    assertCamelCaseKeys(overview);
+    assertCamelCaseKeys(tree);
+    assertCamelCaseKeys(register);
+    assertCamelCaseKeys(catalog);
+    assertCamelCaseKeys(abRes);
+    assertCamelCaseKeys(fxSyncRes);
+    expect(Array.isArray(overview.fxQuotes)).toBe(true);
+    expect(fxSyncRes.syncedCount).toBeGreaterThan(0);
+    expect(fxSyncRes.priceFile).toMatch(/^prices\/\d{4}\.toml$/);
+    expect(abRes).toEqual({ kind: 'filled', currency: 'AUD', amount: '-44.7' });
+    expect('autofillCurrency' in catalog.accounts[0]).toBe(true);
+
+    expect(Number.isSafeInteger(summary.snapshotVersion)).toBe(true);
+    expect(summary.ownerMode).toBe(false);
+    expect(Number.isSafeInteger(register.snapshotVersion)).toBe(true);
+
+    expect(typeof overview.assets.amount).toBe('string');
+    expect(typeof overview.liabilities.amount).toBe('string');
+    expect(typeof overview.netWorth.amount).toBe('string');
+    for (const entry of overview.assets.nativeBreakdown) {
+      expect(typeof entry.amount).toBe('string');
+    }
+
+    for (const row of register.rows) {
+      if (row.kind === 'transaction') {
+        expect(Number.isSafeInteger(row.transaction.id)).toBe(true);
+        expect(row.transaction.id).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER);
+        for (const p of row.transaction.postings) {
+          expect(typeof p.amount).toBe('string');
+        }
+      } else if (row.kind === 'balance') {
+        expect(Number.isSafeInteger(row.balanceAssertion.id)).toBe(true);
+        expect(typeof row.balanceAssertion.expected).toBe('string');
+        expect(typeof row.balanceAssertion.actual).toBe('string');
+        expect(typeof row.balanceAssertion.difference).toBe('string');
+      }
+    }
+  });
+});

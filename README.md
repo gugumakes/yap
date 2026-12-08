@@ -1,0 +1,72 @@
+<h1 align="center">
+  <img src="assets/yap-wordmark.png" alt="YAP · Yet Another Penny" width="360">
+</h1>
+
+**English** | [简体中文](README.zh-CN.md)
+
+A desktop application for multi-currency, double-entry bookkeeping. YAP stores your ledger on your computer as plain-text TOML files, with one journal per month. Its account hierarchy and balance checks draw on [Beancount](https://github.com/beancount/beancount).
+
+**Contents** · [Features](#features) · [Documentation](#documentation) · [Running from source](#running-from-source) · [Roadmap](#roadmap) · [License](#license) · [Credits](#credits)
+
+## Features
+
+- **Transaction entry.** Create and edit transactions in a form with one row per posting. Split a payment across accounts or currencies and check that the entries balance in each currency.
+- **Installments, repeats, and refunds.** Split a purchase into dated installments with optional interest, generate a series of rent payments, or record a full or partial refund linked to the original purchase.
+- **Fast register queries.** Combine account, project, tag, payee, and date filters. For example, you can find all payments to one hotel during a particular trip. Amounts retain their original currency, and balances can be valued in your display currency as of a chosen date.
+- **Vim-style shortcuts.** Press `/` to search, `j` or `k` to move through the register, and `e` to edit the selected transaction. Press `?` for the full list.
+- **Local storage.** Read, edit, and search your ledger offline. Open a monthly journal in a text editor or copy the workspace folder to back it up. An optional exchange-rate update sends the display currency code to a quote service. Transaction details stay local.
+
+## Documentation
+
+The desktop app uses Rust, Svelte 5, and Tauri 2. The project guide describes the workspace format, accounting rules, and CLI commands for checking a ledger and querying balances. [Project guide](AGENTS.md)
+
+## Running from source
+
+<a id="quick-start"></a>
+
+**Browser demo.** Install Bun and run the following from the repository root. Open `http://localhost:1420` to try a sample ledger. The demo keeps edits in memory.
+
+```sh
+bun install --frozen-lockfile
+bun run dev
+```
+
+<a id="desktop"></a>
+
+**Desktop app.** Install Bun, Rust, and the WebView development dependencies for your platform. From the repository root, install the Tauri CLI and frontend dependencies.
+
+```sh
+cargo install tauri-cli --version '^2' --locked
+cargo tauri --version
+bun install --frozen-lockfile
+```
+
+If the browser demo is already running on port 1420, leave it open and start the desktop app in a second terminal. The override skips starting a second Vite server.
+
+```sh
+cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
+```
+
+If port 1420 is free, start both Vite and the desktop app with `cargo tauri dev`.
+
+Click the workspace name in the upper-left corner and choose **Switch workspace…**. Select a folder containing `workspace.toml` to open a ledger, or an empty folder to create one. YAP remembers your selection the next time you open the app.
+
+Setting `YAP_WORKSPACE` explicitly overrides the remembered folder for that launch. On first use, the app saves the ledger under `workspace` in its application data directory. Existing ledgers in the previous default directory are opened in place when the new default has no ledger. On macOS, `cargo tauri build --bundles app` builds an application bundle.
+
+## Roadmap
+
+- Additional charts for spending, account balances, and projects
+- Budgets with planned and actual spending
+- Built-in Git backups and ledger history
+
+## License
+
+YAP’s source code is licensed under the [Apache License 2.0](LICENSE).
+
+The app icon, favicon, and wordmark have separate terms. You may keep the original artwork when redistributing YAP as released. Derivative products must use their own icons and wordmarks.
+
+## Credits
+
+Logo design by [@gugucoolsxy-git](https://github.com/gugucoolsxy-git).
+
+Google Gemini and OpenAI ChatGPT assisted in the development of YAP.

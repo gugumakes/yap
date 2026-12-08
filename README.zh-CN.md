@@ -1,0 +1,72 @@
+<h1 align="center">
+  <img src="assets/yap-wordmark.png" alt="YAP · Yet Another Penny" width="360">
+</h1>
+
+[English](README.md) | **简体中文**
+
+YAP 是一款本地多币种复式记账桌面应用。账本以 TOML 纯文本保存在自己的电脑上，每月一个流水文件。分层账户和余额核对的设计借鉴了 [Beancount](https://github.com/beancount/beancount)。
+
+**目录** · [主要功能](#主要功能) · [文档](#文档) · [从源码运行](#从源码运行) · [路线图](#路线图) · [许可证](#许可证) · [致谢](#致谢)
+
+## 主要功能
+
+- **交易录入。** 在表单中新增或修改交易，每行一条分录。一笔付款可以拆到多个账户，也可以涉及多种货币。保存时，YAP 会逐币种检查借贷是否平衡。
+- **分期、重复交易和退款。** 自动拆分本金、生成每期日期，并可单列利息。房租等固定支出可以按周期批量生成。全额或部分退款都可以关联回原消费。
+- **高速筛选。** 按账户、项目、标签、交易对手和日期组合筛选流水，例如查出某次旅行中付给同一家酒店的所有款项。各笔交易保留原币金额，账户余额可按指定日期折算为展示币种。
+- **类 Vim 快捷键。** 按 `/` 搜索，按 `j` 或 `k` 在流水间移动，按 `e` 编辑选中的交易。按 `?` 查看全部快捷键。
+- **本地存储。** 录入、修改和查询都可离线完成。每月的流水文件可以用文本编辑器打开，复制工作区目录即可备份。手动更新汇率时，应用会向报价服务发送展示币种代码，交易明细留在本机。
+
+## 文档
+
+桌面应用使用 Rust、Svelte 5 和 Tauri 2。项目指南介绍了工作区格式和记账规则，也列出了检查账本、查询余额的命令。[项目指南](AGENTS.md)
+
+## 从源码运行
+
+<a id="quick-start"></a>
+
+**浏览器演示。** 安装 Bun 后，在仓库根目录运行以下命令，然后打开 `http://localhost:1420` 试用示例账本。演示中的修改仅保存在内存里。
+
+```sh
+bun install --frozen-lockfile
+bun run dev
+```
+
+<a id="desktop"></a>
+
+**桌面应用。** 安装 Bun、Rust 和平台所需的 WebView 开发依赖，然后在仓库根目录安装 Tauri CLI 和前端依赖。
+
+```sh
+cargo install tauri-cli --version '^2' --locked
+cargo tauri --version
+bun install --frozen-lockfile
+```
+
+如果已按上面的步骤运行浏览器演示，保留占用 1420 端口的 Vite，在另一个终端执行以下命令。这里的覆盖配置会跳过第二次启动 Vite。
+
+```sh
+cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
+```
+
+如果 1420 端口空闲，直接用 `cargo tauri dev` 同时启动 Vite 和桌面应用。
+
+点击左上角的工作区名称，选择 **Switch workspace…**。选中含有 `workspace.toml` 的目录即可打开已有账本，选中空目录则会新建账本。下次打开应用时，YAP 会记住并打开上次选择的目录。
+
+启动时显式设置 `YAP_WORKSPACE` 可以覆盖这次启动的目录。首次使用时，账本默认保存在应用数据目录的 `workspace` 下。升级后若新默认目录尚无账本，应用会继续在原目录打开已有账本。在 macOS 上可用 `cargo tauri build --bundles app` 构建应用。
+
+## 路线图
+
+- 更多展示收支、账户余额和项目支出的图表
+- 预算管理，对照计划与实际支出
+- 内置 Git 备份与账本历史版本
+
+## 许可证
+
+YAP 源代码采用 [Apache License 2.0](LICENSE)。
+
+应用图标、浏览器标签页图标和文字标志单独授权。分发 YAP 原版时可以保留这些标识。衍生产品须使用自己的图标和文字标志。
+
+## 致谢
+
+Logo 由 [@gugucoolsxy-git](https://github.com/gugucoolsxy-git) 设计。
+
+本项目在开发过程中使用了 Google Gemini 和 OpenAI ChatGPT 辅助。

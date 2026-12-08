@@ -1,0 +1,3225 @@
+use std::fs;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::NaiveDate;
+use ledger_core::decimal::{ExactDecimal, PostingAmount};
+use ledger_core::id::{EntityId, MAX_SAFE_JS_INT};
+use ledger_core::model::{
+    AccountType, ProjectStatus, RawAccount, RawBalanceAssertion, RawFxRate, RawPosting, RawProject,
+    RawTagMeta, RawTransaction, TransactionKind, TransactionStatus,
+};
+use ledger_workspace::{
+    atomic_write_file, format_journal_file, format_prices_file, format_workspace_config,
+    parse_journal_file, parse_prices_file, parse_workspace_config, scan_sync_conflicts,
+    sha256_bytes, sha256_file, validate_managed_rel_path, JournalFile, OpenOptions, PricesFile,
+    SyncConflictKind, WatcherReloadOutcome, WorkspaceConfig, WorkspaceError, WorkspaceEvent,
+    WorkspaceFileLock, WorkspaceManager, WritePlan, CURRENT_SCHEMA_VERSION,
+};
+use tempfile::TempDir;
+
+fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, day).unwrap()
+}
+
+fn dec(s: &str) -> ExactDecimal {
+    ExactDecimal::parse(s).unwrap()
+}
+
+fn pamt(s: &str) -> PostingAmount {
+    PostingAmount::parse(s).unwrap()
+}
+
+fn eid(v: u64) -> EntityId {
+    EntityId::new(v).unwrap()
+}
+
+#[test]
+fn canonical_toml_format_matches_v3_spec_and_roundtrips_idempotently() {
+    let jf = JournalFile {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        transactions: vec![
+            RawTransaction {
+                id: eid(2026051536420105),
+                date: d(2026, 5, 15),
+                status: TransactionStatus::Cleared,
+                kind: TransactionKind::Exchange,
+                seq: None,
+                project: None,
+                tags: Vec::new(),
+                memo: "美元换汇至招行人民币".to_string(),
+                postings: vec![
+                    RawPosting {
+                        account: "Assets:Bank:USD".to_string(),
+                        amount: pamt("-100.00"),
+                        currency: "USD".to_string(),
+                        payee: Some("Wise".to_string()),
+                        tags: Vec::new(),
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                    RawPosting {
+                        account: "Assets:Bank:CNY".to_string(),
+                        amount: pamt("720.50"),
+                        currency: "CNY".to_string(),
+                        payee: Some("Wise".to_string()),
+                        tags: Vec::new(),
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                    RawPosting {
+                        account: "Equity:Trading:USD".to_string(),
+                        amount: pamt("100.00"),
+                        currency: "USD".to_string(),
+                        payee: None,
+                        tags: Vec::new(),
+                        links: vec![],
+                        memo: None,
+                        auto_trading: true,
+                    },
+                    RawPosting {
+                        account: "Equity:Trading:CNY".to_string(),
+                        amount: pamt("-720.50"),
+                        currency: "CNY".to_string(),
+                        payee: None,
+                        tags: Vec::new(),
+                        links: vec![],
+                        memo: None,
+                        auto_trading: true,
+                    },
+                ],
+            },
+            RawTransaction {
+                id: eid(2026051451234829),
+                date: d(2026, 5, 14),
+                status: TransactionStatus::Cleared,
+                kind: TransactionKind::Standard,
+                seq: None,
+                project: Some("Home Renovation 2026".to_string()),
+                tags: vec!["shared/family".to_string()],
+                memo: "采购装修耗材与日常食材".to_string(),
+                postings: vec![
+                    RawPosting {
+                        account: "Liabilities:Card:Chase".to_string(),
+                        amount: pamt("-120.50"),
+                        currency: "USD".to_string(),
+                        payee: Some("Costco".to_string()),
+                        tags: Vec::new(),
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                    RawPosting {
+                        account: "Expenses:Home:Supplies".to_string(),
+                        amount: pamt("40.00"),
+                        currency: "USD".to_string(),
+                        payee: Some("Costco".to_string()),
+                        tags: vec!["materials".to_string()],
+                        links: vec![],
+                        memo: Some("腻子粉与美纹纸".to_string()),
+                        auto_trading: false,
+                    },
+                    RawPosting {
+                        account: "Expenses:Food:Groceries".to_string(),
+                        amount: pamt("80.50"),
+                        currency: "USD".to_string(),
+                        payee: Some("Costco".to_string()),
+                        tags: vec!["daily".to_string()],
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                ],
+            },
+        ],
+        balances: vec![RawBalanceAssertion {
+            id: eid(2026053178912441),
+            date: d(2026, 5, 31),
+            account: "Liabilities:Card:Chase".to_string(),
+            amount: dec("-1280.50"),
+            currency: "USD".to_string(),
+        }],
+    };
+
+    let formatted = format_journal_file(&jf);
+
+    // 1. Canonical sort order: May 14 comes BEFORE May 15 despite reversed input order.
+    let pos_14 = formatted.find("date = 2026-05-14").unwrap();
+    let pos_15 = formatted.find("date = 2026-05-15").unwrap();
+    assert!(pos_14 < pos_15, "transactions must be canonically sorted by (date, seq, id)");
+
+    // 2. Single-line inline tables for postings (never [[tx.postings]]).
+    assert!(!formatted.contains("[[tx.postings]]"));
+    assert!(formatted.contains("  { account = \"Liabilities:Card:Chase\", amount = \"-120.50\", currency = \"USD\", payee = \"Costco\" },"));
+    assert!(formatted.contains(", auto = true },"));
+
+    // 3. Unquoted integer IDs & native TOML dates & quoted exact decimal strings.
+    assert!(formatted.contains("id = 2026051451234829\n"));
+    assert!(formatted.contains("date = 2026-05-14\n"));
+    assert!(formatted.contains("amount = \"-1280.50\"\n"));
+
+    // 4. Roundtrip idempotency.
+    let parsed = parse_journal_file(&formatted, "journals/2026-05.toml").unwrap();
+    let reformatted = format_journal_file(&parsed);
+    assert_eq!(formatted, reformatted);
+    assert_eq!(parsed.transactions.len(), 2);
+    assert_eq!(parsed.transactions[0].id, eid(2026051451234829));
+    assert_eq!(parsed.transactions[1].kind, TransactionKind::Exchange);
+    assert_eq!(parsed.balances.len(), 1);
+}
+
+#[test]
+fn parser_rejects_floats_string_dates_string_ids_unsafe_ids_and_wildcards() {
+    // Reject unquoted float amount
+    let bad_float = r#"
+schema_version = 1
+[[tx]]
+id = 100
+date = 2026-05-14
+status = "cleared"
+postings = [
+  { account = "Assets:Cash", amount = -10.50, currency = "USD" },
+  { account = "Expenses:Food", amount = 10.50, currency = "USD" },
+]
+"#;
+    assert!(parse_journal_file(bad_float, "journals/2026-05.toml").is_err());
+
+    // Reject quoted string date (must be native TOML date)
+    let bad_date = r#"
+schema_version = 1
+[[tx]]
+id = 100
+date = "2026-05-14"
+status = "cleared"
+postings = [
+  { account = "Assets:Cash", amount = "-10.50", currency = "USD" },
+  { account = "Expenses:Food", amount = "10.50", currency = "USD" },
+]
+"#;
+    assert!(parse_journal_file(bad_date, "journals/2026-05.toml").is_err());
+
+    // Reject quoted string ID
+    let bad_id_str = r#"
+schema_version = 1
+[[tx]]
+id = "100"
+date = 2026-05-14
+status = "cleared"
+postings = []
+"#;
+    assert!(parse_journal_file(bad_id_str, "journals/2026-05.toml").is_err());
+
+    // Reject integer ID > 2^53 - 1
+    let bad_id_overflow = format!(
+        "schema_version = 1\n[[tx]]\nid = {}\ndate = 2026-05-14\nstatus = \"cleared\"\npostings = []\n",
+        MAX_SAFE_JS_INT + 1
+    );
+    assert!(parse_journal_file(&bad_id_overflow, "journals/2026-05.toml").is_err());
+
+    // Reject unknown manifest fields (`journals` / `prices`) in workspace.toml
+    for legacy_ws in [
+        "schema_version = 1\ndisplay_currency = \"CNY\"\njournals = [\"journals/2026-05.toml\"]\n",
+        "schema_version = 1\ndisplay_currency = \"CNY\"\nprices = [\"prices/2026.toml\"]\n",
+    ] {
+        assert!(matches!(
+            parse_workspace_config(legacy_ws),
+            Err(WorkspaceError::TomlParse { .. })
+        ));
+    }
+
+    // Reject interior '.', traversal '..', and sync-conflict filenames in managed paths
+    for bad in [
+        "journals/./2026-05.toml",
+        "journals/../evil.toml",
+        "journals/2026-05.sync-conflict-20260520.toml",
+    ] {
+        assert!(matches!(
+            validate_managed_rel_path(bad, Some("journals/")),
+            Err(WorkspaceError::UnsafePath { .. })
+        ));
+    }
+
+    // Verify clean WorkspaceConfig roundtrips (including owner_emojis)
+    let mut cfg = WorkspaceConfig::new("CNY");
+    let s = format_workspace_config(&cfg);
+    assert!(s.contains("owner_mode = false"));
+    assert_eq!(parse_workspace_config(&s).unwrap(), cfg);
+
+    cfg.owner_mode = true;
+    cfg.owner_emojis.insert("Bohan".to_string(), "🧑‍💻".to_string());
+    cfg.owner_emojis.insert("Family".to_string(), "🏠".to_string());
+    cfg.owner_emojis.insert("家人".to_string(), "👨‍👩‍👧".to_string());
+    let s_with_emojis = format_workspace_config(&cfg);
+    assert!(s_with_emojis.contains("owner_mode = true\n\n[owner_emojis]"));
+    assert_eq!(parse_workspace_config(&s_with_emojis).unwrap(), cfg);
+
+    assert!(matches!(
+        parse_workspace_config(
+            "schema_version = 1\ndisplay_currency = \"CNY\"\n[owner_emojis]\n\"Bad:Key\" = \"🏠\"\n"
+        ),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+    assert!(matches!(
+        parse_workspace_config(
+            "schema_version = 1\ndisplay_currency = \"CNY\"\n[owner_emojis]\nBohan = \"   \"\n"
+        ),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+}
+
+#[test]
+fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+    assert!(mgr.is_valid());
+
+    // Create accounts, project, tag, FX price
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Bank:CNY".to_string(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["CNY".to_string()]),
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Bank:USD".to_string(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["USD".to_string()]),
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Expenses:Food".to_string(),
+        root_type: AccountType::Expenses,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Equity:Opening".to_string(),
+        root_type: AccountType::Equity,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+    })
+    .unwrap();
+    mgr.upsert_project(RawProject {
+        name: "Home 2026".to_string(),
+        status: ProjectStatus::Active,
+        start_date: Some(d(2026, 1, 1)),
+        end_date: None,
+        description: Some("Renovation".to_string()),
+    })
+    .unwrap();
+    mgr.upsert_tag(RawTagMeta {
+        name: "shared/family".to_string(),
+        color: Some("#4f46e5".to_string()),
+        group: Some("home".to_string()),
+        description: None,
+    })
+    .unwrap();
+    mgr.upsert_price(RawFxRate {
+        date: d(2026, 5, 1),
+        base: "USD".to_string(),
+        quote: "CNY".to_string(),
+        rate: dec("7.2050"),
+        source: Some("manual".to_string()),
+    })
+    .unwrap();
+
+    // 1. Insert Standard transaction (auto-generated safe integer ID)
+    let out1 = mgr
+        .upsert_transaction(RawTransaction {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 4, 15),
+            status: TransactionStatus::Cleared,
+            kind: TransactionKind::Standard,
+            seq: None,
+            project: Some("Home 2026".to_string()),
+            tags: vec!["shared/family".to_string()],
+            memo: "Groceries".to_string(),
+            postings: vec![
+                RawPosting {
+                    account: "Assets:Bank:CNY".to_string(),
+                    amount: pamt("-100.00"),
+                    currency: "CNY".to_string(),
+                    payee: Some("Costco".to_string()),
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+                RawPosting {
+                    account: "Expenses:Food".to_string(),
+                    amount: pamt("100.00"),
+                    currency: "CNY".to_string(),
+                    payee: Some("Costco".to_string()),
+                    tags: vec!["daily".to_string()],
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+            ],
+        })
+        .unwrap();
+    let tx_id = out1.entity_id.unwrap();
+    assert!(tx_id > 0 && tx_id <= MAX_SAFE_JS_INT);
+    assert!(dir.path().join("journals/2026-04.toml").exists());
+
+    // 2. Insert Exchange transaction WITHOUT manually passing auto trading legs -> auto-generated & persisted!
+    let out_ex = mgr
+        .upsert_transaction(RawTransaction {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 4, 20),
+            status: TransactionStatus::Cleared,
+            kind: TransactionKind::Exchange,
+            seq: None,
+            project: None,
+            tags: Vec::new(),
+            memo: "USD to CNY".to_string(),
+            postings: vec![
+                RawPosting {
+                    account: "Assets:Bank:USD".to_string(),
+                    amount: pamt("-100.00"),
+                    currency: "USD".to_string(),
+                    payee: Some("Wise".to_string()),
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+                RawPosting {
+                    account: "Assets:Bank:CNY".to_string(),
+                    amount: pamt("720.50"),
+                    currency: "CNY".to_string(),
+                    payee: Some("Wise".to_string()),
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+            ],
+        })
+        .unwrap();
+    let ex_id = out_ex.entity_id.unwrap();
+    let april_toml = std::fs::read_to_string(dir.path().join("journals/2026-04.toml")).unwrap();
+    assert!(april_toml.contains("Equity:Trading:USD"));
+    assert!(april_toml.contains("Equity:Trading:CNY"));
+    assert!(april_toml.contains("auto = true"));
+
+    // 3. Move tx_id across months: 2026-04-15 -> 2026-05-03 (updates 2026-04.toml, 2026-05.toml, workspace.toml)
+    mgr
+        .upsert_transaction(RawTransaction {
+            id: eid(tx_id),
+            date: d(2026, 5, 3),
+            status: TransactionStatus::Cleared,
+            kind: TransactionKind::Standard,
+            seq: None,
+            project: Some("Home 2026".to_string()),
+            tags: vec!["shared/family".to_string()],
+            memo: "Groceries moved to May".to_string(),
+            postings: vec![
+                RawPosting {
+                    account: "Assets:Bank:CNY".to_string(),
+                    amount: pamt("-100.00"),
+                    currency: "CNY".to_string(),
+                    payee: Some("Costco".to_string()),
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+                RawPosting {
+                    account: "Expenses:Food".to_string(),
+                    amount: pamt("100.00"),
+                    currency: "CNY".to_string(),
+                    payee: Some("Costco".to_string()),
+                    tags: vec!["daily".to_string()],
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+            ],
+        })
+        .unwrap();
+    assert!(dir.path().join("journals/2026-05.toml").exists());
+
+    // Verify tx_id stayed immutable and moved cleanly on disk & in memory
+    mgr.with_ledger(|ledger| {
+        let moved_tx = ledger.transaction_by_id(eid(tx_id)).unwrap();
+        assert_eq!(moved_tx.date, d(2026, 5, 3));
+    })
+    .unwrap();
+    let april_disk = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-04.toml")).unwrap(),
+        "journals/2026-04.toml",
+    )
+    .unwrap();
+    let may_disk = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap(),
+        "journals/2026-05.toml",
+    )
+    .unwrap();
+    assert_eq!(april_disk.transactions.len(), 1);
+    assert_eq!(april_disk.transactions[0].id, eid(ex_id));
+    assert_eq!(may_disk.transactions.len(), 1);
+    assert_eq!(may_disk.transactions[0].id, eid(tx_id));
+
+    // 4. Add End-of-Day BalanceAssertion on 2026-05-03 (720.50 - 100.00 = 620.50 CNY)
+    let ba_out = mgr
+        .upsert_balance_assertion(RawBalanceAssertion {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 5, 3),
+            account: "Assets:Bank:CNY".to_string(),
+            amount: dec("620.50"),
+            currency: "CNY".to_string(),
+        })
+        .unwrap();
+    let ba_id = ba_out.entity_id.unwrap();
+    mgr.with_ledger(|ledger| {
+        let results = ledger.balance_assertion_results();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].passed);
+        assert_eq!(results[0].actual, ExactDecimal::parse("620.50").unwrap());
+    })
+    .unwrap();
+
+    // 5. Undo the balance assertion & undo the cross-month move, then Redo both!
+    mgr.undo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.balance_assertions().len()).unwrap(),
+        0
+    );
+    mgr.undo().unwrap();
+    // Cross-month move undone: tx_id back in April, 2026-05.toml deleted!
+    assert!(!dir.path().join("journals/2026-05.toml").exists());
+    let back_in_april = mgr
+        .with_ledger(|l| {
+            l.transaction_by_id(EntityId::new(tx_id).unwrap())
+                .unwrap()
+                .date
+        })
+        .unwrap();
+    assert_eq!(back_in_april, d(2026, 4, 15));
+
+    // Redo cross-month move & balance assertion
+    mgr.redo().unwrap();
+    assert!(dir.path().join("journals/2026-05.toml").exists());
+    mgr.redo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.balance_assertions().len()).unwrap(),
+        1
+    );
+
+    // Delete balance assertion & transaction
+    mgr.delete_balance_assertion(ba_id).unwrap();
+    mgr.delete_transaction(tx_id).unwrap();
+    assert!(mgr
+        .with_ledger(|l| l
+            .transaction_by_id(EntityId::new(tx_id).unwrap())
+            .is_none())
+        .unwrap());
+
+    // Delete & Undo/Redo the Exchange transaction itself, verifying Trading legs & balances revert cleanly!
+    mgr.delete_transaction(ex_id).unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 0);
+    mgr.undo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 1);
+    mgr.with_ledger(|ledger| {
+        let cny_acc = ledger.symbols.get_account("Assets:Bank:CNY").unwrap();
+        let cny_ccy = ledger.symbols.get_currency("CNY").unwrap();
+        assert_eq!(
+            ledger
+                .balance_at(cny_acc, d(2026, 5, 31))
+                .unwrap()
+                .get(cny_ccy)
+                .to_string(),
+            "720.50"
+        );
+    })
+    .unwrap();
+
+    // Non-canonical journal file on disk MUST be silently ignored (not loaded, no warning).
+    std::fs::write(
+        dir.path().join("journals/notes.toml"),
+        "schema_version = 1\n[[tx]]\nid = 99999\ndate = 2099-12-01\nstatus = \"cleared\"\npostings = []\n",
+    )
+    .unwrap();
+    let st = mgr.reload_from_disk();
+    assert!(st.is_valid);
+    assert_eq!(st.warnings().count(), 0);
+    assert!(mgr
+        .with_ledger(|l| l
+            .transaction_by_id(EntityId::new(99999).unwrap())
+            .is_none())
+        .unwrap());
+}
+
+#[test]
+fn canonical_toml_escapes_unicode_quotes_newlines_and_backslashes_cleanly() {
+    let jf = JournalFile {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        transactions: vec![RawTransaction {
+            id: eid(2026051412345001),
+            date: d(2026, 5, 14),
+            status: TransactionStatus::Pending,
+            kind: TransactionKind::Standard,
+            seq: Some(2),
+            project: Some("proj-α".to_string()),
+            tags: vec!["a/b".to_string(), "c\"d".to_string()],
+            memo: "Line 1\nLine \"2\" \\path\\to\tfile 🧾".to_string(),
+            postings: vec![
+                RawPosting {
+                    account: "Assets:Cash".to_string(),
+                    amount: pamt("-10.123456789012345678"),
+                    currency: "ETH".to_string(),
+                    payee: Some("O'Reilly \"Books\" \\ Co".to_string()),
+                    tags: vec!["tag-1".to_string()],
+                    links: vec![],
+                    memo: Some("note\nwith\ttab".to_string()),
+                    auto_trading: false,
+                },
+                RawPosting {
+                    account: "Expenses:Books".to_string(),
+                    amount: pamt("10.123456789012345678"),
+                    currency: "ETH".to_string(),
+                    payee: None,
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+            ],
+        }],
+        balances: Vec::new(),
+    };
+
+    let text = format_journal_file(&jf);
+    let parsed = parse_journal_file(&text, "journals/2026-05.toml").unwrap();
+    assert_eq!(parsed.transactions[0].memo, jf.transactions[0].memo);
+    assert_eq!(
+        parsed.transactions[0].postings[0].payee,
+        jf.transactions[0].postings[0].payee
+    );
+    assert_eq!(
+        parsed.transactions[0].postings[0].memo,
+        jf.transactions[0].postings[0].memo
+    );
+    assert_eq!(
+        parsed.transactions[0].postings[0].amount.to_string(),
+        "-10.123456789012345678"
+    );
+    assert_eq!(format_journal_file(&parsed), text);
+}
+
+#[test]
+fn regression_p1_7_p1_8_p1_9_p2_1_and_24_validation_and_update_semantics() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Bank:CNY".to_string(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["CNY".to_string()]),
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Bank:USD".to_string(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["USD".to_string()]),
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Expenses:Food".to_string(),
+        root_type: AccountType::Expenses,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+    })
+    .unwrap();
+
+    // P1-7: Reject leading '+' decimal strings in TOML, non-[A-Z] currency codes, and whitespace-only tags
+    let plus_sign_journal = r#"
+schema_version = 1
+[[tx]]
+id = 100
+date = 2026-05-10
+status = "cleared"
+postings = [
+  { account = "Assets:Bank:CNY", amount = "-10.00", currency = "CNY" },
+  { account = "Expenses:Food", amount = "+10.00", currency = "CNY" },
+]
+"#;
+    assert!(matches!(
+        parse_journal_file(plus_sign_journal, "journals/2026-05.toml"),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+
+    // Strict [A-Z]-only currency code validation in both TOML parser and live manager
+    for bad_ccy in ["usd", "Usd", "USD1", "USD.ALT", "USD_HK", "USD-ALT", "BAD:CCY"] {
+        let bad_ccy_journal = format!(
+            "schema_version = 1\n[[tx]]\nid = 101\ndate = 2026-05-10\nstatus = \"cleared\"\npostings = [\n  {{ account = \"Assets:Bank:CNY\", amount = \"-10.00\", currency = \"{bad_ccy}\" }},\n  {{ account = \"Expenses:Food\", amount = \"10.00\", currency = \"{bad_ccy}\" }},\n]\n"
+        );
+        assert!(
+            matches!(
+                parse_journal_file(&bad_ccy_journal, "journals/2026-05.toml"),
+                Err(WorkspaceError::SchemaValidation { .. })
+            ),
+            "TOML parser must reject non-[A-Z] currency '{bad_ccy}'"
+        );
+        assert!(
+            matches!(
+                mgr.upsert_transaction(RawTransaction {
+                    id: EntityId::UNASSIGNED,
+                    date: d(2026, 5, 10),
+                    status: TransactionStatus::Cleared,
+                    kind: TransactionKind::Standard,
+                    seq: None,
+                    project: None,
+                    tags: Vec::new(),
+                    memo: String::new(),
+                    postings: vec![
+                        RawPosting {
+                            account: "Assets:Bank:CNY".to_string(),
+                            amount: pamt("-10.00"),
+                            currency: bad_ccy.to_string(),
+                            payee: None,
+                            tags: Vec::new(),
+                            links: vec![],
+                            memo: None,
+                            auto_trading: false,
+                        },
+                        RawPosting {
+                            account: "Expenses:Food".to_string(),
+                            amount: pamt("10.00"),
+                            currency: bad_ccy.to_string(),
+                            payee: None,
+                            tags: Vec::new(),
+                            links: vec![],
+                            memo: None,
+                            auto_trading: false,
+                        },
+                    ],
+                }),
+                Err(WorkspaceError::SchemaValidation { .. })
+            ),
+            "upsert_transaction must reject non-[A-Z] currency '{bad_ccy}'"
+        );
+    }
+
+    assert!(matches!(
+        mgr.upsert_tag(RawTagMeta {
+            name: "   ".to_string(),
+            color: None,
+            group: None,
+            description: None,
+        }),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+
+    // P1-8: Supplied auto = true Trading legs with injected cancelling JPY legs MUST be rejected (NOT stripped!)
+    let forged_exchange = RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 5, 10),
+        status: TransactionStatus::Cleared,
+        kind: TransactionKind::Exchange,
+        seq: None,
+        project: None,
+        tags: Vec::new(),
+        memo: String::new(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Bank:USD".to_string(),
+                amount: pamt("-100.00"),
+                currency: "USD".to_string(),
+                payee: Some("Wise".to_string()),
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Assets:Bank:CNY".to_string(),
+                amount: pamt("720.00"),
+                currency: "CNY".to_string(),
+                payee: Some("Wise".to_string()),
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Equity:Trading:USD".to_string(),
+                amount: pamt("100.00"),
+                currency: "USD".to_string(),
+                payee: None,
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: true,
+            },
+            RawPosting {
+                account: "Equity:Trading:CNY".to_string(),
+                amount: pamt("-720.00"),
+                currency: "CNY".to_string(),
+                payee: None,
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: true,
+            },
+            // Injected cancelling auto leg with payee metadata!
+            RawPosting {
+                account: "Equity:Trading:JPY".to_string(),
+                amount: pamt("900"),
+                currency: "JPY".to_string(),
+                payee: Some("InjectedVendor".to_string()),
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: true,
+            },
+            RawPosting {
+                account: "Equity:Trading:JPY".to_string(),
+                amount: pamt("-900"),
+                currency: "JPY".to_string(),
+                payee: None,
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: true,
+            },
+        ],
+    };
+    assert!(matches!(
+        mgr.upsert_transaction(forged_exchange),
+        Err(WorkspaceError::ValidationFailed(_))
+    ));
+
+    // P1-9: Unknown TOML fields MUST fail parsing (deny_unknown_fields)
+    let unknown_field_journal = r#"
+schema_version = 1
+[[tx]]
+id = 123
+date = 2026-05-14
+status = "cleared"
+payee = "WrongLevelPayee"
+postings = []
+"#;
+    assert!(parse_journal_file(unknown_field_journal, "journals/2026-05.toml").is_err());
+    let unknown_table = "schema_version = 1\n[[transaction]]\nid = 1\n";
+    assert!(parse_journal_file(unknown_table, "journals/2026-05.toml").is_err());
+
+    // #24-1: create_transaction vs update_transaction rejects deleted ID instead of resurrecting!
+    let created = mgr
+        .create_transaction(RawTransaction {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 5, 12),
+            status: TransactionStatus::Cleared,
+            kind: TransactionKind::Standard,
+            seq: Some(3),
+            project: None,
+            tags: Vec::new(),
+            memo: "Created".to_string(),
+            postings: vec![
+                RawPosting {
+                    account: "Assets:Bank:CNY".to_string(),
+                    amount: pamt("-50.00"),
+                    currency: "CNY".to_string(),
+                    payee: None,
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+                RawPosting {
+                    account: "Expenses:Food".to_string(),
+                    amount: pamt("50.00"),
+                    currency: "CNY".to_string(),
+                    payee: None,
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+            ],
+        })
+        .unwrap();
+    let created_id = created.entity_id.unwrap();
+    mgr.delete_transaction(created_id).unwrap();
+    let update_deleted = mgr.update_transaction(RawTransaction {
+        id: eid(created_id),
+        date: d(2026, 5, 12),
+        status: TransactionStatus::Cleared,
+        kind: TransactionKind::Standard,
+        seq: Some(3),
+        project: None,
+        tags: Vec::new(),
+        memo: "Stale edit".to_string(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Bank:CNY".to_string(),
+                amount: pamt("-60.00"),
+                currency: "CNY".to_string(),
+                payee: None,
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Expenses:Food".to_string(),
+                amount: pamt("60.00"),
+                currency: "CNY".to_string(),
+                payee: None,
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    });
+    assert!(matches!(update_deleted, Err(WorkspaceError::NotFound(_))));
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 0);
+
+    // P2-1: Core validation error maps to real source TOML file (`journals/2026-05.toml`), NOT account name!
+    std::fs::write(
+        dir.path().join("journals/2026-05.toml"),
+        r#"schema_version = 1
+
+[[tx]]
+id = 999001
+date = 2026-05-15
+status = "cleared"
+postings = [
+  { account = "Assets:Bank:CNY", amount = "-100.00", currency = "CNY" },
+  { account = "Expenses:Food", amount = "90.00", currency = "CNY" },
+]
+"#,
+    )
+    .unwrap();
+    let st = mgr.reload_from_disk();
+    assert!(!st.is_valid);
+    assert_eq!(
+        st.diagnostics[0].file.as_deref(),
+        Some("journals/2026-05.toml"),
+        "core diagnostic file must map to source TOML file, not account name"
+    );
+
+    // P2-3 (Round 2): FX InvalidCurrency maps to exact `prices/2026.toml` file!
+    std::fs::write(
+        dir.path().join("journals/2026-05.toml"),
+        "schema_version = 1\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("prices")).unwrap();
+    std::fs::write(
+        dir.path().join("prices/2026.toml"),
+        "schema_version = 1\n\n[[price]]\ndate = 2026-05-01\nbase = \"BAD:CCY\"\nquote = \"CNY\"\nrate = \"7.20\"\n",
+    )
+    .unwrap();
+    let st_fx = mgr.reload_from_disk();
+    assert!(!st_fx.is_valid);
+    assert_eq!(
+        st_fx.diagnostics[0].file.as_deref(),
+        Some("prices/2026.toml"),
+        "FX diagnostic must map to exact prices file"
+    );
+
+    // #24-3: synth.rs returns clean error on invalid params or non-empty dir (never panics!)
+    let non_empty = TempDir::new().unwrap();
+    std::fs::write(non_empty.path().join("existing.txt"), b"keep").unwrap();
+    assert!(matches!(
+        ledger_workspace::generate_synthetic_workspace(non_empty.path(), 5, 100, 1),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+    let empty_dir = TempDir::new().unwrap();
+    assert!(matches!(
+        ledger_workspace::generate_synthetic_workspace(empty_dir.path(), 0, 100, 1),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+    assert!(matches!(
+        ledger_workspace::generate_synthetic_workspace(empty_dir.path(), 5, 0, 1),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+}
+
+fn setup_basic_workspace() -> (TempDir, WorkspaceManager) {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "USD").unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Cash".to_string(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["USD".to_string()]),
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Expenses:Food".to_string(),
+        root_type: AccountType::Expenses,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["USD".to_string()]),
+    })
+    .unwrap();
+    (dir, mgr)
+}
+
+fn sample_tx(id: u64, date: NaiveDate, amount: &str) -> RawTransaction {
+    let entity_id = if id == 0 {
+        EntityId::UNASSIGNED
+    } else {
+        EntityId::new(id).unwrap()
+    };
+    let pos = ExactDecimal::parse(amount).unwrap();
+    let neg = pos.checked_neg().unwrap();
+    RawTransaction {
+        id: entity_id,
+        date,
+        status: TransactionStatus::Cleared,
+        kind: TransactionKind::Standard,
+        seq: None,
+        project: None,
+        tags: Vec::new(),
+        memo: "Coffee".to_string(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Cash".to_string(),
+                amount: neg.into(),
+                currency: "USD".to_string(),
+                payee: Some("Cafe".to_string()),
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Expenses:Food".to_string(),
+                amount: pos.into(),
+                currency: "USD".to_string(),
+                payee: Some("Cafe".to_string()),
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    }
+}
+
+#[test]
+fn atomic_write_preserves_permissions_and_leaves_no_temp_files() {
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("accounts.toml");
+
+    atomic_write_file(&target, b"v1").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    atomic_write_file(&target, b"v2-updated").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"v2-updated");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "atomic_write_file must preserve target permissions");
+    }
+
+    // Ensure zero leftover `.tmp` files
+    let entries: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["accounts.toml".to_string()]);
+}
+
+#[test]
+fn atomic_write_failed_rename_cleans_up_temp_file() {
+    let dir = TempDir::new().unwrap();
+    // Create a directory at target path so fs::rename(file -> dir) fails
+    let target_dir = dir.path().join("cannot_replace_dir");
+    fs::create_dir(&target_dir).unwrap();
+
+    let err = atomic_write_file(&target_dir, b"content").unwrap_err();
+    assert!(matches!(err, WorkspaceError::Io { .. }));
+
+    // Ensure zero `.tmp` files remain in parent directory
+    let entries: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["cannot_replace_dir".to_string()]);
+}
+
+#[test]
+fn write_plan_precondition_mismatch_aborts_before_touching_any_file() {
+    let dir = TempDir::new().unwrap();
+    atomic_write_file(&dir.path().join("a.toml"), b"orig-a").unwrap();
+    atomic_write_file(&dir.path().join("b.toml"), b"orig-b").unwrap();
+
+    let plan = WritePlan::new()
+        .write_file("a.toml", b"new-a".to_vec(), Some(Some(sha256_bytes(b"orig-a"))))
+        .write_file("b.toml", b"new-b".to_vec(), Some(Some(sha256_bytes(b"stale-b"))));
+
+    let err = plan.apply(dir.path()).unwrap_err();
+    assert!(matches!(
+        err,
+        WorkspaceError::PreconditionMismatch { ref rel_path, .. } if rel_path == "b.toml"
+    ));
+
+    // Neither file may be modified when any precondition fails.
+    assert_eq!(fs::read(dir.path().join("a.toml")).unwrap(), b"orig-a");
+    assert_eq!(fs::read(dir.path().join("b.toml")).unwrap(), b"orig-b");
+}
+
+#[test]
+fn external_edit_before_mutation_rejects_without_publishing_snapshot_or_undo() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(1501, d(2026, 5, 10), "15.00"))
+        .unwrap();
+    drop(mgr);
+
+    // Reopen fresh so UndoStack starts empty
+    let mgr = WorkspaceManager::open(dir.path()).unwrap();
+    assert!(!mgr.can_undo());
+    let v_before = mgr.version();
+
+    // External editor mutates journals/2026-05.toml without reloading manager
+    let jpath = dir.path().join("journals/2026-05.toml");
+    let mut content = fs::read_to_string(&jpath).unwrap();
+    content.push_str("\n# external edit\n");
+    fs::write(&jpath, &content).unwrap();
+
+    let mut tx = sample_tx(1502, d(2026, 5, 11), "20.00");
+    tx.tags.push("prepared-only".into());
+    let before = mgr
+        .with_ledger(|ledger| ledger.resolved_checkpoints())
+        .unwrap();
+    let err = mgr.upsert_transaction(tx).unwrap_err();
+    assert!(matches!(
+        err,
+        WorkspaceError::PreconditionMismatch { ref rel_path, .. } if rel_path == "journals/2026-05.toml"
+    ));
+    assert_eq!(mgr.version(), v_before);
+    assert!(
+        !mgr.can_undo(),
+        "failed write must NEVER push onto UndoStack"
+    );
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 1);
+    mgr.with_ledger(|ledger| {
+        assert!(ledger.symbols.get_tag("prepared-only").is_none());
+        assert_eq!(ledger.resolved_checkpoints(), before);
+    })
+    .unwrap();
+}
+
+#[test]
+fn multi_instance_lock_prevents_concurrent_writers() {
+    let (dir, mgr1) = setup_basic_workspace();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let state_mode = fs::metadata(dir.path().join(".ledger-state"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(state_mode, 0o700, ".ledger-state must be mode 0700");
+    }
+
+    // Second instance attempting to acquire app.lock MUST fail with AlreadyLocked
+    let err = match WorkspaceManager::open(dir.path()) {
+        Ok(_) => panic!("second WorkspaceManager::open must fail while lock is held"),
+        Err(e) => e,
+    };
+    assert!(matches!(err, WorkspaceError::AlreadyLocked(_)));
+
+    // Direct lock acquisition also fails
+    assert!(matches!(
+        WorkspaceFileLock::acquire(dir.path()),
+        Err(WorkspaceError::AlreadyLocked(_))
+    ));
+
+    // Read-only CLI mode (`acquire_lock: false`) can still inspect safely
+    let ro = WorkspaceManager::open_with_options(
+        dir.path(),
+        OpenOptions {
+            acquire_lock: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(ro.is_valid());
+
+    // Dropping first instance releases lock so a new writer can open
+    drop(mgr1);
+    let mgr2 = WorkspaceManager::open(dir.path()).unwrap();
+    assert!(mgr2.is_valid());
+}
+
+#[test]
+fn sync_conflict_copies_detected_and_never_loaded_into_balances() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(1001, d(2026, 5, 10), "25.00"))
+        .unwrap();
+
+    let good_journal = fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap();
+    // Create 3 sync-conflict copies containing another valid transaction with different ID
+    let duplicate_content = good_journal.replace("1001", "9001");
+    fs::write(
+        dir.path()
+            .join("journals/2026-05.sync-conflict-20260511-120000-ABCDE.toml"),
+        &duplicate_content,
+    )
+    .unwrap();
+    fs::write(
+        dir.path()
+            .join("journals/2026-05 (Alice's conflicted copy 2026-05-11).toml"),
+        &duplicate_content,
+    )
+    .unwrap();
+    fs::write(dir.path().join(".workspace.toml.icloud"), b"placeholder").unwrap();
+
+    let st = mgr.reload_from_disk();
+    assert!(st.is_valid, "sync-conflict copies must NOT break valid workspace");
+    assert_eq!(st.sync_conflict_files.len(), 3);
+
+    let conflicts = scan_sync_conflicts(dir.path()).unwrap();
+    assert_eq!(conflicts.len(), 3);
+    assert!(conflicts.iter().any(|c| c.kind == SyncConflictKind::Syncthing));
+    assert!(conflicts.iter().any(|c| c.kind == SyncConflictKind::ConflictedCopy));
+    assert!(conflicts.iter().any(|c| c.kind == SyncConflictKind::ICloudPlaceholder));
+
+    // Critically: ONLY 1 transaction loaded — conflict copies were NEVER loaded into balances!
+    mgr.with_ledger(|ledger| {
+        assert_eq!(ledger.live_tx_count(), 1);
+        let cash_id = ledger.symbols.get_account("Assets:Cash").unwrap();
+        let usd_id = ledger.symbols.get_currency("USD").unwrap();
+        assert_eq!(
+            ledger
+                .balance_at(cash_id, d(2026, 5, 31))
+                .unwrap()
+                .get(usd_id)
+                .to_string(),
+            "-25.00"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn undo_refused_after_external_file_edit() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(2001, d(2026, 5, 10), "10.00"))
+        .unwrap();
+    mgr.upsert_transaction(sample_tx(2002, d(2026, 5, 11), "20.00"))
+        .unwrap();
+
+    assert!(mgr.can_undo());
+
+    // Simulate external editor modifying `journals/2026-05.toml` (e.g. adding a comment)
+    let jpath = dir.path().join("journals/2026-05.toml");
+    let mut content = fs::read_to_string(&jpath).unwrap();
+    content.push_str("\n# external user edit\n");
+    fs::write(&jpath, &content).unwrap();
+    let external_hash = sha256_file(&jpath).unwrap();
+
+    // Attempting Undo MUST fail with UndoPreconditionFailed and MUST NOT overwrite external edit!
+    let err = mgr.undo().unwrap_err();
+    assert!(
+        matches!(err, WorkspaceError::UndoPreconditionFailed { ref rel_path, .. } if rel_path == "journals/2026-05.toml"),
+        "expected UndoPreconditionFailed, got {err:?}"
+    );
+    assert_eq!(
+        sha256_file(&jpath).unwrap(),
+        external_hash,
+        "external edit must not be blindly overwritten by Undo"
+    );
+}
+
+#[test]
+fn redo_refused_after_external_file_edit() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(6001, d(2026, 5, 10), "10.00"))
+        .unwrap();
+    mgr.upsert_transaction(sample_tx(6002, d(2026, 5, 11), "20.00"))
+        .unwrap();
+    mgr.undo().unwrap();
+    assert!(mgr.can_redo());
+
+    // External edit to journals/2026-05.toml before redo
+    let jpath = dir.path().join("journals/2026-05.toml");
+    let mut content = fs::read_to_string(&jpath).unwrap();
+    content.push_str("\n# external edit blocking redo\n");
+    fs::write(&jpath, &content).unwrap();
+
+    let err = mgr.redo().unwrap_err();
+    assert!(matches!(
+        err,
+        WorkspaceError::UndoPreconditionFailed { ref rel_path, .. } if rel_path == "journals/2026-05.toml"
+    ));
+}
+
+#[test]
+fn metadata_undo_and_redo_retry_preserves_exact_journal_bytes() {
+    let (dir, mgr) = setup_basic_workspace();
+    let assertion = RawBalanceAssertion {
+        id: eid(1101),
+        date: d(2026, 5, 30),
+        account: "Assets:Cash".into(),
+        amount: dec("0"),
+        currency: "USD".into(),
+    };
+    mgr.upsert_balance_assertion(assertion.clone()).unwrap();
+
+    let may = dir.path().join("journals/2026-05.toml");
+    let june = dir.path().join("journals/2026-06.toml");
+    let mut original = fs::read(&may).unwrap();
+    original.extend_from_slice(b"\r\n# handwritten journal note\r\n");
+    fs::write(&may, &original).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+
+    mgr.upsert_balance_assertion(RawBalanceAssertion {
+        date: d(2026, 6, 1),
+        ..assertion
+    })
+    .unwrap();
+    let may_after = fs::read(&may).unwrap();
+    let june_after = fs::read(&june).unwrap();
+    let version = mgr.version();
+    let label = mgr.undo_label();
+
+    fs::write(&june, b"# external edit").unwrap();
+    assert!(matches!(
+        mgr.undo(),
+        Err(WorkspaceError::UndoPreconditionFailed { .. })
+    ));
+    assert_eq!(mgr.version(), version);
+    assert_eq!(mgr.undo_label(), label);
+    assert!(!mgr.can_redo());
+    assert_eq!(fs::read(&may).unwrap(), may_after);
+    assert_eq!(fs::read(&june).unwrap(), b"# external edit");
+
+    fs::write(&june, &june_after).unwrap();
+    mgr.undo().unwrap();
+    assert_eq!(fs::read(&may).unwrap(), original);
+    assert!(!june.exists());
+    assert_eq!(mgr.redo_label(), label);
+
+    fs::write(&june, b"# externally created").unwrap();
+    assert!(matches!(
+        mgr.redo(),
+        Err(WorkspaceError::UndoPreconditionFailed { .. })
+    ));
+    assert_eq!(mgr.version(), version + 1);
+    assert_eq!(mgr.redo_label(), label);
+    assert_eq!(fs::read(&may).unwrap(), original);
+    assert_eq!(fs::read(&june).unwrap(), b"# externally created");
+
+    fs::remove_file(&june).unwrap();
+    mgr.redo().unwrap();
+    assert_eq!(fs::read(&may).unwrap(), may_after);
+    assert_eq!(fs::read(&june).unwrap(), june_after);
+    assert_eq!(
+        mgr.on_watcher_quiescent(),
+        WatcherReloadOutcome::IgnoredSelfWrite
+    );
+}
+
+#[test]
+fn invalid_state_preserves_last_known_good_and_blocks_mutations() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(3001, d(2026, 5, 10), "42.00"))
+        .unwrap();
+    let good_journal = fs::read(dir.path().join("journals/2026-05.toml")).unwrap();
+
+    // External user breaks TOML syntax in journals/2026-05.toml
+    fs::write(
+        dir.path().join("journals/2026-05.toml"),
+        b"schema_version = 1\n[[tx]]\nthis is broken toml = [[\n",
+    )
+    .unwrap();
+
+    let st = mgr.reload_from_disk();
+    assert!(!st.is_valid);
+    assert!(st.using_lkg);
+    assert!(st.mutations_locked);
+    assert!(!st.diagnostics.is_empty());
+    assert_eq!(mgr.status(), st);
+    mgr.with_state(|state| {
+        assert!(!state.status.is_valid);
+        assert!(!state.status.diagnostics.is_empty());
+        let lkg = state.ledger.as_ref().expect("LKG ledger must be preserved");
+        assert_eq!(lkg.live_tx_count(), 1);
+    });
+
+    // Mutations and Undo MUST be blocked while Invalid
+    assert!(matches!(
+        mgr.upsert_transaction(sample_tx(3002, d(2026, 5, 12), "5.00")),
+        Err(WorkspaceError::WorkspaceInvalid { .. })
+    ));
+    assert!(matches!(
+        mgr.undo(),
+        Err(WorkspaceError::WorkspaceInvalid { .. })
+    ));
+
+    // External user repairs the file -> reload returns to Valid!
+    fs::write(dir.path().join("journals/2026-05.toml"), &good_journal).unwrap();
+    let st2 = mgr.reload_from_disk();
+    assert!(st2.is_valid);
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 1);
+}
+
+#[test]
+fn watcher_ignores_self_writes_and_reloads_external_edits() {
+    let (dir, mgr) = setup_basic_workspace();
+    let events: Arc<Mutex<Vec<WorkspaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_cb = Arc::clone(&events);
+    let _sub = mgr.subscribe(move |ev| {
+        events_cb.lock().unwrap().push(ev);
+    });
+
+    // Self-write check via direct quiescent callback:
+    mgr.upsert_transaction(sample_tx(4001, d(2026, 5, 10), "10.00"))
+        .unwrap();
+    let v_after_self = mgr.version();
+    assert_eq!(mgr.on_watcher_quiescent(), WatcherReloadOutcome::IgnoredSelfWrite);
+    assert_eq!(mgr.version(), v_after_self);
+
+    // Start real OS notify watcher with short quiescence
+    let _watcher = mgr.start_watcher(Duration::from_millis(50)).unwrap();
+
+    // Perform an external edit to journals/2026-05.toml (change memo)
+    let jpath = dir.path().join("journals/2026-05.toml");
+    let modified = fs::read_to_string(&jpath)
+        .unwrap()
+        .replace("Coffee", "External Espresso");
+    fs::write(&jpath, modified).unwrap();
+
+    // Wait up to 3 seconds for watcher to reload
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut reloaded = false;
+    while Instant::now() < deadline {
+        let matched = mgr
+            .with_ledger(|ledger| {
+                ledger
+                    .live_transactions()
+                    .next()
+                    .is_some_and(|tx| tx.memo == "External Espresso")
+            })
+            .unwrap_or(false);
+        if matched {
+            reloaded = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(reloaded, "Watcher did not reload external edit within timeout");
+    assert!(mgr.version() > v_after_self);
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, WorkspaceEvent::SnapshotPublished { version } if *version > v_after_self)));
+}
+
+#[test]
+fn watcher_detects_new_sync_conflict_even_when_managed_files_unchanged() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(7001, d(2026, 5, 10), "10.00"))
+        .unwrap();
+
+    let events: Arc<Mutex<Vec<WorkspaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_cb = Arc::clone(&events);
+    let _sub = mgr.subscribe(move |ev| {
+        events_cb.lock().unwrap().push(ev);
+    });
+
+    // Drop a sync-conflict copy without changing any managed file
+    fs::write(
+        dir.path().join("journals/2026-05.sync-conflict-20260512.toml"),
+        b"schema_version = 1\n",
+    )
+    .unwrap();
+
+    let outcome = mgr.on_watcher_quiescent();
+    assert!(matches!(
+        outcome,
+        WatcherReloadOutcome::ReloadedValid {
+            conflict_count: 1,
+            ..
+        }
+    ));
+    assert_eq!(mgr.status().sync_conflict_files.len(), 1);
+    assert!(events.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        WorkspaceEvent::ValidityChanged { status, .. }
+            if status.is_valid && status.sync_conflict_files.len() == 1
+    )));
+}
+
+#[test]
+fn concurrent_commit_and_watcher_lock_coordination_never_sees_partial_state() {
+    let (_dir, mgr) = setup_basic_workspace();
+    let mgr_watcher = mgr.clone();
+
+    let handle = std::thread::spawn(move || {
+        for _ in 0..25 {
+            let outcome = mgr_watcher.on_watcher_quiescent();
+            // Each local commit publishes its hashes before releasing the I/O mutex.
+            assert_eq!(outcome, WatcherReloadOutcome::IgnoredSelfWrite);
+            assert!(mgr_watcher.is_valid());
+        }
+    });
+
+    for i in 0..10u64 {
+        mgr.upsert_transaction(sample_tx(
+            8000 + i,
+            d(2026, 5, (i as u32 % 28) + 1),
+            "15.00",
+        ))
+        .unwrap();
+    }
+    handle.join().unwrap();
+    assert!(mgr.is_valid());
+    mgr.with_ledger(|ledger| {
+        assert_eq!(ledger.live_tx_count(), 10);
+        let cash_id = ledger.symbols.get_account("Assets:Cash").unwrap();
+        let food_id = ledger.symbols.get_account("Expenses:Food").unwrap();
+        let usd_id = ledger.symbols.get_currency("USD").unwrap();
+        assert_eq!(
+            ledger
+                .balance_at(cash_id, d(2026, 5, 31))
+                .unwrap()
+                .get(usd_id)
+                .to_string(),
+            "-150.00"
+        );
+        assert_eq!(
+            ledger
+                .balance_at(food_id, d(2026, 5, 31))
+                .unwrap()
+                .get(usd_id)
+                .to_string(),
+            "150.00"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn read_only_mode_rejects_mutations_and_init_acquires_lock() {
+    let (dir, _mgr) = setup_basic_workspace();
+
+    // Open in read-only mode (`acquire_lock: false`) while live writer holds lock
+    let ro = WorkspaceManager::open_with_options(
+        dir.path(),
+        OpenOptions {
+            acquire_lock: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(ro.is_read_only());
+    assert!(ro.is_valid());
+
+    // ALL mutating methods MUST fail with ReadOnlyMode
+    assert!(matches!(
+        ro.upsert_transaction(sample_tx(9302, d(2026, 5, 11), "5.00")),
+        Err(WorkspaceError::ReadOnlyMode)
+    ));
+    assert!(matches!(
+        ro.create_transaction(sample_tx(0, d(2026, 5, 11), "5.00")),
+        Err(WorkspaceError::ReadOnlyMode)
+    ));
+    assert!(matches!(
+        ro.update_transaction(sample_tx(9301, d(2026, 5, 11), "5.00")),
+        Err(WorkspaceError::ReadOnlyMode)
+    ));
+    assert!(matches!(
+        ro.delete_transaction(9301),
+        Err(WorkspaceError::ReadOnlyMode)
+    ));
+    assert!(matches!(ro.undo(), Err(WorkspaceError::ReadOnlyMode)));
+    assert!(matches!(ro.redo(), Err(WorkspaceError::ReadOnlyMode)));
+
+    // init_empty on an already-locked directory MUST fail with AlreadyLocked before writing!
+    let init_dir = TempDir::new().unwrap();
+    let _held_lock = WorkspaceFileLock::acquire(init_dir.path()).unwrap();
+    let init_err = match WorkspaceManager::init_empty(init_dir.path(), "USD") {
+        Ok(_) => panic!("init_empty must fail when app.lock is already held"),
+        Err(e) => e,
+    };
+    assert!(matches!(init_err, WorkspaceError::AlreadyLocked(_)));
+    assert!(!init_dir.path().join("workspace.toml").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_and_write_plan_path_containment() {
+    use std::os::unix::fs::symlink;
+
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(9401, d(2026, 5, 10), "10.00"))
+        .unwrap();
+    drop(mgr);
+
+    // 1. Replace journals/2026-05.toml with a symlink pointing outside the workspace
+    let outside = TempDir::new().unwrap();
+    let outside_file = outside.path().join("secret.toml");
+    fs::write(&outside_file, b"schema_version = 1\n").unwrap();
+    let jpath = dir.path().join("journals/2026-05.toml");
+    fs::remove_file(&jpath).unwrap();
+    symlink(&outside_file, &jpath).unwrap();
+
+    let load_err = ledger_workspace::load_raw_workspace(dir.path()).unwrap_err();
+    assert!(
+        matches!(load_err, WorkspaceError::UnsafePath { .. }),
+        "expected UnsafePath on symlinked journal, got {load_err:?}"
+    );
+
+    // 2. WritePlan rejects symlink target and path traversal
+    let symlink_write_err = WritePlan::new()
+        .write_file("journals/2026-05.toml", b"pwned".to_vec(), None)
+        .apply(dir.path())
+        .unwrap_err();
+    assert!(matches!(symlink_write_err, WorkspaceError::UnsafePath { .. }));
+    assert_eq!(fs::read(&outside_file).unwrap(), b"schema_version = 1\n");
+
+    let traversal_err = WritePlan::new()
+        .write_file("../outside.toml", b"pwned".to_vec(), None)
+        .apply(dir.path())
+        .unwrap_err();
+    assert!(matches!(traversal_err, WorkspaceError::UnsafePath { .. }));
+    assert!(!dir.path().parent().unwrap().join("outside.toml").exists());
+}
+
+#[test]
+fn subscribe_scoped_releases_app_lock_on_drop() {
+    let dir = TempDir::new().unwrap();
+    // Keep SubscriptionGuard ALIVE in outer scope while dropping WorkspaceManager!
+    // Proves SubscriptionGuard only holds Weak<ManagerInner> and NEVER pins `.ledger-state/app.lock`.
+    let _guard = {
+        let mgr = WorkspaceManager::init_empty(dir.path(), "USD").unwrap();
+        let guard = mgr.subscribe(|_ev| {});
+        drop(mgr);
+        guard
+    };
+    // `_guard` is still alive here, yet reopening MUST succeed immediately!
+    let mgr2 = WorkspaceManager::open(dir.path()).unwrap();
+    assert!(mgr2.is_valid());
+    drop(_guard);
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlinked_app_lock_in_ledger_state() {
+    use std::os::unix::fs::symlink;
+
+    let outside = TempDir::new().unwrap();
+    let victim = outside.path().join("victim.txt");
+    fs::write(&victim, b"do-not-truncate").unwrap();
+
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join(".ledger-state")).unwrap();
+    symlink(&victim, dir.path().join(".ledger-state/app.lock")).unwrap();
+    let lock_err = WorkspaceFileLock::acquire(dir.path()).unwrap_err();
+    assert!(matches!(lock_err, WorkspaceError::UnsafePath { .. }));
+    assert_eq!(fs::read(&victim).unwrap(), b"do-not-truncate");
+}
+
+#[test]
+fn init_empty_creates_nonexistent_nested_root() {
+    let parent = TempDir::new().unwrap();
+    let nested = parent.path().join("brand-new/nested-ledger");
+    assert!(!nested.exists());
+    let mgr = WorkspaceManager::init_empty(&nested, "USD").unwrap();
+    assert!(mgr.is_valid());
+    assert!(nested.join("workspace.toml").exists());
+}
+
+#[test]
+fn open_or_init_seeds_accounts_and_preserves_existing_workspace() {
+    let dir = TempDir::new().unwrap();
+    let seed = vec![
+        RawAccount {
+            name: "Assets:Bank:Checking".to_string(),
+            root_type: AccountType::Assets,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        },
+        RawAccount {
+            name: "Expenses:Food".to_string(),
+            root_type: AccountType::Expenses,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        },
+    ];
+
+    // 1. Fresh open_or_init seeds accounts with empty Undo stack
+    let mgr = WorkspaceManager::open_or_init(dir.path(), "USD", &seed).unwrap();
+    assert!(mgr.is_valid());
+    assert!(!mgr.can_undo());
+    assert_eq!(mgr.with_ledger(|l| l.accounts().len()).unwrap(), 2);
+    drop(mgr);
+
+    // 2. Re-calling open_or_init on an existing workspace opens it WITHOUT overwriting accounts
+    let mgr2 = WorkspaceManager::open_or_init(dir.path(), "CNY", &[]).unwrap();
+    assert!(mgr2.is_valid());
+    assert_eq!(mgr2.with_ledger(|l| l.accounts().len()).unwrap(), 2);
+    assert_eq!(
+        mgr2.with_state(|s| s.config.as_ref().unwrap().display_currency.clone()),
+        "USD"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn mid_plan_price_write_failure_reverts_shard_reconciles_state_and_allows_retry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct ChmodGuard {
+        path: std::path::PathBuf,
+    }
+    impl Drop for ChmodGuard {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    let (dir, mgr) = setup_basic_workspace();
+    drop(mgr);
+    let mgr = WorkspaceManager::open(dir.path()).unwrap();
+    let v_before = mgr.version();
+    assert!(!mgr.can_undo());
+
+    // Pre-create writable `prices/` subdir, then make workspace root read-only (`0o500`):
+    // - Op 0 (`prices/2026.toml`) SUCCEEDS (inside writable `prices/` dir)
+    // - Op 1 (`workspace.toml`) FAILS (cannot create temp file in read-only root dir)
+    let prices_dir = dir.path().join("prices");
+    fs::create_dir_all(&prices_dir).unwrap();
+    fs::set_permissions(&prices_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let _restore_root = ChmodGuard {
+        path: dir.path().to_path_buf(),
+    };
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+    // Only enforce when not running as root (root bypasses 0o500 permissions on Unix)
+    let root_unwritable = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.path().join(".probe_write"))
+        .is_err();
+    if !root_unwritable {
+        let _ = fs::remove_file(dir.path().join(".probe_write"));
+        return;
+    }
+
+    let price = RawFxRate {
+        date: d(2026, 5, 1),
+        base: "EUR".to_string(),
+        quote: "USD".to_string(),
+        rate: dec("1.10"),
+        source: Some("manual".to_string()),
+    };
+
+    // Multi-file WritePlan: Op 0 (`prices/2026.toml`) writes in writable `prices/`,
+    // then Op 1 (`workspace.toml`) fails on read-only root -> best-effort revert unlinks `prices/2026.toml`!
+    let plan_err = WritePlan::new()
+        .write_file(
+            "prices/2026.toml",
+            format_prices_file(&PricesFile {
+                schema_version: CURRENT_SCHEMA_VERSION,
+                prices: vec![price.clone()],
+            })
+            .into_bytes(),
+            Some(None),
+        )
+        .write_file("workspace.toml", b"schema_version = 1\n".to_vec(), None)
+        .apply(dir.path())
+        .unwrap_err();
+    assert!(matches!(plan_err, WorkspaceError::Io { .. }));
+
+    // Best-effort revert MUST have deleted the newly created `prices/2026.toml` shard!
+    assert!(
+        !prices_dir.join("2026.toml").exists(),
+        "failed multi-file write must revert created prices/2026.toml shard"
+    );
+    assert!(mgr.is_valid());
+    assert_eq!(mgr.version(), v_before);
+    assert!(!mgr.can_undo());
+    assert_eq!(mgr.on_watcher_quiescent(), WatcherReloadOutcome::IgnoredSelfWrite);
+
+    // Restore write permissions on workspace root and upsert price -> MUST succeed cleanly!
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let outcome = mgr.upsert_price(price).unwrap();
+    assert_eq!(outcome.version, v_before + 1);
+    assert!(prices_dir.join("2026.toml").exists());
+    assert!(mgr.is_valid());
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 1);
+    assert_eq!(mgr.on_watcher_quiescent(), WatcherReloadOutcome::IgnoredSelfWrite);
+}
+
+#[cfg(unix)]
+#[test]
+fn prices_dir_mode_0300_sync_dir_failure_reverts_shard_and_allows_retry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct ChmodGuard {
+        path: std::path::PathBuf,
+    }
+    impl Drop for ChmodGuard {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let (dir, mgr) = setup_basic_workspace();
+    drop(mgr);
+    let mgr = WorkspaceManager::open(dir.path()).unwrap();
+    let v_before = mgr.version();
+
+    // `0o300` (`-wx------`): writable + searchable, NOT readable!
+    // `fs::rename` into `prices/2026.toml` succeeds, and then `sync_dir("prices")` fails with EACCES.
+    let prices_dir = dir.path().join("prices");
+    fs::create_dir_all(&prices_dir).unwrap();
+    let _restore_prices = ChmodGuard {
+        path: prices_dir.clone(),
+    };
+    fs::set_permissions(&prices_dir, fs::Permissions::from_mode(0o300)).unwrap();
+
+    // Skip if running as root (root bypasses 0o300 read restriction)
+    if fs::read_dir(&prices_dir).is_ok() {
+        return;
+    }
+
+    let price = RawFxRate {
+        date: d(2026, 5, 1),
+        base: "EUR".to_string(),
+        quote: "USD".to_string(),
+        rate: dec("1.12"),
+        source: Some("manual".to_string()),
+    };
+
+    let err = mgr.upsert_price(price.clone()).unwrap_err();
+    assert!(matches!(err, WorkspaceError::Io { .. }));
+
+    // Because rename was recorded BEFORE `sync_dir`, rollback MUST have unlinked `prices/2026.toml`!
+    assert!(
+        matches!(
+            fs::symlink_metadata(prices_dir.join("2026.toml")),
+            Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+        ),
+        "prices/2026.toml must be reverted when sync_dir(prices/) fails"
+    );
+    assert!(mgr.is_valid());
+    assert_eq!(mgr.version(), v_before);
+    assert!(!mgr.can_undo());
+
+    // Restore `0o755` on `prices/` -> watcher sees clean disk state and retry MUST succeed cleanly!
+    fs::set_permissions(&prices_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(mgr.on_watcher_quiescent(), WatcherReloadOutcome::IgnoredSelfWrite);
+    let outcome = mgr.upsert_price(price).unwrap();
+    assert_eq!(outcome.version, v_before + 1);
+    assert!(prices_dir.join("2026.toml").exists());
+    assert!(mgr.is_valid());
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_write_never_mutates_in_memory_state_or_emits_events_until_write_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct ChmodGuard {
+        path: std::path::PathBuf,
+    }
+    impl Drop for ChmodGuard {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.upsert_transaction(sample_tx(7701, d(2026, 5, 10), "30.00"))
+        .unwrap();
+    drop(mgr);
+
+    let mgr = WorkspaceManager::open(dir.path()).unwrap();
+    let v_before = mgr.version();
+    assert!(!mgr.can_undo());
+
+    let events: Arc<Mutex<Vec<WorkspaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_cb = Arc::clone(&events);
+    let _sub = mgr.subscribe(move |ev| {
+        events_cb.lock().unwrap().push(ev);
+    });
+
+    let prices_dir = dir.path().join("prices");
+    fs::create_dir_all(&prices_dir).unwrap();
+    let _restore_prices = ChmodGuard {
+        path: prices_dir.clone(),
+    };
+    fs::set_permissions(&prices_dir, fs::Permissions::from_mode(0o500)).unwrap();
+
+    // Skip if running as root
+    let prices_unwritable = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(prices_dir.join(".probe_write"))
+        .is_err();
+    if !prices_unwritable {
+        let _ = fs::remove_file(prices_dir.join(".probe_write"));
+        return;
+    }
+
+    let price = RawFxRate {
+        date: d(2026, 5, 1),
+        base: "EUR".to_string(),
+        quote: "USD".to_string(),
+        rate: dec("1.15"),
+        source: Some("manual".to_string()),
+    };
+
+    // Writing `prices/2026.toml` fails on read-only `prices/` dir:
+    // `WorkspaceManager` keeps in-memory state completely untouched (no version bump, no undo,
+    // no events, no price visible to readers).
+    let err = mgr.upsert_price(price.clone()).unwrap_err();
+    assert!(matches!(err, WorkspaceError::Io { .. }));
+    assert!(!prices_dir.join("2026.toml").exists());
+    assert!(mgr.is_valid());
+    assert_eq!(mgr.version(), v_before);
+    assert!(!mgr.can_undo());
+    assert!(events.lock().unwrap().is_empty());
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 0);
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 1);
+
+    // Restore permissions: only once the writer succeeds does memory update and emit to subscribers.
+    fs::set_permissions(&prices_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let outcome = mgr.upsert_price(price).unwrap();
+    assert_eq!(outcome.version, v_before + 1);
+    assert!(mgr.is_valid());
+    assert!(mgr.can_undo());
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![WorkspaceEvent::SnapshotPublished {
+            version: v_before + 1
+        }]
+    );
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 1);
+}
+
+#[test]
+fn tag_and_project_history_preserve_transaction_slots_and_checkpoints() {
+    let (dir, mgr) = setup_basic_workspace();
+    let generation = mgr.with_state(|s| s.ledger_generation);
+    let project = RawProject {
+        name: "Home".into(),
+        status: ProjectStatus::Active,
+        start_date: None,
+        end_date: None,
+        description: None,
+    };
+    mgr.upsert_project(project.clone()).unwrap();
+    let mut tx = sample_tx(123, d(2026, 4, 1), "10");
+    tx.project = Some("Home".into());
+    tx.tags = vec!["family".into()];
+    mgr.create_transaction(tx.clone()).unwrap();
+    mgr.update_transaction(tx).unwrap(); // Preserve a tombstoned slot as well as the live one.
+
+    let (project_id, tag_id, slot, checkpoint) = mgr
+        .with_ledger(|l| {
+            (
+                l.symbols.get_project("Home").unwrap(),
+                l.symbols.get_tag("family").unwrap(),
+                l.indexes().tx_idx_by_id[&eid(123)],
+                l.checkpoints().values().next().unwrap().balances.clone(),
+            )
+        })
+        .unwrap();
+    let tag = RawTagMeta {
+        name: "family".into(),
+        color: Some("red".into()),
+        group: None,
+        description: None,
+    };
+    mgr.upsert_tag(tag.clone()).unwrap(); // The tag already exists on a transaction.
+    mgr.upsert_tag(RawTagMeta {
+        color: Some("blue".into()),
+        ..tag
+    })
+    .unwrap();
+    mgr.upsert_project(RawProject {
+        status: ProjectStatus::Archived,
+        ..project
+    })
+    .unwrap();
+
+    let check = |expected_color: Option<&str>, status: ProjectStatus| {
+        mgr.with_ledger(|l| {
+            let tx = l.transaction(slot).unwrap();
+            assert_eq!(tx.id, eid(123));
+            assert_eq!(tx.project_id, Some(project_id));
+            assert_eq!(tx.tag_ids, [tag_id]);
+            assert_eq!(l.project(project_id).unwrap().status, status);
+            assert_eq!(
+                l.tag_metas().first().and_then(|t| t.color.as_deref()),
+                expected_color
+            );
+        })
+        .unwrap();
+        assert_eq!(mgr.with_state(|s| s.ledger_generation), generation);
+        let raw = ledger_workspace::load_raw_workspace(dir.path())
+            .unwrap()
+            .data;
+        assert_eq!(raw.projects[0].status, status);
+        assert_eq!(
+            raw.tags.first().and_then(|t| t.color.as_deref()),
+            expected_color
+        );
+    };
+    check(Some("blue"), ProjectStatus::Archived);
+    mgr.undo().unwrap();
+    check(Some("blue"), ProjectStatus::Active);
+    mgr.undo().unwrap();
+    check(Some("red"), ProjectStatus::Active);
+    mgr.undo().unwrap();
+    check(None, ProjectStatus::Active);
+    mgr.with_ledger(|l| {
+        assert!(Arc::ptr_eq(
+            &l.checkpoints().values().next().unwrap().balances,
+            &checkpoint
+        ));
+    })
+    .unwrap();
+    mgr.undo().unwrap(); // Undo transaction update and create before removing the project.
+    mgr.undo().unwrap();
+    mgr.undo().unwrap();
+    assert!(mgr
+        .with_ledger(|l| l.project(project_id).is_none())
+        .unwrap());
+    for _ in 0..6 {
+        mgr.redo().unwrap();
+    }
+    check(Some("blue"), ProjectStatus::Archived);
+}
+
+#[test]
+fn undo_project_creation_respects_live_references_after_external_reload() {
+    let (dir, mgr) = setup_basic_workspace();
+    let project = RawProject {
+        name: "Home".into(),
+        status: ProjectStatus::Active,
+        start_date: None,
+        end_date: None,
+        description: None,
+    };
+    // On reload the canonical file orders "Home" first and reassigns both project IDs.
+    mgr.upsert_project(RawProject {
+        name: "Work".into(),
+        ..project.clone()
+    })
+    .unwrap();
+    mgr.upsert_project(project).unwrap();
+    let mut tx = sample_tx(234, d(2026, 4, 1), "10");
+    tx.project = Some("Home".into());
+    let journal = dir.path().join("journals/2026-04.toml");
+    fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    fs::write(
+        &journal,
+        format_journal_file(&JournalFile {
+            transactions: vec![tx],
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    let version = mgr.version();
+    let projects = dir.path().join("metadata/projects.toml");
+    let original = fs::read(&projects).unwrap();
+    assert!(matches!(
+        mgr.undo(),
+        Err(WorkspaceError::ValidationFailed(_))
+    ));
+    assert_eq!(fs::read(&projects).unwrap(), original);
+    assert_eq!(mgr.version(), version);
+    assert!(mgr.can_undo());
+
+    fs::remove_file(journal).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    mgr.undo().unwrap();
+    mgr.with_ledger(|l| {
+        assert_eq!(l.projects().len(), 1);
+        assert_eq!(
+            l.project(l.symbols.get_project("Work").unwrap())
+                .unwrap()
+                .name,
+            "Work"
+        );
+    })
+    .unwrap();
+    mgr.redo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.projects().len()), Some(2));
+}
+
+#[test]
+fn tombstone_tx_undo_redo_avoids_rebuild_and_handles_generation_bump_fallback() {
+    let (dir, mgr) = setup_basic_workspace();
+    let initial_gen = mgr.with_state(|st| st.ledger_generation);
+
+    // 1. Create tx, same-month update, cross-month update, delete, plus price upsert —
+    //    NONE of these should rebuild Ledger (`ledger_generation` must stay constant)!
+    let created = mgr
+        .create_transaction(sample_tx(0, d(2026, 4, 10), "20.00"))
+        .unwrap();
+    let tx_id = created.entity_id.unwrap();
+
+    mgr.update_transaction(sample_tx(tx_id, d(2026, 4, 12), "35.00"))
+        .unwrap();
+    mgr.update_transaction(sample_tx(tx_id, d(2026, 5, 15), "50.00"))
+        .unwrap();
+    mgr.delete_transaction(tx_id).unwrap();
+    let slot_count = || mgr.with_ledger(|l| l.raw_transactions().len()).unwrap();
+    let slots_after_edits = slot_count();
+
+    mgr.upsert_price(RawFxRate {
+        date: d(2026, 5, 1),
+        base: "EUR".to_string(),
+        quote: "USD".to_string(),
+        rate: dec("1.10"),
+        source: Some("manual".to_string()),
+    })
+    .unwrap();
+
+    assert_eq!(
+        mgr.with_state(|st| st.ledger_generation),
+        initial_gen,
+        "tx and price mutations must update Ledger in place without full rebuild"
+    );
+
+    // Undo all 5 ops in reverse order -> generation MUST stay identical!
+    mgr.undo().unwrap(); // undo price (deletes prices/2026.toml)
+    assert!(!dir.path().join("prices/2026.toml").exists());
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 0);
+
+    mgr.undo().unwrap(); // undo delete -> tx back in May with $50
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 1);
+    assert_eq!(
+        mgr.with_ledger(|l| l.transaction_by_id(eid(tx_id)).unwrap().date)
+            .unwrap(),
+        d(2026, 5, 15)
+    );
+
+    mgr.undo().unwrap(); // undo cross-month move -> tx back in April with $35, May deleted
+    assert!(!dir.path().join("journals/2026-05.toml").exists());
+    assert_eq!(
+        mgr.with_ledger(|l| l.transaction_by_id(eid(tx_id)).unwrap().date)
+            .unwrap(),
+        d(2026, 4, 12)
+    );
+
+    mgr.undo().unwrap(); // undo same-month update -> tx back on April 10 with $20
+    assert_eq!(
+        mgr.with_ledger(|l| l.transaction_by_id(eid(tx_id)).unwrap().date)
+            .unwrap(),
+        d(2026, 4, 10)
+    );
+
+    mgr.undo().unwrap(); // undo create -> 0 live txs, April deleted
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 0);
+    assert!(!dir.path().join("journals/2026-04.toml").exists());
+    assert_eq!(slot_count(), slots_after_edits);
+
+    assert_eq!(
+        mgr.with_state(|st| st.ledger_generation),
+        initial_gen,
+        "tombstone undo must NOT trigger full Ledger rebuild"
+    );
+
+    // Redo all 5 ops -> generation MUST still stay identical!
+    for _ in 0..5 {
+        mgr.redo().unwrap();
+    }
+    assert_eq!(slot_count(), slots_after_edits);
+    assert_eq!(mgr.with_state(|st| st.ledger_generation), initial_gen);
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 0);
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 1);
+    assert!(dir.path().join("prices/2026.toml").exists());
+
+    // 2. Interleaved account upsert bumps `ledger_generation`:
+    //    undoing account + earlier tx mutation must fall back & re-anchor cleanly!
+    let tx2 = mgr
+        .create_transaction(sample_tx(0, d(2026, 6, 1), "15.00"))
+        .unwrap();
+    let tx2_id = tx2.entity_id.unwrap();
+    let gen_before_acc = mgr.with_state(|st| st.ledger_generation);
+
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Savings".to_string(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["USD".to_string()]),
+    })
+    .unwrap();
+    assert!(mgr.with_state(|st| st.ledger_generation) > gen_before_acc);
+
+    mgr.undo().unwrap(); // undo account upsert (FullReload)
+    let gen_after_acc_undo = mgr.with_state(|st| st.ledger_generation);
+    assert!(mgr.with_ledger(|l| l.account_by_name("Assets:Savings").is_none()).unwrap());
+
+    mgr.undo().unwrap(); // undo tx2 create via fallback + re-anchor!
+    assert_eq!(mgr.with_state(|st| st.ledger_generation), gen_after_acc_undo);
+    assert!(mgr.with_ledger(|l| l.transaction_by_id(eid(tx2_id)).is_none()).unwrap());
+
+    mgr.redo().unwrap(); // redo tx2 create via re-anchored fast toggle!
+    assert_eq!(mgr.with_state(|st| st.ledger_generation), gen_after_acc_undo);
+    assert!(mgr.with_ledger(|l| l.transaction_by_id(eid(tx2_id)).is_some()).unwrap());
+}
+
+#[test]
+fn single_transaction_edits_replay_exact_journal_versions() {
+    let (dir, mgr) = setup_basic_workspace();
+    let date = d(2026, 5, 10);
+    let id = mgr.upsert_transaction(sample_tx(1, date, "10.00")).unwrap();
+    assert_eq!(id.entity_id, Some(1));
+    assert_eq!(mgr.undo_label().as_deref(), Some("Create transaction 1"));
+
+    let path = dir.path().join("journals/2026-05.toml");
+    let original = format!(
+        "# Preserve this comment\n{}",
+        fs::read_to_string(&path).unwrap()
+    );
+    fs::write(&path, &original).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    assert!(matches!(
+        mgr.create_transaction(sample_tx(1, date, "12.00")),
+        Err(WorkspaceError::ValidationFailed(_))
+    ));
+    assert!(matches!(
+        mgr.update_transaction(sample_tx(2, date, "12.00")),
+        Err(WorkspaceError::NotFound(_))
+    ));
+
+    let updated = mgr.upsert_transaction(sample_tx(1, date, "12.00")).unwrap();
+    assert_eq!(updated.entity_id, Some(1));
+    assert_eq!(mgr.undo_label().as_deref(), Some("Update transaction 1"));
+    let updated_bytes = fs::read(&path).unwrap();
+    let deleted = mgr.delete_transaction(1).unwrap();
+    assert_eq!(deleted.entity_id, Some(1));
+    assert_eq!(mgr.undo_label().as_deref(), Some("Delete transaction 1"));
+    let deleted_bytes = fs::read(&path).unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()), Some(0));
+
+    assert!(mgr.reload_from_disk().is_valid);
+    mgr.undo().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), updated_bytes);
+    mgr.undo().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    mgr.redo().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), updated_bytes);
+    mgr.redo().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), deleted_bytes);
+}
+
+#[test]
+fn non_canonical_journals_are_ignored_and_misplaced_entries_relocated_on_load() {
+    let (dir, mgr) = setup_basic_workspace();
+    // Create an existing Jan 2026 tx in journals/2026-01.toml and a Feb 2026 tx in journals/2026-02.toml
+    let jan_existing = mgr
+        .create_transaction(sample_tx(0, d(2026, 1, 10), "10.00"))
+        .unwrap()
+        .entity_id
+        .unwrap();
+    let feb_stay = mgr
+        .create_transaction(sample_tx(0, d(2026, 2, 15), "20.00"))
+        .unwrap()
+        .entity_id
+        .unwrap();
+    drop(mgr);
+
+    // 1. Place a non-canonical file `journals/custom.toml` and malformed month `journals/2026-13.toml`:
+    //    both must be completely ignored on load (no warnings, entries not loaded).
+    let custom_jf = JournalFile {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        transactions: vec![sample_tx(555_001, d(2026, 1, 5), "99.00")],
+        balances: Vec::new(),
+    };
+    fs::write(
+        dir.path().join("journals/custom.toml"),
+        format_journal_file(&custom_jf),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("journals/2026-13.toml"),
+        "not even valid toml = [[",
+    )
+    .unwrap();
+
+    // 2. Put a 2026-01-01 transaction, a 2026-03-05 transaction (brand-new target shard),
+    //    and a 2026-01-31 balance assertion into `journals/2026-02.toml`!
+    let misplaced_jan_tx_id = 555_002u64;
+    let misplaced_mar_tx_id = 555_003u64;
+    let misplaced_jan_bal_id = 555_004u64;
+    let mut feb_jf = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-02.toml")).unwrap(),
+        "journals/2026-02.toml",
+    )
+    .unwrap();
+    feb_jf
+        .transactions
+        .push(sample_tx(misplaced_jan_tx_id, d(2026, 1, 1), "15.00"));
+    feb_jf
+        .transactions
+        .push(sample_tx(misplaced_mar_tx_id, d(2026, 3, 5), "25.00"));
+    feb_jf.balances.push(RawBalanceAssertion {
+        id: eid(misplaced_jan_bal_id),
+        date: d(2026, 1, 31),
+        account: "Assets:Cash".to_string(),
+        amount: dec("-25.00"),
+        currency: "USD".to_string(),
+    });
+    fs::write(
+        dir.path().join("journals/2026-02.toml"),
+        format_journal_file(&feb_jf),
+    )
+    .unwrap();
+
+    // 3. Place a non-canonical price file `prices/custom.toml` (must be ignored) and put a
+    //    2025-06-01 FX rate inside `prices/2026.toml` (must be relocated to `prices/2025.toml`).
+    fs::create_dir_all(dir.path().join("prices")).unwrap();
+    fs::write(
+        dir.path().join("prices/custom.toml"),
+        "not valid toml = [[",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("prices/2026.toml"),
+        format_prices_file(&PricesFile {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            prices: vec![
+                RawFxRate {
+                    date: d(2025, 6, 1),
+                    base: "EUR".to_string(),
+                    quote: "USD".to_string(),
+                    rate: dec("1.08"),
+                    source: None,
+                },
+                RawFxRate {
+                    date: d(2026, 2, 1),
+                    base: "EUR".to_string(),
+                    quote: "USD".to_string(),
+                    rate: dec("1.12"),
+                    source: None,
+                },
+            ],
+        }),
+    )
+    .unwrap();
+
+    // Opening the workspace immediately relocates misplaced journal and price entries without warning.
+    let mgr = WorkspaceManager::open(dir.path()).unwrap();
+    let status = mgr.status();
+    assert!(status.is_valid);
+    assert!(status.diagnostics.is_empty(), "expected no warnings or errors, got {:?}", status.diagnostics);
+
+    // Non-canonical files were ignored.
+    assert!(mgr
+        .with_ledger(|l| l.transaction_by_id(eid(555_001)).is_none())
+        .unwrap());
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 4);
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 2);
+
+    // Verify price shards on disk were immediately relocated to canonical YYYY.toml files.
+    let p2025 = parse_prices_file(
+        &fs::read_to_string(dir.path().join("prices/2025.toml")).unwrap(),
+        "prices/2025.toml",
+    )
+    .unwrap();
+    assert_eq!(p2025.prices.len(), 1);
+    assert_eq!(p2025.prices[0].date, d(2025, 6, 1));
+    let p2026 = parse_prices_file(
+        &fs::read_to_string(dir.path().join("prices/2026.toml")).unwrap(),
+        "prices/2026.toml",
+    )
+    .unwrap();
+    assert_eq!(p2026.prices.len(), 1);
+    assert_eq!(p2026.prices[0].date, d(2026, 2, 1));
+
+    // Verify files on disk were immediately rewritten to canonical YYYY-MM.toml shards.
+    let jan_disk = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-01.toml")).unwrap(),
+        "journals/2026-01.toml",
+    )
+    .unwrap();
+    let jan_tx_ids: Vec<u64> = jan_disk.transactions.iter().map(|t| t.id.raw()).collect();
+    assert_eq!(jan_tx_ids.len(), 2);
+    assert!(jan_tx_ids.contains(&jan_existing));
+    assert!(jan_tx_ids.contains(&misplaced_jan_tx_id));
+    assert_eq!(jan_disk.balances.len(), 1);
+    assert_eq!(jan_disk.balances[0].id, eid(misplaced_jan_bal_id));
+
+    let feb_disk = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-02.toml")).unwrap(),
+        "journals/2026-02.toml",
+    )
+    .unwrap();
+    assert_eq!(feb_disk.transactions.len(), 1);
+    assert_eq!(feb_disk.transactions[0].id, eid(feb_stay));
+    assert!(feb_disk.balances.is_empty());
+
+    let mar_disk = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-03.toml")).unwrap(),
+        "journals/2026-03.toml",
+    )
+    .unwrap();
+    assert_eq!(mar_disk.transactions.len(), 1);
+    assert_eq!(mar_disk.transactions[0].id, eid(misplaced_mar_tx_id));
+
+    // File hashes were updated so the watcher treats the relocation as a self-write (no reload loop).
+    assert_eq!(
+        mgr.on_watcher_quiescent(),
+        WatcherReloadOutcome::IgnoredSelfWrite
+    );
+
+    // Deleting a relocated tx updates its new canonical shard cleanly and undo restores it.
+    mgr.delete_transaction(misplaced_mar_tx_id).unwrap();
+    let mar_after_del = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-03.toml")).unwrap(),
+        "journals/2026-03.toml",
+    )
+    .unwrap();
+    assert!(mar_after_del.transactions.is_empty());
+
+    mgr.undo().unwrap();
+    let mar_after_undo = parse_journal_file(
+        &fs::read_to_string(dir.path().join("journals/2026-03.toml")).unwrap(),
+        "journals/2026-03.toml",
+    )
+    .unwrap();
+    assert_eq!(mar_after_undo.transactions.len(), 1);
+    assert_eq!(mar_after_undo.transactions[0].id, eid(misplaced_mar_tx_id));
+}
+
+#[test]
+fn price_crud_updates_ledger_overwrites_file_and_supports_undo_redo() {
+    let (dir, mgr) = setup_basic_workspace();
+    let initial_gen = mgr.with_state(|s| s.ledger_generation);
+
+    // Create price
+    mgr.upsert_price(RawFxRate {
+        date: d(2026, 5, 1),
+        base: "EUR".to_string(),
+        quote: "USD".to_string(),
+        rate: dec("1.10"),
+        source: Some("manual".to_string()),
+    })
+    .unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 1);
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates()[0].rate).unwrap(), dec("1.10"));
+
+    // Update price in place
+    mgr.upsert_price(RawFxRate {
+        date: d(2026, 5, 1),
+        base: "EUR".to_string(),
+        quote: "USD".to_string(),
+        rate: dec("1.15"),
+        source: None,
+    })
+    .unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 1);
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates()[0].rate).unwrap(), dec("1.15"));
+
+    // Delete price
+    mgr.delete_price(d(2026, 5, 1), "EUR", "USD").unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 0);
+    assert!(matches!(
+        mgr.delete_price(d(2026, 5, 1), "EUR", "USD"),
+        Err(WorkspaceError::NotFound(_))
+    ));
+
+    // Undo delete -> 1.15, undo update -> 1.10, redo update -> 1.15, redo delete -> empty
+    mgr.undo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates()[0].rate).unwrap(), dec("1.15"));
+    mgr.undo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates()[0].rate).unwrap(), dec("1.10"));
+    mgr.redo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates()[0].rate).unwrap(), dec("1.15"));
+    mgr.redo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 0);
+    assert_eq!(mgr.with_state(|s| s.ledger_generation), initial_gen);
+
+    // Reload from disk matches empty prices file
+    let st = mgr.reload_from_disk();
+    assert!(st.is_valid);
+    assert!(dir.path().join("prices/2026.toml").exists());
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 0);
+}
+
+#[test]
+fn issue_7_multi_term_posting_amounts_persist_reload_and_undo_redo() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+    for (name, root_type) in [
+        ("Assets:Bank:AUD", AccountType::Assets),
+        ("Expenses:Food", AccountType::Expenses),
+    ] {
+        mgr.upsert_account(RawAccount {
+            name: name.to_string(),
+            root_type,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        })
+        .unwrap();
+    }
+
+    let created = mgr
+        .create_transaction(RawTransaction {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 5, 14),
+            status: TransactionStatus::Cleared,
+            kind: TransactionKind::Standard,
+            seq: None,
+            project: None,
+            tags: Vec::new(),
+            memo: "Combined groceries".to_string(),
+            postings: vec![
+                RawPosting {
+                    account: "Assets:Bank:AUD".to_string(),
+                    amount: pamt("-44.7"),
+                    currency: "AUD".to_string(),
+                    payee: None,
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+                RawPosting {
+                    account: "Expenses:Food".to_string(),
+                    amount: pamt("22.3 + 22.4"),
+                    currency: "AUD".to_string(),
+                    payee: Some("Woolworths".to_string()),
+                    tags: Vec::new(),
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+            ],
+        })
+        .unwrap();
+    let tx_id = created.entity_id.unwrap();
+
+    // 1. Raw expression text is persisted verbatim to disk in journals/2026-05.toml!
+    let toml_text = fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap();
+    assert!(
+        toml_text.contains(r#"amount = "22.3 + 22.4""#),
+        "expected raw sum expression on disk, got:\n{toml_text}"
+    );
+    assert!(toml_text.contains(r#"amount = "-44.7""#));
+
+    // 2. Balance assertion matches exact sum (44.70 == 22.3 + 22.4).
+    mgr.upsert_balance_assertion(RawBalanceAssertion {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 5, 31),
+        account: "Expenses:Food".to_string(),
+        amount: dec("44.70"),
+        currency: "AUD".to_string(),
+    })
+    .unwrap();
+    assert!(mgr
+        .with_ledger(|l| l.balance_assertion_results().iter().all(|r| r.passed))
+        .unwrap());
+
+    // 3. Reloading from disk preserves exact Vec<ExactDecimal> terms & string representation!
+    let st = mgr.reload_from_disk();
+    assert!(st.is_valid);
+    let raw_after_reload = mgr
+        .with_ledger(|l| l.transaction_to_raw(l.transaction_by_id(eid(tx_id)).unwrap()))
+        .unwrap();
+    assert_eq!(raw_after_reload.postings[1].amount.to_string(), "22.3 + 22.4");
+    assert_eq!(raw_after_reload.postings[1].amount.terms().len(), 2);
+
+    // 4. Update with subtraction expression, then undo & redo preserves expressions cleanly.
+    mgr.update_transaction(RawTransaction {
+        id: eid(tx_id),
+        date: d(2026, 5, 14),
+        status: TransactionStatus::Cleared,
+        kind: TransactionKind::Standard,
+        seq: None,
+        project: None,
+        tags: Vec::new(),
+        memo: "Updated with refund".to_string(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Bank:AUD".to_string(),
+                amount: pamt("-40.0"),
+                currency: "AUD".to_string(),
+                payee: None,
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Expenses:Food".to_string(),
+                amount: pamt("22.3 + 22.4 - 4.7"),
+                currency: "AUD".to_string(),
+                payee: Some("Woolworths".to_string()),
+                tags: Vec::new(),
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+    let updated_toml = fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap();
+    assert!(updated_toml.contains(r#"amount = "22.3 + 22.4 - 4.7""#));
+
+    mgr.undo().unwrap();
+    let undone_toml = fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap();
+    assert!(undone_toml.contains(r#"amount = "22.3 + 22.4""#));
+
+    mgr.redo().unwrap();
+    let redone_toml = fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap();
+    assert!(redone_toml.contains(r#"amount = "22.3 + 22.4 - 4.7""#));
+
+    // 5. Compact spacing on disk parses cleanly and formats idempotently.
+    let compact_toml = r#"
+schema_version = 1
+[[tx]]
+id = 2026051400000099
+date = 2026-05-14
+status = "cleared"
+postings = [
+  { account = "Assets:Bank:AUD", amount = "-22.3-22.4", currency = "AUD" },
+  { account = "Expenses:Food", amount = "22.3+22.4", currency = "AUD" },
+]
+"#;
+    let parsed = parse_journal_file(compact_toml, "journals/2026-05.toml").unwrap();
+    assert_eq!(parsed.transactions[0].postings[0].amount.to_string(), "-22.3 - 22.4");
+    assert_eq!(parsed.transactions[0].postings[1].amount.to_string(), "22.3 + 22.4");
+    let formatted = format_journal_file(&parsed);
+    assert_eq!(format_journal_file(&parse_journal_file(&formatted, "journals/2026-05.toml").unwrap()), formatted);
+}
+
+#[test]
+fn batch_upsert_prices_preserves_existing_sources_and_supports_single_undo_redo() {
+    let (dir, mgr) = setup_basic_workspace();
+
+    // Seed an earlier manual quote in 2026 with explicit source
+    mgr.upsert_price(RawFxRate {
+        date: d(2026, 5, 1),
+        base: "USD".to_string(),
+        quote: "CNY".to_string(),
+        rate: dec("7.2000"),
+        source: Some("manual-seed".to_string()),
+    })
+    .unwrap();
+
+    // Batch upsert 2 quotes for 2026-12-07
+    mgr.upsert_prices(
+        vec![
+            RawFxRate {
+                date: d(2026, 12, 7),
+                base: "USD".to_string(),
+                quote: "CNY".to_string(),
+                rate: dec("7.246377"),
+                source: Some("open.er-api.com".to_string()),
+            },
+            RawFxRate {
+                date: d(2026, 12, 7),
+                base: "EUR".to_string(),
+                quote: "CNY".to_string(),
+                rate: dec("7.6512"),
+                source: Some("open.er-api.com".to_string()),
+            },
+        ],
+        Some("Sync 2 FX rates for 2026-12-07".to_string()),
+    )
+    .unwrap();
+
+    let prices_content = fs::read_to_string(dir.path().join("prices/2026.toml")).unwrap();
+    assert!(prices_content.contains(r#"source = "manual-seed""#));
+    assert!(prices_content.contains(r#"rate = "7.246377""#));
+    assert!(prices_content.contains(r#"rate = "7.6512""#));
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 3);
+
+    // Single Undo reverts BOTH batch-inserted quotes while keeping the manual seed
+    mgr.undo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 1);
+    let undone_content = fs::read_to_string(dir.path().join("prices/2026.toml")).unwrap();
+    assert!(undone_content.contains(r#"source = "manual-seed""#));
+    assert!(!undone_content.contains("2026-12-07"));
+
+    // Single Redo restores BOTH quotes
+    mgr.redo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.fx_rates().len()).unwrap(), 3);
+    let redone_content = fs::read_to_string(dir.path().join("prices/2026.toml")).unwrap();
+    assert!(redone_content.contains(r#"rate = "7.246377""#));
+    assert!(redone_content.contains(r#"rate = "7.6512""#));
+}
+
+#[test]
+fn create_transactions_batch_links_persists_across_months_and_undoes_atomically() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed_accounts = vec![
+        RawAccount {
+            name: "Assets:Fixed:iPhone".to_string(),
+            root_type: AccountType::Assets,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        },
+        RawAccount {
+            name: "Liabilities:CreditCard:CMB:Unbilled".to_string(),
+            root_type: AccountType::Liabilities,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        },
+        RawAccount {
+            name: "Liabilities:CreditCard:CMB:billed".to_string(),
+            root_type: AccountType::Liabilities,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        },
+        RawAccount {
+            name: "Expenses:Interest".to_string(),
+            root_type: AccountType::Expenses,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        },
+    ];
+    let mgr = WorkspaceManager::open_or_init(dir.path(), "CNY", &seed_accounts).unwrap();
+
+    // 1. Original purchase in 2026-12
+    let src_out = mgr
+        .create_transaction(RawTransaction {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 12, 3),
+            kind: TransactionKind::Standard,
+            status: TransactionStatus::Cleared,
+            seq: None,
+            project: None,
+            tags: vec![],
+            memo: "Buy iPhone".to_string(),
+            postings: vec![
+                RawPosting {
+                    account: "Assets:Fixed:iPhone".to_string(),
+                    amount: pamt("301.00"),
+                    currency: "CNY".to_string(),
+                    payee: Some("Apple".to_string()),
+                    tags: vec![],
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+                RawPosting {
+                    account: "Liabilities:CreditCard:CMB:Unbilled".to_string(),
+                    amount: pamt("-301.00"),
+                    currency: "CNY".to_string(),
+                    payee: None,
+                    tags: vec![],
+                    links: vec![],
+                    memo: None,
+                    auto_trading: false,
+                },
+            ],
+        })
+        .unwrap();
+    let src_id = EntityId::new(src_out.entity_id.unwrap()).unwrap();
+    let link = format!("inst-{src_id}");
+
+    // 2. Batch-create 3 monthly installments across 2026-12, 2027-01, 2027-02 and link source posting
+    let mut updated_src = mgr
+        .with_ledger(|l| l.transaction_to_raw(l.transaction_by_id(src_id).unwrap()))
+        .unwrap();
+    updated_src.postings[1].links.push(link.clone());
+
+    let make_inst = |date, memo: &str, principal: &str, interest: Option<&str>, total: &str| {
+        let mut postings = vec![RawPosting {
+            account: "Liabilities:CreditCard:CMB:Unbilled".to_string(),
+            amount: pamt(principal),
+            currency: "CNY".to_string(),
+            payee: None,
+            tags: vec![],
+            links: vec![link.clone()],
+            memo: None,
+            auto_trading: false,
+        }];
+        if let Some(intr) = interest {
+            postings.push(RawPosting {
+                account: "Expenses:Interest".to_string(),
+                amount: pamt(intr),
+                currency: "CNY".to_string(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            });
+        }
+        postings.push(RawPosting {
+            account: "Liabilities:CreditCard:CMB:billed".to_string(),
+            amount: pamt(total),
+            currency: "CNY".to_string(),
+            payee: None,
+            tags: vec![],
+            links: vec![],
+            memo: None,
+            auto_trading: false,
+        });
+        RawTransaction {
+            id: EntityId::UNASSIGNED,
+            date,
+            kind: TransactionKind::Standard,
+            status: TransactionStatus::Cleared,
+            seq: None,
+            project: None,
+            tags: vec!["installment".to_string()],
+            memo: memo.to_string(),
+            postings,
+        }
+    };
+
+    let batch_out = mgr
+        .create_transactions_batch(
+            Some(updated_src),
+            vec![
+                make_inst(
+                    d(2026, 12, 15),
+                    "Buy iPhone (1/3)",
+                    "100.34",
+                    Some("2.00"),
+                    "-102.34",
+                ),
+                make_inst(
+                    d(2027, 1, 15),
+                    "Buy iPhone (2/3)",
+                    "100.33",
+                    None,
+                    "-100.33",
+                ),
+                make_inst(
+                    d(2027, 2, 15),
+                    "Buy iPhone (3/3)",
+                    "100.33",
+                    Some("2.00"),
+                    "-102.33",
+                ),
+            ],
+            Some("Installment Buy iPhone (3 periods)".to_string()),
+        )
+        .unwrap();
+    assert_eq!(batch_out.entity_ids.len(), 3);
+    assert_eq!(batch_out.updated_source_id, Some(src_id.raw()));
+    assert!(dir.path().join("journals/2027-01.toml").exists());
+    assert!(dir.path().join("journals/2027-02.toml").exists());
+
+    // Link filter returns exact 4 linked transactions (1 source + 3 installments)
+    let matched_count = mgr
+        .with_ledger(|l| {
+            let filter = ledger_core::RegisterFilter {
+                link: Some(link.clone()),
+                ..Default::default()
+            };
+            l.query_transactions(&filter).len()
+        })
+        .unwrap();
+    assert_eq!(matched_count, 4);
+
+    let storage = || {
+        mgr.with_state(|state| {
+            let ledger = state.ledger.as_ref().unwrap();
+            (
+                state.ledger_generation,
+                ledger.raw_transactions().len(),
+                ledger.posting_locs().len(),
+            )
+        })
+    };
+    let initial_storage = storage();
+    for _ in 0..3 {
+        mgr.undo().unwrap();
+        assert_eq!(storage(), initial_storage);
+        mgr.redo().unwrap();
+        assert_eq!(storage(), initial_storage);
+    }
+    mgr.undo().unwrap();
+    mgr.undo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 0);
+    mgr.redo().unwrap();
+    mgr.redo().unwrap();
+    assert_eq!(storage(), initial_storage);
+
+    // Reload from disk verifies TOML `links = [...]` roundtrip
+    let status = mgr.reload_from_disk();
+    assert!(status.is_valid);
+    let matched_after_reload = mgr
+        .with_ledger(|l| {
+            let filter = ledger_core::RegisterFilter {
+                link: Some(format!("^{link}")),
+                ..Default::default()
+            };
+            l.query_transactions(&filter).len()
+        })
+        .unwrap();
+    assert_eq!(matched_after_reload, 4);
+
+    // Single Undo deletes created future monthly shards AND strips link from source posting!
+    mgr.undo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 1);
+    assert!(!dir.path().join("journals/2027-01.toml").exists());
+    assert!(!dir.path().join("journals/2027-02.toml").exists());
+    let src_after_undo = mgr
+        .with_ledger(|l| l.transaction_to_raw(l.transaction_by_id(src_id).unwrap()))
+        .unwrap();
+    assert!(src_after_undo.postings[1].links.is_empty());
+
+    // Single Redo restores all 3 installments and bidirectional links!
+    mgr.redo().unwrap();
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 4);
+    assert!(dir.path().join("journals/2027-01.toml").exists());
+    assert!(dir.path().join("journals/2027-02.toml").exists());
+    let src_after_redo = mgr
+        .with_ledger(|l| l.transaction_to_raw(l.transaction_by_id(src_id).unwrap()))
+        .unwrap();
+    assert_eq!(src_after_redo.postings[1].links, vec![link]);
+    let rebound_storage = storage();
+    mgr.undo().unwrap();
+    mgr.redo().unwrap();
+    assert_eq!(storage(), rebound_storage);
+}
+
+#[test]
+fn transaction_batch_preserves_trading_assertion_when_replacing_last_exchange() {
+    let (_dir, mgr) = setup_basic_workspace();
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Bank:CNY".into(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: Some(vec!["CNY".into()]),
+    })
+    .unwrap();
+    let date = d(2026, 5, 10);
+    let mut exchange = sample_tx(1, date, "100");
+    exchange.kind = TransactionKind::Exchange;
+    exchange.postings[1].account = "Assets:Bank:CNY".into();
+    exchange.postings[1].currency = "CNY".into();
+    exchange.postings[1].amount = pamt("720");
+    mgr.create_transaction(exchange.clone()).unwrap();
+    mgr.upsert_balance_assertion(RawBalanceAssertion {
+        id: eid(2),
+        date: d(2026, 5, 30),
+        account: "Equity:Trading:USD".into(),
+        currency: "USD".into(),
+        amount: dec("100"),
+    })
+    .unwrap();
+
+    let source_after = sample_tx(1, d(2026, 7, 10), "1");
+    exchange.id = eid(3);
+    exchange.date = d(2026, 5, 11);
+    mgr.create_transactions_batch(
+        Some(source_after),
+        vec![sample_tx(4, d(2026, 6, 10), "2"), exchange],
+        None,
+    )
+    .unwrap();
+    let verify_rebuild = || {
+        mgr.with_ledger(|ledger| {
+            ledger.validate_strict().unwrap();
+            let rebuilt = ledger_core::Ledger::build(ledger.to_raw_data()).unwrap();
+            assert_eq!(
+                ledger.resolved_checkpoints(),
+                rebuilt.resolved_checkpoints()
+            );
+            assert_eq!(ledger.balance_assertion_results()[0].actual, dec("100"));
+            assert_eq!(
+                ledger.balance_assertion_results()[0].actual,
+                rebuilt.balance_assertion_results()[0].actual
+            );
+        })
+        .unwrap();
+    };
+    verify_rebuild();
+    mgr.undo().unwrap();
+    verify_rebuild();
+    mgr.redo().unwrap();
+    verify_rebuild();
+}
+
+#[test]
+fn transaction_batch_replays_exact_journal_bytes_with_hash_preconditions() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.create_transaction(sample_tx(1, d(2026, 5, 10), "1"))
+        .unwrap();
+    let path = dir.path().join("journals/2026-05.toml");
+    let original = format!(
+        "# Keep this comment\n{}",
+        fs::read_to_string(&path).unwrap()
+    );
+    fs::write(&path, &original).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+
+    let mut changed_source = sample_tx(1, d(2026, 5, 10), "2");
+    changed_source.postings[0].links.push("rf-batch".into());
+    let generated_path = dir.path().join("journals/2026-06.toml");
+    let snapshot = || mgr.with_state(|state| state.version);
+    let before = snapshot();
+    fs::write(&path, format!("{original}# external edit\n")).unwrap();
+    let additions = vec![sample_tx(2, d(2026, 6, 10), "2")];
+    assert!(matches!(
+        mgr.create_transactions_batch(Some(changed_source.clone()), additions.clone(), None),
+        Err(WorkspaceError::PreconditionMismatch { .. })
+    ));
+    assert_eq!(snapshot(), before);
+    assert!(!generated_path.exists());
+    mgr.with_ledger(|ledger| {
+        assert_eq!(ledger.live_tx_count(), 1);
+        assert!(ledger.symbols.get_link("rf-batch").is_none());
+    })
+    .unwrap();
+
+    fs::write(&path, &original).unwrap();
+    let commit = mgr
+        .create_transactions_batch(Some(changed_source), additions, None)
+        .unwrap();
+    let committed = fs::read_to_string(&path).unwrap();
+    let generated = fs::read(&generated_path).unwrap();
+    fs::write(&generated_path, b"changed after commit").unwrap();
+    assert!(matches!(
+        mgr.undo(),
+        Err(WorkspaceError::UndoPreconditionFailed { .. })
+    ));
+    assert_eq!(snapshot(), commit.version);
+    assert_eq!(fs::read_to_string(&path).unwrap(), committed);
+
+    fs::write(&generated_path, &generated).unwrap();
+    mgr.undo().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(!generated_path.exists());
+    mgr.redo().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), committed);
+    assert_eq!(fs::read(&generated_path).unwrap(), generated);
+}
+
+#[test]
+fn transaction_batch_registers_missing_catalog_entries_and_replays_them() {
+    let (dir, mgr) = setup_basic_workspace();
+    let make_tx = |id, date| {
+        let mut tx = sample_tx(id, date, "10");
+        tx.project = Some("new-project".into());
+        tx.tags.push("new-tag".into());
+        tx.postings[1].account = "Expenses:New".into();
+        tx.postings[1].tags = vec!["new-tag".into(), "posting-tag".into()];
+        tx
+    };
+    let added = mgr
+        .create_transactions_batch(
+            None,
+            vec![make_tx(101, d(2026, 6, 10)), make_tx(102, d(2026, 5, 10))],
+            None,
+        )
+        .unwrap();
+    assert_eq!(added.entity_ids, vec![101, 102]);
+
+    let check_saved = || {
+        let raw = ledger_workspace::load_raw_workspace(dir.path())
+            .unwrap()
+            .data;
+        let account = raw
+            .accounts
+            .iter()
+            .find(|a| a.name == "Expenses:New")
+            .unwrap();
+        assert_eq!(account.root_type, AccountType::Expenses);
+        assert_eq!(account.open_date, d(2026, 5, 10));
+        assert_eq!(account.allowed_currencies, None);
+        assert_eq!(raw.projects.len(), 1);
+        assert_eq!(raw.projects[0].name, "new-project");
+        assert_eq!(raw.projects[0].status, ProjectStatus::Active);
+        assert_eq!(
+            raw.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            vec!["new-tag", "posting-tag"]
+        );
+        assert_eq!(raw.transactions.len(), 2);
+    };
+    check_saved();
+    assert!(mgr.reload_from_disk().is_valid);
+    mgr.undo().unwrap();
+    let raw = ledger_workspace::load_raw_workspace(dir.path())
+        .unwrap()
+        .data;
+    assert!(!raw.accounts.iter().any(|a| a.name == "Expenses:New"));
+    assert!(raw.projects.is_empty());
+    assert!(raw.tags.is_empty());
+    assert!(raw.transactions.is_empty());
+    mgr.redo().unwrap();
+    check_saved();
+}
+
+#[test]
+fn undo_transaction_catalog_registration_preserves_external_references() {
+    let (dir, mgr) = setup_basic_workspace();
+    let make_tx = |id, date| {
+        let mut tx = sample_tx(id, date, "10");
+        tx.postings[1].account = "Expenses:New".into();
+        tx
+    };
+    mgr.create_transaction(make_tx(101, d(2026, 5, 10)))
+        .unwrap();
+    let external_path = dir.path().join("journals/2026-06.toml");
+    fs::write(
+        &external_path,
+        format_journal_file(&JournalFile {
+            transactions: vec![make_tx(102, d(2026, 6, 10))],
+            ..JournalFile::default()
+        }),
+    )
+    .unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    let version = mgr.with_state(|st| st.version);
+    let account_path = dir.path().join("accounts.toml");
+    let accounts = fs::read(&account_path).unwrap();
+    let saved_path = dir.path().join("journals/2026-05.toml");
+    let saved = fs::read(&saved_path).unwrap();
+    assert!(matches!(
+        mgr.undo(),
+        Err(WorkspaceError::ValidationFailed(_))
+    ));
+    assert_eq!(mgr.with_state(|st| st.version), version);
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()), Some(2));
+    assert_eq!(fs::read(account_path).unwrap(), accounts);
+    assert_eq!(fs::read(saved_path).unwrap(), saved);
+}
+
+#[test]
+fn legacy_projects_migrate_to_names_without_losing_journal_references() {
+    let (dir, mgr) = setup_basic_workspace();
+    drop(mgr);
+    let legacy = r#"schema_version = 1
+
+[[project]]
+slug = "first-trip"
+name = "旅行"
+status = "completed"
+
+[[project]]
+slug = "second-trip"
+name = "旅行"
+
+[[project]]
+slug = "third-trip"
+name = "旅行 (2)"
+"#;
+    let projects = dir.path().join("metadata/projects.toml");
+    fs::create_dir_all(projects.parent().unwrap()).unwrap();
+    fs::write(&projects, legacy).unwrap();
+
+    let write_journal = |month, id, reference: Option<&str>| {
+        let path = dir.path().join(format!("journals/2026-{month:02}.toml"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut tx = sample_tx(id, d(2026, month, 10), "10");
+        tx.project = reference.map(str::to_owned);
+        fs::write(
+            &path,
+            format_journal_file(&JournalFile {
+                transactions: vec![tx],
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        path
+    };
+    let first = write_journal(4, 101, Some("first-trip"));
+    let second = write_journal(5, 102, Some("second-trip"));
+    // Simulate a journal already written before an interrupted migration.
+    let migrated = write_journal(6, 103, Some("旅行 (2)"));
+    let unrelated = write_journal(7, 104, None);
+    let unchanged = [fs::read(&migrated).unwrap(), fs::read(&unrelated).unwrap()];
+    let check_projects = |mgr: &WorkspaceManager| {
+        assert!(mgr.status().is_valid, "{:?}", mgr.status());
+        mgr.with_ledger(|ledger| {
+            for (id, name) in [(101, "旅行"), (102, "旅行 (3)"), (103, "旅行 (2)")] {
+                let tx = ledger.transaction_by_id(eid(id)).unwrap();
+                let project = ledger.project(tx.project_id.unwrap()).unwrap();
+                assert_eq!(project.name, name);
+                let filter = ledger_core::RegisterFilter {
+                    project: Some(name.to_owned()),
+                    ..Default::default()
+                };
+                assert_eq!(ledger.query_transactions(&filter).len(), 1);
+            }
+            let first = ledger.symbols.get_project("旅行").unwrap();
+            assert_eq!(
+                ledger.project(first).unwrap().status,
+                ProjectStatus::Completed
+            );
+        })
+        .unwrap();
+    };
+
+    let reader = WorkspaceManager::open_with_options(
+        dir.path(),
+        OpenOptions {
+            acquire_lock: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    check_projects(&reader);
+    assert_eq!(fs::read_to_string(&projects).unwrap(), legacy);
+    assert!(fs::read_to_string(&first).unwrap().contains("first-trip"));
+    assert!(fs::read_to_string(&second).unwrap().contains("second-trip"));
+    drop(reader);
+
+    let manager = WorkspaceManager::open(dir.path()).unwrap();
+    check_projects(&manager);
+    let migrated_projects = fs::read_to_string(&projects).unwrap();
+    assert!(!migrated_projects.contains("slug ="));
+    assert!(fs::read_to_string(&first)
+        .unwrap()
+        .contains("project = \"旅行\""));
+    assert!(fs::read_to_string(&second)
+        .unwrap()
+        .contains("project = \"旅行 (3)\""));
+    assert_eq!(fs::read(&migrated).unwrap(), unchanged[0]);
+    assert_eq!(fs::read(&unrelated).unwrap(), unchanged[1]);
+    assert!(manager.reload_from_disk().is_valid);
+    check_projects(&manager);
+    assert_eq!(fs::read_to_string(projects).unwrap(), migrated_projects);
+}
+
+#[test]
+fn name_only_project_registry_rejects_duplicate_names() {
+    let content =
+        "schema_version = 1\n[[project]]\nname = \"Trip\"\n[[project]]\nname = \"Trip\"\n";
+    assert!(matches!(
+        ledger_workspace::parse_projects_file(content),
+        Err(WorkspaceError::SchemaValidation { ref message, .. })
+            if message.contains("duplicate project name")
+    ));
+}

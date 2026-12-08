@@ -1,0 +1,1706 @@
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { DemoLedgerBackend } from '../api/mockBackend';
+import type {
+  LedgerApi,
+  MutationResultDto,
+  OverviewDto,
+  RegisterPageRequest,
+  RegisterPageResponse,
+  RegisterRowDto,
+  SnapshotPublishedEvent,
+  WorkspaceHealthDto,
+  WorkspaceSummaryDto,
+} from '../api/types';
+import { LedgerStore } from './ledger.svelte';
+
+function deferred<T>() {
+  let resolve!: (val: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1.5, P1.7)', () => {
+  test('P1.4: saveTransaction returns true when write succeeds even if follow-up refresh fails', async () => {
+    const inner = new DemoLedgerBackend();
+    let failOverview = false;
+
+    const flakyApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (params) => {
+        if (failOverview) return Promise.reject(new Error('transient overview IPC error'));
+        return inner.getOverview(params);
+      },
+      getAccountTree: (params) => inner.getAccountTree(params),
+      queryRegister: (req) => inner.queryRegister(req),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (input) => inner.upsertTransaction(input),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (input) => inner.createBalanceAssertion(input),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: () => Promise.resolve(() => {}),
+    };
+
+    const store = new LedgerStore(flakyApi);
+    await store.init();
+    const initialTxCount = store.summary!.txCount;
+
+    failOverview = true;
+    const saved = await store.saveTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Persisted before refresh failure',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-50.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '50.00', currency: 'CNY', payee: null, tags: [], memo: null },
+      ],
+    });
+
+    expect(saved).toBe(true);
+    expect(store.busy).toBe(false);
+    expect(store.summary!.txCount).toBe(initialTxCount + 1);
+    // Wait for background refresh failure to surface non-blocking refreshError
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.refreshError).toMatch(/refresh failed/i);
+
+    // Retry clears refreshError
+    failOverview = false;
+    await store.refreshAll();
+    expect(store.refreshError).toBeNull();
+  });
+
+  test('P1.2 & P2.1: committed save returns immediately while refresh is pending, closeModal(seq) never closes a newer modal, and stale healthy refresh never overrides lkg-invalid', async () => {
+    const inner = new DemoLedgerBackend();
+    const slowOverview = deferred<OverviewDto>();
+    let useSlowOverview = false;
+    let validityCb: ((h: import('../api/types').WorkspaceHealthDto) => void) | null = null;
+
+    const controlledApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (params) => (useSlowOverview ? slowOverview.promise : inner.getOverview(params)),
+      getAccountTree: (params) => inner.getAccountTree(params),
+      queryRegister: (req) => inner.queryRegister(req),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (handlers) => {
+        validityCb = handlers.onValidityChanged ?? null;
+        return () => {};
+      },
+    };
+
+    const store = new LedgerStore(controlledApi);
+    await store.init();
+
+    // Open modal #1, save while background refresh hangs -> saveTransaction resolves IMMEDIATELY!
+    store.openNewTransaction();
+    const seq1 = store.activeModal.kind === 'transaction' ? store.activeModal.seq : -1;
+    useSlowOverview = true;
+
+    const saved = await store.saveTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Fast save despite slow refresh',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-25.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '25.00', currency: 'CNY', payee: null, tags: [], memo: null },
+      ],
+    });
+    expect(saved).toBe(true);
+    expect(store.busy).toBe(false);
+
+    // Suppose user opened modal #2 before a stale closeModal(seq1) ran -> modal #2 MUST stay open!
+    store.openNewBalanceAssertion('Assets:Bank:CMB');
+    expect(store.activeModal.kind).toBe('balance');
+    store.closeModal(seq1);
+    expect(store.activeModal.kind).toBe('balance');
+
+    // While slowOverview (from healthy refresh) is still in flight, workspace transitions to lkg-invalid!
+    validityCb?.({
+      isValid: false,
+      usingLkg: true,
+      mutationsLocked: true,
+      syncConflictFiles: [],
+      diagnostics: [{ code: 'TOML_ERR', severity: 'error', file: 'journals/2026-11.toml', message: 'bad', entityId: null }],
+    });
+    expect(store.isMutationsLocked).toBe(true);
+
+    // Now the older healthy refresh resolves — MUST NOT flip isMutationsLocked back to false!
+    slowOverview.resolve(await inner.getOverview({ asOfDate: '2026-11-29', month: '2026-11' }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.isMutationsLocked).toBe(true);
+  });
+
+  test('Round-3 P2.1 & P2.2: startup lkg-invalid event before summary loads is preserved & initial read error populates refreshError', async () => {
+    const inner = new DemoLedgerBackend();
+    const slowSummary = deferred<import('../api/types').WorkspaceSummaryDto>();
+    let validityCb: ((h: import('../api/types').WorkspaceHealthDto) => void) | null = null;
+
+    const startupApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => slowSummary.promise,
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: (r) => inner.queryRegister(r),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (handlers) => {
+        validityCb = handlers.onValidityChanged ?? null;
+        return () => {};
+      },
+    };
+
+    const store1 = new LedgerStore(startupApi);
+    const initP = store1.init();
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Fire startup lkg-invalid while summary is STILL null!
+    expect(store1.summary).toBeNull();
+    validityCb?.({
+      isValid: false,
+      usingLkg: true,
+      mutationsLocked: true,
+      syncConflictFiles: [],
+      diagnostics: [{ code: 'TOML_ERR', severity: 'error', file: 'accounts.toml', message: 'broken', entityId: null }],
+    });
+
+    slowSummary.resolve(await inner.getWorkspaceSummary());
+    await initP;
+    expect(store1.isMutationsLocked).toBe(true);
+    expect(store1.health?.isValid).toBe(false);
+
+    // P2.2: Initial overview failure during init() MUST populate refreshError for the Retry banner!
+    const failingInitApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: () => Promise.reject(new Error('initial overview failed')),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: (r) => inner.queryRegister(r),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+    const store2 = new LedgerStore(failingInitApi);
+    await store2.init();
+    expect(store2.refreshError).toMatch(/initial overview failed/);
+  });
+
+  test('P1.5: discards stale async filter and asOfDate responses that resolve out of order', async () => {
+    const inner = new DemoLedgerBackend();
+    const pendingReg1 = deferred<RegisterPageResponse>();
+    const pendingReg2 = deferred<RegisterPageResponse>();
+    let regCalls = 0;
+
+    const pendingOv1 = deferred<OverviewDto>();
+    const pendingOv2 = deferred<OverviewDto>();
+    let ovCalls = 0;
+
+    const controlledApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (params) => {
+        ovCalls++;
+        if (ovCalls === 1) return pendingOv1.promise;
+        if (ovCalls === 2) return pendingOv2.promise;
+        return inner.getOverview(params);
+      },
+      getAccountTree: (params) => inner.getAccountTree(params),
+      queryRegister: (req: RegisterPageRequest) => {
+        regCalls++;
+        if (regCalls === 1) return pendingReg1.promise;
+        if (regCalls === 2) return pendingReg2.promise;
+        return inner.queryRegister(req);
+      },
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: () => Promise.resolve(() => {}),
+    };
+
+    const store = new LedgerStore(controlledApi);
+
+    // Fire two filter queries back-to-back (global filter triggers both queryRegister AND getOverview)
+    const pFilter1 = store.setFilter({ search: 'Costco' });
+    const pFilter2 = store.setFilter({ search: 'IKEA' });
+
+    // Newer query (#2) resolves FIRST
+    const ikeaRes = await inner.queryRegister({
+      filter: { ...store.filter, search: 'IKEA' },
+      offset: 0,
+      limit: 50,
+      sortDirection: 'desc',
+    });
+    const costcoRes = await inner.queryRegister({
+      filter: { ...store.filter, search: 'Costco' },
+      offset: 0,
+      limit: 50,
+      sortDirection: 'desc',
+    });
+    const ikeaOv = await inner.getOverview({ filter: { ...store.filter, search: 'IKEA' } });
+    const costcoOv = await inner.getOverview({ filter: { ...store.filter, search: 'Costco' } });
+
+    pendingReg2.resolve(ikeaRes);
+    pendingOv2.resolve(ikeaOv);
+    await pFilter2;
+    expect(store.getRowAt(0)?.transaction?.memo).toContain('IKEA'.replace('IKEA', 'Oak desk lamp'));
+    expect(store.overview?.matchedTxCount).toBe(ikeaOv.matchedTxCount);
+
+    // Stale query (#1) resolves LATER — must NOT overwrite IKEA results!
+    pendingReg1.resolve(costcoRes);
+    pendingOv1.resolve(costcoOv);
+    await pFilter1;
+    expect(store.getRowAt(0)?.transaction?.memo).toContain('Oak desk lamp');
+    expect(store.overview?.matchedTxCount).toBe(ikeaOv.matchedTxCount);
+
+    // Fire two setAsOfDate calls back-to-back with fresh deferred overview responses
+    const pendingDateOv1 = deferred<OverviewDto>();
+    const pendingDateOv2 = deferred<OverviewDto>();
+    let dateOvCalls = 0;
+    controlledApi.getOverview = (params) => {
+      dateOvCalls++;
+      if (dateOvCalls === 1) return pendingDateOv1.promise;
+      if (dateOvCalls === 2) return pendingDateOv2.promise;
+      return inner.getOverview(params);
+    };
+
+    const pDate1 = store.setAsOfDate('2026-10-01');
+    const pDate2 = store.setAsOfDate('2026-11-29');
+
+    const ovNew = await inner.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
+    const ovOld = await inner.getOverview({ asOfDate: '2026-10-01', month: '2026-10' });
+
+    pendingDateOv2.resolve(ovNew);
+    await pDate2;
+    expect(store.overview?.asOfDate).toBe('2026-11-29');
+
+    // Stale overview (#1) resolves later — must be discarded!
+    pendingDateOv1.resolve(ovOld);
+    await pDate1;
+    expect(store.overview?.asOfDate).toBe('2026-11-29');
+  });
+
+  test('P1.7: opening and closing Command Palette leaves activeModal untouched', () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    store.openNewTransaction();
+    expect(store.activeModal.kind).toBe('transaction');
+
+    store.openCommandPalette();
+    expect(store.commandPaletteOpen).toBe(true);
+    expect(store.activeModal.kind).toBe('transaction');
+
+    store.closeCommandPalette();
+    expect(store.commandPaletteOpen).toBe(false);
+    expect(store.activeModal.kind).toBe('transaction');
+  });
+
+  test('Issue #1: deleting a record triggers only ONE refresh whether snapshot-published arrives before or after IPC resolves', async () => {
+    // (A) Event fires synchronously BEFORE IPC resolves (real Tauri & DemoLedgerBackend behavior)
+    const innerBefore = new DemoLedgerBackend();
+    let overviewCalls = 0;
+    let registerCalls = 0;
+
+    const spyBeforeApi: LedgerApi = {
+      ...innerBefore,
+      mode: 'demo',
+      getWorkspaceSummary: () => innerBefore.getWorkspaceSummary(),
+      getOverview: (p) => {
+        overviewCalls++;
+        return innerBefore.getOverview(p);
+      },
+      getAccountTree: (p) => innerBefore.getAccountTree(p),
+      queryRegister: (r) => {
+        registerCalls++;
+        return innerBefore.queryRegister(r);
+      },
+      getRegisterFilterOptions: (filter, date) => innerBefore.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => innerBefore.getAutocompleteCatalog(),
+      upsertTransaction: (i) => innerBefore.upsertTransaction(i),
+      deleteTransaction: (id) => innerBefore.deleteTransaction(id),
+      createBalanceAssertion: (i) => innerBefore.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => innerBefore.deleteBalanceAssertion(id),
+      undoLastAction: () => innerBefore.undoLastAction(),
+      redoLastAction: () => innerBefore.redoLastAction(),
+      reloadWorkspace: () => innerBefore.reloadWorkspace(),
+      subscribeEvents: (h) => innerBefore.subscribeEvents(h),
+    };
+
+    const storeBefore = new LedgerStore(spyBeforeApi);
+    await storeBefore.init();
+    overviewCalls = 0;
+    registerCalls = 0;
+
+    const txRow = [...storeBefore.registerRows.values()].find((r) => r.kind === 'transaction');
+    expect(txRow?.transaction).toBeDefined();
+    await storeBefore.removeTransaction(txRow!.transaction!.id);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(overviewCalls).toBe(1);
+    expect(registerCalls).toBe(1);
+
+    // Same for deleting a balance assertion
+    overviewCalls = 0;
+    registerCalls = 0;
+    const balRow = [...storeBefore.registerRows.values()].find((r) => r.kind === 'balance');
+    expect(balRow?.balanceAssertion).toBeDefined();
+    await storeBefore.removeBalanceAssertion(balRow!.balanceAssertion!.id);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(overviewCalls).toBe(1);
+    expect(registerCalls).toBe(1);
+    storeBefore.destroy();
+
+    // (B) Event fires AFTER IPC resolves (event queue lag)
+    const innerAfter = new DemoLedgerBackend();
+    let afterOverviewCalls = 0;
+    let snapshotCb: ((evt: SnapshotPublishedEvent) => void) | null = null;
+
+    const spyAfterApi: LedgerApi = {
+      ...innerAfter,
+      mode: 'demo',
+      getWorkspaceSummary: () => innerAfter.getWorkspaceSummary(),
+      getOverview: (p) => {
+        afterOverviewCalls++;
+        return innerAfter.getOverview(p);
+      },
+      getAccountTree: (p) => innerAfter.getAccountTree(p),
+      queryRegister: (r) => innerAfter.queryRegister(r),
+      getRegisterFilterOptions: (filter, date) => innerAfter.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => innerAfter.getAutocompleteCatalog(),
+      upsertTransaction: (i) => innerAfter.upsertTransaction(i),
+      deleteTransaction: async (id) => {
+        const res = await innerAfter.deleteTransaction(id);
+        return res;
+      },
+      createBalanceAssertion: (i) => innerAfter.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => innerAfter.deleteBalanceAssertion(id),
+      undoLastAction: () => innerAfter.undoLastAction(),
+      redoLastAction: () => innerAfter.redoLastAction(),
+      reloadWorkspace: () => innerAfter.reloadWorkspace(),
+      subscribeEvents: async (handlers) => {
+        snapshotCb = handlers.onSnapshotPublished ?? null;
+        return () => {
+          snapshotCb = null;
+        };
+      },
+    };
+
+    const storeAfter = new LedgerStore(spyAfterApi);
+    await storeAfter.init();
+    afterOverviewCalls = 0;
+
+    const txToDelete = [...storeAfter.registerRows.values()].find((r) => r.kind === 'transaction');
+    await storeAfter.removeTransaction(txToDelete!.transaction!.id);
+    const versionAfterDelete = storeAfter.summary!.snapshotVersion;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(afterOverviewCalls).toBe(1);
+
+    // Delayed duplicate event for the same version must NOT trigger a second refresh
+    snapshotCb?.({ snapshotVersion: versionAfterDelete });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(afterOverviewCalls).toBe(1);
+    storeAfter.destroy();
+  });
+
+  test('Issue #1: external snapshot-published with newer version refreshes & rapid back-to-back mutations never drop the newer version', async () => {
+    const inner = new DemoLedgerBackend();
+    let overviewCalls = 0;
+    let registerCalls = 0;
+    let snapshotCb: ((evt: SnapshotPublishedEvent) => void) | null = null;
+    const gatedOverviews: Array<ReturnType<typeof deferred<OverviewDto>>> = [];
+    let gateOverview = false;
+
+    const controlledApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => {
+        overviewCalls++;
+        if (gateOverview) {
+          const d = deferred<OverviewDto>();
+          gatedOverviews.push(d);
+          return d.promise;
+        }
+        return inner.getOverview(p);
+      },
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: (r) => {
+        registerCalls++;
+        return inner.queryRegister(r);
+      },
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (handlers) => {
+        snapshotCb = handlers.onSnapshotPublished ?? null;
+        return () => {
+          snapshotCb = null;
+        };
+      },
+    };
+
+    const store = new LedgerStore(controlledApi);
+    await store.init();
+    const baseVersion = store.summary!.snapshotVersion;
+    overviewCalls = 0;
+    registerCalls = 0;
+
+    // External watcher event with strictly newer snapshotVersion triggers a refresh
+    snapshotCb?.({ snapshotVersion: baseVersion + 1 });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(overviewCalls).toBe(1);
+    expect(registerCalls).toBe(1);
+
+    // Rapid back-to-back mutations: v=N+1 followed by v=N+2 while v=N+1 is still refreshing
+    overviewCalls = 0;
+    registerCalls = 0;
+    gateOverview = true;
+    const txs = [...store.registerRows.values()]
+      .filter((r) => r.kind === 'transaction' && r.transaction)
+      .map((r) => r.transaction!);
+    expect(txs.length).toBeGreaterThanOrEqual(2);
+
+    // Ensure backend snapshotVersion advances past baseVersion + 1 so both mutations produce strictly newer versions
+    const d1 = await inner.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Seed 1',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '10.00', currency: 'CNY', payee: null, tags: [], memo: null },
+      ],
+    });
+    const d2 = await inner.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Seed 2',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-20.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '20.00', currency: 'CNY', payee: null, tags: [], memo: null },
+      ],
+    });
+
+    await store.removeTransaction(d1.entityId!);
+    const vFirst = store.summary!.snapshotVersion;
+    // Duplicate event for vFirst while in flight must be ignored
+    snapshotCb?.({ snapshotVersion: vFirst });
+    expect(gatedOverviews.length).toBe(1);
+
+    // Second mutation arrives while first refresh is still pending
+    await store.removeTransaction(d2.entityId!);
+    const vSecond = store.summary!.snapshotVersion;
+    expect(vSecond).toBeGreaterThan(vFirst);
+    snapshotCb?.({ snapshotVersion: vSecond });
+    expect(gatedOverviews.length).toBe(2);
+
+    // Resolve newer refresh FIRST, older refresh SECOND -> superseded first refresh must NOT trigger a redundant queryRegister!
+    const ov = await inner.getOverview({ asOfDate: store.asOfDate, month: store.overviewMonth });
+    gatedOverviews[1]!.resolve(ov);
+    await new Promise((r) => setTimeout(r, 10));
+    gatedOverviews[0]!.resolve(ov);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(overviewCalls).toBe(2);
+    expect(registerCalls).toBe(1);
+    expect(store.registerLoadedVersion).toBe(vSecond);
+    store.destroy();
+  });
+
+  test('Issue #1: selectionNavSeq increments on moveSelection and filter/sort resets, but NOT on deletes or refreshAll', async () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    await store.init();
+    expect(store.selectionNavSeq).toBe(0);
+
+    // Keyboard navigation increments selectionNavSeq
+    store.moveSelection(1);
+    expect(store.selectionNavSeq).toBe(1);
+
+    // Filter, resetFilter, and toggleSortDirection increment selectionNavSeq so VirtualRegister scrolls back to row 0
+    await store.setFilter({ kind: 'standard' });
+    expect(store.selectedRowIndex).toBe(0);
+    expect(store.selectionNavSeq).toBe(2);
+
+    await store.resetFilter();
+    expect(store.selectedRowIndex).toBe(0);
+    expect(store.selectionNavSeq).toBe(3);
+
+    await store.toggleSortDirection();
+    expect(store.selectedRowIndex).toBe(0);
+    expect(store.selectionNavSeq).toBe(4);
+
+    // Deleting transactions/balance assertions and refreshAll must NOT increment selectionNavSeq (no scroll yank)
+    const tx = [...store.registerRows.values()].find((r) => r.kind === 'transaction')!.transaction!;
+    await store.removeTransaction(tx.id);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(store.selectionNavSeq).toBe(4);
+
+    const bal = [...store.registerRows.values()].find((r) => r.kind === 'balance')!.balanceAssertion!;
+    await store.removeBalanceAssertion(bal.id);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(store.selectionNavSeq).toBe(4);
+
+    await store.refreshAll();
+    expect(store.selectionNavSeq).toBe(4);
+    store.destroy();
+  });
+
+  test('Issue #1: deleting a record scrolled past row 200 preserves/reloads the visible window without wiping rows to skeletons', async () => {
+    const inner = new DemoLedgerBackend();
+    let version = 1;
+    let rows: RegisterRowDto[] = Array.from({ length: 250 }, (_, idx) => ({
+      kind: 'transaction',
+      transaction: {
+        id: 2026110100000000 + idx,
+        date: '2026-11-01',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: `Row ${idx}`,
+        postings: [
+          {
+            index: 0,
+            account: 'Assets:Bank:CMB',
+            amount: '-10.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+            autoTrading: false,
+          },
+          {
+            index: 1,
+            account: 'Expenses:Food:Dining',
+            amount: '10.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+            autoTrading: false,
+          },
+        ],
+      },
+      balanceAssertion: null,
+    }));
+
+    const pagedApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: version,
+        txCount: rows.length,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: async (req) => ({
+        snapshotVersion: version,
+        totalCount: rows.length,
+        offset: req.offset,
+        rows: rows.slice(req.offset, req.offset + req.limit),
+      }),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: async (id) => {
+        rows = rows.filter((r) => r.transaction?.id !== id);
+        version++;
+        return {
+          snapshotVersion: version,
+          entityId: id,
+          summary: {
+            ...(await inner.getWorkspaceSummary()),
+            snapshotVersion: version,
+            txCount: rows.length,
+          },
+        };
+      },
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(pagedApi);
+    await store.init();
+    expect(store.registerTotalCount).toBe(250);
+
+    // User scrolls past row 200 (page 1) and selects row 220
+    await store.ensureRangeLoaded(210, 235);
+    store.selectedRowIndex = 220;
+    const row220Id = store.getRowAt(220)!.transaction!.id;
+    expect(store.getRowAt(220)?.transaction?.memo).toBe('Row 220');
+
+    // Delete row 220 -> refresh must reload page 1 in place without wiping rows 210..235 to null
+    await store.removeTransaction(row220Id);
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(store.registerTotalCount).toBe(249);
+    expect(store.registerLoadedVersion).toBe(version);
+    for (let idx = 210; idx <= 235; idx++) {
+      expect(store.getRowAt(idx)).not.toBeNull();
+    }
+    expect(store.getRowAt(220)?.transaction?.memo).toBe('Row 221');
+
+    // Edge case: shrink to 201 rows, view row 200 (only row on page 1), and delete row 200 -> safely clamps to row 199 on page 0
+    rows = rows.slice(0, 201);
+    version++;
+    await store.refreshAll();
+    await store.ensureRangeLoaded(200, 200);
+    store.selectedRowIndex = 200;
+    const lastId = store.getRowAt(200)!.transaction!.id;
+
+    await store.removeTransaction(lastId);
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(store.registerTotalCount).toBe(200);
+    expect(store.selectedRowIndex).toBe(199);
+    expect(store.getRowAt(199)).not.toBeNull();
+    store.destroy();
+  });
+
+  test('Issue #1: vite.config.ts ignores runtime workspace/db files and src/app.css restricts Tailwind scanning', () => {
+    const repoRoot = resolve(import.meta.dir, '../..');
+    const viteConfig = readFileSync(resolve(repoRoot, 'vite.config.ts'), 'utf8');
+    const appCss = readFileSync(resolve(repoRoot, 'src/app.css'), 'utf8');
+
+    expect(viteConfig).toContain('**/workspace/**');
+    expect(viteConfig).toContain('**/.ledger-state/**');
+    expect(viteConfig).toContain('**/*.db');
+    expect(viteConfig).toContain('**/*.db-*');
+
+    expect(appCss).toContain('@import "tailwindcss" source("../src");');
+    expect(appCss).toContain('@source "../index.html";');
+  });
+
+  test('Issue #1 PR#3 P1: delayed mutation reply never reverts newer snapshot summary or clears newer write lock', async () => {
+    const inner = new DemoLedgerBackend();
+    const delayedDelete1 = deferred<MutationResultDto>();
+    const delayedDelete2 = deferred<MutationResultDto>();
+    let deleteCall = 0;
+    let validityCb: ((h: WorkspaceHealthDto) => void) | null = null;
+    let currentVersion = 1;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: currentVersion,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: async (r) => ({
+        ...(await inner.queryRegister(r)),
+        snapshotVersion: currentVersion,
+      }),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: () => {
+        deleteCall++;
+        return deleteCall === 1 ? delayedDelete1.promise : delayedDelete2.promise;
+      },
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (handlers) => {
+        validityCb = handlers.onValidityChanged ?? null;
+        return () => {
+          validityCb = null;
+        };
+      },
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    const baseSummary = await inner.getWorkspaceSummary();
+    const lockedHealth: WorkspaceHealthDto = {
+      isValid: false,
+      usingLkg: true,
+      mutationsLocked: true,
+      syncConflictFiles: [],
+      diagnostics: [
+        {
+          code: 'TOML_ERR',
+          severity: 'error',
+          file: 'journals/2026-11.toml',
+          message: 'external syntax error',
+          entityId: null,
+        },
+      ],
+    };
+
+    // Case A: delayed v2 delete reply arrives AFTER workspace advanced to v3 and locked mutations
+    const tx = [...store.registerRows.values()].find((r) => r.kind === 'transaction')!.transaction!;
+    const pDel1 = store.removeTransaction(tx.id);
+
+    currentVersion = 3;
+    await store.refreshAll();
+    validityCb?.(lockedHealth);
+    expect(store.summary!.snapshotVersion).toBe(3);
+    expect(store.isMutationsLocked).toBe(true);
+
+    delayedDelete1.resolve({
+      snapshotVersion: 2,
+      entityId: tx.id,
+      summary: { ...baseSummary, snapshotVersion: 2 },
+    });
+    await pDel1;
+    expect(store.summary!.snapshotVersion).toBe(3);
+    expect(store.isMutationsLocked).toBe(true);
+
+    // Case B: delayed v4 delete reply arrives AFTER an intervening validity lock (no newer snapshot yet)
+    validityCb?.({
+      isValid: true,
+      usingLkg: false,
+      mutationsLocked: false,
+      syncConflictFiles: [],
+      diagnostics: [],
+    });
+    expect(store.isMutationsLocked).toBe(false);
+
+    const pDel2 = store.removeTransaction(tx.id);
+    validityCb?.(lockedHealth);
+    expect(store.isMutationsLocked).toBe(true);
+
+    delayedDelete2.resolve({
+      snapshotVersion: 4,
+      entityId: tx.id,
+      summary: { ...baseSummary, snapshotVersion: 4 },
+    });
+    await pDel2;
+    expect(store.isMutationsLocked).toBe(true);
+    expect(store.health?.isValid).toBe(false);
+    store.destroy();
+  });
+
+  test('Issue #1 PR#3 P2: failed overview read rolls back dedupe watermark, applies summary/health independently, and summary-ahead version never suppresses newer event', async () => {
+    const inner = new DemoLedgerBackend();
+    let failOverview = false;
+    let summaryVersionOverride: number | null = null;
+    let registerVersionOverride: number | null = null;
+    let syncConflictFiles: string[] = ['journals/2026-11 (conflicted copy).toml'];
+    let overviewCalls = 0;
+    let snapshotCb: ((evt: SnapshotPublishedEvent) => void) | null = null;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => {
+        const s = await inner.getWorkspaceSummary();
+        return {
+          ...s,
+          snapshotVersion: summaryVersionOverride ?? s.snapshotVersion,
+          health: {
+            ...s.health,
+            syncConflictFiles: [...syncConflictFiles],
+          },
+        };
+      },
+      getOverview: (p) => {
+        overviewCalls++;
+        if (failOverview) return Promise.reject(new Error('overview transient failure'));
+        return inner.getOverview(p);
+      },
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: async (r) => {
+        const res = await inner.queryRegister(r);
+        return {
+          ...res,
+          snapshotVersion: registerVersionOverride ?? res.snapshotVersion,
+        };
+      },
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (handlers) => {
+        snapshotCb = handlers.onSnapshotPublished ?? null;
+        return () => {
+          snapshotCb = null;
+        };
+      },
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    expect(store.health?.syncConflictFiles).toEqual(['journals/2026-11 (conflicted copy).toml']);
+
+    // Scenario A & C: delete succeeds (v2), sync conflict clears, but overview fails transiently
+    // -> summary/health & register still update independently, AND subsequent v2 event is NOT suppressed!
+    const tx = [...store.registerRows.values()].find((r) => r.kind === 'transaction')!.transaction!;
+    const beforeCount = store.registerTotalCount;
+    failOverview = true;
+    syncConflictFiles = [];
+    overviewCalls = 0;
+
+    await store.removeTransaction(tx.id);
+    const v2 = store.summary!.snapshotVersion;
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(overviewCalls).toBe(1);
+    expect(store.refreshError).toMatch(/overview transient failure/);
+    expect(store.health?.syncConflictFiles).toEqual([]);
+    expect(store.registerTotalCount).toBe(beforeCount - 1);
+
+    // Overview recovers; subsequent v2 snapshot-published event MUST trigger retry (watermark was not advanced on failure)
+    failOverview = false;
+    snapshotCb?.({ snapshotVersion: v2 });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(overviewCalls).toBe(2);
+    expect(store.refreshError).toBeNull();
+
+    // Scenario B: during v3 refresh, getWorkspaceSummary sees v4 while overview/register saw v3
+    // -> appliedRefreshVersion must stay at v3, so subsequent v4 watcher event is NOT suppressed!
+    const v3 = v2 + 1;
+    const v4 = v2 + 2;
+    overviewCalls = 0;
+    summaryVersionOverride = v4;
+    registerVersionOverride = v3;
+
+    snapshotCb?.({ snapshotVersion: v3 });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(overviewCalls).toBe(1);
+
+    // Now v4 event arrives -> MUST still run a refresh!
+    registerVersionOverride = v4;
+    snapshotCb?.({ snapshotVersion: v4 });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(overviewCalls).toBe(2);
+    expect(store.registerLoadedVersion).toBe(v4);
+    store.destroy();
+  });
+
+  test('Issue #1 PR#3 P2: multi-page version skew (v2/v3 -> v4) and scrolling during refresh never wipe visible rows to skeletons', async () => {
+    const inner = new DemoLedgerBackend();
+    const makeRows = (count: number, tag: string): RegisterRowDto[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        kind: 'transaction',
+        transaction: {
+          id: 2026110100000000 + idx,
+          date: '2026-11-01',
+          kind: 'standard',
+          status: 'cleared',
+          project: null,
+          tags: [],
+          memo: `${tag}-Row-${idx}`,
+          postings: [
+            {
+              index: 0,
+              account: 'Assets:Bank:CMB',
+              amount: '-10.00',
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
+            {
+              index: 1,
+              account: 'Expenses:Food:Dining',
+              amount: '10.00',
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
+          ],
+        },
+        balanceAssertion: null,
+      }));
+
+    // Scenario A: page 0 returns v2, page 1 returns v3, retry page 0 returns v4 -> loop converges page 1 to v4!
+    let scenarioAMode = false;
+    let page0Attempts = 0;
+    let page1Attempts = 0;
+    const rowsA = makeRows(250, 'A');
+
+    const apiA: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: 4,
+        txCount: rowsA.length,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: async (req) => {
+        let ver = 1;
+        if (scenarioAMode) {
+          if (req.offset === 0) {
+            page0Attempts++;
+            ver = page0Attempts === 1 ? 2 : 4;
+          } else {
+            page1Attempts++;
+            ver = page1Attempts === 1 ? 3 : 4;
+          }
+        }
+        return {
+          snapshotVersion: ver,
+          totalCount: rowsA.length,
+          offset: req.offset,
+          rows: rowsA.slice(req.offset, req.offset + req.limit),
+        };
+      },
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const storeA = new LedgerStore(apiA);
+    await storeA.init();
+    await storeA.ensureRangeLoaded(205, 235);
+    storeA.selectedRowIndex = 0; // Require both page 0 and page 1
+
+    scenarioAMode = true;
+    await storeA.refreshAll();
+    expect(storeA.registerLoadedVersion).toBe(4);
+    for (let idx = 205; idx <= 235; idx++) {
+      expect(storeA.getRowAt(idx)).not.toBeNull();
+    }
+    expect(storeA.getRowAt(220)?.transaction?.memo).toBe('A-Row-220');
+    storeA.destroy();
+
+    // Scenario B: user scrolls to page 2 (410..440) WHILE refreshAll() is awaiting page 1 -> page 2 is fetched before swap!
+    const rowsB = makeRows(600, 'B');
+    let verB = 1;
+    let gatePage1 = false;
+    const gatedPage1 = deferred<RegisterPageResponse>();
+
+    const apiB: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: verB,
+        txCount: rowsB.length,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: async (req) => {
+        if (gatePage1 && req.offset === 200) {
+          gatePage1 = false;
+          return gatedPage1.promise;
+        }
+        return {
+          snapshotVersion: verB,
+          totalCount: rowsB.length,
+          offset: req.offset,
+          rows: rowsB.slice(req.offset, req.offset + req.limit),
+        };
+      },
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const storeB = new LedgerStore(apiB);
+    await storeB.init();
+    await storeB.ensureRangeLoaded(205, 235);
+    storeB.selectedRowIndex = 220;
+
+    verB = 2;
+    gatePage1 = true;
+    const refreshP = storeB.refreshAll();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // User scrolls down to page 2 while page 1 fetch is still in flight
+    const scrollP = storeB.ensureRangeLoaded(410, 440);
+    gatedPage1.resolve({
+      snapshotVersion: verB,
+      totalCount: rowsB.length,
+      offset: 200,
+      rows: rowsB.slice(200, 400),
+    });
+
+    await Promise.all([refreshP, scrollP]);
+    expect(storeB.registerLoadedVersion).toBe(2);
+    for (let idx = 410; idx <= 440; idx++) {
+      expect(storeB.getRowAt(idx)).not.toBeNull();
+    }
+    storeB.destroy();
+  });
+
+  test('Issue #1 PR#3 P2: background refresh superseding toggleSortDirection still delivers scroll-to-row-0 reset', async () => {
+    const inner = new DemoLedgerBackend();
+    const rows = Array.from({ length: 500 }, (_, idx) => ({
+      kind: 'transaction' as const,
+      transaction: {
+        id: 2026110100000000 + idx,
+        date: '2026-11-01',
+        kind: 'standard' as const,
+        status: 'cleared' as const,
+        project: null,
+        tags: [],
+        memo: `Row-${idx}`,
+        postings: [
+          {
+            index: 0,
+            account: 'Assets:Bank:CMB',
+            amount: '-10.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+            autoTrading: false,
+          },
+          {
+            index: 1,
+            account: 'Expenses:Food:Dining',
+            amount: '10.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+            autoTrading: false,
+          },
+        ],
+      },
+      balanceAssertion: null,
+    }));
+
+    let snapshotCb: ((evt: SnapshotPublishedEvent) => void) | null = null;
+    let ver = 1;
+    let gateOverview = false;
+    const bgOverview = deferred<OverviewDto>();
+    let gateSortQuery = false;
+    const sortQuery = deferred<RegisterPageResponse>();
+    let bgQuerySeen = false;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: ver,
+        txCount: rows.length,
+      }),
+      getOverview: (p) => {
+        if (gateOverview) {
+          gateOverview = false;
+          return bgOverview.promise;
+        }
+        return inner.getOverview(p);
+      },
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: async (req) => {
+        const ordered = req.sortDirection === 'asc' ? [...rows].reverse() : rows;
+        const page: RegisterPageResponse = {
+          snapshotVersion: ver,
+          totalCount: ordered.length,
+          offset: req.offset,
+          rows: ordered.slice(req.offset, req.offset + req.limit),
+        };
+        if (gateSortQuery && req.sortDirection === 'asc') {
+          gateSortQuery = false;
+          return sortQuery.promise;
+        }
+        if (req.sortDirection === 'asc') {
+          bgQuerySeen = true;
+        }
+        return page;
+      },
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (handlers) => {
+        snapshotCb = handlers.onSnapshotPublished ?? null;
+        return () => {
+          snapshotCb = null;
+        };
+      },
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    await store.ensureRangeLoaded(410, 440);
+    store.selectedRowIndex = 421;
+    const navSeqBeforeSort = store.selectionNavSeq;
+
+    // 1. Background snapshot refresh starts and pauses at getOverview
+    ver = 2;
+    gateOverview = true;
+    snapshotCb?.({ snapshotVersion: 2 });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 2. While background refresh is pending, user toggles sort direction -> pauses at sort queryRegister
+    gateSortQuery = true;
+    const sortP = store.toggleSortDirection();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.sortDirection).toBe('asc');
+    expect(store.selectedRowIndex).toBe(0);
+
+    // 3. Background refresh completes overview and supersedes sort's reloadRegisterFromStart()!
+    bgOverview.resolve(await inner.getOverview({ asOfDate: store.asOfDate, month: store.overviewMonth }));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(bgQuerySeen).toBe(true);
+
+    // 4. Stale sort query resolves after being superseded
+    const ascRows = [...rows].reverse();
+    sortQuery.resolve({
+      snapshotVersion: 2,
+      totalCount: ascRows.length,
+      offset: 0,
+      rows: ascRows.slice(0, 200),
+    });
+    await sortP;
+
+    // Scroll-to-row-0 reset MUST have been delivered despite superseding background refresh!
+    expect(store.selectedRowIndex).toBe(0);
+    expect(store.selectionNavSeq).toBe(navSeqBeforeSort + 1);
+    expect(store.getRowAt(0)?.transaction?.memo).toBe('Row-499');
+    store.destroy();
+  });
+
+  test('Issue #1 PR#3 Round-2 P1: delayed reload() v2 reply never clears v3 lock & startup lock before failed summary blocks modal open', async () => {
+    const inner = new DemoLedgerBackend();
+    const lockedHealth: WorkspaceHealthDto = {
+      isValid: false,
+      usingLkg: true,
+      mutationsLocked: true,
+      syncConflictFiles: [],
+      diagnostics: [
+        {
+          code: 'TOML_ERR',
+          severity: 'error',
+          file: 'journals/2026-11.toml',
+          message: 'broken toml',
+          entityId: null,
+        },
+      ],
+    };
+
+    // Part A: startup lock arrives before initial summary read fails -> UI MUST remain locked!
+    const startupSummary = deferred<WorkspaceSummaryDto>();
+    let startupValidityCb: ((h: WorkspaceHealthDto) => void) | null = null;
+    const startupApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => startupSummary.promise,
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: (r) => inner.queryRegister(r),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (h) => {
+        startupValidityCb = h.onValidityChanged ?? null;
+        return () => {
+          startupValidityCb = null;
+        };
+      },
+    };
+
+    const startupStore = new LedgerStore(startupApi);
+    const initP = startupStore.init();
+    await new Promise((r) => setTimeout(r, 5));
+
+    startupValidityCb?.(lockedHealth);
+    startupSummary.reject(new Error('initial summary failed'));
+    await initP;
+
+    expect(startupStore.summary).toBeNull();
+    expect(startupStore.isMutationsLocked).toBe(true);
+    expect(startupStore.health?.isValid).toBe(false);
+    startupStore.openNewTransaction();
+    expect(startupStore.activeModal.kind).toBe('none');
+    startupStore.destroy();
+
+    // Part B: explicit reload() delayed v2 healthy reply arrives AFTER v3 lock (followed by failed summary read)
+    const delayedReload = deferred<WorkspaceSummaryDto>();
+    let validityCb: ((h: WorkspaceHealthDto) => void) | null = null;
+    let ver = 1;
+    let failSummary = false;
+
+    const reloadApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => {
+        if (failSummary) throw new Error('summary read failed');
+        return { ...(await inner.getWorkspaceSummary()), snapshotVersion: ver };
+      },
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: async (r) => ({ ...(await inner.queryRegister(r)), snapshotVersion: ver }),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => delayedReload.promise,
+      subscribeEvents: async (h) => {
+        validityCb = h.onValidityChanged ?? null;
+        return () => {
+          validityCb = null;
+        };
+      },
+    };
+
+    const reloadStore = new LedgerStore(reloadApi);
+    await reloadStore.init();
+    const healthyV2 = { ...(await inner.getWorkspaceSummary()), snapshotVersion: 2 };
+
+    const reloadP = reloadStore.reload();
+    ver = 3;
+    await reloadStore.refreshAll();
+    validityCb?.(lockedHealth);
+    expect(reloadStore.registerLoadedVersion).toBe(3);
+    expect(reloadStore.isMutationsLocked).toBe(true);
+
+    failSummary = true;
+    delayedReload.resolve(healthyV2);
+    await reloadP;
+
+    expect(reloadStore.registerLoadedVersion).toBe(3);
+    expect(reloadStore.summary!.snapshotVersion).toBe(3);
+    expect(reloadStore.isMutationsLocked).toBe(true);
+    reloadStore.destroy();
+  });
+
+  test('Issue #1 PR#3 Round-2 P2: untargeted Retry does not suppress v4 watcher event & reload() does not discard queued v2 event on transient account-tree failure', async () => {
+    const inner = new DemoLedgerBackend();
+    let overviewCalls = 0;
+    let summaryVer = 3;
+    let registerVer = 3;
+    let failTree = false;
+    let snapshotCb: ((evt: SnapshotPublishedEvent) => void) | null = null;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: summaryVer,
+      }),
+      getOverview: (p) => {
+        overviewCalls++;
+        return inner.getOverview(p);
+      },
+      getAccountTree: (p) => {
+        if (failTree) return Promise.reject(new Error('transient account-tree error'));
+        return inner.getAccountTree(p);
+      },
+      queryRegister: async (r) => ({
+        ...(await inner.queryRegister(r)),
+        snapshotVersion: registerVer,
+      }),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: async () => {
+        const s = { ...(await inner.getWorkspaceSummary()), snapshotVersion: summaryVer };
+        // Backend synchronously emits snapshot-published during reloadWorkspace()
+        snapshotCb?.({ snapshotVersion: summaryVer });
+        return s;
+      },
+      subscribeEvents: async (h) => {
+        snapshotCb = h.onSnapshotPublished ?? null;
+        return () => {
+          snapshotCb = null;
+        };
+      },
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    expect(store.summary!.snapshotVersion).toBe(3);
+
+    // Part A: Untargeted Retry (refreshAll()) while backend advances v3 -> v4 mid-flight
+    // (overview ran at v3, summary+register read v4) -> v4 watcher event MUST NOT be suppressed!
+    overviewCalls = 0;
+    summaryVer = 4;
+    registerVer = 4;
+    await store.refreshAll();
+    expect(overviewCalls).toBe(1);
+
+    snapshotCb?.({ snapshotVersion: 4 });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(overviewCalls).toBe(2);
+
+    // Part B: Explicit reload() at v5 encounters transient account-tree failure
+    // -> queued v5 event MUST NOT be discarded in reload()'s finally block!
+    summaryVer = 5;
+    registerVer = 5;
+    overviewCalls = 0;
+    let treeCalls = 0;
+    api.getAccountTree = (p) => {
+      treeCalls++;
+      if (treeCalls === 1) return Promise.reject(new Error('transient account-tree error'));
+      return inner.getAccountTree(p);
+    };
+
+    await store.reload();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 1st call from reload()'s refreshAll (failed on tree), 2nd call from queued v5 event retry (succeeded!)
+    expect(treeCalls).toBe(2);
+    expect(overviewCalls).toBe(2);
+    expect(store.refreshError).toBeNull();
+    store.destroy();
+  });
+
+  test('Issue #1 PR#3 Round-2 P2: rapid scrolling past 6 convergence passes still fetches latest visible row 1420 at v2 & continuous version churn surfaces Retry error', async () => {
+    const inner = new DemoLedgerBackend();
+    const makeRows = (count: number): RegisterRowDto[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        kind: 'transaction',
+        transaction: {
+          id: 2026110100000000 + idx,
+          date: '2026-11-01',
+          kind: 'standard',
+          status: 'cleared',
+          project: null,
+          tags: [],
+          memo: `Deep-${idx}`,
+          postings: [
+            {
+              index: 0,
+              account: 'Assets:Bank:CMB',
+              amount: '-10.00',
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
+            {
+              index: 1,
+              account: 'Expenses:Food:Dining',
+              amount: '10.00',
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
+          ],
+        },
+        balanceAssertion: null,
+      }));
+
+    // Part A: 6 rapid viewport moves during stable v2 refresh, ending at row 1420
+    const rows = makeRows(1600);
+    let ver = 1;
+    let rapidScrollActive = false;
+    let scrollMoves = 0;
+    let storeRef: LedgerStore | null = null;
+
+    const stableScrollApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: ver,
+        txCount: rows.length,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: async (req) => {
+        const res: RegisterPageResponse = {
+          snapshotVersion: ver,
+          totalCount: rows.length,
+          offset: req.offset,
+          rows: rows.slice(req.offset, req.offset + req.limit),
+        };
+        if (rapidScrollActive && scrollMoves < 6) {
+          scrollMoves++;
+          const nextStart = 200 + scrollMoves * 200; // Moves through 400, 600, 800, 1000, 1200, 1400
+          void storeRef?.ensureRangeLoaded(nextStart, nextStart + 30);
+        }
+        return res;
+      },
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(stableScrollApi);
+    storeRef = store;
+    await store.init();
+    await store.ensureRangeLoaded(205, 235);
+    store.selectedRowIndex = 220;
+
+    ver = 2;
+    rapidScrollActive = true;
+    await store.refreshAll();
+    rapidScrollActive = false;
+
+    expect(store.registerLoadedVersion).toBe(2);
+    expect(store.getRowAt(1420)?.transaction?.memo).toBe('Deep-1420');
+    expect(store.refreshError).toBeNull();
+    store.destroy();
+
+    // Part B: Continuous backend version churn across every pass -> surfaces refreshError (Retry)
+    let churnVer = 1;
+    let churnActive = false;
+    const churnRows = makeRows(400);
+
+    const churnApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: churnVer,
+        txCount: churnRows.length,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: async (req) => {
+        if (churnActive) {
+          churnVer++;
+        }
+        return {
+          snapshotVersion: churnVer,
+          totalCount: churnRows.length,
+          offset: req.offset,
+          rows: churnRows.slice(req.offset, req.offset + req.limit),
+        };
+      },
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const churnStore = new LedgerStore(churnApi);
+    await churnStore.init();
+    await churnStore.ensureRangeLoaded(205, 235);
+    churnStore.selectedRowIndex = 0; // Require both page 0 and page 1
+
+    churnActive = true;
+    await expect(churnStore.refreshAll()).rejects.toThrow(/kept changing/i);
+    // Register rows at v1 were NOT wiped to a skewed partial map
+    expect(churnStore.registerLoadedVersion).toBe(1);
+    expect(churnStore.getRowAt(220)?.transaction?.memo).toBe('Deep-220');
+    churnStore.destroy();
+
+    // Part C: 6 viewport moves (one per convergence pass) on stable v2 -> completes all 6
+    // convergence passes cleanly, enters the post-convergence fallback ensureRangeLoaded(..., true)
+    // for page 1400, and fails THAT fallback fetch -> must surface refreshError, keep
+    // appliedRefreshVersion < 2, and retry on subsequent v2 watcher event!
+    let verC = 1;
+    let rapidMovesC = 0;
+    let rapidActiveC = false;
+    let inViewportMoveC = false;
+    let failPage1400 = false;
+    let retryPhaseC = false;
+    const convergenceOffsetsC: number[] = [];
+    let fallbackPage1400Throws = 0;
+    let retryPage1400Calls = 0;
+    let snapshotCbC: ((evt: SnapshotPublishedEvent) => void) | null = null;
+    let storeCRef: LedgerStore | null = null;
+
+    const failFallbackApi: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: verC,
+        txCount: rows.length,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: async (req) => {
+        if (retryPhaseC && req.offset === 1400) {
+          retryPage1400Calls++;
+        }
+        // Fail ONLY the post-convergence fallback fetch for page 1400 (never the scroll gesture itself)
+        if (failPage1400 && !inViewportMoveC && req.offset === 1400) {
+          fallbackPage1400Throws++;
+          throw new Error('page 1400 fallback network error');
+        }
+        const res: RegisterPageResponse = {
+          snapshotVersion: verC,
+          totalCount: rows.length,
+          offset: req.offset,
+          rows: rows.slice(req.offset, req.offset + req.limit),
+        };
+        // Advance viewport ONCE per convergence pass (200 -> 400 -> 600 -> 800 -> 1000 -> 1200 -> 1400),
+        // without recursively triggering inside the nested ensureRangeLoaded call.
+        if (
+          rapidActiveC &&
+          !inViewportMoveC &&
+          rapidMovesC < 6 &&
+          req.offset === 200 + rapidMovesC * 200
+        ) {
+          convergenceOffsetsC.push(req.offset);
+          rapidMovesC++;
+          const nextStart = 200 + rapidMovesC * 200 + 5; // 405, 605, 805, 1005, 1205, 1405
+          inViewportMoveC = true;
+          try {
+            void storeCRef?.ensureRangeLoaded(nextStart, nextStart + 30);
+          } finally {
+            inViewportMoveC = false;
+          }
+        }
+        return res;
+      },
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async (h) => {
+        snapshotCbC = h.onSnapshotPublished ?? null;
+        return () => {
+          snapshotCbC = null;
+        };
+      },
+    };
+
+    const storeC = new LedgerStore(failFallbackApi);
+    storeCRef = storeC;
+    await storeC.init();
+    await storeC.ensureRangeLoaded(205, 235);
+    storeC.selectedRowIndex = 220;
+
+    verC = 2;
+    rapidActiveC = true;
+    failPage1400 = true;
+    snapshotCbC?.({ snapshotVersion: 2 });
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Prove all 6 convergence passes ran cleanly AND the post-convergence fallback for page 1400 was entered & failed!
+    expect(convergenceOffsetsC).toEqual([200, 400, 600, 800, 1000, 1200]);
+    expect(fallbackPage1400Throws).toBe(1);
+    expect(storeC.refreshError).toMatch(/page 1400 fallback network error/);
+    expect(storeC.getRowAt(1420)).toBeNull();
+
+    // Subsequent v2 watcher event MUST NOT be suppressed (appliedRefreshVersion < 2) -> retries and loads row 1420!
+    rapidActiveC = false;
+    failPage1400 = false;
+    retryPhaseC = true;
+    snapshotCbC?.({ snapshotVersion: 2 });
+    await new Promise((r) => setTimeout(r, 25));
+
+    expect(retryPage1400Calls).toBeGreaterThanOrEqual(1);
+    expect(storeC.refreshError).toBeNull();
+    expect(storeC.registerLoadedVersion).toBe(2);
+    expect(storeC.getRowAt(1420)?.transaction?.memo).toBe('Deep-1420');
+    storeC.destroy();
+  });
+});

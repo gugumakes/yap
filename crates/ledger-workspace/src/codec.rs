@@ -1,0 +1,1521 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as FmtWrite;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use chrono::NaiveDate;
+use ledger_core::decimal::{ExactDecimal, PostingAmount};
+use ledger_core::id::{EntityId, MAX_SAFE_JS_INT};
+use ledger_core::model::{
+    is_valid_currency_code, AccountType, ProjectStatus, RawAccount, RawBalanceAssertion, RawFxRate,
+    RawPosting, RawProject, RawTagMeta, RawTransaction, TransactionKind, TransactionStatus,
+    MAX_POSTINGS_PER_TX,
+};
+use rayon::prelude::*;
+use toml::Value;
+
+use crate::atomic::sha256_bytes;
+use crate::conflict::resolve_contained_path;
+use crate::error::{WorkspaceError, WorkspaceResult};
+use crate::schema::{
+    journal_rel_path_for_date, parse_canonical_journal_month, parse_canonical_prices_year,
+    prices_rel_path_for_date, AccountsFile, JournalFile, LedgerData, PricesFile, ProjectsFile,
+    RawWorkspaceData, TagsFile, WorkspaceConfig, CURRENT_SCHEMA_VERSION,
+};
+
+pub const WORKSPACE_TOML: &str = "workspace.toml";
+pub const ACCOUNTS_TOML: &str = "accounts.toml";
+pub const PROJECTS_TOML: &str = "metadata/projects.toml";
+pub const TAGS_TOML: &str = "metadata/tags.toml";
+
+/// Validate an exact decimal string (`^-?\d+(\.\d{1,18})?$`) without any floating point parsing.
+pub fn validate_exact_decimal_str(s: &str, file: &str, field: &str) -> WorkspaceResult<()> {
+    if s.is_empty() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{field} must not be empty"),
+        });
+    }
+    let body = s.strip_prefix('-').unwrap_or(s);
+    if body.is_empty() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{field} `{s}` is not a valid exact decimal"),
+        });
+    }
+    let mut parts = body.split('.');
+    let int_part = parts.next().unwrap_or("");
+    let frac_part = parts.next();
+    if parts.next().is_some() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{field} `{s}` has multiple decimal points"),
+        });
+    }
+    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{field} `{s}` has invalid integer digits"),
+        });
+    }
+    if let Some(frac) = frac_part {
+        if frac.is_empty() || frac.len() > 18 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: file.to_string(),
+                message: format!(
+                    "{field} `{s}` fractional part must have 1..=18 ASCII digits"
+                ),
+            });
+        }
+    }
+    ExactDecimal::parse(s).map_err(|e| WorkspaceError::SchemaValidation {
+        file: file.to_string(),
+        message: format!("{field} `{s}` rejected by ExactDecimal: {e}"),
+    })?;
+    Ok(())
+}
+
+/// Validate a posting amount string (single exact decimal or `+`/`-` expression of exact decimals,
+/// e.g. `"-120.50"`, `"22.3 + 22.4"`, `"100 - 12.50"`) without any floating-point parsing.
+/// Rejects leading `+` and leading/trailing whitespace in TOML files.
+pub fn validate_posting_amount_str(
+    s: &str,
+    file: &str,
+    field: &str,
+) -> WorkspaceResult<PostingAmount> {
+    if s.is_empty() || s.trim() != s {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{field} `{s}` must be non-empty without leading/trailing whitespace"),
+        });
+    }
+    if s.starts_with('+') {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{field} `{s}` must not start with leading '+'"),
+        });
+    }
+    PostingAmount::parse(s).map_err(|e| WorkspaceError::SchemaValidation {
+        file: file.to_string(),
+        message: format!("{field} `{s}` rejected by PostingAmount: {e}"),
+    })
+}
+
+/// Validate a tag name consistently across codec parse and public mutation APIs.
+/// Rejects empty, whitespace-only, or leading/trailing-whitespace tag names.
+pub fn validate_tag_name(tag: &str, file: &str, field: &str) -> WorkspaceResult<()> {
+    if tag.trim().is_empty() || tag.trim() != tag {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "{field} `{tag}` must be non-empty without leading/trailing whitespace"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Validate a posting causal link identifier (`rf-*`, `inst-*`, etc.).
+pub fn validate_link_name(link: &str, file: &str, field: &str) -> WorkspaceResult<()> {
+    if link.is_empty()
+        || link.trim() != link
+        || link.starts_with('^')
+        || link.chars().any(char::is_whitespace)
+    {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "{field} `{link}` must be non-empty without whitespace or leading '^'"
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn validate_currency_for_codec(code: &str, file: &str, field: &str) -> WorkspaceResult<()> {
+    if !is_valid_currency_code(code) {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "{field} `{code}` must contain only uppercase ASCII letters [A-Z] (1..=24 chars)"
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn validate_entity_id(id: EntityId, file: &str, kind: &str) -> WorkspaceResult<()> {
+    let raw = id.raw();
+    if raw == 0 || raw > MAX_SAFE_JS_INT {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "{kind} id `{raw}` must be in 1..={MAX_SAFE_JS_INT} (JS safe integer <= 2^53 - 1)"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Validate a `RawTransaction` against all canonical codec rules BEFORE committing to disk.
+pub fn validate_tx_record_for_codec(tx: &RawTransaction, file: &str) -> WorkspaceResult<()> {
+    validate_entity_id(tx.id, file, "tx")?;
+    if tx.postings.len() > MAX_POSTINGS_PER_TX {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "tx[{}].postings exceeds maximum of {MAX_POSTINGS_PER_TX} postings (got {})",
+                tx.id,
+                tx.postings.len()
+            ),
+        });
+    }
+    for tag in &tx.tags {
+        validate_tag_name(tag, file, &format!("tx[{}].tags", tx.id))?;
+    }
+    for (i, p) in tx.postings.iter().enumerate() {
+        if p.account.trim().is_empty() {
+            return Err(WorkspaceError::SchemaValidation {
+                file: file.to_string(),
+                message: format!("tx[{}].postings[{i}].account must not be empty", tx.id),
+            });
+        }
+        validate_currency_for_codec(
+            &p.currency,
+            file,
+            &format!("tx[{}].postings[{i}].currency", tx.id),
+        )?;
+        for tag in &p.tags {
+            validate_tag_name(tag, file, &format!("tx[{}].postings[{i}].tags", tx.id))?;
+        }
+        for link in &p.links {
+            validate_link_name(link, file, &format!("tx[{}].postings[{i}].links", tx.id))?;
+        }
+    }
+    Ok(())
+}
+
+/// Validate a `RawBalanceAssertion` against all canonical codec rules BEFORE committing to disk.
+pub fn validate_balance_record_for_codec(
+    bal: &RawBalanceAssertion,
+    file: &str,
+) -> WorkspaceResult<()> {
+    validate_entity_id(bal.id, file, "balance")?;
+    if bal.account.trim().is_empty() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("balance[{}].account must not be empty", bal.id),
+        });
+    }
+    validate_currency_for_codec(
+        &bal.currency,
+        file,
+        &format!("balance[{}].currency", bal.id),
+    )?;
+    Ok(())
+}
+
+/// Validate a `RawFxRate` against all canonical codec rules BEFORE committing to disk.
+pub fn validate_price_record_for_codec(pr: &RawFxRate, file: &str) -> WorkspaceResult<()> {
+    validate_currency_for_codec(&pr.base, file, "price.base")?;
+    validate_currency_for_codec(&pr.quote, file, "price.quote")?;
+    Ok(())
+}
+
+fn validate_schema_version(v: u32, file: &str) -> WorkspaceResult<()> {
+    if v != CURRENT_SCHEMA_VERSION {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "unsupported schema_version {v} (expected {CURRENT_SCHEMA_VERSION})"
+            ),
+        });
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Strict `toml::Table` Helpers (zero duplicate structs, deny unknown fields)
+// ============================================================================
+
+fn parse_root_table(content: &str, file: &str) -> WorkspaceResult<toml::Table> {
+    toml::from_str::<toml::Table>(content).map_err(|e| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: e.to_string(),
+    })
+}
+
+fn reject_unknown_keys(tbl: &toml::Table, allowed: &[&str], file: &str, ctx: &str) -> WorkspaceResult<()> {
+    for key in tbl.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(WorkspaceError::TomlParse {
+                file: file.to_string(),
+                message: format!("unknown field `{key}` in {ctx}, expected one of: {allowed:?}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn req_u32(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<u32> {
+    let val = tbl.get(key).ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing required field `{key}` in {ctx}"),
+    })?;
+    let n = val.as_integer().ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("expected integer for `{key}` in {ctx}"),
+    })?;
+    u32::try_from(n).map_err(|_| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("field `{key}` value {n} out of u32 range in {ctx}"),
+    })
+}
+
+fn req_entity_id(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<EntityId> {
+    let val = tbl.get(key).ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing required field `{key}` in {ctx}"),
+    })?;
+    let n = val.as_integer().ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("expected unquoted integer for `{key}` in {ctx}"),
+    })?;
+    if n <= 0 {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{ctx}.{key} `{n}` must be positive (1..={MAX_SAFE_JS_INT})"),
+        });
+    }
+    EntityId::new(n as u64).map_err(|e| WorkspaceError::SchemaValidation {
+        file: file.to_string(),
+        message: format!("{ctx}.{key}: {e}"),
+    })
+}
+
+fn opt_i64(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<Option<i64>> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(val) => val
+            .as_integer()
+            .map(Some)
+            .ok_or_else(|| WorkspaceError::TomlParse {
+                file: file.to_string(),
+                message: format!("expected integer for `{key}` in {ctx}"),
+            }),
+    }
+}
+
+fn opt_bool(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<bool> {
+    match tbl.get(key) {
+        None => Ok(false),
+        Some(val) => val.as_bool().ok_or_else(|| WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!("expected boolean for `{key}` in {ctx}"),
+        }),
+    }
+}
+
+fn req_str(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<String> {
+    let val = tbl.get(key).ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing required field `{key}` in {ctx}"),
+    })?;
+    val.as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!("expected string for `{key}` in {ctx}"),
+        })
+}
+
+fn opt_str(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<Option<String>> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(val) => val
+            .as_str()
+            .map(|s| Some(s.to_owned()))
+            .ok_or_else(|| WorkspaceError::TomlParse {
+                file: file.to_string(),
+                message: format!("expected string for `{key}` in {ctx}"),
+            }),
+    }
+}
+
+fn opt_str_vec(
+    tbl: &toml::Table,
+    key: &str,
+    file: &str,
+    ctx: &str,
+) -> WorkspaceResult<Option<Vec<String>>> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(val) => {
+            let arr = val.as_array().ok_or_else(|| WorkspaceError::TomlParse {
+                file: file.to_string(),
+                message: format!("expected array of strings for `{key}` in {ctx}"),
+            })?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item.as_str().ok_or_else(|| WorkspaceError::TomlParse {
+                    file: file.to_string(),
+                    message: format!("expected string item in `{key}` array in {ctx}"),
+                })?;
+                out.push(s.to_owned());
+            }
+            Ok(Some(out))
+        }
+    }
+}
+
+fn parse_toml_local_date(val: &Value, file: &str, field: &str) -> WorkspaceResult<NaiveDate> {
+    let dt = val.as_datetime().ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("expected native TOML local date (YYYY-MM-DD) for `{field}`"),
+    })?;
+    if dt.time.is_some() || dt.offset.is_some() {
+        return Err(WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!(
+                "expected native TOML local date (YYYY-MM-DD) without time or offset for `{field}`"
+            ),
+        });
+    }
+    let d = dt.date.ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing date component in TOML datetime for `{field}`"),
+    })?;
+    NaiveDate::from_ymd_opt(d.year as i32, d.month as u32, d.day as u32).ok_or_else(|| {
+        WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!("invalid calendar date `{d}` for `{field}`"),
+        }
+    })
+}
+
+fn req_date(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<NaiveDate> {
+    let val = tbl.get(key).ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing required field `{key}` in {ctx}"),
+    })?;
+    parse_toml_local_date(val, file, &format!("{ctx}.{key}"))
+}
+
+fn opt_date(
+    tbl: &toml::Table,
+    key: &str,
+    file: &str,
+    ctx: &str,
+) -> WorkspaceResult<Option<NaiveDate>> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(val) => parse_toml_local_date(val, file, &format!("{ctx}.{key}")).map(Some),
+    }
+}
+
+fn req_exact_decimal(
+    tbl: &toml::Table,
+    key: &str,
+    file: &str,
+    ctx: &str,
+) -> WorkspaceResult<ExactDecimal> {
+    let val = tbl.get(key).ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing required field `{key}` in {ctx}"),
+    })?;
+    let s = val.as_str().ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!(
+            "expected quoted exact decimal string for `{ctx}.{key}` (TOML floats are forbidden)"
+        ),
+    })?;
+    let field = format!("{ctx}.{key}");
+    validate_exact_decimal_str(s, file, &field)?;
+    ExactDecimal::parse(s).map_err(|e| WorkspaceError::SchemaValidation {
+        file: file.to_string(),
+        message: format!("invalid decimal `{s}` in {field}: {e}"),
+    })
+}
+
+fn req_posting_amount(
+    tbl: &toml::Table,
+    key: &str,
+    file: &str,
+    ctx: &str,
+) -> WorkspaceResult<PostingAmount> {
+    let val = tbl.get(key).ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing required field `{key}` in {ctx}"),
+    })?;
+    let s = val.as_str().ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!(
+            "expected quoted exact decimal string for `{ctx}.{key}` (TOML floats are forbidden)"
+        ),
+    })?;
+    let field = format!("{ctx}.{key}");
+    validate_posting_amount_str(s, file, &field)
+}
+
+fn opt_table_array<'a>(
+    tbl: &'a toml::Table,
+    key: &str,
+    file: &str,
+) -> WorkspaceResult<Vec<&'a toml::Table>> {
+    match tbl.get(key) {
+        None => Ok(Vec::new()),
+        Some(val) => {
+            let arr = val.as_array().ok_or_else(|| WorkspaceError::TomlParse {
+                file: file.to_string(),
+                message: format!("expected array of tables `[[{key}]]`"),
+            })?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let t = item.as_table().ok_or_else(|| WorkspaceError::TomlParse {
+                    file: file.to_string(),
+                    message: format!("expected table element in `[[{key}]]`"),
+                })?;
+                out.push(t);
+            }
+            Ok(out)
+        }
+    }
+}
+
+fn parse_account_type(s: &str, file: &str) -> WorkspaceResult<AccountType> {
+    match s {
+        "assets" => Ok(AccountType::Assets),
+        "liabilities" => Ok(AccountType::Liabilities),
+        "equity" => Ok(AccountType::Equity),
+        "income" => Ok(AccountType::Income),
+        "expenses" => Ok(AccountType::Expenses),
+        _ => Err(WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!(
+                "invalid account type `{s}`, expected one of: assets, liabilities, equity, income, expenses"
+            ),
+        }),
+    }
+}
+
+fn parse_project_status(s: &str, file: &str) -> WorkspaceResult<ProjectStatus> {
+    match s {
+        "active" => Ok(ProjectStatus::Active),
+        "completed" => Ok(ProjectStatus::Completed),
+        "archived" => Ok(ProjectStatus::Archived),
+        _ => Err(WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!(
+                "invalid project status `{s}`, expected one of: active, completed, archived"
+            ),
+        }),
+    }
+}
+
+fn parse_tx_status(s: &str, file: &str) -> WorkspaceResult<TransactionStatus> {
+    match s {
+        "cleared" => Ok(TransactionStatus::Cleared),
+        "pending" => Ok(TransactionStatus::Pending),
+        _ => Err(WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!("invalid tx status `{s}`, expected one of: cleared, pending"),
+        }),
+    }
+}
+
+fn parse_tx_kind(s: &str, file: &str) -> WorkspaceResult<TransactionKind> {
+    match s {
+        "standard" => Ok(TransactionKind::Standard),
+        "exchange" => Ok(TransactionKind::Exchange),
+        _ => Err(WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!("invalid tx kind `{s}`, expected one of: standard, exchange"),
+        }),
+    }
+}
+
+// ============================================================================
+// Parsing (TOML -> Canonical `ledger_core::model::Raw*` Types)
+// ============================================================================
+
+pub fn parse_workspace_config(content: &str) -> WorkspaceResult<WorkspaceConfig> {
+    let cfg: WorkspaceConfig = toml::from_str(content).map_err(|e| WorkspaceError::TomlParse {
+        file: WORKSPACE_TOML.to_string(),
+        message: e.to_string(),
+    })?;
+    validate_schema_version(cfg.schema_version, WORKSPACE_TOML)?;
+    validate_currency_for_codec(&cfg.display_currency, WORKSPACE_TOML, "display_currency")?;
+    if cfg.display_precision > 18 {
+        return Err(WorkspaceError::SchemaValidation {
+            file: WORKSPACE_TOML.to_string(),
+            message: "display_precision must be <= 18".to_string(),
+        });
+    }
+    for (owner, emoji) in &cfg.owner_emojis {
+        if owner.trim().is_empty() || owner.trim() != owner || owner.contains(':') {
+            return Err(WorkspaceError::SchemaValidation {
+                file: WORKSPACE_TOML.to_string(),
+                message: format!(
+                    "owner_emojis key `{owner}` must be a non-empty account segment without ':' or surrounding whitespace"
+                ),
+            });
+        }
+        if emoji.trim().is_empty() || emoji.trim() != emoji {
+            return Err(WorkspaceError::SchemaValidation {
+                file: WORKSPACE_TOML.to_string(),
+                message: format!(
+                    "owner_emojis[{owner}] must be a non-empty string without surrounding whitespace"
+                ),
+            });
+        }
+    }
+
+    Ok(cfg)
+}
+
+pub fn parse_accounts_file(content: &str) -> WorkspaceResult<AccountsFile> {
+    let root = parse_root_table(content, ACCOUNTS_TOML)?;
+    reject_unknown_keys(&root, &["schema_version", "account"], ACCOUNTS_TOML, "accounts.toml")?;
+    let schema_version = req_u32(&root, "schema_version", ACCOUNTS_TOML, "accounts.toml")?;
+    validate_schema_version(schema_version, ACCOUNTS_TOML)?;
+
+    let mut accounts = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (idx, tbl) in opt_table_array(&root, "account", ACCOUNTS_TOML)?.into_iter().enumerate() {
+        let ctx = format!("account[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &["name", "type", "open", "close", "currencies"],
+            ACCOUNTS_TOML,
+            &ctx,
+        )?;
+        let name = req_str(tbl, "name", ACCOUNTS_TOML, &ctx)?;
+        if name.trim().is_empty() {
+            return Err(WorkspaceError::SchemaValidation {
+                file: ACCOUNTS_TOML.to_string(),
+                message: "account name must not be empty".to_string(),
+            });
+        }
+        if !seen.insert(name.clone()) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: ACCOUNTS_TOML.to_string(),
+                message: format!("duplicate account `{name}`"),
+            });
+        }
+        let root_type = parse_account_type(&req_str(tbl, "type", ACCOUNTS_TOML, &ctx)?, ACCOUNTS_TOML)?;
+        let open_date = req_date(tbl, "open", ACCOUNTS_TOML, &ctx)?;
+        let close_date = opt_date(tbl, "close", ACCOUNTS_TOML, &ctx)?;
+        if let Some(close) = close_date {
+            if close < open_date {
+                return Err(WorkspaceError::SchemaValidation {
+                    file: ACCOUNTS_TOML.to_string(),
+                    message: format!(
+                        "account `{name}` close date ({close}) is before open date ({open_date})"
+                    ),
+                });
+            }
+        }
+        let allowed_currencies = opt_str_vec(tbl, "currencies", ACCOUNTS_TOML, &ctx)?;
+        if let Some(ref ccys) = allowed_currencies {
+            for c in ccys {
+                validate_currency_for_codec(c, ACCOUNTS_TOML, &format!("{ctx}.currencies"))?;
+            }
+        }
+        accounts.push(RawAccount {
+            name,
+            root_type,
+            open_date,
+            close_date,
+            allowed_currencies,
+        });
+    }
+    Ok(AccountsFile {
+        schema_version,
+        accounts,
+    })
+}
+
+pub fn parse_projects_file(content: &str) -> WorkspaceResult<ProjectsFile> {
+    parse_projects_with_legacy_names(content).map(|(file, _)| file)
+}
+
+fn parse_projects_with_legacy_names(
+    content: &str,
+) -> WorkspaceResult<(ProjectsFile, BTreeMap<String, String>)> {
+    let root = parse_root_table(content, PROJECTS_TOML)?;
+    reject_unknown_keys(
+        &root,
+        &["schema_version", "project"],
+        PROJECTS_TOML,
+        "projects.toml",
+    )?;
+    let schema_version = req_u32(&root, "schema_version", PROJECTS_TOML, "projects.toml")?;
+    validate_schema_version(schema_version, PROJECTS_TOML)?;
+
+    let mut entries = Vec::new();
+    let mut legacy_slugs = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for (idx, tbl) in opt_table_array(&root, "project", PROJECTS_TOML)?
+        .into_iter()
+        .enumerate()
+    {
+        let ctx = format!("project[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &[
+                "slug",
+                "name",
+                "status",
+                "start_date",
+                "end_date",
+                "description",
+            ],
+            PROJECTS_TOML,
+            &ctx,
+        )?;
+        let slug = opt_str(tbl, "slug", PROJECTS_TOML, &ctx)?;
+        let mut name = req_str(tbl, "name", PROJECTS_TOML, &ctx)?;
+        if let Some(slug) = &slug {
+            if slug.trim().is_empty() || !legacy_slugs.insert(slug.clone()) {
+                return Err(project_schema_error(format!(
+                    "empty or duplicate legacy project slug `{slug}`"
+                )));
+            }
+            name = if name.trim().is_empty() {
+                slug.trim()
+            } else {
+                name.trim()
+            }
+            .to_owned();
+        } else {
+            if name.is_empty() || name.trim() != name {
+                return Err(project_schema_error(format!(
+                    "invalid project name `{name}`"
+                )));
+            }
+            if !names.insert(name.clone()) {
+                return Err(project_schema_error(format!(
+                    "duplicate project name `{name}`"
+                )));
+            }
+        }
+        let status = match opt_str(tbl, "status", PROJECTS_TOML, &ctx)? {
+            Some(s) => parse_project_status(&s, PROJECTS_TOML)?,
+            None => ProjectStatus::Active,
+        };
+        let start_date = opt_date(tbl, "start_date", PROJECTS_TOML, &ctx)?;
+        let end_date = opt_date(tbl, "end_date", PROJECTS_TOML, &ctx)?;
+        let description = opt_str(tbl, "description", PROJECTS_TOML, &ctx)?;
+        entries.push((
+            slug,
+            RawProject {
+                name,
+                status,
+                start_date,
+                end_date,
+                description,
+            },
+        ));
+    }
+
+    let mut aliases = BTreeMap::new();
+    if !legacy_slugs.is_empty() {
+        if let Some(shared) = names.intersection(&legacy_slugs).next() {
+            return Err(project_schema_error(format!(
+                "project name `{shared}` is also a legacy slug, making its journal references ambiguous"
+            )));
+        }
+        let display_names: BTreeSet<_> = entries.iter().map(|(_, p)| p.name.clone()).collect();
+        for (slug, project) in &mut entries {
+            let Some(slug) = slug else {
+                continue;
+            };
+            // Journals are written before projects.toml. A migrated name must not
+            // resolve to a different legacy project if opening is interrupted.
+            if names.contains(&project.name)
+                || (project.name != *slug && legacy_slugs.contains(&project.name))
+            {
+                project.name = (2..)
+                    .map(|suffix| format!("{} ({suffix})", project.name))
+                    .find(|candidate| {
+                        !names.contains(candidate)
+                            && !display_names.contains(candidate)
+                            && !legacy_slugs.contains(candidate)
+                    })
+                    .expect("there is an unused project name");
+            }
+            names.insert(project.name.clone());
+            aliases.insert(slug.clone(), project.name.clone());
+        }
+    }
+    Ok((
+        ProjectsFile {
+            schema_version,
+            projects: entries.into_iter().map(|(_, project)| project).collect(),
+        },
+        aliases,
+    ))
+}
+
+fn project_schema_error(message: String) -> WorkspaceError {
+    WorkspaceError::SchemaValidation {
+        file: PROJECTS_TOML.to_string(),
+        message,
+    }
+}
+
+pub fn parse_tags_file(content: &str) -> WorkspaceResult<TagsFile> {
+    let root = parse_root_table(content, TAGS_TOML)?;
+    reject_unknown_keys(&root, &["schema_version", "tag"], TAGS_TOML, "tags.toml")?;
+    let schema_version = req_u32(&root, "schema_version", TAGS_TOML, "tags.toml")?;
+    validate_schema_version(schema_version, TAGS_TOML)?;
+
+    let mut tags = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (idx, tbl) in opt_table_array(&root, "tag", TAGS_TOML)?.into_iter().enumerate() {
+        let ctx = format!("tag[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &["name", "color", "group", "description"],
+            TAGS_TOML,
+            &ctx,
+        )?;
+        let name = req_str(tbl, "name", TAGS_TOML, &ctx)?;
+        validate_tag_name(&name, TAGS_TOML, "tag.name")?;
+        if !seen.insert(name.clone()) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: TAGS_TOML.to_string(),
+                message: format!("duplicate tag `{name}`"),
+            });
+        }
+        tags.push(RawTagMeta {
+            name,
+            color: opt_str(tbl, "color", TAGS_TOML, &ctx)?,
+            group: opt_str(tbl, "group", TAGS_TOML, &ctx)?,
+            description: opt_str(tbl, "description", TAGS_TOML, &ctx)?,
+        });
+    }
+    Ok(TagsFile {
+        schema_version,
+        tags,
+    })
+}
+
+pub fn parse_journal_file(content: &str, rel_path: &str) -> WorkspaceResult<JournalFile> {
+    let root = parse_root_table(content, rel_path)?;
+    reject_unknown_keys(&root, &["schema_version", "tx", "balance"], rel_path, rel_path)?;
+    let schema_version = req_u32(&root, "schema_version", rel_path, rel_path)?;
+    validate_schema_version(schema_version, rel_path)?;
+
+    let mut transactions = Vec::new();
+    for (idx, tbl) in opt_table_array(&root, "tx", rel_path)?.into_iter().enumerate() {
+        let ctx = format!("tx[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &["id", "date", "status", "kind", "seq", "project", "tags", "memo", "postings"],
+            rel_path,
+            &ctx,
+        )?;
+        let id = req_entity_id(tbl, "id", rel_path, &ctx)?;
+        let date = req_date(tbl, "date", rel_path, &ctx)?;
+        let status = parse_tx_status(&req_str(tbl, "status", rel_path, &ctx)?, rel_path)?;
+        let kind = match opt_str(tbl, "kind", rel_path, &ctx)? {
+            Some(s) => parse_tx_kind(&s, rel_path)?,
+            None => TransactionKind::Standard,
+        };
+        let seq = opt_i64(tbl, "seq", rel_path, &ctx)?;
+        let project = opt_str(tbl, "project", rel_path, &ctx)?;
+        let tags = opt_str_vec(tbl, "tags", rel_path, &ctx)?.unwrap_or_default();
+        let memo = opt_str(tbl, "memo", rel_path, &ctx)?.unwrap_or_default();
+
+        let postings_val = tbl.get("postings").ok_or_else(|| WorkspaceError::TomlParse {
+            file: rel_path.to_string(),
+            message: format!("missing required field `postings` in {ctx}"),
+        })?;
+        let postings_arr = postings_val.as_array().ok_or_else(|| WorkspaceError::TomlParse {
+            file: rel_path.to_string(),
+            message: format!("expected array of tables for `{ctx}.postings`"),
+        })?;
+        let mut postings = Vec::with_capacity(postings_arr.len());
+        for (pidx, pval) in postings_arr.iter().enumerate() {
+            let pctx = format!("{ctx}.postings[{pidx}]");
+            let ptbl = pval.as_table().ok_or_else(|| WorkspaceError::TomlParse {
+                file: rel_path.to_string(),
+                message: format!("expected inline table for `{pctx}`"),
+            })?;
+            reject_unknown_keys(
+                ptbl,
+                &["account", "amount", "currency", "payee", "tags", "links", "memo", "auto"],
+                rel_path,
+                &pctx,
+            )?;
+            let account = req_str(ptbl, "account", rel_path, &pctx)?;
+            let amount = req_posting_amount(ptbl, "amount", rel_path, &pctx)?;
+            let currency = req_str(ptbl, "currency", rel_path, &pctx)?;
+            let payee = opt_str(ptbl, "payee", rel_path, &pctx)?;
+            let ptags = opt_str_vec(ptbl, "tags", rel_path, &pctx)?.unwrap_or_default();
+            let plinks = opt_str_vec(ptbl, "links", rel_path, &pctx)?.unwrap_or_default();
+            let pmemo = opt_str(ptbl, "memo", rel_path, &pctx)?;
+            let auto_trading = opt_bool(ptbl, "auto", rel_path, &pctx)?;
+            postings.push(RawPosting {
+                account,
+                amount,
+                currency,
+                payee,
+                tags: ptags,
+                links: plinks,
+                memo: pmemo,
+                auto_trading,
+            });
+        }
+
+        let tx = RawTransaction {
+            id,
+            date,
+            kind,
+            status,
+            seq,
+            project,
+            tags,
+            memo,
+            postings,
+        };
+        validate_tx_record_for_codec(&tx, rel_path)?;
+        transactions.push(tx);
+    }
+
+    let mut balances = Vec::new();
+    for (idx, tbl) in opt_table_array(&root, "balance", rel_path)?.into_iter().enumerate() {
+        let ctx = format!("balance[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &["id", "date", "account", "amount", "currency"],
+            rel_path,
+            &ctx,
+        )?;
+        let bal = RawBalanceAssertion {
+            id: req_entity_id(tbl, "id", rel_path, &ctx)?,
+            date: req_date(tbl, "date", rel_path, &ctx)?,
+            account: req_str(tbl, "account", rel_path, &ctx)?,
+            amount: req_exact_decimal(tbl, "amount", rel_path, &ctx)?,
+            currency: req_str(tbl, "currency", rel_path, &ctx)?,
+        };
+        validate_balance_record_for_codec(&bal, rel_path)?;
+        balances.push(bal);
+    }
+
+    Ok(JournalFile {
+        schema_version,
+        transactions,
+        balances,
+    })
+}
+
+pub fn parse_prices_file(content: &str, rel_path: &str) -> WorkspaceResult<PricesFile> {
+    let root = parse_root_table(content, rel_path)?;
+    reject_unknown_keys(&root, &["schema_version", "price"], rel_path, rel_path)?;
+    let schema_version = req_u32(&root, "schema_version", rel_path, rel_path)?;
+    validate_schema_version(schema_version, rel_path)?;
+
+    let mut prices = Vec::new();
+    for (idx, tbl) in opt_table_array(&root, "price", rel_path)?.into_iter().enumerate() {
+        let ctx = format!("price[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &["date", "base", "quote", "rate", "source"],
+            rel_path,
+            &ctx,
+        )?;
+        let pr = RawFxRate {
+            date: req_date(tbl, "date", rel_path, &ctx)?,
+            base: req_str(tbl, "base", rel_path, &ctx)?,
+            quote: req_str(tbl, "quote", rel_path, &ctx)?,
+            rate: req_exact_decimal(tbl, "rate", rel_path, &ctx)?,
+            source: opt_str(tbl, "source", rel_path, &ctx)?,
+        };
+        validate_price_record_for_codec(&pr, rel_path)?;
+        prices.push(pr);
+    }
+
+    Ok(PricesFile {
+        schema_version,
+        prices,
+    })
+}
+
+// ============================================================================
+// Canonical Deterministic TOML Serialization (minimal Git diffs)
+// ============================================================================
+
+fn escape_toml_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn format_toml_date(d: NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
+fn format_inline_str_array(items: &[impl AsRef<str>]) -> String {
+    let mut out = String::from("[");
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&escape_toml_str(item.as_ref()));
+    }
+    out.push(']');
+    out
+}
+
+fn is_bare_toml_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+pub fn format_workspace_config(cfg: &WorkspaceConfig) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "schema_version = {}", cfg.schema_version);
+    let _ = writeln!(out, "display_currency = {}", escape_toml_str(&cfg.display_currency));
+    let _ = writeln!(out, "display_precision = {}", cfg.display_precision);
+    if let Some(stale) = cfg.fx_stale_days {
+        let _ = writeln!(out, "fx_stale_days = {stale}");
+    }
+    let _ = writeln!(out, "owner_mode = {}", cfg.owner_mode);
+    if !cfg.owner_emojis.is_empty() {
+        out.push('\n');
+        out.push_str("[owner_emojis]\n");
+        for (owner, emoji) in &cfg.owner_emojis {
+            let key = if is_bare_toml_key(owner) {
+                owner.clone()
+            } else {
+                escape_toml_str(owner)
+            };
+            let _ = writeln!(out, "{key} = {}", escape_toml_str(emoji));
+        }
+    }
+
+    out
+}
+
+pub fn format_accounts_file(file: &AccountsFile) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "schema_version = {}", file.schema_version);
+
+    let mut accounts: Vec<&RawAccount> = file.accounts.iter().collect();
+    accounts.sort_by(|a, b| a.name.cmp(&b.name));
+
+    for acc in accounts {
+        out.push('\n');
+        out.push_str("[[account]]\n");
+        let _ = writeln!(out, "name = {}", escape_toml_str(&acc.name));
+        let _ = writeln!(out, "type = {}", escape_toml_str(acc.root_type.as_str()));
+        let _ = writeln!(out, "open = {}", format_toml_date(acc.open_date));
+        if let Some(close) = acc.close_date {
+            let _ = writeln!(out, "close = {}", format_toml_date(close));
+        }
+        if let Some(ref currencies) = acc.allowed_currencies {
+            let mut sorted = currencies.clone();
+            sorted.sort();
+            sorted.dedup();
+            let _ = writeln!(out, "currencies = {}", format_inline_str_array(&sorted));
+        }
+    }
+    out
+}
+
+pub fn format_projects_file(file: &ProjectsFile) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "schema_version = {}", file.schema_version);
+
+    let mut projects: Vec<&RawProject> = file.projects.iter().collect();
+    projects.sort_by(|a, b| a.name.cmp(&b.name));
+
+    for proj in projects {
+        out.push('\n');
+        out.push_str("[[project]]\n");
+        let _ = writeln!(out, "name = {}", escape_toml_str(&proj.name));
+        let _ = writeln!(out, "status = {}", escape_toml_str(proj.status.as_str()));
+        if let Some(d) = proj.start_date {
+            let _ = writeln!(out, "start_date = {}", format_toml_date(d));
+        }
+        if let Some(d) = proj.end_date {
+            let _ = writeln!(out, "end_date = {}", format_toml_date(d));
+        }
+        if let Some(ref desc) = proj.description {
+            if !desc.is_empty() {
+                let _ = writeln!(out, "description = {}", escape_toml_str(desc));
+            }
+        }
+    }
+    out
+}
+
+pub fn format_tags_file(file: &TagsFile) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "schema_version = {}", file.schema_version);
+
+    let mut tags: Vec<&RawTagMeta> = file.tags.iter().collect();
+    tags.sort_by(|a, b| a.name.cmp(&b.name));
+
+    for tag in tags {
+        out.push('\n');
+        out.push_str("[[tag]]\n");
+        let _ = writeln!(out, "name = {}", escape_toml_str(&tag.name));
+        if let Some(ref color) = tag.color {
+            if !color.is_empty() {
+                let _ = writeln!(out, "color = {}", escape_toml_str(color));
+            }
+        }
+        if let Some(ref group) = tag.group {
+            if !group.is_empty() {
+                let _ = writeln!(out, "group = {}", escape_toml_str(group));
+            }
+        }
+        if let Some(ref desc) = tag.description {
+            if !desc.is_empty() {
+                let _ = writeln!(out, "description = {}", escape_toml_str(desc));
+            }
+        }
+    }
+    out
+}
+
+fn format_posting_inline(p: &RawPosting) -> String {
+    let mut out = String::with_capacity(96);
+    out.push_str("{ account = ");
+    out.push_str(&escape_toml_str(&p.account));
+    out.push_str(", amount = ");
+    out.push_str(&escape_toml_str(&p.amount.to_string()));
+    out.push_str(", currency = ");
+    out.push_str(&escape_toml_str(&p.currency));
+    if let Some(ref payee) = p.payee {
+        if !payee.is_empty() {
+            out.push_str(", payee = ");
+            out.push_str(&escape_toml_str(payee));
+        }
+    }
+    if !p.tags.is_empty() {
+        let mut sorted: Vec<_> = p.tags.iter().collect();
+        sorted.sort();
+        sorted.dedup();
+        out.push_str(", tags = ");
+        out.push_str(&format_inline_str_array(&sorted));
+    }
+    if !p.links.is_empty() {
+        let mut sorted: Vec<_> = p.links.iter().collect();
+        sorted.sort();
+        sorted.dedup();
+        out.push_str(", links = ");
+        out.push_str(&format_inline_str_array(&sorted));
+    }
+    if let Some(ref memo) = p.memo {
+        if !memo.is_empty() {
+            out.push_str(", memo = ");
+            out.push_str(&escape_toml_str(memo));
+        }
+    }
+    if p.auto_trading {
+        out.push_str(", auto = true");
+    }
+    out.push_str(" }");
+    out
+}
+
+/// Canonical deterministic TOML formatter for `journals/YYYY-MM.toml`:
+/// - `[[tx]]` sorted by `(date, seq.unwrap_or(0), id)`
+/// - `[[balance]]` sorted by `(date, id)`
+/// - Single-line inline tables for every posting in `postings = [...]`
+/// - Quoted exact decimal strings, native TOML dates, unquoted integer IDs
+pub fn format_journal_file(file: &JournalFile) -> String {
+    format_journal_records(file.schema_version, &file.transactions, &file.balances)
+}
+
+pub(crate) fn format_journal_records<'a>(
+    schema_version: u32,
+    transactions: impl IntoIterator<Item = &'a RawTransaction>,
+    balances: &[RawBalanceAssertion],
+) -> String {
+    let mut txs: Vec<_> = transactions.into_iter().collect();
+    let mut out = String::with_capacity(txs.len() * 256 + balances.len() * 128 + 32);
+    let _ = writeln!(out, "schema_version = {schema_version}");
+    txs.sort_by_key(|t| (t.date, t.seq.unwrap_or(0), t.id));
+
+    for tx in txs {
+        out.push('\n');
+        out.push_str("[[tx]]\n");
+        let _ = writeln!(out, "id = {}", tx.id);
+        let _ = writeln!(out, "date = {}", format_toml_date(tx.date));
+        let _ = writeln!(out, "status = {}", escape_toml_str(tx.status.as_str()));
+        if tx.kind != TransactionKind::Standard {
+            let _ = writeln!(out, "kind = {}", escape_toml_str(tx.kind.as_str()));
+        }
+        if let Some(seq) = tx.seq {
+            let _ = writeln!(out, "seq = {seq}");
+        }
+        if let Some(ref project) = tx.project {
+            if !project.is_empty() {
+                let _ = writeln!(out, "project = {}", escape_toml_str(project));
+            }
+        }
+        if !tx.tags.is_empty() {
+            let mut sorted: Vec<_> = tx.tags.iter().collect();
+            sorted.sort();
+            sorted.dedup();
+            let _ = writeln!(out, "tags = {}", format_inline_str_array(&sorted));
+        }
+        if !tx.memo.is_empty() {
+            let _ = writeln!(out, "memo = {}", escape_toml_str(&tx.memo));
+        }
+        out.push_str("postings = [\n");
+        for p in &tx.postings {
+            out.push_str("  ");
+            out.push_str(&format_posting_inline(p));
+            out.push_str(",\n");
+        }
+        out.push_str("]\n");
+    }
+
+    let mut balances: Vec<_> = balances.iter().collect();
+    balances.sort_by_key(|b| (b.date, b.id));
+
+    for bal in balances {
+        out.push('\n');
+        out.push_str("[[balance]]\n");
+        let _ = writeln!(out, "id = {}", bal.id);
+        let _ = writeln!(out, "date = {}", format_toml_date(bal.date));
+        let _ = writeln!(out, "account = {}", escape_toml_str(&bal.account));
+        let _ = writeln!(out, "amount = {}", escape_toml_str(&bal.amount.to_string()));
+        let _ = writeln!(out, "currency = {}", escape_toml_str(&bal.currency));
+    }
+
+    out
+}
+
+pub fn format_prices_file(file: &PricesFile) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "schema_version = {}", file.schema_version);
+
+    let mut prices: Vec<&RawFxRate> = file.prices.iter().collect();
+    prices.sort_by(|a, b| {
+        a.date
+            .cmp(&b.date)
+            .then_with(|| a.base.cmp(&b.base))
+            .then_with(|| a.quote.cmp(&b.quote))
+    });
+
+    for pr in prices {
+        out.push('\n');
+        out.push_str("[[price]]\n");
+        let _ = writeln!(out, "date = {}", format_toml_date(pr.date));
+        let _ = writeln!(out, "base = {}", escape_toml_str(&pr.base));
+        let _ = writeln!(out, "quote = {}", escape_toml_str(&pr.quote));
+        let _ = writeln!(out, "rate = {}", escape_toml_str(&pr.rate.to_string()));
+        if let Some(ref source) = pr.source {
+            if !source.is_empty() {
+                let _ = writeln!(out, "source = {}", escape_toml_str(source));
+            }
+        }
+    }
+    out
+}
+
+// ============================================================================
+// Full Workspace Disk Loader (explicit manifest ONLY, parallel journal parsing)
+// ============================================================================
+
+/// Discover canonical monthly journal files (`journals/YYYY-MM.toml`) on disk.
+/// Any file not strictly matching `YYYY-MM.toml` is ignored. Symlinked `journals/` is rejected.
+pub fn discover_canonical_journals(workspace_root: &Path) -> WorkspaceResult<Vec<String>> {
+    let journals_dir = workspace_root.join("journals");
+    match fs::symlink_metadata(&journals_dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(WorkspaceError::UnsafePath {
+                path: "journals".to_string(),
+                reason: "symlinked `journals/` directory is forbidden".to_string(),
+            });
+        }
+        Ok(meta) if !meta.is_dir() => return Ok(Vec::new()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(WorkspaceError::io(&journals_dir, e)),
+    }
+
+    let rd = match fs::read_dir(&journals_dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(WorkspaceError::io(&journals_dir, e)),
+    };
+
+    let mut paths = Vec::new();
+    for entry_res in rd {
+        let entry = entry_res.map_err(|e| WorkspaceError::io(&journals_dir, e))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let rel = format!("journals/{name_str}");
+        if parse_canonical_journal_month(&rel).is_none() {
+            continue;
+        }
+        paths.push(rel);
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// Discover canonical annual price files (`prices/YYYY.toml`) on disk.
+/// Any file not strictly matching `YYYY.toml` is ignored. Symlinked `prices/` is rejected.
+pub fn discover_canonical_prices(workspace_root: &Path) -> WorkspaceResult<Vec<String>> {
+    let prices_dir = workspace_root.join("prices");
+    match fs::symlink_metadata(&prices_dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(WorkspaceError::UnsafePath {
+                path: "prices".to_string(),
+                reason: "symlinked `prices/` directory is forbidden".to_string(),
+            });
+        }
+        Ok(meta) if !meta.is_dir() => return Ok(Vec::new()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(WorkspaceError::io(&prices_dir, e)),
+    }
+
+    let rd = match fs::read_dir(&prices_dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(WorkspaceError::io(&prices_dir, e)),
+    };
+
+    let mut paths = Vec::new();
+    for entry_res in rd {
+        let entry = entry_res.map_err(|e| WorkspaceError::io(&prices_dir, e))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let rel = format!("prices/{name_str}");
+        if parse_canonical_prices_year(&rel).is_none() {
+            continue;
+        }
+        paths.push(rel);
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// Read and parse a complete TOML workspace from disk.
+/// Canonical monthly journals (`journals/YYYY-MM.toml`) and annual prices (`prices/YYYY.toml`)
+/// are discovered automatically; any other file under `journals/` or `prices/` is ignored.
+/// Symlinks escaping the workspace root are rejected.
+/// Uses `rayon` to parse shard files in parallel for fast startup on large ledgers.
+pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspaceData> {
+    let mut file_hashes = BTreeMap::new();
+
+    // 1. workspace.toml (required, symlink-checked)
+    let ws_path = resolve_contained_path(workspace_root, WORKSPACE_TOML, None)?;
+    let ws_bytes = fs::read(&ws_path).map_err(|e| WorkspaceError::io(&ws_path, e))?;
+    let ws_str = std::str::from_utf8(&ws_bytes).map_err(|e| WorkspaceError::TomlParse {
+        file: WORKSPACE_TOML.to_string(),
+        message: format!("invalid UTF-8: {e}"),
+    })?;
+    let config = parse_workspace_config(ws_str)?;
+    file_hashes.insert(WORKSPACE_TOML.to_string(), sha256_bytes(&ws_bytes));
+
+    // 2. accounts.toml (required, symlink-checked)
+    let acc_path = resolve_contained_path(workspace_root, ACCOUNTS_TOML, None)?;
+    let acc_bytes = fs::read(&acc_path).map_err(|e| WorkspaceError::io(&acc_path, e))?;
+    let acc_str = std::str::from_utf8(&acc_bytes).map_err(|e| WorkspaceError::TomlParse {
+        file: ACCOUNTS_TOML.to_string(),
+        message: format!("invalid UTF-8: {e}"),
+    })?;
+    let accounts = parse_accounts_file(acc_str)?;
+    file_hashes.insert(ACCOUNTS_TOML.to_string(), sha256_bytes(&acc_bytes));
+
+    // 3. metadata/projects.toml (optional, symlink-checked)
+    let proj_path = resolve_contained_path(workspace_root, PROJECTS_TOML, None)?;
+    let (projects, legacy_project_names) = match fs::read(&proj_path) {
+        Ok(bytes) => {
+            let s = std::str::from_utf8(&bytes).map_err(|e| WorkspaceError::TomlParse {
+                file: PROJECTS_TOML.to_string(),
+                message: format!("invalid UTF-8: {e}"),
+            })?;
+            let parsed = parse_projects_with_legacy_names(s)?;
+            file_hashes.insert(PROJECTS_TOML.to_string(), sha256_bytes(&bytes));
+            parsed
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (ProjectsFile::default(), BTreeMap::new()),
+        Err(e) => return Err(WorkspaceError::io(&proj_path, e)),
+    };
+
+    // 4. metadata/tags.toml (optional, symlink-checked)
+    let tags_path = resolve_contained_path(workspace_root, TAGS_TOML, None)?;
+    let tags = match fs::read(&tags_path) {
+        Ok(bytes) => {
+            let s = std::str::from_utf8(&bytes).map_err(|e| WorkspaceError::TomlParse {
+                file: TAGS_TOML.to_string(),
+                message: format!("invalid UTF-8: {e}"),
+            })?;
+            let parsed = parse_tags_file(s)?;
+            file_hashes.insert(TAGS_TOML.to_string(), sha256_bytes(&bytes));
+            parsed
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => TagsFile::default(),
+        Err(e) => return Err(WorkspaceError::io(&tags_path, e)),
+    };
+
+    // 5. Canonical monthly journals (`journals/YYYY-MM.toml`, symlink-checked & parsed in parallel)
+    let journal_paths = discover_canonical_journals(workspace_root)?;
+    let journal_results: WorkspaceResult<Vec<(String, String, JournalFile)>> = journal_paths
+        .par_iter()
+        .map(|rel_path| {
+            let abs = resolve_contained_path(workspace_root, rel_path, Some("journals/"))?;
+            let bytes = fs::read(&abs).map_err(|e| WorkspaceError::io(&abs, e))?;
+            let hash = sha256_bytes(&bytes);
+            let s = std::str::from_utf8(&bytes).map_err(|e| WorkspaceError::TomlParse {
+                file: rel_path.clone(),
+                message: format!("invalid UTF-8: {e}"),
+            })?;
+            let jf = parse_journal_file(s, rel_path)?;
+            Ok((rel_path.clone(), hash, jf))
+        })
+        .collect();
+
+    let mut transactions = Vec::new();
+    let mut balance_assertions = Vec::new();
+    let mut dirty_journals = BTreeSet::new();
+    let mut misplaced_entity_files = BTreeMap::new();
+    for (rel_path, hash, mut jf) in journal_results? {
+        file_hashes.insert(rel_path.clone(), hash);
+        for tx in &mut jf.transactions {
+            if let Some(project) = &mut tx.project {
+                if let Some(name) = legacy_project_names.get(project.as_str()) {
+                    if *project != *name {
+                        project.clone_from(name);
+                        dirty_journals.insert(rel_path.clone());
+                    }
+                }
+            }
+            let expected = journal_rel_path_for_date(tx.date);
+            if expected != rel_path {
+                dirty_journals.insert(rel_path.clone());
+                dirty_journals.insert(expected);
+                misplaced_entity_files.insert(tx.id, rel_path.clone());
+            }
+        }
+        for ba in &jf.balances {
+            let expected = journal_rel_path_for_date(ba.date);
+            if expected != rel_path {
+                dirty_journals.insert(rel_path.clone());
+                dirty_journals.insert(expected);
+                misplaced_entity_files.insert(ba.id, rel_path.clone());
+            }
+        }
+        transactions.append(&mut jf.transactions);
+        balance_assertions.append(&mut jf.balances);
+    }
+
+    // 6. Canonical annual prices (`prices/YYYY.toml`, symlink-checked & parsed in parallel)
+    let price_paths = discover_canonical_prices(workspace_root)?;
+    let price_results: WorkspaceResult<Vec<(String, String, PricesFile)>> = price_paths
+        .par_iter()
+        .map(|rel_path| {
+            let abs = resolve_contained_path(workspace_root, rel_path, Some("prices/"))?;
+            let bytes = fs::read(&abs).map_err(|e| WorkspaceError::io(&abs, e))?;
+            let hash = sha256_bytes(&bytes);
+            let s = std::str::from_utf8(&bytes).map_err(|e| WorkspaceError::TomlParse {
+                file: rel_path.clone(),
+                message: format!("invalid UTF-8: {e}"),
+            })?;
+            let pf = parse_prices_file(s, rel_path)?;
+            Ok((rel_path.clone(), hash, pf))
+        })
+        .collect();
+
+    let mut fx_rates = Vec::new();
+    let mut dirty_prices = BTreeSet::new();
+    let mut misplaced_price_files = BTreeMap::new();
+    for (rel_path, hash, mut pf) in price_results? {
+        file_hashes.insert(rel_path.clone(), hash);
+        for p in &pf.prices {
+            let expected = prices_rel_path_for_date(p.date);
+            if expected != rel_path {
+                dirty_prices.insert(rel_path.clone());
+                dirty_prices.insert(expected);
+                misplaced_price_files.insert(p.date, rel_path.clone());
+            }
+        }
+        fx_rates.append(&mut pf.prices);
+    }
+
+    Ok(RawWorkspaceData {
+        config,
+        data: LedgerData {
+            accounts: accounts.accounts,
+            projects: projects.projects,
+            tags: tags.tags,
+            transactions,
+            balance_assertions,
+            fx_rates,
+        },
+        file_hashes,
+        rewrite_projects: !legacy_project_names.is_empty(),
+        dirty_journals,
+        dirty_prices,
+        misplaced_entity_files,
+        misplaced_price_files,
+    })
+}
+
+/// Compute SHA-256 hashes of all currently managed files on disk (used by Watcher self-write filter).
+pub fn compute_managed_file_hashes(
+    workspace_root: &Path,
+) -> WorkspaceResult<BTreeMap<String, String>> {
+    let mut hashes = BTreeMap::new();
+
+    let ws_path = resolve_contained_path(workspace_root, WORKSPACE_TOML, None)?;
+    let ws_bytes = fs::read(&ws_path).map_err(|e| WorkspaceError::io(&ws_path, e))?;
+    let ws_str = std::str::from_utf8(&ws_bytes).map_err(|e| WorkspaceError::TomlParse {
+        file: WORKSPACE_TOML.to_string(),
+        message: format!("invalid UTF-8: {e}"),
+    })?;
+    let _config = parse_workspace_config(ws_str)?;
+    hashes.insert(WORKSPACE_TOML.to_string(), sha256_bytes(&ws_bytes));
+
+    for opt_rel in [ACCOUNTS_TOML, PROJECTS_TOML, TAGS_TOML] {
+        let p = resolve_contained_path(workspace_root, opt_rel, None)?;
+        if let Some(h) = crate::atomic::sha256_file(&p)? {
+            hashes.insert(opt_rel.to_string(), h);
+        }
+    }
+
+    for rel in discover_canonical_journals(workspace_root)? {
+        let p = resolve_contained_path(workspace_root, &rel, Some("journals/"))?;
+        if let Some(h) = crate::atomic::sha256_file(&p)? {
+            hashes.insert(rel, h);
+        }
+    }
+    for rel in discover_canonical_prices(workspace_root)? {
+        let p = resolve_contained_path(workspace_root, &rel, Some("prices/"))?;
+        if let Some(h) = crate::atomic::sha256_file(&p)? {
+            hashes.insert(rel, h);
+        }
+    }
+
+    Ok(hashes)
+}

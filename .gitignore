@@ -1,0 +1,23 @@
+# Rust build artifacts
+target/
+.agents
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+
+# Tauri generated files
+src-tauri/gen/
+
+# Ledger runtime local state
+.ledger-state/
+workspace/
+bookkeeper.db
+bookkeeper.db-*
+
+# macOS / Editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/

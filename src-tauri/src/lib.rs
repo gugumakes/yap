@@ -1,0 +1,2144 @@
+//! Tauri v2 desktop host library (`yap_lib`).
+
+pub mod commands;
+mod desktop_workspace;
+pub mod dto;
+pub mod fx_sync;
+pub mod mapper;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use chrono::NaiveDate;
+use ledger_core::model::{AccountType, RawAccount};
+use ledger_workspace::{SubscriptionGuard, WorkspaceEvent, WorkspaceManager, WorkspaceWatcher};
+use specta_typescript::{BigIntExportBehavior, Typescript};
+use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_specta::{collect_commands, collect_events, Builder};
+
+use crate::commands::{EVENT_SNAPSHOT_PUBLISHED, EVENT_VALIDITY_CHANGED};
+use crate::desktop_workspace::{preference_path, restore_workspace, DesktopWorkspaces, WATCH_INTERVAL};
+use crate::dto::{SnapshotPublishedEvent, ValidityChangedEvent};
+
+const STARTER_ACCOUNTS: &[(&str, AccountType)] = &[
+    ("Assets:Bank:Checking", AccountType::Assets),
+    ("Assets:Cash", AccountType::Assets),
+    ("Liabilities:CreditCard", AccountType::Liabilities),
+    ("Equity:OpeningBalances", AccountType::Equity),
+    ("Income:Salary", AccountType::Income),
+    ("Expenses:Food", AccountType::Expenses),
+    ("Expenses:General", AccountType::Expenses),
+    ("Expenses:Housing", AccountType::Expenses),
+];
+
+/// Resources and read caches belonging to a single open desktop workspace.
+pub struct AppState {
+    /// Dropped BEFORE `manager` so watcher thread exits and releases its `WorkspaceManager` clone.
+    watcher: Mutex<Option<WorkspaceWatcher>>,
+    /// Dropped BEFORE `manager` so subscriber closures drop any captured clones before `app.lock` teardown.
+    subscriptions: Mutex<Vec<SubscriptionGuard>>,
+    dashboard_cache: commands::DashboardCache,
+    pub manager: WorkspaceManager,
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        if let Ok(mut w) = self.watcher.lock() {
+            w.take();
+        }
+        if let Ok(mut subs) = self.subscriptions.lock() {
+            subs.clear();
+        }
+    }
+}
+
+impl AppState {
+    pub fn open_or_init(root: &Path, default_currency: &str) -> Result<Self, String> {
+        let open_date = NaiveDate::from_ymd_opt(2000, 1, 1).expect("valid starter open date");
+        let seed_accounts: Vec<RawAccount> = STARTER_ACCOUNTS
+            .iter()
+            .map(|&(name, root_type)| RawAccount {
+                name: name.to_string(),
+                root_type,
+                open_date,
+                close_date: None,
+                allowed_currencies: None,
+            })
+            .collect();
+        let manager = WorkspaceManager::open_or_init(root, default_currency, &seed_accounts)
+            .map_err(|e| format!("failed to open or initialize workspace: {e}"))?;
+        Ok(Self::from_manager(manager))
+    }
+
+    pub fn from_manager(manager: WorkspaceManager) -> Self {
+        Self {
+            watcher: Mutex::new(None),
+            subscriptions: Mutex::new(Vec::new()),
+            dashboard_cache: commands::DashboardCache::default(),
+            manager,
+        }
+    }
+
+    pub fn start_watcher(&self, quiescence: Duration) -> Result<(), String> {
+        let w = self
+            .manager
+            .start_watcher(quiescence)
+            .map_err(|e| format!("failed to start workspace watcher: {e}"))?;
+        *self.watcher.lock().expect("watcher poisoned") = Some(w);
+        Ok(())
+    }
+
+    pub fn subscribe<F>(&self, listener: F)
+    where
+        F: Fn(WorkspaceEvent) + Send + Sync + 'static,
+    {
+        let guard = self.manager.subscribe(listener);
+        self.subscriptions
+            .lock()
+            .expect("subscriptions poisoned")
+            .push(guard);
+    }
+}
+
+/// Construct the `tauri-specta` builder registering the typed commands and snapshot events.
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            commands::get_workspace_summary,
+            commands::get_overview,
+            commands::get_account_tree,
+            commands::query_register,
+            commands::get_register_filter_options,
+            commands::get_autocomplete_catalog,
+            commands::upsert_transaction,
+            commands::create_transactions_batch,
+            commands::delete_transaction,
+            commands::create_balance_assertion,
+            commands::delete_balance_assertion,
+            commands::undo_last_action,
+            commands::redo_last_action,
+            commands::reload_workspace,
+            commands::switch_workspace,
+            commands::auto_balance_postings,
+            commands::sync_latest_fx_rates,
+        ])
+        .events(collect_events![
+            SnapshotPublishedEvent,
+            ValidityChangedEvent,
+        ])
+}
+
+/// Export TypeScript bindings string using `BigIntExportBehavior::Number` because all
+/// persistent `EntityId` and `snapshotVersion` values are strictly bounded `<= 2^53 - 1`.
+pub fn export_typescript_bindings() -> Result<String, specta_typescript::ExportError> {
+    let builder = specta_builder();
+    let ts = Typescript::default().bigint(BigIntExportBehavior::Number);
+    builder.export_str(ts)
+}
+
+fn default_workspace_dir(app_data: &Path) -> std::io::Result<PathBuf> {
+    let workspace = app_data.join("workspace");
+    if !workspace.join("workspace.toml").try_exists()? {
+        // Existing desktop installations keep using their original ledger and its file lock.
+        let previous = app_data.with_file_name("app.money.ledger").join("workspace");
+        if previous.join("workspace.toml").try_exists()? {
+            return Ok(previous);
+        }
+    }
+    Ok(workspace)
+}
+
+fn workspace_override() -> Option<PathBuf> {
+    // Keep the old override working for users launching from an existing script.
+    for key in ["YAP_WORKSPACE", "MONEY_WORKSPACE"] {
+        if let Ok(path) = std::env::var(key) {
+            if !path.trim().is_empty() {
+                return Some(PathBuf::from(path));
+            }
+        }
+    }
+    None
+}
+
+fn fallback_workspace_dir(app: &tauri::App) -> std::io::Result<PathBuf> {
+    if let Ok(app_data) = app.path().app_data_dir() {
+        return default_workspace_dir(&app_data);
+    }
+    Ok(std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("workspace"))
+}
+
+fn subscribe_workspace(state: &AppState, handle: &tauri::AppHandle) {
+    let handle = handle.clone();
+    state.subscribe(move |ev| match ev {
+        WorkspaceEvent::SnapshotPublished { version } => {
+            let _ = handle.emit(
+                EVENT_SNAPSHOT_PUBLISHED,
+                &SnapshotPublishedEvent {
+                    snapshot_version: version,
+                },
+            );
+        }
+        WorkspaceEvent::ValidityChanged { status, .. } => {
+            let _ = handle.emit(EVENT_VALIDITY_CHANGED, &status);
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = specta_builder();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app);
+
+            let app_state = if let Some(root) = workspace_override() {
+                AppState::open_or_init(&root, "CNY")?
+            } else {
+                let restored = preference_path(app.handle()).and_then(|path| restore_workspace(&path));
+                match restored {
+                    Ok(Some(state)) => state,
+                    result => {
+                        let root = fallback_workspace_dir(app)?;
+                        let state = AppState::open_or_init(&root, "CNY")?;
+                        if let Err(reason) = result {
+                            app.dialog()
+                                .message(format!("Could not reopen the last workspace: {reason}\nOpened {} instead.", root.display()))
+                                .kind(MessageDialogKind::Warning)
+                                .show(|_| {});
+                        }
+                        state
+                    }
+                }
+            };
+
+            subscribe_workspace(&app_state, app.handle());
+            if let Err(err) = app_state.start_watcher(WATCH_INTERVAL) {
+                eprintln!("warning: could not start workspace watcher: {err}");
+            }
+
+            app.manage(DesktopWorkspaces::new(app_state));
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running YAP");
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use ledger_core::{
+        AccountType, EntityId, ExactDecimal, PostingAmount, RawAccount, RawBalanceAssertion,
+        RawFxRate, RawPosting, RawTransaction, TransactionKind, TransactionStatus,
+    };
+    use ledger_workspace::WorkspaceManager;
+
+    use super::*;
+    use crate::dto::{
+        validate_safe_int, AutoBalanceOutcomeDto, AutoBalancePostingInputDto,
+        AutoBalanceRequestDto, RegisterFilter, RegisterPageRequestDto, SortDirectionDto,
+        TagFilterScope, ValuationStatusDto, WireDecimal, JS_MAX_SAFE_INTEGER,
+    };
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn prefers_new_default_but_keeps_existing_ledgers_accessible() {
+        let root = tempfile::tempdir().unwrap();
+        let app_data = root.path().join("app.yap.ledger");
+        let new = app_data.join("workspace");
+        let previous = root.path().join("app.money.ledger/workspace");
+        assert_eq!(default_workspace_dir(&app_data).unwrap(), new);
+
+        std::fs::create_dir_all(&previous).unwrap();
+        std::fs::write(previous.join("workspace.toml"), "").unwrap();
+        assert_eq!(default_workspace_dir(&app_data).unwrap(), previous);
+
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("workspace.toml"), "").unwrap();
+        assert_eq!(default_workspace_dir(&app_data).unwrap(), new);
+    }
+
+    fn dec(s: &str) -> ExactDecimal {
+        ExactDecimal::parse(s).unwrap()
+    }
+
+    fn amt(s: &str) -> PostingAmount {
+        PostingAmount::parse(s).unwrap()
+    }
+
+    fn posting(account: &str, amount: &str, currency: &str, payee: Option<&str>, tags: &[&str]) -> RawPosting {
+        RawPosting {
+            account: account.into(),
+            amount: amt(amount),
+            currency: currency.into(),
+            payee: payee.map(str::to_owned),
+            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            links: vec![],
+            memo: None,
+            auto_trading: false,
+        }
+    }
+
+    fn sample_disk_state() -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").expect("init_empty");
+        let open_date = NaiveDate::from_ymd_opt(2025, 1, 1).unwrap();
+        for (name, root_type, allowed_currencies) in [
+            ("Assets:Bank:USD", AccountType::Assets, Some(vec!["USD".into()])),
+            ("Assets:Bank:CNY", AccountType::Assets, Some(vec!["CNY".into()])),
+            ("Liabilities:Card:Chase", AccountType::Liabilities, Some(vec!["USD".into()])),
+            ("Expenses:Food:Groceries", AccountType::Expenses, None),
+            ("Income:Salary", AccountType::Income, None),
+        ] {
+            mgr.upsert_account(RawAccount {
+                name: name.into(),
+                root_type,
+                open_date,
+                close_date: None,
+                allowed_currencies,
+            })
+            .expect("upsert account");
+        }
+        mgr.upsert_price(RawFxRate {
+            date: NaiveDate::from_ymd_opt(2026, 5, 10).unwrap(),
+            base: "USD".into(),
+            quote: "CNY".into(),
+            rate: ExactDecimal::parse("7.20").unwrap(),
+            source: Some("manual".into()),
+        })
+        .expect("upsert price");
+
+        (dir, AppState::from_manager(mgr))
+    }
+
+    #[test]
+    fn wire_decimal_serializes_strictly_as_string_and_camelcase_keys() {
+        let amount = crate::dto::CurrencyAmountDto {
+            currency: "USD".into(),
+            amount: WireDecimal("12345678901234567890.000000000000000001".into()),
+        };
+        let v = serde_json::to_value(&amount).unwrap();
+        assert!(v["amount"].is_string(), "WireDecimal MUST be JSON string");
+        assert_eq!(
+            v["amount"].as_str().unwrap(),
+            "12345678901234567890.000000000000000001"
+        );
+
+        let evt = SnapshotPublishedEvent {
+            snapshot_version: 42,
+        };
+        let ev_json = serde_json::to_value(&evt).unwrap();
+        assert_eq!(ev_json["snapshotVersion"], 42);
+        assert!(ev_json.get("snapshot_version").is_none());
+    }
+
+    #[test]
+    fn safe_int_enforces_js_max_safe_integer_bound() {
+        assert!(validate_safe_int(JS_MAX_SAFE_INTEGER, "id").is_ok());
+        assert!(validate_safe_int(2026051451234829, "id").is_ok());
+        assert!(validate_safe_int(JS_MAX_SAFE_INTEGER + 1, "id").is_err());
+    }
+
+    #[test]
+    fn specta_exports_all_commands_and_wire_decimal_as_string() {
+        let ts = export_typescript_bindings().expect("tauri-specta TS export should succeed");
+        for cmd in [
+            "get_workspace_summary",
+            "get_overview",
+            "get_account_tree",
+            "query_register",
+            "get_register_filter_options",
+            "get_autocomplete_catalog",
+            "upsert_transaction",
+            "delete_transaction",
+            "create_balance_assertion",
+            "delete_balance_assertion",
+            "undo_last_action",
+            "redo_last_action",
+            "reload_workspace",
+            "switch_workspace",
+            "auto_balance_postings",
+            "sync_latest_fx_rates",
+        ] {
+            assert!(
+                ts.contains(cmd),
+                "exported TS bindings missing command {cmd}"
+            );
+        }
+        assert!(
+            ts.contains("export type WireDecimal = string"),
+            "WireDecimal must export as string in TS bindings:\n{ts}"
+        );
+        assert!(
+            ts.contains("autofillCurrency"),
+            "autofillCurrency must appear in TS bindings"
+        );
+        assert!(
+            ts.contains("ownerEmojis"),
+            "ownerEmojis must appear in TS bindings"
+        );
+        assert!(
+            ts.contains("ownerMode"),
+            "ownerMode must appear in TS bindings"
+        );
+        assert!(
+            ts.contains("AutoBalanceOutcome"),
+            "AutoBalanceOutcome must appear in TS bindings"
+        );
+        assert!(
+            ts.contains("asOfDate"),
+            "camelCase parameter asOfDate must appear in TS bindings"
+        );
+        assert!(
+            ts.contains("SnapshotPublishedEvent"),
+            "SnapshotPublishedEvent must appear in TS bindings"
+        );
+        assert!(
+            ts.contains("\"ledger:snapshot-published\""),
+            "Specta event name must match runtime ledger:snapshot-published:\n{ts}"
+        );
+        assert!(
+            ts.contains("\"ledger:validity-changed\""),
+            "Specta event name must match runtime ledger:validity-changed:\n{ts}"
+        );
+    }
+
+    #[test]
+    fn unified_raw_models_wire_json_roundtrip_and_frontend_input_compat() {
+        // Frontend create-transaction payload: `id: null`, omitted `seq` and `autoTrading`
+        let tx_json = r#"{
+            "id": null,
+            "date": "2026-05-14",
+            "kind": "standard",
+            "status": "cleared",
+            "project": null,
+            "tags": ["daily"],
+            "memo": "Coffee",
+            "postings": [
+                {"account": "Assets:Bank:USD", "amount": "-10.50", "currency": "USD", "payee": "Cafe", "tags": [], "memo": null},
+                {"account": "Expenses:Food:Groceries", "amount": "5.25 + 5.25", "currency": "USD", "payee": "Cafe", "tags": [], "memo": null}
+            ]
+        }"#;
+        let tx: RawTransaction = serde_json::from_str(tx_json).unwrap();
+        assert!(tx.id.is_unassigned());
+        assert_eq!(tx.date, d(2026, 5, 14));
+        assert_eq!(tx.postings[0].amount, amt("-10.50"));
+        assert_eq!(tx.postings[1].amount, amt("5.25 + 5.25"));
+        assert_eq!(tx.postings[1].amount.sum(), dec("10.50"));
+        assert!(!tx.postings[0].auto_trading);
+
+        let serialized = serde_json::to_value(&tx).unwrap();
+        assert_eq!(serialized["id"], 0);
+        assert_eq!(serialized["date"], "2026-05-14");
+        assert!(serialized.get("seq").is_none());
+        assert_eq!(serialized["postings"][0]["amount"], "-10.50");
+        assert_eq!(serialized["postings"][1]["amount"], "5.25 + 5.25");
+        assert_eq!(serialized["postings"][0]["autoTrading"], false);
+        assert!(serialized["postings"][0].get("auto_trading").is_none());
+
+        // Frontend create-balance-assertion payload: omitted `id`
+        let bal_json = r#"{
+            "date": "2026-05-14",
+            "account": "Assets:Bank:USD",
+            "amount": "100.00",
+            "currency": "USD"
+        }"#;
+        let bal: RawBalanceAssertion = serde_json::from_str(bal_json).unwrap();
+        assert!(bal.id.is_unassigned());
+        assert_eq!(bal.date, d(2026, 5, 14));
+        assert_eq!(bal.amount, dec("100.00"));
+
+        // Frontend RegisterFilter payload: camelCase keys, null/ISO dates, lowercase tagScope
+        let filter_json = r#"{
+            "dateFrom": "2026-05-01",
+            "dateTo": null,
+            "accountPrefix": "Expenses:Food",
+            "project": null,
+            "tag": "daily",
+            "tagScope": "posting",
+            "payee": null,
+            "status": null,
+            "kind": null,
+            "search": null
+        }"#;
+        let filter: RegisterFilter = serde_json::from_str(filter_json).unwrap();
+        assert_eq!(filter.date_from, Some(d(2026, 5, 1)));
+        assert_eq!(filter.date_to, None);
+        assert_eq!(filter.account_prefix.as_deref(), Some("Expenses:Food"));
+        assert_eq!(filter.tag.as_deref(), Some("daily"));
+        assert_eq!(filter.tag_scope, TagFilterScope::Posting);
+
+        // Diagnostic serializes directly to frontend DiagnosticDto shape (skips internal account/date)
+        let diag = crate::dto::Diagnostic::error(
+            crate::dto::DiagnosticCode::BalanceAssertionMismatch,
+            "mismatch",
+        )
+        .with_entity(EntityId::new(123).unwrap())
+        .with_account("Assets:Bank:USD")
+        .with_date(d(2026, 5, 14));
+        let diag_json = serde_json::to_value(&diag).unwrap();
+        assert_eq!(diag_json["code"], "balance_assertion_mismatch");
+        assert_eq!(diag_json["severity"], "error");
+        assert!(diag_json["file"].is_null());
+        assert_eq!(diag_json["entityId"], 123);
+        assert!(diag_json.get("account").is_none());
+        assert!(diag_json.get("date").is_none());
+
+        // BalanceAssertionResult serializes directly to frontend BalanceAssertionStatusDto shape
+        let res = crate::dto::BalanceAssertionResult {
+            id: EntityId::new(456).unwrap(),
+            date: d(2026, 5, 14),
+            account_id: ledger_core::AccountId(7),
+            account_name: "Assets:Bank:USD".into(),
+            currency_id: ledger_core::CurrencyId(2),
+            currency_code: "USD".into(),
+            expected: dec("-80.50"),
+            actual: dec("-80.50"),
+            difference: dec("0.00"),
+            passed: true,
+        };
+        let res_json = serde_json::to_value(&res).unwrap();
+        assert_eq!(res_json["id"], 456);
+        assert_eq!(res_json["date"], "2026-05-14");
+        assert_eq!(res_json["account"], "Assets:Bank:USD");
+        assert_eq!(res_json["currency"], "USD");
+        assert_eq!(res_json["expected"], "-80.50");
+        assert_eq!(res_json["actual"], "-80.50");
+        assert_eq!(res_json["difference"], "0.00");
+        assert_eq!(res_json["passed"], true);
+        assert!(res_json.get("accountId").is_none());
+        assert!(res_json.get("currencyId").is_none());
+        assert!(res_json.get("accountName").is_none());
+        assert!(res_json.get("currencyCode").is_none());
+    }
+
+    #[test]
+    fn invalid_external_edit_preserves_lkg_and_locks_mutations() {
+        let (dir, state) = sample_disk_state();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Valid tx".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-50.00", "USD", Some("Cafe"), &[]),
+                    posting("Expenses:Food:Groceries", "50.00", "USD", Some("Cafe"), &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Corrupt the journal externally and trigger reload
+        std::fs::write(dir.path().join("journals/2026-05.toml"), "invalid = [toml").unwrap();
+        let summary = commands::reload(&state.manager).unwrap();
+        assert!(!summary.health.is_valid);
+        assert!(summary.health.using_lkg);
+        assert!(summary.health.mutations_locked);
+        assert!(!summary.health.diagnostics.is_empty());
+
+        // Read queries still succeed against LKG snapshot
+        let tree = commands::account_tree(&state.manager, Some("2026-05-14".into())).unwrap();
+        assert_eq!(tree.len(), 5);
+
+        // Mutations must be refused while Invalid/LKG
+        let err = commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                account: "Liabilities:Card:Chase".into(),
+                amount: dec("-50.00"),
+                currency: "USD".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_lowercase().contains("invalid"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn combined_posting_filters_require_same_posting_leg() {
+        let (_dir, state) = sample_disk_state();
+        // Split transaction: leg 1 has Liabilities:Card:Chase + Payee "Chase",
+        // leg 2 has Expenses:Food:Groceries + Payee "Costco" + tag "daily".
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec!["family".into()],
+                memo: "Split payees".into(),
+                postings: vec![
+                    posting(
+                        "Liabilities:Card:Chase",
+                        "-95.00",
+                        "USD",
+                        Some("Chase"),
+                        &[],
+                    ),
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "40.00",
+                        "USD",
+                        Some("Costco"),
+                        &["daily"],
+                    ),
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "35.00",
+                        "USD",
+                        Some("Costco"),
+                        &[],
+                    ),
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "20.00",
+                        "USD",
+                        Some("Market"),
+                        &["daily"],
+                    ),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Cross-leg query (Liabilities:Card:Chase + Costco) must NOT match
+        let cross = commands::register_page(
+            &state.manager,
+            &RegisterPageRequestDto {
+                filter: RegisterFilter {
+                    account_prefix: Some("Liabilities:Card:Chase".into()),
+                    payee: Some("Costco".into()),
+                    ..Default::default()
+                },
+                offset: 0,
+                limit: 50,
+                sort_direction: SortDirectionDto::Desc,
+            },
+        )
+        .unwrap();
+        assert_eq!(cross.total_count, 0);
+        assert_eq!(cross.final_balance, Some(vec![]));
+
+        let check = |payee: Option<&str>, tag: Option<&str>, tag_scope, amount: &str| {
+            let page = commands::register_page(
+                &state.manager,
+                &RegisterPageRequestDto {
+                    filter: RegisterFilter {
+                        account_prefix: Some("Expenses:Food".into()),
+                        payee: payee.map(str::to_owned),
+                        tag: tag.map(str::to_owned),
+                        tag_scope,
+                        ..Default::default()
+                    },
+                    offset: 0,
+                    limit: 50,
+                    sort_direction: SortDirectionDto::Desc,
+                },
+            )
+            .unwrap();
+            assert_eq!(page.total_count, 1);
+            let expected = Some(vec![crate::dto::CurrencyAmountDto {
+                currency: "USD".into(),
+                amount: WireDecimal(amount.into()),
+            }]);
+            assert_eq!(page.rows[0].running_balance, expected);
+            assert_eq!(page.final_balance, expected);
+        };
+        check(Some("Costco"), None, TagFilterScope::Effective, "75.00");
+        check(None, Some("daily"), TagFilterScope::Posting, "60.00");
+        check(
+            Some("Costco"),
+            Some("daily"),
+            TagFilterScope::Effective,
+            "40.00",
+        );
+        check(
+            Some("Costco"),
+            Some("family"),
+            TagFilterScope::Effective,
+            "75.00",
+        );
+        check(None, Some("family"), TagFilterScope::Transaction, "95.00");
+    }
+
+    #[test]
+    fn historical_views_do_not_leak_future_activity_or_assertions() {
+        let (_dir, state) = sample_disk_state();
+
+        // Early May expense: 2026-05-10 ($30)
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 10),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Early May".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-30.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "30.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Late May expense: 2026-05-25 ($70)
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 25),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Late May".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-70.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "70.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Two assertions on Liabilities:Card:Chase: April 30 ($0) and May 31 (-$100)
+        commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 4, 30),
+                account: "Liabilities:Card:Chase".into(),
+                amount: dec("0.00"),
+                currency: "USD".into(),
+            },
+        )
+        .unwrap();
+        commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 31),
+                account: "Liabilities:Card:Chase".into(),
+                amount: dec("-100.00"),
+                currency: "USD".into(),
+            },
+        )
+        .unwrap();
+
+        // 1. Overview as of 2026-05-15 for month 2026-05 must ONLY count May 10 ($30), NOT May 25 ($70)
+        let mid_may =
+            commands::overview(&state.manager, Some("2026-05-15".into()), Some("2026-05".into()))
+                .unwrap();
+        assert_eq!(mid_may.monthly_expenses.native_breakdown.len(), 1);
+        assert_eq!(mid_may.monthly_expenses.native_breakdown[0].amount.0, "30.00");
+
+        // 2. Overview as of 2026-04-15 for future month 2026-05 must show ZERO May activity
+        let before_may =
+            commands::overview(&state.manager, Some("2026-04-15".into()), Some("2026-05".into()))
+                .unwrap();
+        assert!(before_may.monthly_expenses.native_breakdown.is_empty());
+
+        // 3. Account tree as of 2026-04-30 must show April 30 assertion, NOT May 31 assertion
+        fn find_node<'a>(
+            nodes: &'a [crate::dto::AccountTreeNodeDto],
+            name: &str,
+        ) -> Option<&'a crate::dto::AccountTreeNodeDto> {
+            for n in nodes {
+                if n.name == name {
+                    return Some(n);
+                }
+                if let Some(found) = find_node(&n.children, name) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        let tree_apr30 = commands::account_tree(&state.manager, Some("2026-04-30".into())).unwrap();
+        let chase_apr30 = find_node(&tree_apr30, "Liabilities:Card:Chase").unwrap();
+        assert_eq!(
+            chase_apr30.latest_assertion.as_ref().unwrap().date,
+            d(2026, 4, 30)
+        );
+
+        // 4. Account tree as of 2026-04-01 must show NO assertion (none on or before Apr 1)
+        let tree_apr01 = commands::account_tree(&state.manager, Some("2026-04-01".into())).unwrap();
+        let chase_apr01 = find_node(&tree_apr01, "Liabilities:Card:Chase").unwrap();
+        assert!(chase_apr01.latest_assertion.is_none());
+    }
+
+    #[test]
+    fn first_time_open_or_init_seeds_starter_accounts_and_allows_immediate_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::open_or_init(dir.path(), "CNY").unwrap();
+        let summary = commands::workspace_summary(&state.manager);
+        assert!(!summary.can_undo, "fresh workspace should have empty undo stack");
+
+        let catalog = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert!(catalog.accounts.iter().any(|a| a.name == "Assets:Bank:Checking"));
+        assert!(catalog.accounts.iter().any(|a| a.name == "Liabilities:CreditCard"));
+        assert!(catalog.accounts.iter().any(|a| a.name == "Equity:OpeningBalances"));
+        assert!(catalog.accounts.iter().any(|a| a.name == "Income:Salary"));
+        assert!(catalog.accounts.iter().any(|a| a.name == "Expenses:Food"));
+
+        // First-time user can immediately save a transaction
+        let res = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "First coffee".into(),
+                postings: vec![
+                    posting("Assets:Bank:Checking", "-28.00", "CNY", Some("Coffee Shop"), &[]),
+                    posting("Expenses:Food", "28.00", "CNY", Some("Coffee Shop"), &[]),
+                ],
+            },
+        )
+        .expect("first-time workspace must accept valid transaction immediately");
+        assert_eq!(res.summary.tx_count, 1);
+
+        // Default asOfDate when None must be today (not last tx date)
+        let today = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+        let ov = commands::overview(&state.manager, None, None).unwrap();
+        assert_eq!(ov.as_of_date, today);
+    }
+
+    #[test]
+    fn editing_transaction_preserves_seq_and_register_orders_by_seq() {
+        let (_dir, state) = sample_disk_state();
+        let date = NaiveDate::from_ymd_opt(2026, 5, 14).unwrap();
+        // Insert two same-day txs via manager with explicit seq values opposite to ID order
+        let out_first_id = state
+            .manager
+            .upsert_transaction(RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date,
+                status: TransactionStatus::Cleared,
+                kind: TransactionKind::Standard,
+                seq: Some(20),
+                project: None,
+                tags: vec![],
+                memo: "Second by seq".into(),
+                postings: vec![
+                    RawPosting {
+                        account: "Liabilities:Card:Chase".into(),
+                        amount: amt("-10.00"),
+                        currency: "USD".into(),
+                        payee: None,
+                        tags: vec![],
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                    RawPosting {
+                        account: "Expenses:Food:Groceries".into(),
+                        amount: amt("10.00"),
+                        currency: "USD".into(),
+                        payee: None,
+                        tags: vec![],
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                ],
+            })
+            .unwrap();
+        let out_second_id = state
+            .manager
+            .upsert_transaction(RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date,
+                status: TransactionStatus::Cleared,
+                kind: TransactionKind::Standard,
+                seq: Some(10),
+                project: None,
+                tags: vec![],
+                memo: "First by seq".into(),
+                postings: vec![
+                    RawPosting {
+                        account: "Liabilities:Card:Chase".into(),
+                        amount: amt("-20.00"),
+                        currency: "USD".into(),
+                        payee: None,
+                        tags: vec![],
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                    RawPosting {
+                        account: "Expenses:Food:Groceries".into(),
+                        amount: amt("20.00"),
+                        currency: "USD".into(),
+                        payee: None,
+                        tags: vec![],
+                        links: vec![],
+                        memo: None,
+                        auto_trading: false,
+                    },
+                ],
+            })
+            .unwrap();
+        let id_seq20 = out_first_id.entity_id.unwrap();
+        let id_seq10 = out_second_id.entity_id.unwrap();
+        assert!(id_seq10 > id_seq20);
+
+        // Edit the seq=10 tx via IPC save_transaction -> must preserve seq=10!
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::new(id_seq10).unwrap(),
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "First by seq (edited)".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-25.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "25.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        let page_asc = commands::register_page(
+            &state.manager,
+            &RegisterPageRequestDto {
+                filter: RegisterFilter::default(),
+                offset: 0,
+                limit: 10,
+                sort_direction: SortDirectionDto::Asc,
+            },
+        )
+        .unwrap();
+        assert_eq!(page_asc.rows.len(), 2);
+        assert_eq!(page_asc.rows[0].transaction.as_ref().unwrap().id.raw(), id_seq10);
+        assert_eq!(page_asc.rows[1].transaction.as_ref().unwrap().id.raw(), id_seq20);
+    }
+
+    #[test]
+    fn register_filter_options_respect_cutoff_tag_scope_and_same_leg() {
+        let (_dir, state) = sample_disk_state();
+        let cutoff = d(2026, 1, 1);
+        for (date, account, payee) in [
+            (cutoff, "Assets:Bank:USD", "Bank"),
+            (d(2026, 1, 2), "Liabilities:Card:Chase", "Card"),
+        ] {
+            state
+                .manager
+                .upsert_transaction(RawTransaction {
+                    id: EntityId::UNASSIGNED,
+                    date,
+                    seq: None,
+                    status: TransactionStatus::Cleared,
+                    kind: TransactionKind::Standard,
+                    project: None,
+                    tags: vec!["family".into()],
+                    memo: "groceries".into(),
+                    postings: vec![
+                        posting(account, "-1", "USD", Some(payee), &["payment"]),
+                        posting(
+                            "Expenses:Food:Groceries",
+                            "1",
+                            "USD",
+                            Some("Market"),
+                            &["food"],
+                        ),
+                    ],
+                })
+                .unwrap();
+        }
+
+        let mut filter = RegisterFilter {
+            tag: Some("payment".into()),
+            payee: Some("Market".into()),
+            ..Default::default()
+        };
+        let options = |filter: &RegisterFilter| {
+            state
+                .manager
+                .with_ledger(|ledger| {
+                    crate::mapper::register_filter_options(ledger, filter, Some(cutoff))
+                })
+                .unwrap()
+        };
+
+        let result = options(&filter);
+        assert_eq!(result.tags, ["family", "food"]);
+        assert_eq!(result.payees, ["Bank"]);
+        assert_eq!(
+            result.accounts,
+            ["Assets:Bank:USD", "Expenses:Food:Groceries"]
+        );
+
+        filter.account_prefix = Some("Expenses".into());
+        filter.tag = Some("family".into());
+        filter.tag_scope = TagFilterScope::Posting;
+        assert!(options(&filter).payees.is_empty());
+        assert_eq!(options(&filter).tags, ["food"]);
+        filter.tag_scope = TagFilterScope::Transaction;
+        assert_eq!(options(&filter).payees, ["Market"]);
+        assert_eq!(options(&filter).tags, ["family"]);
+        filter.date_from = Some(d(2026, 1, 2));
+        let empty = options(&filter);
+        assert!(empty.payees.is_empty() && empty.tags.is_empty());
+        assert_eq!(empty.accounts, result.accounts);
+    }
+
+    #[test]
+    fn register_balances_sum_filtered_activity_in_sequence_order_and_native_currencies() {
+        let (_dir, state) = sample_disk_state();
+        let account = "Expenses:Food:Groceries";
+        let first = d(2026, 1, 1);
+        let second = d(2026, 1, 2);
+        for (date, seq, memo, ccy, bank, amount, opposite) in [
+            (
+                first,
+                20,
+                "later",
+                "CNY",
+                "Assets:Bank:CNY",
+                "0.02",
+                "-0.02",
+            ),
+            (
+                first,
+                10,
+                "earlier",
+                "CNY",
+                "Assets:Bank:CNY",
+                "0.01",
+                "-0.01",
+            ),
+            (second, 0, "latest", "USD", "Assets:Bank:USD", "30", "-30"),
+        ] {
+            state
+                .manager
+                .upsert_transaction(RawTransaction {
+                    id: EntityId::UNASSIGNED,
+                    date,
+                    seq: Some(seq),
+                    status: TransactionStatus::Cleared,
+                    kind: TransactionKind::Standard,
+                    project: None,
+                    tags: vec![],
+                    memo: memo.into(),
+                    postings: vec![
+                        posting(account, amount, ccy, None, &[]),
+                        posting(bank, opposite, ccy, None, &[]),
+                    ],
+                })
+                .unwrap();
+        }
+
+        let request = RegisterPageRequestDto {
+            filter: RegisterFilter {
+                account_prefix: Some("Expenses:Food".into()),
+                ..Default::default()
+            },
+            offset: 0,
+            limit: 1,
+            sort_direction: SortDirectionDto::Desc,
+        };
+        let query = |req: &RegisterPageRequestDto| {
+            serde_json::to_value(commands::register_page(&state.manager, req).unwrap()).unwrap()
+        };
+        let page = query(&request);
+        let usd = serde_json::json!([{"currency": "USD", "amount": "30"}]);
+        let cny = serde_json::json!([{"currency": "CNY", "amount": "0.03"}]);
+        assert_eq!(page["rows"][0]["runningBalance"], usd);
+        assert_eq!(page["totalCount"], 3);
+        assert_eq!(page["finalBalance"], serde_json::json!([cny[0], usd[0]]));
+
+        let middle = query(&RegisterPageRequestDto {
+            offset: 1,
+            ..request.clone()
+        });
+        assert_eq!(middle["rows"][0]["runningBalance"], cny);
+        assert_eq!(middle["finalBalance"], page["finalBalance"]);
+        let earliest = query(&RegisterPageRequestDto {
+            sort_direction: SortDirectionDto::Asc,
+            ..request.clone()
+        });
+        assert_eq!(earliest["rows"][0]["runningBalance"][0]["amount"], "0.01");
+        let filtered = query(&RegisterPageRequestDto {
+            filter: RegisterFilter {
+                date_from: Some(first),
+                date_to: Some(first),
+                search: Some("later".into()),
+                ..request.filter.clone()
+            },
+            ..request.clone()
+        });
+        let later_only = serde_json::json!([{"currency": "CNY", "amount": "0.02"}]);
+        assert_eq!(filtered["rows"][0]["runningBalance"], later_only);
+        assert_eq!(filtered["finalBalance"], later_only);
+        let unfiltered = query(&RegisterPageRequestDto {
+            filter: RegisterFilter::default(),
+            ..request
+        });
+        assert!(unfiltered.get("finalBalance").is_none());
+        assert!(unfiltered["rows"][0].get("runningBalance").is_none());
+    }
+
+    #[test]
+    fn stale_edit_of_deleted_transaction_fails_without_resurrecting() {
+        let (_dir, state) = sample_disk_state();
+        let created = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "To be deleted".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-15.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "15.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        let deleted_id = created.entity_id.unwrap();
+
+        commands::remove_transaction(&state.manager, deleted_id).unwrap();
+        assert_eq!(commands::workspace_summary(&state.manager).tx_count, 0);
+
+        // Attempt stale edit with the deleted ID -> must fail cleanly, never resurrect!
+        let err = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::new(deleted_id).unwrap(),
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Should not resurrect".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-15.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "15.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_lowercase().contains("not found"),
+            "expected NotFound error on stale edit, got: {err}"
+        );
+        assert_eq!(commands::workspace_summary(&state.manager).tx_count, 0);
+    }
+
+    #[test]
+    fn dropping_app_state_with_subscriber_and_watcher_releases_app_lock_immediately() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let state = AppState::open_or_init(dir.path(), "CNY").unwrap();
+            state.subscribe(|_ev| {});
+            state.start_watcher(Duration::from_millis(50)).unwrap();
+
+            // While AppState is alive, a second exclusive open must fail with AlreadyLocked
+            let err = WorkspaceManager::open(dir.path());
+            assert!(err.is_err(), "app.lock must be held while AppState is alive");
+        }
+
+        // Immediately after dropping AppState, reopening exclusively MUST succeed!
+        let reopened = WorkspaceManager::open(dir.path())
+            .expect("app.lock must be released immediately on AppState drop");
+        assert!(reopened.is_valid());
+    }
+
+    #[test]
+    fn end_to_end_disk_commands_exchange_assertion_undo_and_external_conflict_refusal() {
+        let (dir, state) = sample_disk_state();
+
+        // 1. Standard expense transaction (posting-level payee + tx & posting tags)
+        let res = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec!["shared".into()],
+                memo: "Costco groceries".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-80.50", "USD", Some("Costco"), &[]),
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "80.50",
+                        "USD",
+                        Some("Costco"),
+                        &["daily"],
+                    ),
+                ],
+            },
+        )
+        .expect("upsert standard tx");
+        let tx_id = res.entity_id.unwrap();
+        assert!(tx_id > 0 && tx_id <= JS_MAX_SAFE_INTEGER);
+        assert!(dir.path().join("journals/2026-05.toml").exists());
+
+        // 2. Multi-currency exchange auto-generating & persisting Equity:Trading:<CCY>
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 15),
+                kind: TransactionKind::Exchange,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "USD to CNY".into(),
+                postings: vec![
+                    posting("Assets:Bank:USD", "-100.00", "USD", Some("Wise"), &[]),
+                    posting("Assets:Bank:CNY", "720.50", "CNY", Some("Wise"), &[]),
+                ],
+            },
+        )
+        .expect("upsert exchange tx");
+
+        // 3. End-of-Day BalanceAssertion
+        let bal_res = commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 15),
+                account: "Liabilities:Card:Chase".into(),
+                amount: dec("-80.50"),
+                currency: "USD".into(),
+            },
+        )
+        .expect("create balance assertion");
+        assert!(
+            bal_res
+                .summary
+                .undo_label
+                .as_deref()
+                .is_some_and(|l| l.contains("balance assertion")),
+            "undo_label should come directly from WorkspaceManager UndoStack: {:?}",
+            bal_res.summary.undo_label
+        );
+
+        // 4. Verify AccountTree, Overview, Register, Autocomplete
+        let tree = commands::account_tree(&state.manager, Some("2026-05-15".into())).unwrap();
+        assert_eq!(tree.len(), 5);
+        let overview =
+            commands::overview(&state.manager, Some("2026-05-15".into()), Some("2026-05".into()))
+                .unwrap();
+        assert_eq!(overview.fx_coverage_status, ValuationStatusDto::Complete);
+        assert_eq!(overview.display_currency, "CNY");
+
+        let page = commands::register_page(
+            &state.manager,
+            &RegisterPageRequestDto {
+                filter: RegisterFilter::default(),
+                offset: 0,
+                limit: 50,
+                sort_direction: SortDirectionDto::Desc,
+            },
+        )
+        .unwrap();
+        assert_eq!(page.total_count, 3); // 2 txs + 1 balance assertion
+
+        let catalog = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert!(catalog.payees.iter().any(|p| p.name == "Costco"));
+        assert!(catalog.tags.iter().any(|t| t.name == "daily"));
+
+        // 5. Version-preconditioned Undo & Redo
+        let u = commands::undo(&state.manager).unwrap();
+        assert!(u.applied);
+        assert_eq!(u.summary.balance_assertion_count, 0);
+        assert!(u.summary.redo_label.is_some());
+        let r = commands::redo(&state.manager).unwrap();
+        assert!(r.applied);
+        assert_eq!(r.summary.balance_assertion_count, 1);
+
+        // 6. External edit breaks undo precondition -> Undo refuses cleanly without panic/error
+        let journal_path = dir.path().join("journals/2026-05.toml");
+        let mut raw = std::fs::read_to_string(&journal_path).unwrap();
+        raw.push_str("\n# external comment\n");
+        std::fs::write(&journal_path, raw).unwrap();
+
+        let refused = commands::undo(&state.manager).unwrap();
+        assert!(!refused.applied);
+        assert!(refused.conflict_reason.is_some());
+    }
+
+    #[test]
+    fn mutations_emit_snapshot_published_without_redundant_validity_changed() {
+        use std::sync::{Arc, Mutex};
+
+        let (dir, state) = sample_disk_state();
+        let events: Arc<Mutex<Vec<WorkspaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&events);
+        state.subscribe(move |ev| {
+            recorded.lock().unwrap().push(ev);
+        });
+
+        let created_tx = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Delete event test".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-25.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "25.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        let tx_id = created_tx.entity_id.unwrap();
+
+        let created_bal = commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                account: "Liabilities:Card:Chase".into(),
+                amount: dec("-25.00"),
+                currency: "USD".into(),
+            },
+        )
+        .unwrap();
+        let bal_id = created_bal.entity_id.unwrap();
+
+        events.lock().unwrap().clear();
+
+        // Deleting a passing balance assertion emits ONLY SnapshotPublished (no redundant ValidityChanged)
+        let del_bal = commands::remove_balance_assertion(&state.manager, bal_id).unwrap();
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![WorkspaceEvent::SnapshotPublished {
+                version: del_bal.snapshot_version
+            }]
+        );
+
+        // Valid-to-valid balance assertion mismatch change MUST emit ValidityChanged (both introducing and clearing)
+        events.lock().unwrap().clear();
+        let mismatch_bal = commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                account: "Liabilities:Card:Chase".into(),
+                amount: dec("-99.00"),
+                currency: "USD".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(mismatch_bal.summary.health.diagnostics.len(), 1);
+        assert!(mismatch_bal.summary.health.is_valid);
+        {
+            let recorded = events.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert_eq!(
+                recorded[0],
+                WorkspaceEvent::SnapshotPublished {
+                    version: mismatch_bal.snapshot_version
+                }
+            );
+            assert!(matches!(
+                &recorded[1],
+                WorkspaceEvent::ValidityChanged { status, .. }
+                    if status.is_valid && status.diagnostics.len() == 1
+            ));
+        }
+
+        events.lock().unwrap().clear();
+        let cleared_mismatch =
+            commands::remove_balance_assertion(&state.manager, mismatch_bal.entity_id.unwrap())
+                .unwrap();
+        assert!(cleared_mismatch.summary.health.diagnostics.is_empty());
+        {
+            let recorded = events.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert_eq!(
+                recorded[0],
+                WorkspaceEvent::SnapshotPublished {
+                    version: cleared_mismatch.snapshot_version
+                }
+            );
+            assert!(matches!(
+                &recorded[1],
+                WorkspaceEvent::ValidityChanged { status, .. }
+                    if status.is_valid && status.diagnostics.is_empty()
+            ));
+        }
+
+        events.lock().unwrap().clear();
+
+        // Deleting a transaction with unchanged health emits ONLY SnapshotPublished (no redundant ValidityChanged)
+        let del_tx = commands::remove_transaction(&state.manager, tx_id).unwrap();
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![WorkspaceEvent::SnapshotPublished {
+                version: del_tx.snapshot_version
+            }]
+        );
+
+        // External corruption triggers ValidityChanged (is_valid = false)
+        events.lock().unwrap().clear();
+        let journal_path = dir.path().join("journals/2026-05.toml");
+        let valid_backup = std::fs::read_to_string(&journal_path).unwrap();
+        std::fs::write(&journal_path, "broken = [toml").unwrap();
+        let invalid_summary = commands::reload(&state.manager).unwrap();
+        assert!(!invalid_summary.health.is_valid);
+        {
+            let recorded = events.lock().unwrap();
+            assert_eq!(recorded.len(), 1);
+            assert!(matches!(
+                &recorded[0],
+                WorkspaceEvent::ValidityChanged { status, .. } if !status.is_valid
+            ));
+        }
+
+        // Reloading the exact same broken journal twice with identical invalid health MUST NOT emit a redundant ValidityChanged
+        events.lock().unwrap().clear();
+        let invalid_summary_again = commands::reload(&state.manager).unwrap();
+        assert!(!invalid_summary_again.health.is_valid);
+        assert_eq!(invalid_summary_again.health, invalid_summary.health);
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "identical invalid reload must not re-emit ValidityChanged"
+        );
+
+        // External recovery emits both SnapshotPublished and ValidityChanged (is_valid = true)
+        events.lock().unwrap().clear();
+        std::fs::write(&journal_path, valid_backup).unwrap();
+        let recovered_summary = commands::reload(&state.manager).unwrap();
+        assert!(recovered_summary.health.is_valid);
+        {
+            let recorded = events.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert_eq!(
+                recorded[0],
+                WorkspaceEvent::SnapshotPublished {
+                    version: recovered_summary.snapshot_version
+                }
+            );
+            assert!(matches!(
+                &recorded[1],
+                WorkspaceEvent::ValidityChanged { status, .. } if status.is_valid
+            ));
+        }
+
+        // Adding then clearing the last sync-conflict copy emits ValidityChanged on BOTH transitions
+        events.lock().unwrap().clear();
+        let conflict_copy = dir.path().join("journals/2026-05 (conflicted copy).toml");
+        std::fs::write(&conflict_copy, "# sync conflict copy").unwrap();
+        let conflict_summary = commands::reload(&state.manager).unwrap();
+        assert_eq!(conflict_summary.health.sync_conflict_files.len(), 1);
+        {
+            let recorded = events.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert_eq!(
+                recorded[0],
+                WorkspaceEvent::SnapshotPublished {
+                    version: conflict_summary.snapshot_version
+                }
+            );
+            assert!(matches!(
+                &recorded[1],
+                WorkspaceEvent::ValidityChanged { status, .. }
+                    if status.is_valid && status.sync_conflict_files.len() == 1
+            ));
+        }
+
+        events.lock().unwrap().clear();
+        std::fs::remove_file(&conflict_copy).unwrap();
+        let cleared_summary = commands::reload(&state.manager).unwrap();
+        assert!(cleared_summary.health.sync_conflict_files.is_empty());
+        {
+            let recorded = events.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert_eq!(
+                recorded[0],
+                WorkspaceEvent::SnapshotPublished {
+                    version: cleared_summary.snapshot_version
+                }
+            );
+            assert!(matches!(
+                &recorded[1],
+                WorkspaceEvent::ValidityChanged { status, .. }
+                    if status.is_valid && status.sync_conflict_files.is_empty()
+            ));
+        }
+    }
+
+    #[test]
+    fn autocomplete_catalog_keeps_registered_tags_and_counts_only_live_usage() {
+        let (_dir, state) = sample_disk_state();
+
+        let created = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec!["ephemeral-tx-tag".into()],
+                memo: "One-off vendor".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-19.99", "USD", Some("GhostVendor"), &[]),
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "19.99",
+                        "USD",
+                        Some("GhostVendor"),
+                        &["ephemeral-posting-tag"],
+                    ),
+                ],
+            },
+        )
+        .unwrap();
+        let tx_id = created.entity_id.unwrap();
+
+        let cat1 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert!(cat1.payees.iter().any(|p| p.name == "GhostVendor" && p.usage_count == 2));
+        assert!(cat1.tags.iter().any(|t| t.name == "ephemeral-tx-tag" && t.usage_count == 2));
+        assert!(cat1
+            .tags
+            .iter()
+            .any(|t| t.name == "ephemeral-posting-tag" && t.usage_count == 1));
+
+        commands::remove_transaction(&state.manager, tx_id).unwrap();
+        let cat2 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert!(!cat2.payees.iter().any(|p| p.name == "GhostVendor"));
+        for name in ["ephemeral-tx-tag", "ephemeral-posting-tag"] {
+            let tag = cat2.tags.iter().find(|t| t.name == name).unwrap();
+            assert_eq!(tag.usage_count, 0);
+            assert!(tag.last_used_date.is_none());
+        }
+
+        let u = commands::undo(&state.manager).unwrap();
+        assert!(u.applied);
+        let cat3 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert!(cat3.payees.iter().any(|p| p.name == "GhostVendor" && p.usage_count == 2));
+        assert!(cat3.tags.iter().any(|t| t.name == "ephemeral-tx-tag" && t.usage_count == 2));
+        assert!(cat3
+            .tags
+            .iter()
+            .any(|t| t.name == "ephemeral-posting-tag" && t.usage_count == 1));
+
+        assert!(commands::undo(&state.manager).unwrap().applied);
+        let cat4 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert!(!cat4.tags.iter().any(|t| t.name == "ephemeral-tx-tag"));
+        assert!(!cat4.tags.iter().any(|t| t.name == "ephemeral-posting-tag"));
+    }
+
+    #[test]
+    fn issue_7_autocomplete_catalog_computes_history_autofill_currency_and_all_currencies() {
+        let (_dir, state) = sample_disk_state();
+
+        // Initially: restricted single-currency accounts autofill their allowed currency,
+        // unrestricted accounts with no history have autofill_currency = None,
+        // and catalog.currencies contains all interned + display currencies.
+        let cat0 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert_eq!(cat0.currencies, vec!["CNY".to_string(), "USD".to_string()]);
+        let find_acc = |cat: &crate::dto::AutocompleteCatalogDto, name: &str| {
+            cat.accounts.iter().find(|a| a.name == name).unwrap().clone()
+        };
+        assert_eq!(find_acc(&cat0, "Assets:Bank:USD").autofill_currency.as_deref(), Some("USD"));
+        assert_eq!(find_acc(&cat0, "Assets:Bank:CNY").autofill_currency.as_deref(), Some("CNY"));
+        assert_eq!(find_acc(&cat0, "Expenses:Food:Groceries").autofill_currency, None);
+
+        // Two historical CNY postings on Expenses:Food:Groceries in April
+        for day in [10, 12] {
+            commands::save_transaction(
+                &state.manager,
+                RawTransaction {
+                    id: EntityId::UNASSIGNED,
+                    date: d(2026, 4, day),
+                    kind: TransactionKind::Standard,
+                    status: TransactionStatus::Cleared,
+                    seq: None,
+                    project: None,
+                    tags: vec![],
+                    memo: "CNY groceries".into(),
+                    postings: vec![
+                        posting("Assets:Bank:CNY", "-50.00", "CNY", None, &[]),
+                        posting("Expenses:Food:Groceries", "50.00", "CNY", None, &[]),
+                    ],
+                },
+            )
+            .unwrap();
+        }
+        let cat1 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert_eq!(
+            find_acc(&cat1, "Expenses:Food:Groceries").autofill_currency.as_deref(),
+            Some("CNY")
+        );
+
+        // More recent USD posting in May -> recency wins for Expenses:Food:Groceries
+        let usd_tx = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "USD groceries".into(),
+                postings: vec![
+                    posting("Assets:Bank:USD", "-30.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "30.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        let cat2 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert_eq!(
+            find_acc(&cat2, "Expenses:Food:Groceries").autofill_currency.as_deref(),
+            Some("USD")
+        );
+
+        // Deleting the May USD tx reverts autofill_currency back to CNY; undo restores USD
+        commands::remove_transaction(&state.manager, usd_tx.entity_id.unwrap()).unwrap();
+        let cat3 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert_eq!(
+            find_acc(&cat3, "Expenses:Food:Groceries").autofill_currency.as_deref(),
+            Some("CNY")
+        );
+        commands::undo(&state.manager).unwrap();
+        let cat4 = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert_eq!(
+            find_acc(&cat4, "Expenses:Food:Groceries").autofill_currency.as_deref(),
+            Some("USD")
+        );
+    }
+
+    #[test]
+    fn issue_7_multi_term_posting_amounts_save_persist_and_reload() {
+        let (dir, state) = sample_disk_state();
+
+        let saved = commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Split receipt items".into(),
+                postings: vec![
+                    posting("Assets:Bank:USD", "-44.7", "USD", Some("Market"), &[]),
+                    posting("Expenses:Food:Groceries", "22.3 + 22.4", "USD", Some("Market"), &[]),
+                ],
+            },
+        )
+        .expect("multi-term posting should save");
+        assert_eq!(saved.summary.tx_count, 1);
+
+        // Verify raw expression persisted in TOML on disk
+        let journal = std::fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap();
+        assert!(
+            journal.contains(r#"amount = "22.3 + 22.4""#),
+            "TOML must preserve raw expression text:\n{journal}"
+        );
+
+        // Verify reload + register_page return exact expression text and exact balance
+        let summary = commands::reload(&state.manager).unwrap();
+        assert!(summary.health.is_valid);
+        let page = commands::register_page(
+            &state.manager,
+            &RegisterPageRequestDto {
+                filter: RegisterFilter::default(),
+                offset: 0,
+                limit: 10,
+                sort_direction: SortDirectionDto::Desc,
+            },
+        )
+        .unwrap();
+        let tx = page.rows[0].transaction.as_ref().unwrap();
+        assert_eq!(tx.postings[1].amount.to_string(), "22.3 + 22.4");
+        assert_eq!(tx.postings[1].amount.sum(), dec("44.7"));
+    }
+
+    #[test]
+    fn issue_7_auto_balance_command_handles_expressions_exchange_empty_ccy_and_errors() {
+        // 1. Multi-term expressions balance accurately via backend
+        let res = commands::auto_balance(&AutoBalanceRequestDto {
+            postings: vec![
+                AutoBalancePostingInputDto {
+                    amount: "22.3 + 22.4".into(),
+                    currency: "AUD".into(),
+                },
+                AutoBalancePostingInputDto {
+                    amount: "-10 + 2.5".into(),
+                    currency: "AUD".into(),
+                },
+                AutoBalancePostingInputDto {
+                    amount: "".into(),
+                    currency: "".into(),
+                },
+            ],
+            target_index: 2,
+            kind: TransactionKind::Standard,
+        });
+        assert_eq!(
+            res,
+            AutoBalanceOutcomeDto::Filled {
+                currency: "AUD".into(),
+                amount: WireDecimal("-37.2".into()),
+            }
+        );
+        // Verify JSON wire format matches frontend contract
+        let v = serde_json::to_value(&res).unwrap();
+        assert_eq!(v["kind"], "filled");
+        assert_eq!(v["currency"], "AUD");
+        assert_eq!(v["amount"], "-37.2");
+
+        // 2. Multi-currency populated rows return switch-exchange
+        let ex = commands::auto_balance(&AutoBalanceRequestDto {
+            postings: vec![
+                AutoBalancePostingInputDto {
+                    amount: "-100.00".into(),
+                    currency: "USD".into(),
+                },
+                AutoBalancePostingInputDto {
+                    amount: "720.50".into(),
+                    currency: "CNY".into(),
+                },
+            ],
+            target_index: 1,
+            kind: TransactionKind::Standard,
+        });
+        assert_eq!(ex, AutoBalanceOutcomeDto::SwitchExchange);
+        assert_eq!(serde_json::to_value(&ex).unwrap()["kind"], "switch-exchange");
+
+        // 3. Empty currencies on all rows preserves empty currency and calculates amount
+        let empty_ccy = commands::auto_balance(&AutoBalanceRequestDto {
+            postings: vec![
+                AutoBalancePostingInputDto {
+                    amount: "-12.50 - 7.50".into(),
+                    currency: "".into(),
+                },
+                AutoBalancePostingInputDto {
+                    amount: "".into(),
+                    currency: "".into(),
+                },
+            ],
+            target_index: 1,
+            kind: TransactionKind::Standard,
+        });
+        assert_eq!(
+            empty_ccy,
+            AutoBalanceOutcomeDto::Filled {
+                currency: "".into(),
+                amount: WireDecimal("20.00".into()),
+            }
+        );
+
+        // 4. Invalid expression returns structured error
+        let err = commands::auto_balance(&AutoBalanceRequestDto {
+            postings: vec![
+                AutoBalancePostingInputDto {
+                    amount: "22.3 * 2".into(),
+                    currency: "USD".into(),
+                },
+                AutoBalancePostingInputDto {
+                    amount: "".into(),
+                    currency: "USD".into(),
+                },
+            ],
+            target_index: 1,
+            kind: TransactionKind::Standard,
+        });
+        assert!(matches!(err, AutoBalanceOutcomeDto::Error { .. }));
+    }
+
+    #[test]
+    fn workspace_summary_exposes_owner_emojis_only_in_owner_mode() {
+        let (dir, state) = sample_disk_state();
+        let config_path = dir.path().join("workspace.toml");
+        let config = "schema_version = 1\ndisplay_currency = \"CNY\"\ndisplay_precision = 2\nfx_stale_days = 7\n";
+        let emojis = "[owner_emojis]\nBohan = \"🧑‍💻\"\nFamily = \"🏠\"\n";
+        std::fs::write(&config_path, format!("{config}\n{emojis}")).unwrap();
+        let disabled = commands::reload(&state.manager).unwrap();
+        assert!(disabled.health.is_valid);
+        assert!(!disabled.owner_mode);
+        assert!(disabled.owner_emojis.is_empty());
+
+        std::fs::write(&config_path, format!("{config}owner_mode = true\n\n{emojis}")).unwrap();
+        let summary = commands::reload(&state.manager).unwrap();
+        assert!(summary.health.is_valid);
+        assert!(summary.owner_mode);
+        assert_eq!(
+            summary.owner_emojis.get("Bohan").map(String::as_str),
+            Some("🧑‍💻")
+        );
+        assert_eq!(
+            summary.owner_emojis.get("Family").map(String::as_str),
+            Some("🏠")
+        );
+
+        let wire = serde_json::to_value(&summary).unwrap();
+        assert_eq!(wire["ownerMode"], true);
+        assert_eq!(wire["ownerEmojis"]["Bohan"], "🧑‍💻");
+        assert_eq!(wire["ownerEmojis"]["Family"], "🏠");
+    }
+
+    #[test]
+    fn sync_fx_batch_writes_prices_toml_leaves_missing_blank_and_supports_undo_redo() {
+        let (dir, state) = sample_disk_state();
+
+        // Seed a transaction using an unsupported custom currency XYZ alongside USD.
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 12, 7),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: Vec::new(),
+                memo: "Custom currency XYZ".into(),
+                postings: vec![
+                    posting("Expenses:Food:Groceries", "10", "XYZ", None, &[]),
+                    posting("Income:Salary", "-10", "XYZ", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        let targets = state
+            .manager
+            .with_ledger(|l| fx_sync::collect_workspace_fx_currencies(l, "CNY"))
+            .unwrap();
+        assert_eq!(targets, vec!["USD".to_string(), "XYZ".to_string()]);
+
+        // Provider returns USD only (1 CNY = 0.138 USD); XYZ is absent and must stay blank.
+        let mut api_rates = std::collections::HashMap::new();
+        api_rates.insert("USD".to_string(), 0.138);
+        let batch = fx_sync::build_quotes_from_base_rates(
+            d(2026, 12, 7),
+            "CNY",
+            &targets,
+            Some("open.er-api.com"),
+            &api_rates,
+        );
+
+        let res = commands::apply_synced_fx_batch(&state.manager, d(2026, 12, 7), "CNY", batch)
+            .unwrap();
+        assert_eq!(res.synced_count, 1);
+        assert_eq!(res.price_file, "prices/2026.toml");
+        assert_eq!(res.missing_currencies, vec!["XYZ".to_string()]);
+        assert_eq!(res.rates.len(), 2);
+        assert_eq!(res.rates[0].currency, "USD");
+        assert_eq!(res.rates[0].rate, Some(WireDecimal("7.246377".into())));
+        assert_eq!(res.rates[1].currency, "XYZ");
+        assert_eq!(res.rates[1].rate, None);
+
+        // Verify prices/2026.toml on disk contains the new USD/CNY rate, preserves earlier source,
+        // and does NOT write anything for XYZ.
+        let prices_toml = std::fs::read_to_string(dir.path().join("prices/2026.toml")).unwrap();
+        assert!(prices_toml.contains("date = 2026-12-07"));
+        assert!(prices_toml.contains(r#"base = "USD""#));
+        assert!(prices_toml.contains(r#"rate = "7.246377""#));
+        assert!(prices_toml.contains(r#"source = "open.er-api.com""#));
+        assert!(prices_toml.contains(r#"source = "manual""#));
+        assert!(!prices_toml.contains("XYZ"));
+
+        // Overview surfaces USD quote and leaves XYZ blank (rate: None).
+        let ov = commands::overview(&state.manager, Some("2026-12-07".into()), None).unwrap();
+        assert_eq!(ov.fx_quotes.len(), 2);
+        assert_eq!(ov.fx_quotes[0].currency, "USD");
+        assert_eq!(ov.fx_quotes[0].rate, Some(WireDecimal("7.246377".into())));
+        assert_eq!(ov.fx_quotes[0].quote_date.as_deref(), Some("2026-12-07"));
+        assert!(!ov.fx_quotes[0].is_stale);
+        assert_eq!(ov.fx_quotes[1].currency, "XYZ");
+        assert_eq!(ov.fx_quotes[1].rate, None);
+        assert_eq!(ov.fx_quotes[1].quote_date, None);
+
+        // Undo removes 2026-12-07 quote cleanly; Redo restores it.
+        let undone = commands::undo(&state.manager).unwrap();
+        assert!(undone.applied);
+        let ov_undone =
+            commands::overview(&state.manager, Some("2026-12-07".into()), None).unwrap();
+        assert_eq!(
+            ov_undone.fx_quotes[0].quote_date.as_deref(),
+            Some("2026-05-10")
+        );
+
+        let redone = commands::redo(&state.manager).unwrap();
+        assert!(redone.applied);
+        let ov_redone =
+            commands::overview(&state.manager, Some("2026-12-07".into()), None).unwrap();
+        assert_eq!(
+            ov_redone.fx_quotes[0].quote_date.as_deref(),
+            Some("2026-12-07")
+        );
+    }
+
+    #[test]
+    fn global_filter_drives_overview_dashboard_and_account_tree() {
+        let (_dir, state) = sample_disk_state();
+        state
+            .manager
+            .upsert_project(ledger_core::RawProject {
+                name: "Trip".into(),
+                status: ledger_core::ProjectStatus::Active,
+                start_date: None,
+                end_date: None,
+                description: None,
+            })
+            .unwrap();
+
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 4, 15),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "April salary".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "10000.00", "CNY", Some("Employer"), &[]),
+                    posting("Income:Salary", "-10000.00", "CNY", Some("Employer"), &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 10),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Pending,
+                seq: None,
+                project: Some("Trip".into()),
+                tags: vec!["travel".into()],
+                memo: "Trip groceries".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-100.00", "USD", Some("Market"), &[]),
+                    posting("Expenses:Food:Groceries", "100.00", "USD", Some("Market"), &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 12),
+                account: "Assets:Bank:CNY".into(),
+                amount: dec("9999.00"),
+                currency: "CNY".into(),
+            },
+        )
+        .unwrap();
+
+        // Unfiltered overview as of 2026-05-15 returns 6-month series, breakdowns, pending count & failed assertion
+        let unfiltered =
+            commands::overview_filtered(&state.manager, Some("2026-05-15".into()), None, None)
+                .unwrap();
+        assert!(!unfiltered.is_filtered);
+        assert_eq!(unfiltered.monthly_series.len(), 6);
+        assert_eq!(unfiltered.monthly_series.last().unwrap().month, "2026-05");
+        assert_eq!(
+            unfiltered.monthly_series.last().unwrap().expenses,
+            unfiltered.monthly_expenses,
+        );
+        assert_eq!(unfiltered.top_expenses.len(), 1);
+        assert_eq!(unfiltered.top_expenses[0].account, "Expenses:Food:Groceries");
+        assert_eq!(unfiltered.top_expenses[0].label, "Food:Groceries");
+        assert_eq!(unfiltered.asset_allocation.len(), 1);
+        assert_eq!(unfiltered.asset_allocation[0].account, "Assets:Bank:CNY");
+        assert_eq!(unfiltered.pending_tx_count, 1);
+        assert_eq!(unfiltered.failed_assertions.len(), 1);
+
+        // Project slice filter restricts overview, breakdowns, and prunes account tree
+        let trip_filter = RegisterFilter {
+            project: Some("Trip".into()),
+            ..Default::default()
+        };
+        let filtered_ov = commands::overview_filtered(
+            &state.manager,
+            Some("2026-05-15".into()),
+            None,
+            Some(&trip_filter),
+        )
+        .unwrap();
+        assert!(filtered_ov.is_filtered);
+        assert_eq!(filtered_ov.matched_tx_count, 1);
+        assert_eq!(filtered_ov.monthly_expenses.amount.as_ref().unwrap().0, "720.00");
+        assert_eq!(
+            filtered_ov.monthly_series.last().unwrap().expenses,
+            filtered_ov.monthly_expenses,
+        );
+        assert_eq!(filtered_ov.monthly_income.native_breakdown.len(), 0);
+        assert_eq!(filtered_ov.asset_allocation.len(), 0);
+        assert_eq!(filtered_ov.pending_tx_count, 1);
+        assert_eq!(filtered_ov.failed_assertions.len(), 0);
+
+        let filtered_tree = commands::account_tree_filtered(
+            &state.manager,
+            Some("2026-05-15".into()),
+            Some(&trip_filter),
+        )
+        .unwrap();
+        let assets_root = filtered_tree.iter().find(|n| n.name == "Assets").unwrap();
+        assert!(assets_root.children.is_empty(), "untouched Assets pruned under project filter");
+        let expenses_root = filtered_tree.iter().find(|n| n.name == "Expenses").unwrap();
+        assert_eq!(expenses_root.display_rollup_balances.len(), 1);
+        assert_eq!(expenses_root.display_rollup_balances[0].amount.0, "100.00");
+
+        // Pure date-range filter accumulates ALL roots (including Assets) strictly within date_from..=date_to
+        let may_only = RegisterFilter {
+            date_from: Some(d(2026, 5, 1)),
+            date_to: Some(d(2026, 5, 31)),
+            ..Default::default()
+        };
+        let may_tree =
+            commands::account_tree_filtered(&state.manager, None, Some(&may_only)).unwrap();
+        let may_assets = may_tree.iter().find(|n| n.name == "Assets").unwrap();
+        assert!(
+            may_assets.display_rollup_balances.is_empty(),
+            "April salary deposit must not appear in May-only Assets accumulation"
+        );
+        let may_liabilities = may_tree.iter().find(|n| n.name == "Liabilities").unwrap();
+        assert_eq!(may_liabilities.display_rollup_balances[0].amount.0, "100.00");
+        let may_income = may_tree.iter().find(|n| n.name == "Income").unwrap();
+        assert!(
+            may_income.display_rollup_balances.is_empty(),
+            "April salary must not appear in May flow balance"
+        );
+
+        // Unbounded date_to (None) accumulates all postings including future dates, whereas explicit date_to caps at that date
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 6, 15),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Future June bonus".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "500.00", "CNY", None, &[]),
+                    posting("Income:Salary", "-500.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        let up_to_may = RegisterFilter {
+            date_to: Some(d(2026, 5, 31)),
+            ..Default::default()
+        };
+        let tree_to_may =
+            commands::account_tree_filtered(&state.manager, Some("2026-05-31".into()), Some(&up_to_may))
+                .unwrap();
+        assert_eq!(
+            tree_to_may.iter().find(|n| n.name == "Assets").unwrap().display_rollup_balances[0].amount.0,
+            "10000.00"
+        );
+        let unbounded = RegisterFilter::default();
+        let tree_unbounded =
+            commands::account_tree_filtered(&state.manager, Some("2026-05-31".into()), Some(&unbounded))
+                .unwrap();
+        assert_eq!(
+            tree_unbounded.iter().find(|n| n.name == "Assets").unwrap().display_rollup_balances[0].amount.0,
+            "10500.00"
+        );
+
+        // A later posting in the same month remains in the open-ended slice, with a date cutoff
+        // for the chart point.
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 20),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: Some("Trip".into()),
+                tags: vec![],
+                memo: "Later trip expense".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-50", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "50", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        let open_overview = commands::overview_filtered(
+            &state.manager,
+            Some("2026-05-15".into()),
+            None,
+            Some(&trip_filter),
+        )
+        .unwrap();
+        assert_eq!(open_overview.matched_tx_count, 2);
+        assert_eq!(open_overview.monthly_expenses.amount.unwrap().0, "1080.00");
+        assert_eq!(open_overview.monthly_series, filtered_ov.monthly_series);
+    }
+
+    #[test]
+    fn overview_supports_earliest_as_of_date() {
+        let (_dir, state) = sample_disk_state();
+        let earliest = NaiveDate::MIN;
+        let overview =
+            commands::overview(&state.manager, Some(earliest.to_string()), None).unwrap();
+        assert_eq!(overview.as_of_date, earliest.to_string());
+        assert_eq!(overview.monthly_series.len(), 1);
+        assert_eq!(overview.monthly_series[0].month, overview.month);
+    }
+}

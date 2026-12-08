@@ -1,0 +1,572 @@
+import { describe, expect, test } from 'bun:test';
+import { subWireDecimals } from '../lib/decimal';
+import { DemoLedgerBackend, generateEntityId } from './mockBackend';
+import { EMPTY_REGISTER_FILTER } from './types';
+
+describe('DemoLedgerBackend v3.0 invariants', () => {
+  test('P1.8: generates unique safe-integer EntityIds even in a 1,500-ID burst', () => {
+    const seen = new Set<number>();
+    let prev = 0;
+    for (let i = 0; i < 1500; i++) {
+      const id = generateEntityId(seen);
+      expect(Number.isSafeInteger(id)).toBe(true);
+      expect(id).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER);
+      expect(id).toBeGreaterThan(prev);
+      expect(seen.has(id)).toBe(false);
+      seen.add(id);
+      prev = id;
+    }
+    expect(seen.size).toBe(1500);
+  });
+
+  test('P1.8: rejects unsafe EntityId (2^53) and non-existent update target', async () => {
+    const api = new DemoLedgerBackend();
+    const baseInput = {
+      date: '2026-11-29',
+      kind: 'standard' as const,
+      status: 'cleared' as const,
+      project: null,
+      tags: [],
+      memo: 'Unsafe id test',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '10.00', currency: 'CNY', payee: null, tags: [], memo: null },
+      ],
+    };
+
+    // 2^53 = 9007199254740992 must be rejected
+    await expect(api.upsertTransaction({ ...baseInput, id: 9007199254740992 })).rejects.toThrow(
+      /safe integer/i,
+    );
+
+    // Non-existent ID in update intent must throw (never silently create or collide)
+    await expect(api.upsertTransaction({ ...baseInput, id: 123456789 })).rejects.toThrow(
+      /does not exist/i,
+    );
+  });
+
+  test('P1.9: base-currency display banker rounding & displayed Net Worth === Assets - Liabilities', async () => {
+    const api = new DemoLedgerBackend();
+
+    // Verify exact identity on initial multi-currency dataset (no 0.01 rounding mismatch!)
+    const ov0 = await api.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
+    expect(ov0.assets.amount).not.toBeNull();
+    expect(ov0.liabilities.amount).not.toBeNull();
+    expect(ov0.netWorth.amount).toBe(subWireDecimals(ov0.assets.amount!, ov0.liabilities.amount!));
+    expect(ov0.monthlyNetSavings.amount).toBe(
+      subWireDecimals(ov0.monthlyIncome.amount!, ov0.monthlyExpenses.amount!),
+    );
+
+    // Add a base-currency 1.005 CNY transaction and ensure base currency rounds to 2 decimals (banker's rounding)
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Sub-cent CNY test',
+      postings: [
+        { account: 'Assets:Wallet:Alipay', amount: '1.005', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Income:Interest', amount: '-1.005', currency: 'CNY', payee: null, tags: [], memo: null },
+      ],
+    });
+
+    const ov1 = await api.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
+    // Display total is strictly rounded to 2 decimal places (CNY display scale)
+    expect(ov1.assets.amount).toMatch(/^-?\d+\.\d{2}$/);
+    expect(ov1.netWorth.amount).toBe(subWireDecimals(ov1.assets.amount!, ov1.liabilities.amount!));
+    // Native breakdown preserves exact 3-decimal balance (existing .20 + 1.005 = .205)!
+    const cnyNative = ov1.assets.nativeBreakdown.find((c) => c.currency === 'CNY');
+    expect(cnyNative?.amount).toMatch(/\.\d{2}5$/);
+  });
+
+  test('initial workspace passes balance assertions and surfaces stale EUR FX badge', async () => {
+    const api = new DemoLedgerBackend();
+    const summary = await api.getWorkspaceSummary();
+    expect(summary.health.isValid).toBe(true);
+    expect(summary.health.diagnostics.length).toBe(0);
+
+    const overview = await api.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
+    expect(overview.fxCoverageStatus).toBe('stale');
+    expect(overview.staleFxCurrencies).toEqual(['EUR']);
+    expect(overview.oldestFxDate).toBe('2026-11-05');
+  });
+
+  test('rejects unbalanced Standard tx and auto-generates symmetric Equity:Trading legs on Exchange', async () => {
+    const api = new DemoLedgerBackend();
+
+    await expect(
+      api.upsertTransaction({
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Unbalanced',
+        postings: [
+          { account: 'Assets:Bank:CMB', amount: '-100.00', currency: 'CNY', payee: null, tags: [], memo: null },
+          { account: 'Expenses:Food:Dining', amount: '99.99', currency: 'CNY', payee: null, tags: [], memo: null },
+        ],
+      }),
+    ).rejects.toThrow(/balance to zero/);
+
+    const exRes = await api.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'exchange',
+      status: 'cleared',
+      project: null,
+      tags: ['fx-transfer'],
+      memo: 'FX test',
+      postings: [
+        { account: 'Assets:Bank:USD', amount: '-50.00', currency: 'USD', payee: 'Wise', tags: [], memo: null },
+        { account: 'Assets:Bank:CMB', amount: '362.25', currency: 'CNY', payee: 'Wise', tags: [], memo: null },
+      ],
+    });
+
+    const page = await api.queryRegister({
+      filter: { ...EMPTY_REGISTER_FILTER, search: 'FX test' },
+      offset: 0,
+      limit: 10,
+      sortDirection: 'desc',
+    });
+    expect(page.totalCount).toBe(1);
+    const tx = page.rows[0]!.transaction!;
+    expect(tx.id).toBe(exRes.entityId);
+    const autoLegs = tx.postings.filter((p) => p.autoTrading);
+    expect(autoLegs).toHaveLength(2);
+    expect(autoLegs.find((p) => p.account === 'Equity:Trading:USD')?.amount).toBe('50.00');
+    expect(autoLegs.find((p) => p.account === 'Equity:Trading:CNY')?.amount).toBe('-362.25');
+  });
+
+  test('P2.1: combined posting filters evaluate account, payee, and tag on the SAME posting leg', async () => {
+    const api = new DemoLedgerBackend();
+    // Tx 2026-10-15 has:
+    //   leg 1: Expenses:Food:Dining, payee="Sushi Dai", tags=["daily"]
+    //   leg 2: Expenses:Transport:Transit, payee="JR East", tags=[]
+    const mismatch = await api.queryRegister({
+      filter: {
+        ...EMPTY_REGISTER_FILTER,
+        accountPrefix: 'Expenses:Food:Dining',
+        payee: 'JR East',
+      },
+      offset: 0,
+      limit: 50,
+      sortDirection: 'desc',
+    });
+    expect(mismatch.totalCount).toBe(0);
+    expect(mismatch.finalBalance).toEqual([]);
+
+    const sameLegMatch = await api.queryRegister({
+      filter: {
+        ...EMPTY_REGISTER_FILTER,
+        accountPrefix: 'Expenses:Transport:Transit',
+        payee: 'JR East',
+      },
+      offset: 0,
+      limit: 50,
+      sortDirection: 'desc',
+    });
+    expect(sameLegMatch.totalCount).toBe(1);
+
+    const split = await api.queryRegister({
+      filter: {
+        ...EMPTY_REGISTER_FILTER,
+        accountPrefix: 'Expenses',
+        dateFrom: '2026-10-12',
+        dateTo: '2026-10-15',
+        project: 'Tokyo Autumn Trip',
+        payee: 'Sushi Dai',
+        tag: 'daily',
+        tagScope: 'posting',
+        search: 'Suica',
+      },
+      offset: 0, limit: 1, sortDirection: 'desc',
+    });
+    expect(split.rows[0]?.runningBalance).toEqual([{ currency: 'JPY', amount: '11800' }]);
+    expect(split.finalBalance).toEqual(split.rows[0]?.runningBalance);
+
+    // Tx 2026-11-03 has Costco legs: Home:Supplies (#materials) and Food:Groceries (#daily)
+    const crossLegTagMismatch = await api.queryRegister({
+      filter: {
+        ...EMPTY_REGISTER_FILTER,
+        accountPrefix: 'Expenses:Food:Groceries',
+        tag: 'materials',
+        tagScope: 'effective',
+      },
+      offset: 0,
+      limit: 50,
+      sortDirection: 'desc',
+    });
+    expect(crossLegTagMismatch.totalCount).toBe(0);
+  });
+
+  test('registers new transaction catalog entries and replays them together', async () => {
+    const api = new DemoLedgerBackend();
+
+    const transaction = {
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard' as const,
+      status: 'cleared' as const,
+      project: 'new-project',
+      tags: ['new-tag'],
+      memo: '',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Expenses:New', amount: '10.00', currency: 'CNY', payee: null, tags: ['posting-tag'], memo: null },
+      ],
+    };
+    await api.createTransactionsBatch({ transactions: [transaction, { ...transaction, date: '2026-11-01' }] });
+    const names = async () => {
+      const { accounts, projects, tags } = await api.getAutocompleteCatalog();
+      return [
+        accounts.find((a) => a.name === 'Expenses:New')?.rootType,
+        projects.find((p) => p.name === 'new-project')?.name,
+        tags.some((t) => t.name === 'new-tag'),
+        tags.some((t) => t.name === 'posting-tag'),
+      ];
+    };
+    expect(await names()).toEqual(['expenses', 'new-project', true, true]);
+    await api.undoLastAction();
+    expect(await names()).toEqual([undefined, undefined, false, false]);
+    await api.redoLastAction();
+    expect(await names()).toEqual(['expenses', 'new-project', true, true]);
+  });
+
+  test('rejects balance assertions before an existing account opens', async () => {
+    const api = new DemoLedgerBackend();
+    await expect(
+      api.createBalanceAssertion({
+        date: '2024-12-31',
+        account: 'Assets:Bank:CMB',
+        amount: '0.00',
+        currency: 'CNY',
+      }),
+    ).rejects.toThrow(/open date/);
+  });
+
+  test('P1.3: overflowing balance assertion (-2^127) rejects cleanly without poisoning workspace or Undo', async () => {
+    const api = new DemoLedgerBackend();
+    const before = await api.getWorkspaceSummary();
+    const i128Min = (-(1n << 127n)).toString();
+
+    await expect(
+      api.createBalanceAssertion({
+        date: '2026-11-29',
+        account: 'Assets:Bank:CMB',
+        amount: i128Min,
+        currency: 'CNY',
+      }),
+    ).rejects.toThrow(/overflow/i);
+
+    const after = await api.getWorkspaceSummary();
+    expect(after.balanceAssertionCount).toBe(before.balanceAssertionCount);
+    expect(after.canUndo).toBe(before.canUndo);
+    expect(after.health.isValid).toBe(true);
+  });
+
+  test('Round-3 P1.1 & P1.2: 10^37 CNY with 0.00 liabilities succeeds in getOverview & deleteTransaction pre-validates assertion overflow atomically', async () => {
+    const api = new DemoLedgerBackend();
+
+    // P1.1: Book 10^37 CNY on 2026-08-01 (when Liabilities are 0.00!)
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-08-01',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: '10^37 CNY with zero liabilities',
+      postings: [
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '10000000000000000000000000000000000000',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-10000000000000000000000000000000000000',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+
+    const ov = await api.getOverview({ asOfDate: '2026-08-01', month: '2026-08' });
+    expect(ov.assets.amount).toBe('10000000000000000000000000000000000000');
+    expect(ov.netWorth.amount).toBe('10000000000000000000000000000000000000');
+
+    // P1.2: Book -1 CNY tx + (-2^127) CNY assertion on 2026-07-01 (diff = 2^127 - 1, valid),
+    // then deleting that -1 CNY tx makes diff = 0 - (-2^127) = +2^127 (overflow!) -> must reject atomically!
+    const api2 = new DemoLedgerBackend();
+    const txRes = await api2.upsertTransaction({
+      id: null,
+      date: '2026-07-01',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Minus 1 CNY',
+      postings: [
+        { account: 'Assets:Wallet:Alipay', amount: '-1', currency: 'CNY', payee: null, tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '1', currency: 'CNY', payee: null, tags: [], memo: null },
+      ],
+    });
+
+    const i128Min = (-(1n << 127n)).toString();
+    await api2.createBalanceAssertion({
+      date: '2026-07-01',
+      account: 'Assets:Wallet:Alipay',
+      amount: i128Min,
+      currency: 'CNY',
+    });
+
+    const beforeDel = await api2.getWorkspaceSummary();
+    await expect(api2.deleteTransaction(txRes.entityId!)).rejects.toThrow(/overflow/i);
+    const afterDel = await api2.getWorkspaceSummary();
+    expect(afterDel.txCount).toBe(beforeDel.txCount);
+    expect(afterDel.snapshotVersion).toBe(beforeDel.snapshotVersion);
+    expect(afterDel.health.isValid).toBe(true);
+  });
+
+  test('P1.4: rejects running-balance overflow cleanly and formats representable 10^37 JPY without .00 overflow', async () => {
+    const api = new DemoLedgerBackend();
+
+    // Adding i128::MAX to existing positive Assets:Bank:CMB overflows i128 -> rejected cleanly
+    const i128Max = ((1n << 127n) - 1n).toString();
+    await expect(
+      api.upsertTransaction({
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Overflowing running balance',
+        postings: [
+          {
+            account: 'Assets:Bank:CMB',
+            amount: i128Max,
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Equity:OpeningBalances',
+            amount: `-${i128Max}`,
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      }),
+    ).rejects.toThrow(/overflow/i);
+
+    // Representable 10^36 CNY (scale 2 fits i128) & 10^37 JPY (scale 0 fits i128) succeed without padding overflow!
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Large representable JPY balance',
+      postings: [
+        {
+          account: 'Assets:Cash:JPY',
+          amount: '10000000000000000000000000000000000000',
+          currency: 'JPY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-10000000000000000000000000000000000000',
+          currency: 'JPY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+
+    const ov = await api.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
+    expect(ov.assets.amount).not.toBeNull();
+    expect(ov.assets.amount!.startsWith('476000000000000000000000000000')).toBe(true);
+    const tree = await api.getAccountTree({ asOfDate: '2026-11-29' });
+    expect(tree.length).toBe(5);
+  });
+
+  test('P2.4: cancelling unpriced foreign currency (+HKD asset & -HKD liability) does not mark net worth unvalued', async () => {
+    const api = new DemoLedgerBackend();
+    // Book +100 HKD into Assets:Broker:IndexFund? Wait: allow any currency on Equity/Expenses,
+    // or use a fresh DemoLedgerBackend where Assets:Cash:EUR cancels out with Liabilities?
+    // Better: book +100 EUR on Assets:Cash:EUR and -620 EUR + -100 EUR? Wait: EUR has a quote;
+    // let's check cancelling unpriced currency via a date BEFORE any FX quotes (2026-09-02)!
+    // On 2026-09-02, NO FX quotes exist for USD/JPY/EUR (earliest quote is 2026-10-01).
+    // Cancel out USD, JPY, and EUR completely via Liabilities? Wait: only USD/CNY cards exist.
+    // Let's check: on 2026-09-02, Assets has CNY, USD, JPY, EUR (unpriced). If we book a
+    // Liabilities:Card:Chase -36500 USD and Assets:Bank:USD +0 -> net USD becomes 0!
+    // Even cleaner: book an offset on 2026-09-01/02 so USD net = 0 and verify USD is NOT in netWorth.missingCurrencies!
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-09-02',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Cancel USD net exposure',
+      postings: [
+        { account: 'Liabilities:Card:Chase', amount: '-36500.00', currency: 'USD', payee: null, tags: [], memo: null },
+        { account: 'Equity:OpeningBalances', amount: '36500.00', currency: 'USD', payee: null, tags: [], memo: null },
+      ],
+    });
+
+    const ov = await api.getOverview({ asOfDate: '2026-09-02', month: '2026-09' });
+    // Assets still has unpriced USD, Liabilities has unpriced USD, but NET USD = 0!
+    expect(ov.assets.missingCurrencies).toContain('USD');
+    expect(ov.liabilities.missingCurrencies).toContain('USD');
+    expect(ov.netWorth.missingCurrencies).not.toContain('USD');
+  });
+
+  test('LKG invalid state locks mutations and Undo/Redo restores snapshot', async () => {
+    const api = new DemoLedgerBackend();
+    const beforeCount = (await api.getWorkspaceSummary()).txCount;
+
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'pending',
+      project: null,
+      tags: [],
+      memo: 'Coffee',
+      postings: [
+        { account: 'Assets:Wallet:Alipay', amount: '-32.00', currency: 'CNY', payee: 'Manner', tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '32.00', currency: 'CNY', payee: 'Manner', tags: [], memo: null },
+      ],
+    });
+    expect((await api.getWorkspaceSummary()).txCount).toBe(beforeCount + 1);
+
+    await api.undoLastAction();
+    expect((await api.getWorkspaceSummary()).txCount).toBe(beforeCount);
+
+    await api.redoLastAction();
+    expect((await api.getWorkspaceSummary()).txCount).toBe(beforeCount + 1);
+
+    api.setDemoHealthMode('lkg-invalid');
+    await expect(api.undoLastAction()).rejects.toThrow(/LKG/);
+  });
+
+  test('Issue #7: computes recency-based autofillCurrency, persists +/- expressions, and balances via autoBalancePostings', async () => {
+    const api = new DemoLedgerBackend();
+
+    const cat0 = await api.getAutocompleteCatalog();
+    const dining0 = cat0.accounts.find((a) => a.name === 'Expenses:Food:Dining')!;
+    const groceries0 = cat0.accounts.find((a) => a.name === 'Expenses:Food:Groceries')!;
+    const cmb0 = cat0.accounts.find((a) => a.name === 'Assets:Bank:CMB')!;
+    // Latest tx for Expenses:Food:Dining is 2026-11-28 USD; latest for Groceries is 2026-11-16 CNY
+    expect(dining0.autofillCurrency).toBe('USD');
+    expect(groceries0.autofillCurrency).toBe('CNY');
+    expect(cmb0.autofillCurrency).toBe('CNY');
+
+    // Save a transaction with a +/- posting expression on a newer date in CNY
+    const created = await api.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Receipt split',
+      postings: [
+        { account: 'Assets:Bank:CMB', amount: '-44.7', currency: 'CNY', payee: 'Cafe', tags: [], memo: null },
+        { account: 'Expenses:Food:Dining', amount: '22.3 + 22.4', currency: 'CNY', payee: 'Cafe', tags: [], memo: null },
+      ],
+    });
+
+    // Preserves raw expression text in register while computing exact sum in balances
+    const page = await api.queryRegister({
+      filter: { ...EMPTY_REGISTER_FILTER, search: 'Receipt split' },
+      offset: 0,
+      limit: 10,
+      sortDirection: 'desc',
+    });
+    const tx = page.rows[0]!.transaction!;
+    expect(tx.id).toBe(created.entityId);
+    expect(tx.postings[1]!.amount).toBe('22.3 + 22.4');
+
+    // Recency updates Expenses:Food:Dining autofillCurrency to CNY
+    const cat1 = await api.getAutocompleteCatalog();
+    expect(cat1.accounts.find((a) => a.name === 'Expenses:Food:Dining')?.autofillCurrency).toBe('CNY');
+
+    // Backend autoBalancePostings handles +/- expressions
+    const balanced = await api.autoBalancePostings({
+      postings: [
+        { amount: '22.3 + 22.4', currency: 'CNY' },
+        { amount: '', currency: '' },
+      ],
+      targetIndex: 1,
+      kind: 'standard',
+    });
+    expect(balanced).toEqual({ kind: 'filled', currency: 'CNY', amount: '-44.7' });
+  });
+
+  test('syncLatestFxRates writes today quotes, leaves unknown currencies blank, and supports Undo/Redo', async () => {
+    const api = new DemoLedgerBackend();
+
+    // Add a transaction with an unsupported custom currency XYZ
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-11-29',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Custom token',
+      postings: [
+        { account: 'Expenses:Food:Dining', amount: '10', currency: 'XYZ', payee: null, tags: [], memo: null },
+        { account: 'Equity:OpeningBalances', amount: '-10', currency: 'XYZ', payee: null, tags: [], memo: null },
+      ],
+    });
+
+    const syncRes = await api.syncLatestFxRates();
+    expect(syncRes.syncedCount).toBe(3); // EUR, JPY, USD
+    expect(syncRes.missingCurrencies).toEqual(['XYZ']);
+    expect(syncRes.rates.find((r) => r.currency === 'XYZ')?.rate).toBeNull();
+    expect(syncRes.rates.find((r) => r.currency === 'USD')?.rate).toBeTruthy();
+
+    const ovAfter = await api.getOverview({ asOfDate: syncRes.date });
+    expect(ovAfter.fxQuotes.find((q) => q.currency === 'EUR')?.quoteDate).toBe(syncRes.date);
+    expect(ovAfter.fxQuotes.find((q) => q.currency === 'EUR')?.isStale).toBe(false);
+    expect(ovAfter.fxQuotes.find((q) => q.currency === 'XYZ')).toEqual({
+      currency: 'XYZ',
+      rate: null,
+      quoteDate: null,
+      isStale: false,
+    });
+
+    // Undo restores previous stale EUR quote
+    const undone = await api.undoLastAction();
+    expect(undone.applied).toBe(true);
+    const ovUndone = await api.getOverview({ asOfDate: syncRes.date });
+    expect(ovUndone.fxQuotes.find((q) => q.currency === 'EUR')?.quoteDate).toBe('2026-11-05');
+
+    // Redo re-applies synced quotes
+    const redone = await api.redoLastAction();
+    expect(redone.applied).toBe(true);
+    const ovRedone = await api.getOverview({ asOfDate: syncRes.date });
+    expect(ovRedone.fxQuotes.find((q) => q.currency === 'EUR')?.quoteDate).toBe(syncRes.date);
+  });
+});

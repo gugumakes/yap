@@ -1,0 +1,24 @@
+[package]
+name = "ledger-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Companion CLI for YAP local-first double-entry ledger (check, balances, bench)"
+
+[lib]
+name = "ledger_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ledger"
+path = "src/main.rs"
+
+[dependencies]
+ledger-core.workspace = true
+ledger-workspace.workspace = true
+clap.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
