@@ -61,6 +61,10 @@ YAP 是本地多币种复式记账桌面应用。用户工作区的 TOML 文件�
 
 所有命令从仓库根目录运行。前端依赖用 `bun install --frozen-lockfile` 安装。`bun run dev` 单独启动 1420 端口的浏览器演示，编辑只保存在内存里。
 
+**前端代码规范。** VS Code 和命令行共用仓库锁定的 Oxlint 和 Oxfmt 版本。Oxlint 检查 JS、TS 和 Svelte 组件的脚本，`svelte-check` 检查模板与类型。Oxfmt 启用 Svelte 文件格式化，按两空格缩进、单引号、分号和 100 列参考宽度排版。规则见 [Oxlint 配置](.oxlintrc.json) 和 [Oxfmt 配置](.oxfmtrc.json)。
+
+用 VS Code 打开仓库根目录并安装[工作区推荐扩展](.vscode/extensions.json)，保存前端文件时会自动格式化并应用 Oxlint 可用的修复。Agent 修改前端后，运行 `bun run lint:fix` 修复可自动处理的问题，运行 `bun run format` 统一排版，提交前运行 `bun run verify` 检查全库前端基线。
+
 **首次启动桌面端。** 需要 Rust、平台 WebView 开发依赖，以及单独安装的 Tauri 2 Cargo CLI。`cargo tauri` 通过 PATH 查找可执行文件 `cargo-tauri`。若提示 `no such command: tauri`，先用 `command -v cargo-tauri` 检查，再安装并验证。默认 Cargo 用户安装目录需在 PATH 内。[Tauri CLI 官方说明](https://v2.tauri.app/reference/cli/)
 
 ```sh
@@ -75,7 +79,7 @@ YAP_WORKSPACE="$(mktemp -d)" cargo tauri dev
 
 | 改动范围 | 验证入口 |
 | --- | --- |
-| 前端类型、构建、测试 | `bun run check`、`bun run build`、`bun run test`。测试脚本会加载 happy-dom 和 Svelte 编译器。 |
+| 前端规范、类型、构建、测试 | `bun run verify` 依次运行 `lint`、`format:check`、`check` 和 `test`。生产前端构建用 `bun run build`。测试脚本会加载 happy-dom 和 Svelte 编译器。 |
 | 表单、流水、账户、IPC | [分录操作测试](src/features/entry-form/postingActions.test.ts)、[UI 挂载测试](src/features/ui.mount.test.ts)、[流水布局](src/features/register/registerLayout.test.ts)、[账户分析](src/features/accounts/accountAnalysis.test.ts)、[所有者页签](src/features/accounts/ownerTabs.test.ts)、[IPC 契约](src/api/ipcContract.test.ts)。 |
 | 核心规则与增量一致性 | `cargo test --locked -p ledger-core`，含对照全量重建的[属性测试](crates/ledger-core/tests/invariants_and_proptests.rs)。 |
 | 磁盘写入与恢复 | `cargo test --locked -p ledger-workspace --test workspace_integration`，覆盖跨月批量、目录自动创建、精确字节回放、外部修改、迁移、报价来源和失败恢复。 |

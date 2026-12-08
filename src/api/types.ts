@@ -380,7 +380,10 @@ export interface LedgerApi {
     filter?: RegisterFilter | null;
   }): Promise<AccountTreeNodeDto[]>;
   queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse>;
-  getRegisterFilterOptions(filter: RegisterFilter, asOfDate: IsoDate | null): Promise<RegisterFilterOptions>;
+  getRegisterFilterOptions(
+    filter: RegisterFilter,
+    asOfDate: IsoDate | null,
+  ): Promise<RegisterFilterOptions>;
   getAutocompleteCatalog(): Promise<AutocompleteCatalogDto>;
   upsertTransaction(input: UpsertTransactionInput): Promise<MutationResultDto>;
   createTransactionsBatch(input: CreateTransactionsBatchInput): Promise<BatchMutationResultDto>;

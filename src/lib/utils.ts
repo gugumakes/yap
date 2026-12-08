@@ -1,4 +1,4 @@
-import type { AccountRootType } from "../api/types";
+import type { AccountRootType } from '../api/types';
 
 export function rootBarClass(rootType: AccountRootType | null): string {
   switch (rootType) {

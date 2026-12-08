@@ -36,8 +36,11 @@
   const health = $derived(ledger.health);
   const hasDiagnosticsIssue = $derived(
     Boolean(
-      (health && (!health.isValid || health.syncConflictFiles.length > 0 || health.diagnostics.length > 0)) ||
-        ledger.refreshError,
+      (health &&
+        (!health.isValid ||
+          health.syncConflictFiles.length > 0 ||
+          health.diagnostics.length > 0)) ||
+      ledger.refreshError,
     ),
   );
 
@@ -105,7 +108,10 @@
         >
           <div class="border-b border-border px-3 py-2.5">
             <div class="text-[12px] font-semibold text-ink">{workspaceName}</div>
-            <div class="num mt-0.5 truncate text-[10.5px] text-ink-muted" title={ledger.summary?.workspacePath}>
+            <div
+              class="num mt-0.5 truncate text-[10.5px] text-ink-muted"
+              title={ledger.summary?.workspacePath}
+            >
               {ledger.summary?.workspacePath ?? 'Loading workspace...'}
             </div>
             <div class="num mt-1 flex items-center justify-between text-[10.5px] text-ink-muted">
@@ -143,7 +149,9 @@
                 <Icon name="refresh" size={13} class="text-ink-muted" />
                 <span>Reload workspace</span>
               </span>
-              <span class="num text-[10.5px] {hasDiagnosticsIssue ? 'text-warning' : 'text-ink-muted'}">
+              <span
+                class="num text-[10.5px] {hasDiagnosticsIssue ? 'text-warning' : 'text-ink-muted'}"
+              >
                 {hasDiagnosticsIssue ? 'Check issues' : 'Clean'}
               </span>
             </button>
@@ -175,7 +183,11 @@
               class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
             >
               <span class="flex items-center gap-2">
-                <Icon name={ledger.theme === 'dark' ? 'sun' : 'moon'} size={13} class="text-ink-muted" />
+                <Icon
+                  name={ledger.theme === 'dark' ? 'sun' : 'moon'}
+                  size={13}
+                  class="text-ink-muted"
+                />
                 <span>Switch to {ledger.theme === 'dark' ? 'Light' : 'Dark'} theme</span>
               </span>
             </button>
@@ -205,7 +217,8 @@
                 <select
                   aria-label="Demo workspace health state"
                   value={ledger.demoHealthMode}
-                  onchange={(e) => ledger.switchDemoHealthMode(e.currentTarget.value as DemoHealthMode)}
+                  onchange={(e) =>
+                    ledger.switchDemoHealthMode(e.currentTarget.value as DemoHealthMode)}
                   class="rounded-[3px] border border-border bg-canvas px-1.5 py-0.5 text-[11px] text-ink focus:border-border-strong focus:outline-none"
                 >
                   <option value="healthy">Healthy</option>
@@ -251,13 +264,17 @@
 
     <!-- Undo / Redo (quiet, unobtrusive) -->
     {#if ledger.summary?.canUndo || ledger.summary?.canRedo}
-      <div class="flex h-7 items-center overflow-hidden rounded-[4px] border border-border bg-surface">
+      <div
+        class="flex h-7 items-center overflow-hidden rounded-[4px] border border-border bg-surface"
+      >
         <button
           type="button"
           disabled={!ledger.summary?.canUndo || ledger.isMutationsLocked}
           onclick={() => void ledger.undo()}
           class="inline-flex h-full items-center px-2 text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-35"
-          title={ledger.summary?.undoLabel ? `Undo: ${ledger.summary.undoLabel} (${mod}Z)` : `Undo (${mod}Z)`}
+          title={ledger.summary?.undoLabel
+            ? `Undo: ${ledger.summary.undoLabel} (${mod}Z)`
+            : `Undo (${mod}Z)`}
           aria-label="Undo"
         >
           <Icon name="undo" size={12.5} />
@@ -267,7 +284,9 @@
           disabled={!ledger.summary?.canRedo || ledger.isMutationsLocked}
           onclick={() => void ledger.redo()}
           class="inline-flex h-full items-center border-l border-border px-2 text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-35"
-          title={ledger.summary?.redoLabel ? `Redo: ${ledger.summary.redoLabel} (⇧${mod}Z)` : `Redo (⇧${mod}Z)`}
+          title={ledger.summary?.redoLabel
+            ? `Redo: ${ledger.summary.redoLabel} (⇧${mod}Z)`
+            : `Redo (⇧${mod}Z)`}
           aria-label="Redo"
         >
           <Icon name="redo" size={12.5} />
@@ -294,7 +313,7 @@
       onclick={() =>
         ledger.openNewTransaction(
           ledger.activePage === 'transactions' ||
-          (ledger.activePage === 'accounts' && ledger.filter.accountPrefix !== null)
+            (ledger.activePage === 'accounts' && ledger.filter.accountPrefix !== null)
             ? ledger.getSelectedRowDate()
             : null,
           ledger.filter.accountPrefix,

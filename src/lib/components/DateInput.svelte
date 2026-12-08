@@ -1,18 +1,18 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
-  import type { IsoDate } from '../../api/types';
-  import { parseCompleteNativeDate, todayIso } from '../date';
-  import Icon from './Icon.svelte';
+  import { untrack } from "svelte";
+  import type { IsoDate } from "../../api/types";
+  import { parseCompleteNativeDate, todayIso } from "../date";
+  import Icon from "./Icon.svelte";
 
   let {
     value = null,
     onChange,
     ariaLabel,
-    placeholder = 'YYYY-MM-DD',
+    placeholder = "YYYY-MM-DD",
     clearable = true,
     resetSeq = 0,
-    inputClass = '',
-    max = '9999-12-31',
+    inputClass = "",
+    max = "9999-12-31",
   }: {
     value: IsoDate | null;
     onChange: (next: IsoDate | null) => void;
@@ -33,21 +33,21 @@
   let lastResetSeq: number = initialResetSeq;
 
   function syncNativeValue(el: HTMLInputElement, target: string) {
-    if (target === '' && (Boolean(el.validity?.badInput) || el.value === '')) {
+    if (target === "" && (Boolean(el.validity?.badInput) || el.value === "")) {
       // Force WebKit to discard partial internal date segments when DOM `.value` is already ""
-      el.value = '2000-01-01';
+      el.value = "2000-01-01";
     }
     el.value = target;
   }
 
   function initInput(node: HTMLInputElement) {
-    node.value = initialCommitted ?? '';
+    node.value = initialCommitted ?? "";
   }
 
   $effect(() => {
     const el = inputEl;
     const external = value ?? null;
-    const externalRaw = external ?? '';
+    const externalRaw = external ?? "";
     const seq = resetSeq;
     if (!el) return;
 
@@ -57,14 +57,20 @@
     if (seqChanged || externalChanged) {
       lastResetSeq = seq;
       lastCommitted = external;
-      if (seqChanged || el.value !== externalRaw || Boolean(el.validity?.badInput)) {
+      if (
+        seqChanged ||
+        el.value !== externalRaw ||
+        Boolean(el.validity?.badInput)
+      ) {
         syncNativeValue(el, externalRaw);
       }
     }
   });
 
   const isEmptyMask = $derived(!value && !focused);
-  const hasTextSizeClass = $derived(/\btext-\[|\btext-(xs|sm|base|lg)\b/.test(inputClass));
+  const hasTextSizeClass = $derived(
+    /\btext-\[|\btext-(xs|sm|base|lg)\b/.test(inputClass),
+  );
   const hasWidthClass = $derived(/\b(min-)?w-/.test(inputClass));
 
   function commitIfChanged(next: IsoDate | null) {
@@ -78,7 +84,7 @@
     const el = e.currentTarget;
     const raw = el.value;
 
-    if (raw === '') {
+    if (raw === "") {
       if (el.validity?.badInput) {
         return;
       }
@@ -109,14 +115,14 @@
     if (!inputEl) return;
 
     const committed = value ?? null;
-    const committedRaw = committed ?? '';
+    const committedRaw = committed ?? "";
     const raw = inputEl.value;
     const hasBadInput = Boolean(inputEl.validity?.badInput);
 
     if (
       hasBadInput ||
-      (raw === '' && !clearable) ||
-      (raw !== '' && parseCompleteNativeDate(raw) === null) ||
+      (raw === "" && !clearable) ||
+      (raw !== "" && parseCompleteNativeDate(raw) === null) ||
       raw !== committedRaw
     ) {
       syncNativeValue(inputEl, committedRaw);
@@ -127,7 +133,7 @@
   function clearValue() {
     if (!clearable) return;
     if (inputEl) {
-      syncNativeValue(inputEl, '');
+      syncNativeValue(inputEl, "");
       inputEl.blur();
     }
     focused = false;
@@ -155,16 +161,16 @@
     min="1000-01-01"
     {max}
     aria-label={ariaLabel}
-    data-empty={isEmptyMask ? 'true' : 'false'}
+    data-empty={isEmptyMask ? "true" : "false"}
     onfocus={handleFocus}
     onblur={handleBlur}
     oninput={handleDateEvent}
     onchange={handleDateEvent}
     class="num bg-transparent text-ink focus:outline-none {hasWidthClass
       ? ''
-      : 'min-w-[92px]'} {hasTextSizeClass
-      ? ''
-      : 'text-[11.5px]'} {isEmptyMask ? 'opacity-0' : ''} {inputClass}"
+      : 'min-w-[92px]'} {hasTextSizeClass ? '' : 'text-[11.5px]'} {isEmptyMask
+      ? 'opacity-0'
+      : ''} {inputClass}"
   />
 
   {#if clearable && Boolean(value)}

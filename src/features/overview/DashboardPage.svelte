@@ -112,7 +112,20 @@
 
   function shortMonthTick(ym: string): string {
     const [year, month] = ym.split('-');
-    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const names = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
     const idx = Number(month) - 1;
     if (!Number.isInteger(idx) || idx < 0 || idx > 11) return ym;
     return month === '01' ? `${names[idx]} ${year?.slice(2) ?? ''}` : names[idx]!;
@@ -141,7 +154,8 @@
   const flowTitle = $derived.by(() => {
     if (!ov) return 'Flow';
     if (ov.isFiltered && !ov.periodFrom) return 'Filtered Flow';
-    if (ledger.filter.dateFrom) return `${ov.periodFrom ?? ledger.filter.dateFrom} → ${ov.periodTo}`;
+    if (ledger.filter.dateFrom)
+      return `${ov.periodFrom ?? ledger.filter.dateFrom} → ${ov.periodTo}`;
     return `${formatShortMonth(ov.month)} Flow`;
   });
 
@@ -168,7 +182,12 @@
     const padT = 12;
     const padB = 24;
     const rawMax = Math.max(
-      ...series.map((p) => Math.max(Math.max(0, parseNumeric(p.income.amount)), Math.max(0, parseNumeric(p.expenses.amount)))),
+      ...series.map((p) =>
+        Math.max(
+          Math.max(0, parseNumeric(p.income.amount)),
+          Math.max(0, parseNumeric(p.expenses.amount)),
+        ),
+      ),
       100,
     );
     const maxV = niceCeiling(rawMax);
@@ -243,7 +262,9 @@
       label: shortMonthTick(pt.month),
     }));
 
-    const path = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+    const path = coords
+      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+      .join(' ');
     return { W, H, padL, padR, padB, grids, coords, path };
   });
 
@@ -270,17 +291,16 @@
   );
 </script>
 
-<section
-  class="min-h-0 flex-1 overflow-y-auto bg-surface"
-  data-testid="dashboard-overview"
->
+<section class="min-h-0 flex-1 overflow-y-auto bg-surface" data-testid="dashboard-overview">
   <div class="mx-auto w-full max-w-[1140px] px-6 py-7">
     {#if ov}
       <!-- Zone 1: Primary Position & Period Flow -->
       <div class="grid grid-cols-1 gap-7 border-b border-border pb-6 lg:grid-cols-[1.35fr_1fr]">
         <!-- Hero Position (or Filtered Net Impact) -->
         <div class="min-w-0">
-          <div class="flex items-center justify-between gap-2 text-[12px] font-medium text-ink-muted">
+          <div
+            class="flex items-center justify-between gap-2 text-[12px] font-medium text-ink-muted"
+          >
             <span>{ov.isFiltered ? 'Filtered Net Impact' : 'Net Worth'}</span>
             <span class="num text-[11px]">
               {ov.isFiltered
@@ -305,12 +325,15 @@
               {#if heroSplit.fracPart}
                 <span class="text-[20px] font-semibold text-ink-muted">{heroSplit.fracPart}</span>
               {/if}
-              <span class="ml-2 text-[12px] font-semibold text-ink-muted">{heroSplit.currency}</span>
+              <span class="ml-2 text-[12px] font-semibold text-ink-muted">{heroSplit.currency}</span
+              >
             {/if}
           </div>
 
           {#if !ov.isFiltered}
-            <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] text-ink-muted">
+            <div
+              class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] text-ink-muted"
+            >
               <button
                 type="button"
                 onclick={() => void ledger.navigate('accounts')}
@@ -344,8 +367,12 @@
         </div>
 
         <!-- Period Cashflow Summary -->
-        <div class="flex min-w-0 flex-col justify-between gap-2 lg:border-l lg:border-border lg:pl-7">
-          <div class="flex items-center justify-between gap-2 text-[12px] font-medium text-ink-muted">
+        <div
+          class="flex min-w-0 flex-col justify-between gap-2 lg:border-l lg:border-border lg:pl-7"
+        >
+          <div
+            class="flex items-center justify-between gap-2 text-[12px] font-medium text-ink-muted"
+          >
             <span>{flowTitle}</span>
             {#if savingsRatePct !== null}
               <span class="num text-[11px]">{savingsRatePct}% saved</span>
@@ -428,7 +455,8 @@
                   <span class="text-positive">In {formatValued(hoveredPoint.income, true)}</span>
                   <span class="text-ink">Out {formatValued(hoveredPoint.expenses)}</span>
                   <span
-                    class={hoveredPoint.netSavings.amount && isNegativeWire(hoveredPoint.netSavings.amount)
+                    class={hoveredPoint.netSavings.amount &&
+                    isNegativeWire(hoveredPoint.netSavings.amount)
                       ? 'text-negative'
                       : 'text-positive'}
                   >
@@ -513,7 +541,9 @@
                       height={bar.incH}
                       rx="1.5"
                       fill="var(--semantic-positive)"
-                      opacity={hoveredMonthIdx === null || hoveredMonthIdx === bar.idx ? '0.72' : '0.32'}
+                      opacity={hoveredMonthIdx === null || hoveredMonthIdx === bar.idx
+                        ? '0.72'
+                        : '0.32'}
                     />
                   {/if}
                   {#if bar.expH > 0}
@@ -524,7 +554,9 @@
                       height={bar.expH}
                       rx="1.5"
                       fill="var(--text-primary)"
-                      opacity={hoveredMonthIdx === null || hoveredMonthIdx === bar.idx ? '0.62' : '0.26'}
+                      opacity={hoveredMonthIdx === null || hoveredMonthIdx === bar.idx
+                        ? '0.62'
+                        : '0.26'}
                     />
                   {/if}
                   <text
@@ -705,7 +737,9 @@
                     <span class="flex items-center gap-2">
                       <span class="h-1.5 w-1.5 shrink-0 rounded-[1px] bg-warning"></span>
                       <span>
-                        {ov.pendingTxCount} pending {ov.pendingTxCount === 1 ? 'transaction' : 'transactions'}
+                        {ov.pendingTxCount} pending {ov.pendingTxCount === 1
+                          ? 'transaction'
+                          : 'transactions'}
                       </span>
                     </span>
                     <span class="num text-[11px] text-warning group-hover:underline">Review →</span>
@@ -725,7 +759,8 @@
                       </span>
                     </span>
                     <span class="num shrink-0 text-[11px] text-negative group-hover:underline">
-                      Δ {formatAmountDisplay(a.difference, { showPlus: true })} {a.currency}
+                      Δ {formatAmountDisplay(a.difference, { showPlus: true })}
+                      {a.currency}
                     </span>
                   </button>
                 {/each}
@@ -792,7 +827,9 @@
                       >
                         <td class="py-1.5 font-semibold text-ink">{q.currency}</td>
                         <td
-                          class="py-1.5 text-right {q.rate === null ? 'text-ink-muted' : 'text-ink'}"
+                          class="py-1.5 text-right {q.rate === null
+                            ? 'text-ink-muted'
+                            : 'text-ink'}"
                           aria-label={q.rate === null ? `No rate for ${q.currency}` : undefined}
                         >
                           {q.rate ?? ''}

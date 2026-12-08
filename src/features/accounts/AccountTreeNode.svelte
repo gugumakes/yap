@@ -80,7 +80,9 @@
             ? 'text-[11.5px] font-semibold uppercase tracking-wider ' + rootAccentClass
             : node.isVirtual
               ? 'text-[12px] font-medium text-ink-secondary'
-              : 'text-[12.5px] font-normal text-ink'} {node.isClosed ? 'line-through opacity-55' : ''}"
+              : 'text-[12.5px] font-normal text-ink'} {node.isClosed
+            ? 'line-through opacity-55'
+            : ''}"
         >
           {node.segment}
         </span>
@@ -124,11 +126,9 @@
       {:else}
         {#each balances as bal (bal.currency)}
           <span
-            class="num text-[11.5px] leading-tight {isCanonicalRoot ? 'font-semibold' : ''} {isNegativeWire(
-              bal.amount,
-            )
-              ? 'text-negative'
-              : 'text-ink-secondary'}"
+            class="num text-[11.5px] leading-tight {isCanonicalRoot
+              ? 'font-semibold'
+              : ''} {isNegativeWire(bal.amount) ? 'text-negative' : 'text-ink-secondary'}"
           >
             {formatAmountDisplay(bal.amount, {
               minDecimals: defaultDisplayDecimals(bal.currency),

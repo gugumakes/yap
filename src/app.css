@@ -1,4 +1,4 @@
-@import "tailwindcss" source("../src");
+@import 'tailwindcss' source("../src");
 @source "../index.html";
 
 @theme {
@@ -22,8 +22,10 @@
   --color-warning-soft: var(--semantic-warning-soft);
   --color-exchange: var(--semantic-exchange);
   --color-exchange-soft: var(--semantic-exchange-soft);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif;
+  --font-mono:
+    'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 :root {
@@ -50,7 +52,7 @@
   --semantic-exchange-soft: #ecfeff;
 }
 
-:root[data-theme="dark"] {
+:root[data-theme='dark'] {
   color-scheme: dark;
   --bg-canvas: #0c0e12;
   --bg-surface: #13161c;

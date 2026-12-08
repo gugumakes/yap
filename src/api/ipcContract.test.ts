@@ -85,8 +85,22 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       tags: ['daily'],
       memo: 'Wire test',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: 'Shop', tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '10.00', currency: 'CNY', payee: 'Shop', tags: [], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-10.00',
+          currency: 'CNY',
+          payee: 'Shop',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '10.00',
+          currency: 'CNY',
+          payee: 'Shop',
+          tags: [],
+          memo: null,
+        },
       ],
     };
     await client.upsertTransaction(txInput);

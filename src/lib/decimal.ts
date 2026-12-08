@@ -585,7 +585,7 @@ export function currencySymbol(currency: string): string {
  * Used ONLY in display-layer FX/display rounding and read-only reference exchange ratio.
  */
 function divRoundHalfToEven(numerator: bigint, denominator: bigint): bigint {
-  const neg = (numerator < 0n) !== (denominator < 0n);
+  const neg = numerator < 0n !== denominator < 0n;
   const num = numerator < 0n ? -numerator : numerator;
   const den = denominator < 0n ? -denominator : denominator;
 

@@ -58,11 +58,7 @@ export function portalFloating(
     const maxWidthCap = opts.maxWidth ?? 448;
     const maxHeightCap = opts.maxHeight;
 
-    const list: Middleware[] = [
-      offset(opts.offset ?? 4),
-      flip({ padding }),
-      shift({ padding }),
-    ];
+    const list: Middleware[] = [offset(opts.offset ?? 4), flip({ padding }), shift({ padding })];
 
     if (matchWidth !== 'none' || maxHeightCap !== undefined) {
       list.push(
@@ -135,7 +131,12 @@ export function portalFloating(
       const prevPortal = shouldPortal();
       options = nextOptions;
 
-      if (shouldPortal() && !prevPortal && typeof document !== 'undefined' && node.parentNode !== document.body) {
+      if (
+        shouldPortal() &&
+        !prevPortal &&
+        typeof document !== 'undefined' &&
+        node.parentNode !== document.body
+      ) {
         document.body.appendChild(node);
       }
 

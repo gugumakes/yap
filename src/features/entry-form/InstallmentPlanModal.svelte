@@ -53,7 +53,8 @@
     const parsed = parsePostingAmountResult(target.amount);
     const sum = parsed.ok ? parsed.value.sum : ZERO_DECIMAL;
     const minDecimals = defaultDisplayDecimals(target.currency);
-    const autoCounterparty = matchUnbilledCounterparty(target.account, ledger.catalog.accounts) ?? '';
+    const autoCounterparty =
+      matchUnbilledCounterparty(target.account, ledger.catalog.accounts) ?? '';
     const link = resolvePostingActionLink(transaction, postingIndex, 'inst');
     const baseMemo = transaction.memo.trim() || target.account.split(':').pop() || 'Installment';
     return {
@@ -405,7 +406,9 @@
     <!-- Header -->
     <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
       <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="num shrink-0 rounded-[2px] border border-accent/35 bg-accent-soft px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-accent">
+        <span
+          class="num shrink-0 rounded-[2px] border border-accent/35 bg-accent-soft px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-accent"
+        >
           INSTALLMENT
         </span>
         <span
@@ -426,7 +429,9 @@
       </div>
 
       <div class="flex shrink-0 items-center gap-2">
-        <span class="num inline-flex items-center gap-1.5 rounded-[3px] border border-positive/35 bg-positive-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-positive">
+        <span
+          class="num inline-flex items-center gap-1.5 rounded-[3px] border border-positive/35 bg-positive-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-positive"
+        >
           <span class="h-1.5 w-1.5 rounded-[1px] bg-positive"></span>
           Cleared
         </span>
@@ -442,8 +447,13 @@
     </div>
 
     <!-- Unified Metadata Strip: First Date | Project | Tags -->
-    <div class="grid grid-cols-1 divide-y divide-border border-b border-border bg-surface-subtle/35 md:grid-cols-[184px_176px_minmax(0,1fr)] md:divide-x md:divide-y-0">
-      <div class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface" title="First installment date">
+    <div
+      class="grid grid-cols-1 divide-y divide-border border-b border-border bg-surface-subtle/35 md:grid-cols-[184px_176px_minmax(0,1fr)] md:divide-x md:divide-y-0"
+    >
+      <div
+        class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface"
+        title="First installment date"
+      >
         <Icon name="calendar" size={12.5} class="text-ink-muted/75" />
         <SplitDateInput
           bind:this={splitDateRef}
@@ -452,7 +462,10 @@
         />
       </div>
 
-      <div class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface" title="Project">
+      <div
+        class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface"
+        title="Project"
+      >
         <Icon name="folder" size={12.5} class="text-ink-muted/75" />
         <FuzzyCombobox
           bind:value={project}
@@ -464,10 +477,15 @@
         />
       </div>
 
-      <div class="flex min-h-[34px] min-w-0 flex-wrap items-center gap-1 px-3 py-1 focus-within:bg-surface" title="Tags">
+      <div
+        class="flex min-h-[34px] min-w-0 flex-wrap items-center gap-1 px-3 py-1 focus-within:bg-surface"
+        title="Tags"
+      >
         <Icon name="tag" size={12} class="text-ink-muted/75" />
         {#each txTags as tag (tag)}
-          <span class="num inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-border bg-surface px-1.5 py-0.2 text-[10px] font-medium text-ink">
+          <span
+            class="num inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-border bg-surface px-1.5 py-0.2 text-[10px] font-medium text-ink"
+          >
             #{tag}
             <button
               type="button"
@@ -498,8 +516,12 @@
     <div class="flex flex-1 flex-col gap-3 overflow-y-auto bg-surface p-4">
       <!-- Accounts Row: Fixed Source Account -> Counterparty Account -->
       <div class="grid grid-cols-1 items-stretch gap-2.5 md:grid-cols-[1fr_auto_1fr]">
-        <div class="flex flex-col justify-center gap-1 rounded border border-border bg-surface-subtle/50 px-3 py-2">
-          <div class="flex items-center justify-between gap-2 text-[10px] font-medium text-ink-muted">
+        <div
+          class="flex flex-col justify-center gap-1 rounded border border-border bg-surface-subtle/50 px-3 py-2"
+        >
+          <div
+            class="flex items-center justify-between gap-2 text-[10px] font-medium text-ink-muted"
+          >
             <span class="inline-flex items-center gap-1">
               <Icon name="lock" size={10} />
               <span>{seed.target.currency}</span>
@@ -521,8 +543,12 @@
           <Icon name="chevron-right" size={15} />
         </div>
 
-        <div class="flex flex-col justify-center gap-1 rounded border border-border bg-surface px-3 py-2 focus-within:border-border-strong">
-          <div class="flex items-center justify-between gap-2 text-[10px] font-medium text-ink-muted">
+        <div
+          class="flex flex-col justify-center gap-1 rounded border border-border bg-surface px-3 py-2 focus-within:border-border-strong"
+        >
+          <div
+            class="flex items-center justify-between gap-2 text-[10px] font-medium text-ink-muted"
+          >
             <span>Counterparty *</span>
             <span
               class="num rounded-[2px] px-1.5 py-0.2 text-[10px] font-bold {seed.offsetPositive
@@ -547,7 +573,9 @@
       <div class="grid grid-cols-1 gap-2.5 md:grid-cols-[110px_180px_145px_minmax(0,1fr)]">
         <label class="flex flex-col gap-1">
           <span class="text-[10.5px] font-medium text-ink-muted">Periods *</span>
-          <div class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong">
+          <div
+            class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
+          >
             <input
               bind:this={periodsInputEl}
               data-testid="installment-periods-input"
@@ -603,7 +631,9 @@
 
         <label class="flex flex-col gap-1">
           <span class="text-[10.5px] font-medium text-ink-muted">Interest / period</span>
-          <div class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong">
+          <div
+            class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
+          >
             <input
               data-testid="installment-default-interest"
               type="text"
@@ -622,7 +652,9 @@
           <span class="text-[10.5px] font-medium text-ink-muted">
             Interest Account{scheduleAnalysis.hasPositiveInterest ? ' *' : ''}
           </span>
-          <div class="flex h-8 items-center rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong">
+          <div
+            class="flex h-8 items-center rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
+          >
             <FuzzyCombobox
               bind:value={interestAccount}
               items={expenseAccountItems}
@@ -640,7 +672,9 @@
         <div class="overflow-hidden rounded border border-border">
           <div class="max-h-[260px] overflow-y-auto">
             <table class="w-full border-collapse text-[11.5px]">
-              <thead class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+              <thead
+                class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-[10px] font-semibold uppercase tracking-wider text-ink-muted"
+              >
                 <tr>
                   <th class="w-12 px-2.5 py-1.5 text-left">#</th>
                   <th class="w-32 px-2.5 py-1.5 text-left">Date</th>
@@ -720,14 +754,21 @@
     </div>
 
     <!-- Compact Footer -->
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5">
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5"
+    >
       <div class="flex flex-wrap items-center gap-2">
         {#if rows.length === 0}
-          <span class="num rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[10.5px] text-ink-muted">
-            {formatFixedExact(seed.absTarget, seed.minDecimals)} {seed.target.currency}
+          <span
+            class="num rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[10.5px] text-ink-muted"
+          >
+            {formatFixedExact(seed.absTarget, seed.minDecimals)}
+            {seed.target.currency}
           </span>
         {:else if scheduleAnalysis.parseError}
-          <span class="inline-flex items-center gap-1 rounded-[3px] border border-negative/35 bg-negative-soft px-2 py-0.5 text-[11px] font-medium text-negative">
+          <span
+            class="inline-flex items-center gap-1 rounded-[3px] border border-negative/35 bg-negative-soft px-2 py-0.5 text-[11px] font-medium text-negative"
+          >
             <Icon name="alert-octagon" size={12} />
             {scheduleAnalysis.parseError}
           </span>
@@ -737,11 +778,18 @@
             class="num inline-flex items-center gap-1.5 rounded-[3px] border border-positive/35 bg-positive-soft px-2 py-0.5 text-[11px] font-semibold text-positive"
           >
             <Icon name="check-circle" size={12} />
-            <span>{formatFixedExact(scheduleAnalysis.principalSum, seed.minDecimals)} {seed.target.currency}</span>
+            <span
+              >{formatFixedExact(scheduleAnalysis.principalSum, seed.minDecimals)}
+              {seed.target.currency}</span
+            >
           </span>
           {#if !isZeroExact(scheduleAnalysis.interestSum)}
             <span class="num text-[11px] text-ink-secondary">
-              +{formatFixedExact(scheduleAnalysis.interestSum, seed.minDecimals)} interest = {formatFixedExact(scheduleAnalysis.grandTotal, seed.minDecimals)} {seed.target.currency}
+              +{formatFixedExact(scheduleAnalysis.interestSum, seed.minDecimals)} interest = {formatFixedExact(
+                scheduleAnalysis.grandTotal,
+                seed.minDecimals,
+              )}
+              {seed.target.currency}
             </span>
           {/if}
         {:else}
@@ -750,7 +798,9 @@
             class="num inline-flex items-center gap-1.5 rounded-[3px] border border-warning/35 bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning"
           >
             <Icon name="alert-triangle" size={12} />
-            <span>Δ {formatExactDecimal(scheduleAnalysis.principalDiff)} {seed.target.currency}</span>
+            <span
+              >Δ {formatExactDecimal(scheduleAnalysis.principalDiff)} {seed.target.currency}</span
+            >
           </span>
           <button
             type="button"

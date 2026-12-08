@@ -7,9 +7,15 @@ import { GlobalWindow } from 'happy-dom';
 const win = new GlobalWindow({ url: 'http://localhost:1420/' });
 for (const key of Object.getOwnPropertyNames(win)) {
   if (key in globalThis) continue;
-  if (/^(HTML|SVG|DOM|CSS|Event|Mouse|Keyboard|Focus|Input|Node|Element|Character|Text|Comment|Mutation|Resize|Custom|Shadow|Document|Window)/.test(key)) {
+  if (
+    /^(HTML|SVG|DOM|CSS|Event|Mouse|Keyboard|Focus|Input|Node|Element|Character|Text|Comment|Mutation|Resize|Custom|Shadow|Document|Window)/.test(
+      key,
+    )
+  ) {
     try {
-      (globalThis as Record<string, unknown>)[key] = (win as unknown as Record<string, unknown>)[key];
+      (globalThis as Record<string, unknown>)[key] = (win as unknown as Record<string, unknown>)[
+        key
+      ];
     } catch {
       // skip read-only
     }

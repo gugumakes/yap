@@ -143,7 +143,13 @@ export function matchUnbilledCounterparty(
   return found ? found.name : null;
 }
 
-export type PayPeriodPreset = 'weekly' | 'fortnightly' | 'monthly' | 'quarterly' | 'yearly' | 'custom';
+export type PayPeriodPreset =
+  | 'weekly'
+  | 'fortnightly'
+  | 'monthly'
+  | 'quarterly'
+  | 'yearly'
+  | 'custom';
 export type PayPeriodUnit = 'days' | 'weeks' | 'months';
 
 export interface PayPeriodConfig {
@@ -174,7 +180,8 @@ export function resolvePayPeriodStep(cfg: PayPeriodConfig): { every: number; uni
     case 'yearly':
       return { every: 12, unit: 'months' };
     case 'custom': {
-      const safeEvery = Number.isInteger(cfg.customEvery) && cfg.customEvery >= 1 ? cfg.customEvery : 1;
+      const safeEvery =
+        Number.isInteger(cfg.customEvery) && cfg.customEvery >= 1 ? cfg.customEvery : 1;
       return { every: safeEvery, unit: cfg.customUnit };
     }
   }
@@ -389,9 +396,10 @@ export interface BuildInstallmentBatchArgs {
  * Build a `CreateTransactionsBatchInput` for an installment plan that strictly offsets
  * the selected posting's sign, validates exact principal sum, and links both source & generated postings.
  */
-export function buildInstallmentBatch(
-  args: BuildInstallmentBatchArgs,
-): { link: string; batch: CreateTransactionsBatchInput } {
+export function buildInstallmentBatch(args: BuildInstallmentBatchArgs): {
+  link: string;
+  batch: CreateTransactionsBatchInput;
+} {
   const {
     sourceTx,
     businessPostingIndex,
@@ -544,9 +552,10 @@ export interface BuildRepeatBatchArgs {
  * Build a `CreateTransactionsBatchInput` that repeats a transaction across scheduled dates,
  * calling the batch backend API with a shared `^rep-*` causal link on the selected posting.
  */
-export function buildRepeatBatch(
-  args: BuildRepeatBatchArgs,
-): { link: string; batch: CreateTransactionsBatchInput } {
+export function buildRepeatBatch(args: BuildRepeatBatchArgs): {
+  link: string;
+  batch: CreateTransactionsBatchInput;
+} {
   const { sourceTx, businessPostingIndex, status, project, tags, rows } = args;
   const business = getBusinessPostings(sourceTx);
   if (business.length < 2) {

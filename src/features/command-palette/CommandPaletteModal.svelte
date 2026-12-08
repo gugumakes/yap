@@ -343,7 +343,11 @@
               : 'text-ink hover:bg-surface-hover'}"
           >
             <div class="flex min-w-0 items-center gap-2.5">
-              <Icon name={cmd.icon} size={14} class={idx === activeIdx ? 'text-accent' : 'text-ink-muted'} />
+              <Icon
+                name={cmd.icon}
+                size={14}
+                class={idx === activeIdx ? 'text-accent' : 'text-ink-muted'}
+              />
               <div class="min-w-0">
                 <div class="truncate text-[12.5px] font-medium">
                   {cmd.label ?? cmd.value}

@@ -4,16 +4,13 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { isComposing } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
-  import {
-    formatHeroAmount,
-    parsePostingAccountDisplay,
-  } from '../register/registerLayout';
+  import { formatHeroAmount, parsePostingAccountDisplay } from '../register/registerLayout';
   import {
     classifyPostingLink,
     formatPostingLinkLabel,
     getBusinessPostings,
   } from './postingActions';
-    import { rootBarClass } from '../../lib/utils';
+  import { rootBarClass } from '../../lib/utils';
 
   let {
     modalSeq,
@@ -65,7 +62,9 @@
     <!-- Header -->
     <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
       <div class="flex min-w-0 items-center gap-2">
-        <span class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-ink-muted">
+        <span
+          class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-ink-muted"
+        >
           POSTINGS
         </span>
         <span class="num shrink-0 text-[11.5px] font-semibold text-ink-secondary">
@@ -97,15 +96,20 @@
           data-testid="posting-action-row-{idx}"
           class="flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-surface-subtle/45"
         >
-          <span class="h-[22px] w-[2.5px] shrink-0 rounded-full {rootBarClass(accInfo.rootType)}"></span>
+          <span class="h-[22px] w-[2.5px] shrink-0 rounded-full {rootBarClass(accInfo.rootType)}"
+          ></span>
 
           {#if hasOwnerColumn}
             {#if accInfo.ownerEmoji}
-              <span class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[13.5px] leading-none">
+              <span
+                class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[13.5px] leading-none"
+              >
                 {accInfo.ownerEmoji}
               </span>
             {:else if accInfo.ownerFallback}
-              <span class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] bg-surface-subtle font-mono text-[9.5px] font-bold text-ink-secondary">
+              <span
+                class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] bg-surface-subtle font-mono text-[9.5px] font-bold text-ink-secondary"
+              >
                 {accInfo.ownerFallback}
               </span>
             {:else}
@@ -129,7 +133,10 @@
                       : 'border-accent/35 bg-accent-soft text-accent'}"
                   title="^{link}"
                 >
-                  <Icon name={kind === 'rf' ? 'refund' : kind === 'rep' ? 'repeat' : 'link'} size={9} />
+                  <Icon
+                    name={kind === 'rf' ? 'refund' : kind === 'rep' ? 'repeat' : 'link'}
+                    size={9}
+                  />
                   {formatPostingLinkLabel(link)}
                 </span>
               {/each}
@@ -140,7 +147,9 @@
                   <span class="shrink-0 font-medium text-ink-secondary">@{p.payee}</span>
                 {/if}
                 {#each p.tags as tag (tag)}
-                  <span class="num shrink-0 rounded bg-surface-subtle px-1 text-[9.5px]">#{tag}</span>
+                  <span class="num shrink-0 rounded bg-surface-subtle px-1 text-[9.5px]"
+                    >#{tag}</span
+                  >
                 {/each}
                 {#if p.memo}
                   <span class="truncate">{p.memo}</span>
@@ -158,7 +167,9 @@
                 : 'text-ink-muted'}"
           >
             {hero.sign}{hero.intPart}{hero.fracPart}
-            <span class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted">{p.currency}</span>
+            <span class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted"
+              >{p.currency}</span
+            >
           </div>
 
           <!-- Direct Posting Action Buttons -->

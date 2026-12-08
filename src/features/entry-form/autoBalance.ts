@@ -4,11 +4,7 @@
  * - Exact auto-balance preserving manually entered Exchange legs (P1.2) and surfacing i128 overflow (P1.3)
  */
 
-import type {
-  AutoBalanceOutcome,
-  AutoBalanceRequest,
-  TxKind,
-} from '../../api/types';
+import type { AutoBalanceOutcome, AutoBalanceRequest, TxKind } from '../../api/types';
 import {
   addExact,
   DecimalOverflowError,
@@ -135,7 +131,10 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
 
     const parsedRes = parsePostingAmountResult(raw);
     if (!parsedRes.ok) {
-      return { kind: 'error', message: `Cannot auto-balance: row #${i + 1} — ${parsedRes.message}` };
+      return {
+        kind: 'error',
+        message: `Cannot auto-balance: row #${i + 1} — ${parsedRes.message}`,
+      };
     }
 
     const ccy = p.currency.trim().toUpperCase();
@@ -154,7 +153,10 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
     if (i !== targetIndex) {
       try {
         const prev = otherSums.get(ccy);
-        otherSums.set(ccy, prev === undefined ? parsedRes.value.sum : addExact(prev, parsedRes.value.sum));
+        otherSums.set(
+          ccy,
+          prev === undefined ? parsedRes.value.sum : addExact(prev, parsedRes.value.sum),
+        );
       } catch (err) {
         if (err instanceof DecimalOverflowError) {
           return { kind: 'error', message: `Cannot auto-balance: ${err.message}` };

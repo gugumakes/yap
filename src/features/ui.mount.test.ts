@@ -14,6 +14,12 @@ import VirtualRegister from './register/VirtualRegister.svelte';
 
 const mountedApps: Record<string, unknown>[] = [];
 
+function firstRegisterTransaction() {
+  const row = [...ledger.registerRows.values()].find((r) => r.kind === 'transaction');
+  if (!row?.transaction) throw new Error('Expected a transaction in the demo register');
+  return row.transaction;
+}
+
 function getComboboxOptions(input: HTMLInputElement): HTMLButtonElement[] {
   const listboxId = input.getAttribute('aria-controls');
   if (!listboxId) return [];
@@ -50,12 +56,15 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const inst = mount(App, { target });
     mountedApps.push(inst);
     await tick();
-    const trigger = target.querySelector<HTMLButtonElement>('[data-testid="workspace-menu-trigger"]')!;
+    const trigger = target.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-menu-trigger"]',
+    )!;
     function pickerButton() {
       trigger.click();
       flushSync();
-      return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-        .find(button => button.textContent?.includes('Switch workspace'));
+      return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) =>
+        button.textContent?.includes('Switch workspace'),
+      );
     }
     expect(pickerButton()).toBeUndefined(); // Browser demo
     trigger.click();
@@ -108,7 +117,10 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const target = mountTarget();
     // Give the virtualizer a viewport in the layout-free DOM test environment.
     const height = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientHeight');
-    Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', { configurable: true, get: () => 600 });
+    Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 600,
+    });
     try {
       const inst = mount(VirtualRegister, { target });
       mountedApps.push(inst);
@@ -130,7 +142,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(postingRows.length).toBe(2);
       expect(postingRows[0]?.textContent).toContain('@Hotel Gracery');
       expect(dayGroup!.querySelector('[data-card-tags]')?.textContent).toContain('#shared/family');
-      expect(dayGroup!.querySelector('[data-card-project]')?.textContent).toContain('Tokyo Autumn Trip');
+      expect(dayGroup!.querySelector('[data-card-project]')?.textContent).toContain(
+        'Tokyo Autumn Trip',
+      );
 
       // Max/row selector switches cleanly between 2, 3, 4, and 5
       const maxRowButtons = [
@@ -247,8 +261,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(createTarget.textContent).toContain('Save Transaction');
 
     // Edit mode
-    const firstTx = [...ledger.registerRows.values()].find((r) => r.kind === 'transaction')?.transaction!;
-    expect(firstTx).toBeDefined();
+    const firstTx = firstRegisterTransaction();
     const editTarget = mountTarget();
     const editInst = mount(TransactionFormModal, {
       target: editTarget,
@@ -333,7 +346,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     // Press J until selectedRowIndex reaches txIndices[1]
     const steps = txIndices[1]! - txIndices[0]!;
     for (let s = 0; s < steps; s++) {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }));
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }),
+      );
     }
     flushSync();
     expect(ledger.selectedRowIndex).toBe(txIndices[1]!);
@@ -350,7 +365,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(ledger.activeModal.kind).toBe('none');
 
     // Real Enter opens edit modal for the NEWLY selected row (txIndices[1]), NOT row 0!
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
     await tick();
     flushSync();
     expect(ledger.activeModal.kind).toBe('transaction');
@@ -373,7 +390,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     flushSync();
     expect(ledger.commandPaletteOpen).toBe(true);
     expect(ledger.activeModal.kind).toBe('transaction');
-    expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe('Unsaved precious draft');
+    expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
+      'Unsaved precious draft',
+    );
 
     // Press Escape while focused on a Command Palette RESULT BUTTON (not input) -> closes palette & preserves draft (P2)
     const resultBtn = target.querySelector<HTMLButtonElement>(
@@ -387,7 +406,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     await tick();
     flushSync();
     expect(ledger.commandPaletteOpen).toBe(false);
-    expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe('Unsaved precious draft');
+    expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
+      'Unsaved precious draft',
+    );
   });
 
   test('P1.1 (Round 2): choosing "New Transaction" from Cmd+K while editing creates a NEW tx instead of overwriting', async () => {
@@ -398,7 +419,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     await tick();
     flushSync();
 
-    const firstTx = [...ledger.registerRows.values()].find((r) => r.kind === 'transaction')?.transaction!;
+    const firstTx = firstRegisterTransaction();
     const beforeCount = ledger.summary!.txCount;
 
     // 1. Open Edit modal on an existing transaction
@@ -411,8 +432,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     ledger.openCommandPalette();
     await tick();
     flushSync();
-    const newTxBtn = [...target.querySelectorAll<HTMLButtonElement>('div[aria-label="Command Palette"] button')]
-      .find((b) => b.textContent?.includes('New Transaction'))!;
+    const newTxBtn = [
+      ...target.querySelectorAll<HTMLButtonElement>('div[aria-label="Command Palette"] button'),
+    ].find((b) => b.textContent?.includes('New Transaction'))!;
     expect(newTxBtn).toBeTruthy();
     newTxBtn.click();
     await tick();
@@ -426,7 +448,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe('');
 
     // Fill and submit a brand-new balanced transaction (currencies start empty and autofill from account history)
-    const accInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder*="Assets:Bank:CMB"]')];
+    const accInputs = [
+      ...target.querySelectorAll<HTMLInputElement>('input[placeholder*="Assets:Bank:CMB"]'),
+    ];
     const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
@@ -549,9 +573,15 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     await ledger.resetFilter();
     const target = mountTarget();
     mountedApps.push(mount(FilterBar, { target }), mount(AccountsPage, { target }));
-    const options = (field: string) => [...target.querySelectorAll<HTMLOptionElement>(
-      `select[aria-label="Filter by ${field}"] option`,
-    )].filter(option => option.value && !option.disabled).map(option => option.value).sort();
+    const options = (field: string) =>
+      [
+        ...target.querySelectorAll<HTMLOptionElement>(
+          `select[aria-label="Filter by ${field}"] option`,
+        ),
+      ]
+        .filter((option) => option.value && !option.disabled)
+        .map((option) => option.value)
+        .sort();
     const cutoff = '2026-10-15';
     try {
       await ledger.setFilter({ dateFrom: '2026-11-01', dateTo: '2026-11-30' });
@@ -590,9 +620,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       // Selecting an account in FilterBar switches AccountsPage directly to SingleAccountView
       expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
       expect(target.querySelector('[data-testid="single-account-view"]')).toBeTruthy();
-      expect(target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title')).toBe(
-        'Expenses:Transport',
-      );
+      expect(
+        target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title'),
+      ).toBe('Expenses:Transport');
 
       await ledger.resetFilter();
       await ledger.setAsOfDate(todayIso());
@@ -646,7 +676,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(ledger.filter.dateFrom).toBe(todayIso());
 
     // Clicking the inline clear button restores empty masked state cleanly
-    const clearFromBtn = target.querySelector<HTMLButtonElement>('button[aria-label="Clear Date from"]')!;
+    const clearFromBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear Date from"]',
+    )!;
     expect(clearFromBtn).toBeTruthy();
     clearFromBtn.click();
     flushSync();
@@ -732,7 +764,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(fromInput.dataset.empty).toBe('true');
 
     // Clicking the inline clear button clears `Date to` immediately
-    const clearToBtn = target.querySelector<HTMLButtonElement>('button[aria-label="Clear Date to"]')!;
+    const clearToBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear Date to"]',
+    )!;
     expect(clearToBtn).toBeTruthy();
     clearToBtn.click();
     flushSync();
@@ -774,7 +808,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     mountedApps.push(inst);
     flushSync();
 
-    const dateInput = target.querySelector<HTMLInputElement>('input[aria-label="Non-clearable date"]')!;
+    const dateInput = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Non-clearable date"]',
+    )!;
     expect(dateInput).toBeTruthy();
     expect(dateInput.type).toBe('date');
     expect(dateInput.value).toBe(todayIso());
@@ -851,7 +887,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     mountedApps.push(emptyInst);
     flushSync();
 
-    const emptyInput = emptyTarget.querySelector<HTMLInputElement>('input[aria-label="Empty date"]')!;
+    const emptyInput = emptyTarget.querySelector<HTMLInputElement>(
+      'input[aria-label="Empty date"]',
+    )!;
     const assignedValues: string[] = [];
     const valueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
     Object.defineProperty(emptyInput, 'value', {
@@ -1021,9 +1059,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
   test('Issue #5: SplitDateInput supports split Y/M/D, numeric-only guard, weekday display, date shortcuts, no -1/+1 buttons, and hints moved below', async () => {
     await ledger.init();
-    const existingTx = [...ledger.registerRows.values()].find(
-      (r) => r.kind === 'transaction' && r.transaction,
-    )?.transaction!;
+    const existingTx = firstRegisterTransaction();
     const seededTx = { ...existingTx, date: '2026-01-31' };
 
     const target = mountTarget();
@@ -1081,37 +1117,49 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
     // '.' from year input -> next month same day clamped (2026-01-31 -> 2026-02-28)
     yearInput.focus();
-    yearInput.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    yearInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-02-28');
     expect(weekdayEl.textContent?.trim()).toBe('Sat');
 
     // ',' from month input -> previous month same day (2026-02-28 -> 2026-01-28)
     monthInput.focus();
-    monthInput.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true, cancelable: true }));
+    monthInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ',', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-01-28');
     expect(weekdayEl.textContent?.trim()).toBe('Wed');
 
     // ']' and '[' from day input -> next/previous day
     dayInput.focus();
-    dayInput.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true }));
+    dayInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-01-29');
     expect(weekdayEl.textContent?.trim()).toBe('Thu');
 
-    dayInput.dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true, cancelable: true }));
+    dayInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '[', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-01-28');
 
     // 'w' and 'b' from month input -> next week (+7d) and previous week (-7d)
     monthInput.focus();
-    monthInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true, cancelable: true }));
+    monthInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'w', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-02-04');
     expect(weekdayEl.textContent?.trim()).toBe('Wed');
 
-    monthInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true }));
+    monthInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-01-28');
 
@@ -1123,7 +1171,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-03-31');
     dayInput.focus();
-    dayInput.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true, cancelable: true }));
+    dayInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ',', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(`${yearInput.value}-${monthInput.value}-${dayInput.value}`).toBe('2026-02-28');
   });
@@ -1140,24 +1190,31 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     flushSync();
 
     const press = (el: HTMLElement, key: string, init: KeyboardEventInit = {}) => {
-      el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
+      );
       flushSync();
     };
     const isFocused = (el: HTMLElement) => document.activeElement === el;
 
     const yearInput = target.querySelector<HTMLInputElement>('input[aria-label="Date year"]')!;
-    const monthInput = target.querySelector<HTMLInputElement>('input[aria-label="Date month"]')!;
     const dayInput = target.querySelector<HTMLInputElement>('input[aria-label="Date day"]')!;
     const memoInput = target.querySelector<HTMLInputElement>('#tx-memo')!;
-    const projectInput = target.querySelector<HTMLInputElement>('input[placeholder="Optional project name..."]')!;
-    const txTagInput = target.querySelector<HTMLInputElement>('input[placeholder="+ add tx tag..."]')!;
+    const projectInput = target.querySelector<HTMLInputElement>(
+      'input[placeholder="Optional project name..."]',
+    )!;
+    const txTagInput = target.querySelector<HTMLInputElement>(
+      'input[placeholder="+ add tx tag..."]',
+    )!;
     const accountInputs = [
       ...target.querySelectorAll<HTMLInputElement>('input[placeholder*="Assets:Bank:CMB"]'),
     ];
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
     const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
-    const payeeInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="Payee"]')];
+    const payeeInputs = [
+      ...target.querySelectorAll<HTMLInputElement>('input[placeholder="Payee"]'),
+    ];
     const tagInputs = [
       ...target.querySelectorAll<HTMLInputElement>('input[placeholder="#tags (comma sep)"]'),
     ];
@@ -1367,15 +1424,18 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       // Fill all fields on Posting 1, quit field, press 'P' -> jumps to Posting 2 account
       getAmountInput(1).value = '-25.00';
       getAmountInput(1).dispatchEvent(new Event('input', { bubbles: true }));
-      const ccy1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 currency"]')!;
+      const ccy1 = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 1 currency"]',
+      )!;
       ccy1.value = 'CNY';
       ccy1.dispatchEvent(new Event('input', { bubbles: true }));
       target.querySelectorAll<HTMLInputElement>('input[placeholder="Payee"]')[0]!.value = 'Cafe';
       target
         .querySelectorAll<HTMLInputElement>('input[placeholder="Payee"]')[0]!
         .dispatchEvent(new Event('input', { bubbles: true }));
-      target.querySelectorAll<HTMLInputElement>('input[placeholder="#tags (comma sep)"]')[0]!.value =
-        'coffee';
+      target.querySelectorAll<HTMLInputElement>(
+        'input[placeholder="#tags (comma sep)"]',
+      )[0]!.value = 'coffee';
       target
         .querySelectorAll<HTMLInputElement>('input[placeholder="#tags (comma sep)"]')[0]!
         .dispatchEvent(new Event('input', { bubbles: true }));
@@ -1456,7 +1516,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
     // Pressing Enter on closed combobox opens portaled floating listbox even with lazy ranking
     acc1.focus();
-    acc1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    acc1.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
     flushSync();
     await Promise.resolve();
 
@@ -1469,7 +1531,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(getComboboxOptions(acc1).length).toBeGreaterThan(0);
 
     // Selecting an option removes portaled listbox cleanly from document.body
-    acc1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    acc1.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
     flushSync();
     expect(document.getElementById(listboxId)).toBeNull();
     expect(acc1.getAttribute('aria-expanded')).toBe('false');
@@ -1489,7 +1553,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     mountedApps.push(appInst);
     flushSync();
 
-    const wsBtn = appTarget.querySelector<HTMLButtonElement>('[data-testid="workspace-menu-trigger"]')!;
+    const wsBtn = appTarget.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-menu-trigger"]',
+    )!;
     expect(wsBtn).toBeTruthy();
     wsBtn.click();
     flushSync();
@@ -1530,8 +1596,12 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       const accInputs = [
         ...target.querySelectorAll<HTMLInputElement>('input[placeholder*="Assets:Bank:CMB"]'),
       ];
-      const ccy1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 currency"]')!;
-      const ccy2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 currency"]')!;
+      const ccy1 = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 1 currency"]',
+      )!;
+      const ccy2 = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 2 currency"]',
+      )!;
       const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
       const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
       const memoEl = target.querySelector<HTMLInputElement>('#tx-memo')!;
@@ -1566,7 +1636,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       // Re-click to switch back to USD from the full list
       ccy1.value = 'USD';
       ccy1.dispatchEvent(new Event('input', { bubbles: true }));
-      ccy1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      ccy1.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
       flushSync();
 
       // 4. Enter a +/- expression in Posting 1 amount -> shows evaluated sum preview
@@ -1583,7 +1655,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(ccy2.value).toBe('USD');
 
       amt2.focus();
-      amt2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      amt2.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
       await new Promise((r) => setTimeout(r, 0));
       await tick();
       flushSync();
@@ -1601,7 +1675,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(ccy2.value).toBe('USD');
       const balancePill1 = target.querySelector<HTMLElement>('[data-testid="tx-balance-status"]')!;
       expect(balancePill1.textContent?.trim()).toBe('Balanced');
-      expect(balancePill1.getAttribute('title')).toContain('Balanced · Every currency sums strictly to 0');
+      expect(balancePill1.getAttribute('title')).toContain(
+        'Balanced · Every currency sums strictly to 0',
+      );
 
       // 6. Add a 3rd row (starts with empty currency), edit row 2 to a subtraction expression, and press '=' on row 3
       const addRowBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
@@ -1614,7 +1690,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       const accInputs3 = [
         ...target.querySelectorAll<HTMLInputElement>('input[placeholder*="Assets:Bank:CMB"]'),
       ];
-      const ccy3 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 3 currency"]')!;
+      const ccy3 = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 3 currency"]',
+      )!;
       const amt3 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 3 amount"]')!;
       expect(ccy3.value).toBe('');
 
@@ -1629,7 +1707,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       );
 
       amt3.focus();
-      amt3.dispatchEvent(new KeyboardEvent('keydown', { key: '=', bubbles: true, cancelable: true }));
+      amt3.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '=', bubbles: true, cancelable: true }),
+      );
       await new Promise((r) => setTimeout(r, 0));
       await tick();
       flushSync();
@@ -1638,7 +1718,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(amt3.value).toBe('-30.0');
       const balancePill2 = target.querySelector<HTMLElement>('[data-testid="tx-balance-status"]')!;
       expect(balancePill2.textContent?.trim()).toBe('Balanced');
-      expect(balancePill2.getAttribute('title')).toContain('Balanced · Every currency sums strictly to 0');
+      expect(balancePill2.getAttribute('title')).toContain(
+        'Balanced · Every currency sums strictly to 0',
+      );
 
       // 7. Save transaction and verify raw expression texts are preserved in backend & Edit modal round-trip
       memoEl.value = 'Issue 7 expression receipt';
@@ -1729,7 +1811,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(target.querySelectorAll('.kbd').length).toBe(0);
 
     // Open Workspace menu -> click Keyboard shortcuts -> opens ShortcutsHelpModal on top of form without losing draft
-    const wsBtn = target.querySelector<HTMLButtonElement>('[data-testid="workspace-menu-trigger"]')!;
+    const wsBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="workspace-menu-trigger"]',
+    )!;
     expect(wsBtn).toBeTruthy();
     wsBtn.click();
     flushSync();
@@ -1749,7 +1833,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(helpModal.querySelectorAll('.kbd').length).toBeGreaterThan(10);
 
     // Pressing Escape closes ONLY ShortcutsHelpModal and preserves the open TransactionFormModal draft
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
     await tick();
     flushSync();
 
@@ -1791,13 +1877,21 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const [expY, expM, expD] = expectedDate.split('-');
 
     // 1. Pressing 'A' in register opens New Transaction with selected row's date
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }));
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }),
+    );
     await tick();
     flushSync();
     expect(ledger.activeModal.kind).toBe('transaction');
-    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date year"]')?.value).toBe(expY);
-    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date month"]')?.value).toBe(expM);
-    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date day"]')?.value).toBe(expD);
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date year"]')?.value).toBe(
+      expY,
+    );
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date month"]')?.value).toBe(
+      expM,
+    );
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date day"]')?.value).toBe(
+      expD,
+    );
 
     // Close modal, then test Cmd+N on another selected row
     ledger.closeModal();
@@ -1815,9 +1909,15 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     await tick();
     flushSync();
     expect(ledger.activeModal.kind).toBe('transaction');
-    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date year"]')?.value).toBe(expY2);
-    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date month"]')?.value).toBe(expM2);
-    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date day"]')?.value).toBe(expD2);
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date year"]')?.value).toBe(
+      expY2,
+    );
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date month"]')?.value).toBe(
+      expM2,
+    );
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Date day"]')?.value).toBe(
+      expD2,
+    );
     ledger.closeModal();
     await tick();
     flushSync();
@@ -1867,7 +1967,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(ledger.registerRows.has(0)).toBe(true);
       expect(ledger.registerRows.size).toBeLessThanOrEqual(1000);
 
-      const pagerBar = target.querySelector<HTMLElement>('[data-testid="register-pagination-bar"]')!;
+      const pagerBar = target.querySelector<HTMLElement>(
+        '[data-testid="register-pagination-bar"]',
+      )!;
       expect(pagerBar).toBeTruthy();
       expect(pagerBar.textContent).toContain('1–1000');
       expect(pagerBar.textContent).toContain('1000/page');
@@ -1923,7 +2025,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       recordBtn.click();
       await tick();
       flushSync();
-      const posting1Acc = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 account"]')!;
+      const posting1Acc = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 1 account"]',
+      )!;
       expect(posting1Acc.value).toBe('Assets:Bank:CMB');
       ledger.closeModal();
       flushSync();
@@ -1959,10 +2063,42 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
                 tags: [],
                 memo: '买菜合并记账',
                 postings: [
-                  { account: 'Assets:Bank:CMB', amount: '-55', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-                  { account: 'Assets:Cash:Wallet', amount: '-23', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-                  { account: 'Expenses:Food:Dining', amount: '64', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-                  { account: 'Expenses:Food:Groceries', amount: '14', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
+                  {
+                    account: 'Assets:Bank:CMB',
+                    amount: '-55',
+                    currency: 'CNY',
+                    payee: null,
+                    tags: [],
+                    memo: null,
+                    autoTrading: false,
+                  },
+                  {
+                    account: 'Assets:Cash:Wallet',
+                    amount: '-23',
+                    currency: 'CNY',
+                    payee: null,
+                    tags: [],
+                    memo: null,
+                    autoTrading: false,
+                  },
+                  {
+                    account: 'Expenses:Food:Dining',
+                    amount: '64',
+                    currency: 'CNY',
+                    payee: null,
+                    tags: [],
+                    memo: null,
+                    autoTrading: false,
+                  },
+                  {
+                    account: 'Expenses:Food:Groceries',
+                    amount: '14',
+                    currency: 'CNY',
+                    payee: null,
+                    tags: [],
+                    memo: null,
+                    autoTrading: false,
+                  },
                 ],
               },
             },
@@ -1985,7 +2121,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
         mnRow.click();
         flushSync();
 
-        const drawer = flowView.querySelector<HTMLElement>('[data-testid="balanced-journal-drawer"]');
+        const drawer = flowView.querySelector<HTMLElement>(
+          '[data-testid="balanced-journal-drawer"]',
+        );
         expect(drawer).toBeTruthy();
         expect(drawer!.textContent).toContain('COMPLETE BALANCED JOURNAL');
         expect(drawer!.textContent).toContain('THIS');
@@ -2090,20 +2228,28 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       // Left column has Assets, Liabilities, Equity; right column has Income, Expenses; no "as of" label
       expect(accountsPage.textContent).not.toContain('as of');
       const leftRoots = [
-        ...accountsPage.querySelectorAll<HTMLElement>('[data-testid="accounts-left-column"] [data-account-root]'),
+        ...accountsPage.querySelectorAll<HTMLElement>(
+          '[data-testid="accounts-left-column"] [data-account-root]',
+        ),
       ].map((el) => el.dataset.accountRoot);
       const rightRoots = [
-        ...accountsPage.querySelectorAll<HTMLElement>('[data-testid="accounts-right-column"] [data-account-root]'),
+        ...accountsPage.querySelectorAll<HTMLElement>(
+          '[data-testid="accounts-right-column"] [data-account-root]',
+        ),
       ].map((el) => el.dataset.accountRoot);
       expect(leftRoots).toEqual(['assets', 'liabilities', 'equity']);
       expect(rightRoots).toEqual(['income', 'expenses']);
 
       // Global date-range filter updates Assets accumulation strictly within [dateFrom, dateTo]
-      const fullAssets = ledger.accountTree.find((n) => n.rootType === 'assets')!.displayRollupBalances;
+      const fullAssets = ledger.accountTree.find(
+        (n) => n.rootType === 'assets',
+      )!.displayRollupBalances;
       await ledger.setFilter({ dateFrom: '2026-11-01', dateTo: '2026-11-30' });
       await tick();
       flushSync();
-      const novAssets = ledger.accountTree.find((n) => n.rootType === 'assets')!.displayRollupBalances;
+      const novAssets = ledger.accountTree.find(
+        (n) => n.rootType === 'assets',
+      )!.displayRollupBalances;
       expect(novAssets).not.toEqual(fullAssets);
       await ledger.resetFilter();
       await tick();
@@ -2153,39 +2299,41 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       await flushAsync();
       expect(ledger.activePage).toBe('accounts');
       expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
-      expect(target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title')).toBe(
-        'Assets:Bank:CMB',
-      );
+      expect(
+        target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title'),
+      ).toBe('Assets:Bank:CMB');
 
       // Clicking Accounts tab again while an account is still selected in FilterBar stays on SingleAccountView
       target.querySelector<HTMLButtonElement>('[data-testid="nav-accounts"]')!.click();
       await flushAsync();
       expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
-      expect(target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title')).toBe(
-        'Assets:Bank:CMB',
-      );
+      expect(
+        target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title'),
+      ).toBe('Assets:Bank:CMB');
 
       // 2. Changing the FilterBar account switches SingleAccountView directly to the newly selected account
       accountSelect().value = 'Expenses:Food:Dining';
       accountSelect().dispatchEvent(new Event('change', { bubbles: true }));
       await flushAsync();
       expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
-      expect(target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title')).toBe(
-        'Expenses:Food:Dining',
-      );
+      expect(
+        target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title'),
+      ).toBe('Expenses:Food:Dining');
 
       // 3. Clicking a breadcrumb ancestor while FilterBar account is active keeps FilterBar in sync
       const foodCrumb = [
-        ...target.querySelectorAll<HTMLButtonElement>('[data-testid="single-account-view"] header button'),
+        ...target.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="single-account-view"] header button',
+        ),
       ].find((b) => b.textContent?.trim() === 'Food')!;
       expect(foodCrumb).toBeTruthy();
       foodCrumb.click();
       await flushAsync();
       expect(ledger.filter.accountPrefix).toBe('Expenses:Food');
       expect(accountSelect().value).toBe('Expenses:Food');
-      expect(target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title')).toBe(
-        'Expenses:Food',
-      );
+      expect(
+        target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title'),
+      ).toBe('Expenses:Food');
 
       // 4. Clearing the FilterBar account returns to the Account Tree
       accountSelect().value = '';
@@ -2203,14 +2351,16 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(ledger.refreshError).toBeNull();
       expect(ledger.filter.accountPrefix).toBe('Assets:Bank:CMB');
       expect(accountSelect().value).toBe('Assets:Bank:CMB');
-      expect(target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title')).toBe(
-        'Assets:Bank:CMB',
-      );
+      expect(
+        target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title'),
+      ).toBe('Assets:Bank:CMB');
 
       // 6. Applying additional filters on the FilterBar after selecting a specific account filters SingleAccountView while keeping the account selected
       const totalCmbRows = ledger.registerTotalCount;
       expect(totalCmbRows).toBeGreaterThan(0);
-      const statusSelect = target.querySelector<HTMLSelectElement>('select[aria-label="Filter by Status"]')!;
+      const statusSelect = target.querySelector<HTMLSelectElement>(
+        'select[aria-label="Filter by Status"]',
+      )!;
       statusSelect.value = 'pending';
       statusSelect.dispatchEvent(new Event('change', { bubbles: true }));
       await flushAsync();
@@ -2234,13 +2384,15 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       target.querySelector<HTMLButtonElement>('[data-testid="nav-accounts"]')!.click();
       await flushAsync();
       expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
-      expect(target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title')).toBe(
-        'Assets:Bank:CMB',
-      );
+      expect(
+        target.querySelector('[data-testid="single-account-view"] h1')?.getAttribute('title'),
+      ).toBe('Assets:Bank:CMB');
 
       // 8. Clicking "← Accounts" clears the FilterBar account and returns to the Account Tree
       const backBtn = [
-        ...target.querySelectorAll<HTMLButtonElement>('[data-testid="single-account-view"] header button'),
+        ...target.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="single-account-view"] header button',
+        ),
       ].find((b) => b.textContent?.trim() === 'Accounts')!;
       expect(backBtn).toBeTruthy();
       backBtn.click();
@@ -2273,8 +2425,22 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       tags: [],
       memo: 'Unlisted currency check',
       postings: [
-        { account: 'Expenses:Food:Dining', amount: '5', currency: 'XYZ', payee: null, tags: [], memo: null },
-        { account: 'Equity:OpeningBalances', amount: '-5', currency: 'XYZ', payee: null, tags: [], memo: null },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '5',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-5',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
     expect(saved).toBe(true);

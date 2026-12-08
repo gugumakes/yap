@@ -86,19 +86,39 @@ describe('postingActions pure logic', () => {
   test('advanceDateByPayPeriod supports weekly, fortnightly (AU), monthly, quarterly, yearly, and custom', () => {
     expect(addCalendarDays('2026-12-01', 14)).toBe('2026-12-15');
     expect(
-      advanceDateByPayPeriod('2026-12-01', { preset: 'weekly', customEvery: 1, customUnit: 'weeks' }, 2),
+      advanceDateByPayPeriod(
+        '2026-12-01',
+        { preset: 'weekly', customEvery: 1, customUnit: 'weeks' },
+        2,
+      ),
     ).toBe('2026-12-15');
     expect(
-      advanceDateByPayPeriod('2026-12-01', { preset: 'fortnightly', customEvery: 2, customUnit: 'weeks' }, 1),
+      advanceDateByPayPeriod(
+        '2026-12-01',
+        { preset: 'fortnightly', customEvery: 2, customUnit: 'weeks' },
+        1,
+      ),
     ).toBe('2026-12-15');
     expect(
-      advanceDateByPayPeriod('2026-12-01', { preset: 'fortnightly', customEvery: 2, customUnit: 'weeks' }, 3),
+      advanceDateByPayPeriod(
+        '2026-12-01',
+        { preset: 'fortnightly', customEvery: 2, customUnit: 'weeks' },
+        3,
+      ),
     ).toBe('2027-01-12');
     expect(
-      advanceDateByPayPeriod('2026-01-31', { preset: 'quarterly', customEvery: 1, customUnit: 'months' }, 1),
+      advanceDateByPayPeriod(
+        '2026-01-31',
+        { preset: 'quarterly', customEvery: 1, customUnit: 'months' },
+        1,
+      ),
     ).toBe('2026-04-30');
     expect(
-      advanceDateByPayPeriod('2026-12-01', { preset: 'custom', customEvery: 10, customUnit: 'days' }, 2),
+      advanceDateByPayPeriod(
+        '2026-12-01',
+        { preset: 'custom', customEvery: 10, customUnit: 'days' },
+        2,
+      ),
     ).toBe('2026-12-21');
   });
 
@@ -155,9 +175,7 @@ describe('postingActions pure logic', () => {
 
     const withFirstLinked: TransactionDto = {
       ...SAMPLE_TX,
-      postings: SAMPLE_TX.postings.map((p, idx) =>
-        idx === 1 ? { ...p, links: [first] } : p,
-      ),
+      postings: SAMPLE_TX.postings.map((p, idx) => (idx === 1 ? { ...p, links: [first] } : p)),
     };
     // Same posting reuses same link for partial refund
     expect(resolvePostingActionLink(withFirstLinked, 1, 'rf')).toBe(first);
@@ -257,8 +275,8 @@ describe('postingActions pure logic', () => {
       limit: 5,
       sortDirection: 'desc',
     });
-    const srcTx = initial.rows.find((r) => r.kind === 'transaction')?.transaction!;
-    expect(srcTx).toBeTruthy();
+    const srcTx = initial.rows.find((r) => r.kind === 'transaction')?.transaction;
+    if (!srcTx) throw new Error('Expected a transaction in the demo register');
 
     const { link, sourceTxUpdate, draft } = buildRefundDraft(srcTx, 0, '2026-12-07');
     const batchRes = await api.createTransactionsBatch({
@@ -336,7 +354,9 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     expect(target.querySelectorAll('input[type="checkbox"]').length).toBe(0);
     expect(target.querySelectorAll('[data-testid^="posting-action-row-"]').length).toBe(3);
 
-    const refundBtn = target.querySelector<HTMLButtonElement>('[data-testid="posting-refund-btn-1"]')!;
+    const refundBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="posting-refund-btn-1"]',
+    )!;
     refundBtn.click();
     flushSync();
     expect(ledger.activeModal.kind).toBe('transaction');
@@ -357,10 +377,14 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     mounted.push(inst);
     flushSync();
 
-    const submitBtn = target.querySelector<HTMLButtonElement>('[data-testid="installment-submit-btn"]')!;
+    const submitBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="installment-submit-btn"]',
+    )!;
     expect(submitBtn.disabled).toBe(true);
 
-    const periodsInput = target.querySelector<HTMLInputElement>('[data-testid="installment-periods-input"]')!;
+    const periodsInput = target.querySelector<HTMLInputElement>(
+      '[data-testid="installment-periods-input"]',
+    )!;
     periodsInput.value = '3';
     periodsInput.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
@@ -378,15 +402,21 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     p0.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
     expect(submitBtn.disabled).toBe(true);
-    expect(target.querySelector('[data-testid="installment-balance-status"]')?.textContent).toContain('66.34');
+    expect(
+      target.querySelector('[data-testid="installment-balance-status"]')?.textContent,
+    ).toContain('66.34');
 
     // Switching Pay Period to Fortnightly recalculates dates every 14 days
-    const periodSel = target.querySelector<HTMLSelectElement>('[data-testid="installment-pay-period"]')!;
+    const periodSel = target.querySelector<HTMLSelectElement>(
+      '[data-testid="installment-pay-period"]',
+    )!;
     periodSel.value = 'fortnightly';
     periodSel.dispatchEvent(new Event('change', { bubbles: true }));
     flushSync();
     await tick();
-    const dateInputs = [...target.querySelectorAll<HTMLInputElement>('input[aria-label^="Date period"]')];
+    const dateInputs = [
+      ...target.querySelectorAll<HTMLInputElement>('input[aria-label^="Date period"]'),
+    ];
     expect(dateInputs.map((i) => i.value)).toEqual(['2026-12-03', '2026-12-17', '2026-12-31']);
   });
 
@@ -402,7 +432,9 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     mounted.push(paInst);
     flushSync();
 
-    const repeatBtn = paTarget.querySelector<HTMLButtonElement>('[data-testid="posting-repeat-btn-1"]')!;
+    const repeatBtn = paTarget.querySelector<HTMLButtonElement>(
+      '[data-testid="posting-repeat-btn-1"]',
+    )!;
     repeatBtn.click();
     flushSync();
     expect(ledger.activeModal.kind).toBe('repeat');
@@ -420,13 +452,17 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     mounted.push(repInst);
     flushSync();
 
-    const periodSel = repTarget.querySelector<HTMLSelectElement>('[data-testid="repeat-pay-period"]')!;
+    const periodSel = repTarget.querySelector<HTMLSelectElement>(
+      '[data-testid="repeat-pay-period"]',
+    )!;
     periodSel.value = 'fortnightly';
     periodSel.dispatchEvent(new Event('change', { bubbles: true }));
     flushSync();
     await tick();
 
-    const countEl = repTarget.querySelector<HTMLInputElement>('[data-testid="repeat-count-input"]')!;
+    const countEl = repTarget.querySelector<HTMLInputElement>(
+      '[data-testid="repeat-count-input"]',
+    )!;
     countEl.value = '3';
     countEl.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
@@ -440,7 +476,9 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     expect(d2).toBe(addCalendarDays(liveTx.date, 42));
 
     const countBefore = ledger.summary?.txCount ?? 0;
-    const submitBtn = repTarget.querySelector<HTMLButtonElement>('[data-testid="repeat-submit-btn"]')!;
+    const submitBtn = repTarget.querySelector<HTMLButtonElement>(
+      '[data-testid="repeat-submit-btn"]',
+    )!;
     submitBtn.click();
     await new Promise((r) => setTimeout(r, 40));
 

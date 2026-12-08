@@ -1,7 +1,12 @@
 <script lang="ts">
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
   import { untrack } from 'svelte';
-  import type { AccountTreeNodeDto, CurrencyAmount, IsoDate, RegisterRowDto } from '../../api/types';
+  import type {
+    AccountTreeNodeDto,
+    CurrencyAmount,
+    IsoDate,
+    RegisterRowDto,
+  } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { nudgeIsoDate } from '../../lib/date';
   import {
@@ -14,10 +19,7 @@
   } from '../../lib/decimal';
   import { ledger } from '../../state/ledger.svelte';
   import { classifyPostingLink, formatPostingLinkLabel } from '../entry-form/postingActions';
-  import {
-    formatHeroAmount,
-    parsePostingAccountDisplay,
-  } from '../register/registerLayout';
+  import { formatHeroAmount, parsePostingAccountDisplay } from '../register/registerLayout';
   import {
     analyzeTransactionForAccount,
     applyAccountSign,
@@ -144,7 +146,11 @@
         getItemKey: (index: number) => start + index,
         estimateSize: (index: number) => {
           const row = ledger.registerRows.get(start + index);
-          if (row?.kind === 'transaction' && row.transaction && expandedTxIds.has(row.transaction.id)) {
+          if (
+            row?.kind === 'transaction' &&
+            row.transaction &&
+            expandedTxIds.has(row.transaction.id)
+          ) {
             return 172;
           }
           return 44;
@@ -235,7 +241,10 @@
       const signed = applyAccountSign(parsed, rootType, showRawSign);
       return {
         currency: entry.currency,
-        amount: formatExactDecimal(signed, Math.max(signed.scale, defaultDisplayDecimals(entry.currency))),
+        amount: formatExactDecimal(
+          signed,
+          Math.max(signed.scale, defaultDisplayDecimals(entry.currency)),
+        ),
       };
     });
   });
@@ -248,7 +257,10 @@
         const signed = applyAccountSign(exact, rootType, showRawSign);
         return {
           currency,
-          amount: formatExactDecimal(signed, Math.max(signed.scale, defaultDisplayDecimals(currency))),
+          amount: formatExactDecimal(
+            signed,
+            Math.max(signed.scale, defaultDisplayDecimals(currency)),
+          ),
         };
       });
   });
@@ -337,7 +349,13 @@
         const prevY = yAt(pts[i - 1]!.value);
         stepPath += ` L ${x.toFixed(1)} ${prevY.toFixed(1)} L ${x.toFixed(1)} ${y.toFixed(1)}`;
       }
-      return { ...p, x, y, showLabel: i === 0 || i === pts.length - 1 || i % Math.max(1, Math.floor(pts.length / 5)) === 0 };
+      return {
+        ...p,
+        x,
+        y,
+        showLabel:
+          i === 0 || i === pts.length - 1 || i % Math.max(1, Math.floor(pts.length / 5)) === 0,
+      };
     });
 
     const areaPath = `${stepPath} L ${xAt(pts.length - 1).toFixed(1)} ${(H - padB).toFixed(1)} L ${xAt(0).toFixed(1)} ${(H - padB).toFixed(1)} Z`;
@@ -436,7 +454,9 @@
 
 <section class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface" data-testid="single-account-view">
   <!-- Account Identity & Lifecycle Header (Elevated Account Page Header Band) -->
-  <header class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/70 px-4 py-2.5">
+  <header
+    class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/70 px-4 py-2.5"
+  >
     <div class="flex min-w-0 flex-col gap-0.5">
       <div class="flex flex-wrap items-center gap-1 font-mono text-[10.5px] text-ink-muted">
         <button
@@ -481,17 +501,23 @@
           {rootType} · {isFlow ? 'FLOW' : 'STOCK'}
         </span>
         {#if accountNode?.openDate}
-          <span class="num rounded-[2px] border border-border bg-surface-subtle/60 px-1.5 py-0.2 text-[9.5px] text-ink-secondary">
+          <span
+            class="num rounded-[2px] border border-border bg-surface-subtle/60 px-1.5 py-0.2 text-[9.5px] text-ink-secondary"
+          >
             open {accountNode.openDate}
           </span>
         {/if}
         {#if accountNode?.isClosed}
-          <span class="num rounded-[2px] border border-negative/35 bg-negative-soft px-1.5 py-0.2 text-[9.5px] font-semibold uppercase text-negative">
+          <span
+            class="num rounded-[2px] border border-negative/35 bg-negative-soft px-1.5 py-0.2 text-[9.5px] font-semibold uppercase text-negative"
+          >
             closed {accountNode.closeDate ?? ''}
           </span>
         {/if}
         {#if accountNode && accountNode.allowedCurrencies.length > 0}
-          <span class="num rounded-[2px] border border-border bg-surface-subtle/60 px-1.5 py-0.2 text-[9.5px] text-ink-secondary">
+          <span
+            class="num rounded-[2px] border border-border bg-surface-subtle/60 px-1.5 py-0.2 text-[9.5px] text-ink-secondary"
+          >
             {accountNode.allowedCurrencies.join(' · ')}
           </span>
         {/if}
@@ -505,17 +531,13 @@
         role="group"
         aria-label="Account time range"
       >
-        {#each [
-          { key: '30d', label: '30D' },
-          { key: '90d', label: '90D' },
-          { key: 'ytd', label: 'YTD' },
-          { key: 'all', label: 'ALL' },
-        ] as opt (opt.key)}
+        {#each [{ key: '30d', label: '30D' }, { key: '90d', label: '90D' }, { key: 'ytd', label: 'YTD' }, { key: 'all', label: 'ALL' }] as opt (opt.key)}
           <button
             type="button"
             onclick={() => selectRangePreset(opt.key as '30d' | '90d' | 'ytd' | 'all')}
             aria-pressed={activeRangePreset === opt.key}
-            class="num border-r border-border px-2 py-1 last:border-r-0 transition-colors {activeRangePreset === opt.key
+            class="num border-r border-border px-2 py-1 last:border-r-0 transition-colors {activeRangePreset ===
+            opt.key
               ? 'bg-ink font-semibold text-surface'
               : 'text-ink-muted hover:bg-surface-hover hover:text-ink'}"
           >
@@ -560,7 +582,9 @@
   </header>
 
   <!-- 3-Column Hairline Telemetry Strip (Stock vs Flow adaptive) -->
-  <div class="grid grid-cols-1 divide-y divide-border border-b border-border bg-canvas/40 md:grid-cols-3 md:divide-x md:divide-y-0">
+  <div
+    class="grid grid-cols-1 divide-y divide-border border-b border-border bg-canvas/40 md:grid-cols-3 md:divide-x md:divide-y-0"
+  >
     {#if isFlow}
       <!-- FLOW KPI 1: Period Spend / Income -->
       <div class="min-w-0 px-4 py-2.5">
@@ -574,7 +598,10 @@
         {#if periodFinalDisplay.length === 0}
           <div class="num mt-1 text-[20px] font-bold text-ink-muted">0.00</div>
         {:else if periodFinalDisplay.length === 1}
-          {@const hero = splitHeroNumber(periodFinalDisplay[0]!.amount, periodFinalDisplay[0]!.currency)}
+          {@const hero = splitHeroNumber(
+            periodFinalDisplay[0]!.amount,
+            periodFinalDisplay[0]!.currency,
+          )}
           <div class="num mt-1 flex items-baseline">
             {#if hero.sign}<span class="mr-0.5 text-[16px] font-bold">{hero.sign}</span>{/if}
             <span class="text-[22px] font-bold tracking-tight text-ink">{hero.intPart}</span>
@@ -589,7 +616,11 @@
           <div class="mt-1 space-y-0.5">
             {#each periodFinalDisplay.slice(0, 3) as bal (bal.currency)}
               <div class="num flex items-baseline justify-between text-[13px] font-bold text-ink">
-                <span>{formatAmountDisplay(bal.amount, { minDecimals: defaultDisplayDecimals(bal.currency) })}</span>
+                <span
+                  >{formatAmountDisplay(bal.amount, {
+                    minDecimals: defaultDisplayDecimals(bal.currency),
+                  })}</span
+                >
                 <span class="text-[10px] text-ink-muted">{bal.currency}</span>
               </div>
             {/each}
@@ -620,12 +651,16 @@
           </div>
           <div class="flex items-baseline justify-between">
             <span class="font-sans text-ink-muted">Entries loaded</span>
-            <span class="font-semibold text-ink">{metrics.txCount} / {ledger.registerTotalCount}</span>
+            <span class="font-semibold text-ink"
+              >{metrics.txCount} / {ledger.registerTotalCount}</span
+            >
           </div>
           {#if metrics.refundByCurrency.length > 0}
             <div class="flex items-baseline justify-between">
               <span class="font-sans text-ink-muted">Offsets / refunds</span>
-              <span class="font-semibold text-positive">{formatCompactList(metrics.refundByCurrency)}</span>
+              <span class="font-semibold text-positive"
+                >{formatCompactList(metrics.refundByCurrency)}</span
+              >
             </div>
           {/if}
         </div>
@@ -642,7 +677,9 @@
         {:else}
           <div class="mt-1.5 space-y-1">
             {#each metrics.topPayees as item (item.payee)}
-              <div class="grid grid-cols-[96px_minmax(0,1fr)_32px] items-center gap-2 text-[10.5px]">
+              <div
+                class="grid grid-cols-[96px_minmax(0,1fr)_32px] items-center gap-2 text-[10.5px]"
+              >
                 <button
                   type="button"
                   onclick={() => {
@@ -689,7 +726,11 @@
           <div class="mt-1 space-y-0.5">
             {#each currentBalances.slice(0, 3) as bal (bal.currency)}
               <div class="num flex items-baseline justify-between text-[13px] font-bold text-ink">
-                <span>{formatAmountDisplay(bal.amount, { minDecimals: defaultDisplayDecimals(bal.currency) })}</span>
+                <span
+                  >{formatAmountDisplay(bal.amount, {
+                    minDecimals: defaultDisplayDecimals(bal.currency),
+                  })}</span
+                >
                 <span class="text-[10px] text-ink-muted">{bal.currency}</span>
               </div>
             {/each}
@@ -714,13 +755,17 @@
           <div class="flex items-baseline justify-between gap-2">
             <span class="font-sans text-ink-muted">Inflow</span>
             <span class="truncate font-semibold text-positive">
-              {metrics.inflowByCurrency.length > 0 ? formatCompactList(metrics.inflowByCurrency, true) : '0.00'}
+              {metrics.inflowByCurrency.length > 0
+                ? formatCompactList(metrics.inflowByCurrency, true)
+                : '0.00'}
             </span>
           </div>
           <div class="flex items-baseline justify-between gap-2">
             <span class="font-sans text-ink-muted">Outflow</span>
             <span class="truncate font-semibold text-negative">
-              {metrics.outflowByCurrency.length > 0 ? formatCompactList(metrics.outflowByCurrency) : '0.00'}
+              {metrics.outflowByCurrency.length > 0
+                ? formatCompactList(metrics.outflowByCurrency)
+                : '0.00'}
             </span>
           </div>
           <div class="flex items-baseline justify-between gap-2 border-t border-border pt-0.5">
@@ -750,9 +795,14 @@
             {/if}
           </div>
           <div class="num mt-0.5 truncate text-[10px] text-ink-muted">
-            Expected {formatAmountDisplay(a.expected, { minDecimals: defaultDisplayDecimals(a.currency) })} {a.currency}
+            Expected {formatAmountDisplay(a.expected, {
+              minDecimals: defaultDisplayDecimals(a.currency),
+            })}
+            {a.currency}
             {#if !a.passed}
-              · Actual {formatAmountDisplay(a.actual, { minDecimals: defaultDisplayDecimals(a.currency) })}
+              · Actual {formatAmountDisplay(a.actual, {
+                minDecimals: defaultDisplayDecimals(a.currency),
+              })}
             {/if}
           </div>
         {:else}
@@ -773,7 +823,9 @@
 
   <!-- Sub-Accounts Drilldown Strip (when viewing a parent account) -->
   {#if accountNode && accountNode.children.length > 0}
-    <div class="flex items-center gap-1.5 overflow-x-auto border-b border-border bg-surface-subtle/20 px-4 py-1.5">
+    <div
+      class="flex items-center gap-1.5 overflow-x-auto border-b border-border bg-surface-subtle/20 px-4 py-1.5"
+    >
       <span class="num shrink-0 text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted">
         Children
       </span>
@@ -807,11 +859,19 @@
         </span>
         <div class="flex items-center gap-3 font-mono text-[10px]">
           {#if isFlow}
-            <span class="text-warning">— — Avg {metrics.monthlyAvgFormatted} {metrics.primaryCurrency}/mo</span>
+            <span class="text-warning"
+              >— — Avg {metrics.monthlyAvgFormatted} {metrics.primaryCurrency}/mo</span
+            >
           {:else}
-            <span class="inline-flex items-center gap-1"><span class="h-1.5 w-1.5 rounded-full bg-ink"></span>EOD</span>
-            <span class="inline-flex items-center gap-1"><span class="h-1.5 w-1.5 rounded-full bg-positive"></span>Pass</span>
-            <span class="inline-flex items-center gap-1"><span class="h-1.5 w-1.5 rounded-full bg-negative"></span>Mismatch</span>
+            <span class="inline-flex items-center gap-1"
+              ><span class="h-1.5 w-1.5 rounded-full bg-ink"></span>EOD</span
+            >
+            <span class="inline-flex items-center gap-1"
+              ><span class="h-1.5 w-1.5 rounded-full bg-positive"></span>Pass</span
+            >
+            <span class="inline-flex items-center gap-1"
+              ><span class="h-1.5 w-1.5 rounded-full bg-negative"></span>Mismatch</span
+            >
           {/if}
           <button
             type="button"
@@ -825,7 +885,12 @@
       </div>
 
       {#if isFlow && flowChartGeom}
-        <svg viewBox="0 0 {flowChartGeom.W} {flowChartGeom.H}" class="h-[96px] w-full" role="img" aria-label="Monthly flow bar chart">
+        <svg
+          viewBox="0 0 {flowChartGeom.W} {flowChartGeom.H}"
+          class="h-[96px] w-full"
+          role="img"
+          aria-label="Monthly flow bar chart"
+        >
           <line
             x1={flowChartGeom.padL}
             y1={flowChartGeom.padT}
@@ -853,13 +918,34 @@
             stroke="var(--border-default)"
             stroke-width="1"
           />
-          <text x={flowChartGeom.padL - 6} y={flowChartGeom.padT + 3} text-anchor="end" fill="var(--text-muted)" class="num" font-size="9">
+          <text
+            x={flowChartGeom.padL - 6}
+            y={flowChartGeom.padT + 3}
+            text-anchor="end"
+            fill="var(--text-muted)"
+            class="num"
+            font-size="9"
+          >
             {flowChartGeom.topLabel}
           </text>
-          <text x={flowChartGeom.padL - 6} y={flowChartGeom.avgY + 3} text-anchor="end" fill="var(--semantic-warning)" class="num" font-size="9">
+          <text
+            x={flowChartGeom.padL - 6}
+            y={flowChartGeom.avgY + 3}
+            text-anchor="end"
+            fill="var(--semantic-warning)"
+            class="num"
+            font-size="9"
+          >
             {flowChartGeom.avgLabel}
           </text>
-          <text x={flowChartGeom.padL - 6} y={flowChartGeom.H - flowChartGeom.padB + 3} text-anchor="end" fill="var(--text-muted)" class="num" font-size="9">
+          <text
+            x={flowChartGeom.padL - 6}
+            y={flowChartGeom.H - flowChartGeom.padB + 3}
+            text-anchor="end"
+            fill="var(--text-muted)"
+            class="num"
+            font-size="9"
+          >
             0
           </text>
 
@@ -898,7 +984,12 @@
           {/each}
         </svg>
       {:else if !isFlow && stepChartGeom}
-        <svg viewBox="0 0 {stepChartGeom.W} {stepChartGeom.H}" class="h-[96px] w-full" role="img" aria-label="Account step balance chart">
+        <svg
+          viewBox="0 0 {stepChartGeom.W} {stepChartGeom.H}"
+          class="h-[96px] w-full"
+          role="img"
+          aria-label="Account step balance chart"
+        >
           {#each stepChartGeom.gridLines as gl (gl.y)}
             <line
               x1={stepChartGeom.padL}
@@ -909,13 +1000,25 @@
               stroke-width="1"
               stroke-dasharray="2 2"
             />
-            <text x={stepChartGeom.padL - 6} y={gl.y + 3} text-anchor="end" fill="var(--text-muted)" class="num" font-size="9">
+            <text
+              x={stepChartGeom.padL - 6}
+              y={gl.y + 3}
+              text-anchor="end"
+              fill="var(--text-muted)"
+              class="num"
+              font-size="9"
+            >
               {gl.label}
             </text>
           {/each}
 
           <path d={stepChartGeom.areaPath} fill="var(--text-primary)" fill-opacity="0.045" />
-          <path d={stepChartGeom.stepPath} fill="none" stroke="var(--text-primary)" stroke-width="1.5" />
+          <path
+            d={stepChartGeom.stepPath}
+            fill="none"
+            stroke="var(--text-primary)"
+            stroke-width="1.5"
+          />
 
           {#each stepChartGeom.coords as pt (pt.date)}
             <circle
@@ -933,7 +1036,14 @@
               <title>{pt.date}: {pt.formatted} {metrics.primaryCurrency}</title>
             </circle>
             {#if pt.showLabel}
-              <text x={pt.x} y={stepChartGeom.H - 5} text-anchor="middle" fill="var(--text-muted)" class="num" font-size="8.5">
+              <text
+                x={pt.x}
+                y={stepChartGeom.H - 5}
+                text-anchor="middle"
+                fill="var(--text-muted)"
+                class="num"
+                font-size="8.5"
+              >
                 {pt.date.slice(5)}
               </text>
             {/if}
@@ -944,10 +1054,13 @@
   {/if}
 
   <!-- Statement Toolbar -->
-  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-1.5 text-[11px] text-ink-muted">
+  <div
+    class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-1.5 text-[11px] text-ink-muted"
+  >
     <div class="flex items-center gap-3">
       <span class="num font-semibold text-ink">
-        {ledger.registerTotalCount} {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
+        {ledger.registerTotalCount}
+        {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
       </span>
       <span class="hidden sm:inline">
         {exactOpeningAllowed
@@ -1008,7 +1121,11 @@
       </button>
 
       <label class="inline-flex cursor-pointer select-none items-center gap-1 text-[10.5px]">
-        <input type="checkbox" bind:checked={showAutoTrading} class="h-3 w-3 rounded-[2px] accent-exchange" />
+        <input
+          type="checkbox"
+          bind:checked={showAutoTrading}
+          class="h-3 w-3 rounded-[2px] accent-exchange"
+        />
         <span>Auto trading</span>
       </label>
 
@@ -1060,8 +1177,14 @@
         </p>
       </div>
     {:else}
-      <table class="w-full min-w-[760px] table-fixed border-collapse" role="grid" aria-label="Account Statement">
-        <thead class="sticky top-0 z-10 border-b border-border bg-surface text-left font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted">
+      <table
+        class="w-full min-w-[760px] table-fixed border-collapse"
+        role="grid"
+        aria-label="Account Statement"
+      >
+        <thead
+          class="sticky top-0 z-10 border-b border-border bg-surface text-left font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
+        >
           <tr>
             <th class="w-[106px] whitespace-nowrap py-2 pl-4 pr-2">Date</th>
             {#if isFlow}
@@ -1093,7 +1216,8 @@
         <tbody class="divide-y divide-border/70 text-[12px]">
           {#if spacerTopPx > 0}
             <tr aria-hidden="true">
-              <td colspan={isFlow ? 7 : 6} style="height: {spacerTopPx}px; padding: 0; border: 0;"></td>
+              <td colspan={isFlow ? 7 : 6} style="height: {spacerTopPx}px; padding: 0; border: 0;"
+              ></td>
             </tr>
           {/if}
           {#each visibleRowEntries as item (item.rowIndex)}
@@ -1125,7 +1249,9 @@
                   ? 'shadow-[inset_2.5px_0_0_0_var(--accent-primary)]'
                   : ''}"
               >
-                <td class="num whitespace-nowrap py-2 pl-4 pr-2.5 text-[11px] text-ink-secondary">{bal.date}</td>
+                <td class="num whitespace-nowrap py-2 pl-4 pr-2.5 text-[11px] text-ink-secondary"
+                  >{bal.date}</td
+                >
                 <td class="px-2.5 py-2">
                   <div class="flex min-w-0 items-center gap-2">
                     <span
@@ -1136,7 +1262,9 @@
                       {bal.passed ? 'EOD PASS' : 'MISMATCH'}
                     </span>
                     <span class="truncate text-[11.5px] font-medium text-ink">
-                      EOD Balance Assertion · {bal.account === accountName ? 'Verified' : bal.account}
+                      EOD Balance Assertion · {bal.account === accountName
+                        ? 'Verified'
+                        : bal.account}
                     </span>
                   </div>
                 </td>
@@ -1157,11 +1285,15 @@
                     ? 'Δ 0.00'
                     : `Δ ${formatAmountDisplay(bal.difference, { showPlus: true })}`}
                 </td>
-                <td class="num whitespace-nowrap px-2.5 py-2 text-right text-[12px] font-bold text-ink">
+                <td
+                  class="num whitespace-nowrap px-2.5 py-2 text-right text-[12px] font-bold text-ink"
+                >
                   {formatAmountDisplay(formatExactDecimal(actualSigned), {
                     minDecimals: defaultDisplayDecimals(bal.currency),
                   })}
-                  <span class="ml-0.5 text-[9.5px] font-semibold text-ink-muted">{bal.currency}</span>
+                  <span class="ml-0.5 text-[9.5px] font-semibold text-ink-muted"
+                    >{bal.currency}</span
+                  >
                 </td>
                 <td class="py-2 pl-1 pr-3 text-right">
                   {#if !ledger.isMutationsLocked}
@@ -1209,11 +1341,14 @@
                   : 'hover:bg-surface-subtle/50'}"
               >
                 <!-- Date (guaranteed single-line) -->
-                <td class="num whitespace-nowrap py-2 pl-4 pr-2.5 align-top text-[11px] text-ink-secondary">
+                <td
+                  class="num whitespace-nowrap py-2 pl-4 pr-2.5 align-top text-[11px] text-ink-secondary"
+                >
                   <div class="flex items-center gap-1.5">
                     <span>{tx.date}</span>
                     {#if tx.status === 'pending'}
-                      <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" title="Pending"></span>
+                      <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" title="Pending"
+                      ></span>
                     {/if}
                   </div>
                 </td>
@@ -1232,7 +1367,9 @@
                               <span class="truncate font-medium text-ink">
                                 {primaryLabel}
                                 {#if sp.posting.memo && sp.posting.payee}
-                                  <span class="ml-1 font-normal text-ink-muted">· {sp.posting.memo}</span>
+                                  <span class="ml-1 font-normal text-ink-muted"
+                                    >· {sp.posting.memo}</span
+                                  >
                                 {/if}
                               </span>
                             {:else}
@@ -1247,19 +1384,31 @@
                         {/each}
                       </div>
                       {#if tx.tags.length > 0 || tx.project}
-                        <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+                        <div
+                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted"
+                        >
                           {#each tx.tags as tag (tag)}
-                            <span class="num rounded-[2px] border border-border bg-surface px-1 text-[9px] text-ink-secondary">#{tag}</span>
+                            <span
+                              class="num rounded-[2px] border border-border bg-surface px-1 text-[9px] text-ink-secondary"
+                              >#{tag}</span
+                            >
                           {/each}
                           {#if tx.project}
-                            <span class="num border-l-2 border-accent pl-1 text-[9px] font-semibold text-ink">{tx.project}</span>
+                            <span
+                              class="num border-l-2 border-accent pl-1 text-[9px] font-semibold text-ink"
+                              >{tx.project}</span
+                            >
                           {/if}
                         </div>
                       {/if}
                     {:else}
                       {@const sp = analyzed.selfPostings[0]}
-                      {@const primaryLabel = sp ? formatSelfPostingPrimary(sp.posting, tx.memo) : null}
-                      {@const exprHero = sp ? formatHeroAmount(sp.posting.amount, sp.posting.currency) : null}
+                      {@const primaryLabel = sp
+                        ? formatSelfPostingPrimary(sp.posting, tx.memo)
+                        : null}
+                      {@const exprHero = sp
+                        ? formatHeroAmount(sp.posting.amount, sp.posting.currency)
+                        : null}
                       <div class="flex min-w-0 items-center gap-1.5">
                         {#if primaryLabel}
                           <span class="truncate font-medium text-ink">{primaryLabel}</span>
@@ -1270,12 +1419,16 @@
                           <span class="num text-ink-muted/45">—</span>
                         {/if}
                         {#if isExpandable}
-                          <span class="num shrink-0 text-[9.5px] text-accent">[{isExpanded ? '▴' : '▾'}]</span>
+                          <span class="num shrink-0 text-[9.5px] text-accent"
+                            >[{isExpanded ? '▴' : '▾'}]</span
+                          >
                         {/if}
                       </div>
                       {@const txLinks = [...new Set(tx.postings.flatMap((p) => p.links ?? []))]}
                       {#if (sp?.posting.memo && sp.posting.payee) || exprHero?.exprText || tx.tags.length > 0 || tx.project || txLinks.length > 0}
-                        <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+                        <div
+                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted"
+                        >
                           {#if sp?.posting.memo && sp.posting.payee}
                             <span class="truncate">{sp.posting.memo}</span>
                           {/if}
@@ -1298,15 +1451,28 @@
                                   ? 'border-positive/35 bg-positive-soft text-positive hover:border-positive'
                                   : 'border-accent/35 bg-accent-soft text-accent hover:border-accent'}"
                             >
-                              <Icon name={linkKind === 'rf' ? 'refund' : linkKind === 'rep' ? 'repeat' : 'link'} size={8.5} />
+                              <Icon
+                                name={linkKind === 'rf'
+                                  ? 'refund'
+                                  : linkKind === 'rep'
+                                    ? 'repeat'
+                                    : 'link'}
+                                size={8.5}
+                              />
                               {formatPostingLinkLabel(link)}
                             </button>
                           {/each}
                           {#each tx.tags as tag (tag)}
-                            <span class="num rounded-[2px] border border-border bg-surface px-1 text-[9px] text-ink-secondary">#{tag}</span>
+                            <span
+                              class="num rounded-[2px] border border-border bg-surface px-1 text-[9px] text-ink-secondary"
+                              >#{tag}</span
+                            >
                           {/each}
                           {#if tx.project}
-                            <span class="num border-l-2 border-accent pl-1 text-[9px] font-semibold text-ink">{tx.project}</span>
+                            <span
+                              class="num border-l-2 border-accent pl-1 text-[9px] font-semibold text-ink"
+                              >{tx.project}</span
+                            >
                           {/if}
                         </div>
                       {/if}
@@ -1319,7 +1485,8 @@
                       <span
                         class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-[9.5px] font-bold text-exchange"
                         data-testid="mn-pool-badge"
-                        title="M:N balanced pool ({analyzed.sources.length} sources → {analyzed.allocations.length} allocations) · click row to inspect"
+                        title="M:N balanced pool ({analyzed.sources.length} sources → {analyzed
+                          .allocations.length} allocations) · click row to inspect"
                       >
                         {analyzed.sources.length}→{analyzed.allocations.length}
                       </span>
@@ -1333,7 +1500,8 @@
                     {:else if analyzed.topology === 'star-1-n' || analyzed.topology === 'multi-self-1-other'}
                       <span
                         class="num inline-flex items-center rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.2 text-[9.5px] font-semibold text-ink-secondary"
-                        title="Split transaction ({analyzed.sources.length} → {analyzed.allocations.length}) · click row to inspect"
+                        title="Split transaction ({analyzed.sources.length} → {analyzed.allocations
+                          .length}) · click row to inspect"
                       >
                         {analyzed.sources.length}→{analyzed.allocations.length}
                       </span>
@@ -1346,7 +1514,11 @@
                   <td class="px-2.5 py-2 align-top">
                     <div class="flex flex-col gap-0.5">
                       {#each flowCounterparties as accPath (accPath)}
-                        {@const accInfo = parsePostingAccountDisplay(accPath, knownOwners, ownerEmojis)}
+                        {@const accInfo = parsePostingAccountDisplay(
+                          accPath,
+                          knownOwners,
+                          ownerEmojis,
+                        )}
                         <button
                           type="button"
                           data-paid-from-account={accPath}
@@ -1358,11 +1530,15 @@
                           title="Open {accPath}"
                         >
                           {#if accInfo.ownerEmoji}
-                            <span class="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[12px] leading-none">
+                            <span
+                              class="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[12px] leading-none"
+                            >
                               {accInfo.ownerEmoji}
                             </span>
                           {:else if accInfo.ownerFallback}
-                            <span class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] bg-surface-subtle font-mono text-[8.5px] font-bold text-ink-secondary">
+                            <span
+                              class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] bg-surface-subtle font-mono text-[8.5px] font-bold text-ink-secondary"
+                            >
                               {accInfo.ownerFallback}
                             </span>
                           {/if}
@@ -1386,61 +1562,103 @@
                           {tx.memo ||
                             `${analyzed.otherPostings
                               .slice(0, 2)
-                              .map((o) => parsePostingAccountDisplay(o.posting.account, knownOwners, ownerEmojis).shortName)
+                              .map(
+                                (o) =>
+                                  parsePostingAccountDisplay(
+                                    o.posting.account,
+                                    knownOwners,
+                                    ownerEmojis,
+                                  ).shortName,
+                              )
                               .join(', ')}${analyzed.otherPostings.length > 2 ? '…' : ''}`}
                         </span>
-                        <span class="num shrink-0 text-[9.5px] text-accent">[{isExpanded ? '▴' : '▾'}]</span>
+                        <span class="num shrink-0 text-[9.5px] text-accent"
+                          >[{isExpanded ? '▴' : '▾'}]</span
+                        >
                       </div>
                       <div class="mt-0.5 truncate text-[10px] text-ink-muted">
-                        Shared pool · {analyzed.coSideCount} co-leg · {analyzed.oppositeCount} opposite legs
+                        Shared pool · {analyzed.coSideCount} co-leg · {analyzed.oppositeCount} opposite
+                        legs
                       </div>
                     {:else if analyzed.topology === 'fx-exchange'}
                       <div class="flex min-w-0 items-center gap-1.5">
-                        <span class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1 py-0.2 text-[9px] font-bold text-exchange">
+                        <span
+                          class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1 py-0.2 text-[9px] font-bold text-exchange"
+                        >
                           FX
                         </span>
                         <span class="truncate font-medium text-ink">
                           {tx.memo || 'Currency Exchange'}
                         </span>
-                        <span class="num shrink-0 text-[9.5px] text-accent">[{isExpanded ? '▴' : '▾'}]</span>
+                        <span class="num shrink-0 text-[9.5px] text-accent"
+                          >[{isExpanded ? '▴' : '▾'}]</span
+                        >
                       </div>
                       <div class="mt-0.5 truncate text-[10px] text-ink-muted">
                         {analyzed.otherPostings
-                          .map((o) => `${parsePostingAccountDisplay(o.posting.account, knownOwners, ownerEmojis).shortName} (${o.posting.amount} ${o.posting.currency})`)
+                          .map(
+                            (o) =>
+                              `${parsePostingAccountDisplay(o.posting.account, knownOwners, ownerEmojis).shortName} (${o.posting.amount} ${o.posting.currency})`,
+                          )
                           .join(' · ')}
                       </div>
                     {:else if analyzed.topology === 'star-1-n'}
                       {@const firstOther = analyzed.otherPostings[0]}
                       {@const firstInfo = firstOther
-                        ? parsePostingAccountDisplay(firstOther.posting.account, knownOwners, ownerEmojis)
+                        ? parsePostingAccountDisplay(
+                            firstOther.posting.account,
+                            knownOwners,
+                            ownerEmojis,
+                          )
                         : null}
                       <div class="flex min-w-0 items-center gap-1.5">
                         {#if firstInfo?.ownerEmoji}
-                          <span class="shrink-0 text-[12px] leading-none">{firstInfo.ownerEmoji}</span>
+                          <span class="shrink-0 text-[12px] leading-none"
+                            >{firstInfo.ownerEmoji}</span
+                          >
                         {/if}
                         <span class="truncate font-medium text-ink">
                           {tx.memo || firstInfo?.shortName || 'Split'}
                         </span>
-                        <span class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1 py-0.2 text-[9px] text-ink-secondary">
+                        <span
+                          class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1 py-0.2 text-[9px] text-ink-secondary"
+                        >
                           +{analyzed.otherPostings.length} legs
                         </span>
-                        <span class="num shrink-0 text-[9.5px] text-accent">[{isExpanded ? '▴' : '▾'}]</span>
+                        <span class="num shrink-0 text-[9.5px] text-accent"
+                          >[{isExpanded ? '▴' : '▾'}]</span
+                        >
                       </div>
                       <div class="mt-0.5 truncate text-[10px] text-ink-muted">
                         {analyzed.otherPostings
-                          .map((o) => (o.posting.payee ? `@${o.posting.payee}` : parsePostingAccountDisplay(o.posting.account, knownOwners, ownerEmojis).shortName))
+                          .map((o) =>
+                            o.posting.payee
+                              ? `@${o.posting.payee}`
+                              : parsePostingAccountDisplay(
+                                  o.posting.account,
+                                  knownOwners,
+                                  ownerEmojis,
+                                ).shortName,
+                          )
                           .slice(0, 3)
                           .join(', ')}
                       </div>
                     {:else}
                       {@const other = analyzed.otherPostings[0]}
                       {@const otherInfo = other
-                        ? parsePostingAccountDisplay(other.posting.account, knownOwners, ownerEmojis)
+                        ? parsePostingAccountDisplay(
+                            other.posting.account,
+                            knownOwners,
+                            ownerEmojis,
+                          )
                         : null}
-                      {@const payee = other?.posting.payee || analyzed.selfPostings[0]?.posting.payee}
+                      {@const payee =
+                        other?.posting.payee || analyzed.selfPostings[0]?.posting.payee}
                       <div class="flex min-w-0 items-center gap-1.5">
                         {#if otherInfo?.ownerEmoji}
-                          <span class="shrink-0 text-[12px] leading-none">{otherInfo.ownerEmoji}</span>
+                          <span class="shrink-0 text-[12px] leading-none"
+                            >{otherInfo.ownerEmoji}</span
+                          >
                         {/if}
                         {#if other && otherInfo}
                           <button
@@ -1500,7 +1718,14 @@
                               ? 'border-positive/35 bg-positive-soft text-positive hover:border-positive'
                               : 'border-accent/35 bg-accent-soft text-accent hover:border-accent'}"
                         >
-                          <Icon name={linkKind === 'rf' ? 'refund' : linkKind === 'rep' ? 'repeat' : 'link'} size={8.5} />
+                          <Icon
+                            name={linkKind === 'rf'
+                              ? 'refund'
+                              : linkKind === 'rep'
+                                ? 'repeat'
+                                : 'link'}
+                            size={8.5}
+                          />
                           {formatPostingLinkLabel(link)}
                         </button>
                       {/each}
@@ -1552,7 +1777,9 @@
                           : 'text-positive'}"
                     >
                       {formatted}
-                      <span class="ml-0.5 text-[9px] font-semibold text-ink-muted">{itemAmt.currency}</span>
+                      <span class="ml-0.5 text-[9px] font-semibold text-ink-muted"
+                        >{itemAmt.currency}</span
+                      >
                     </div>
                   {/each}
                 </td>
@@ -1562,8 +1789,12 @@
                   <div class="space-y-0.5">
                     {#each runningList as rb (rb.currency)}
                       <div class="whitespace-nowrap text-[12px] font-bold text-ink">
-                        {formatAmountDisplay(rb.amount, { minDecimals: defaultDisplayDecimals(rb.currency) })}
-                        <span class="ml-0.5 text-[9px] font-semibold text-ink-muted">{rb.currency}</span>
+                        {formatAmountDisplay(rb.amount, {
+                          minDecimals: defaultDisplayDecimals(rb.currency),
+                        })}
+                        <span class="ml-0.5 text-[9px] font-semibold text-ink-muted"
+                          >{rb.currency}</span
+                        >
                       </div>
                     {/each}
                   </div>
@@ -1633,7 +1864,9 @@
                 <tr class="bg-surface-subtle/50" data-testid="balanced-journal-drawer">
                   <td colspan={isFlow ? 7 : 6} class="p-0">
                     <div class="border-l-[2.5px] border-accent px-4 py-2.5">
-                      <div class="mb-2 flex items-center justify-between border-b border-dashed border-border-strong pb-1 font-mono text-[10px] text-ink-muted">
+                      <div
+                        class="mb-2 flex items-center justify-between border-b border-dashed border-border-strong pb-1 font-mono text-[10px] text-ink-muted"
+                      >
                         <span>
                           COMPLETE BALANCED JOURNAL · tx #{tx.id}
                           {#if analyzed.topology === 'pool-m-n'}
@@ -1650,13 +1883,19 @@
                       <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                         <!-- Sources (− Outflow) -->
                         <div class="rounded-[3px] border border-border bg-surface p-2">
-                          <div class="mb-1 flex items-center justify-between border-b border-border pb-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted">
+                          <div
+                            class="mb-1 flex items-center justify-between border-b border-border pb-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
+                          >
                             <span>Sources (− Outflow)</span>
                             <span>{formatCompactList(analyzed.sourceTotalsByCurrency)}</span>
                           </div>
                           <div class="space-y-0.5">
                             {#each analyzed.sources as leg, lIdx (lIdx)}
-                              {@const lInfo = parsePostingAccountDisplay(leg.posting.account, knownOwners, ownerEmojis)}
+                              {@const lInfo = parsePostingAccountDisplay(
+                                leg.posting.account,
+                                knownOwners,
+                                ownerEmojis,
+                              )}
                               <div
                                 class="flex items-center justify-between gap-2 rounded-[2px] px-1.5 py-1 text-[11px] {leg.isSelf
                                   ? 'bg-accent-soft/60 shadow-[inset_2px_0_0_0_var(--accent-primary)]'
@@ -1664,34 +1903,46 @@
                               >
                                 <div class="flex min-w-0 items-center gap-1.5">
                                   {#if lInfo.ownerEmoji}
-                                    <span class="shrink-0 text-[12px] leading-none">{lInfo.ownerEmoji}</span>
+                                    <span class="shrink-0 text-[12px] leading-none"
+                                      >{lInfo.ownerEmoji}</span
+                                    >
                                   {/if}
                                   <button
                                     type="button"
                                     onclick={() => void ledger.openAccountView(leg.posting.account)}
-                                    class="truncate text-left hover:text-accent {leg.isSelf ? 'font-bold text-ink' : 'text-ink-secondary'}"
+                                    class="truncate text-left hover:text-accent {leg.isSelf
+                                      ? 'font-bold text-ink'
+                                      : 'text-ink-secondary'}"
                                     title={leg.posting.account}
                                   >
                                     {leg.posting.account}
                                   </button>
                                   {#if leg.isSelf}
-                                    <span class="num shrink-0 rounded-[2px] border border-accent/45 px-1 text-[8.5px] font-bold text-accent">
+                                    <span
+                                      class="num shrink-0 rounded-[2px] border border-accent/45 px-1 text-[8.5px] font-bold text-accent"
+                                    >
                                       THIS
                                     </span>
                                   {:else if analyzed.topology === 'pool-m-n' && analyzed.selfPostings.some((s) => s.exactAmount.mantissa < 0n)}
-                                    <span class="num shrink-0 rounded-[2px] border border-border px-1 text-[8.5px] font-semibold text-ink-muted">
+                                    <span
+                                      class="num shrink-0 rounded-[2px] border border-border px-1 text-[8.5px] font-semibold text-ink-muted"
+                                    >
                                       CO-PAYER
                                     </span>
                                   {/if}
                                   {#if leg.posting.payee}
-                                    <span class="truncate text-[10px] text-ink-muted">@{leg.posting.payee}</span>
+                                    <span class="truncate text-[10px] text-ink-muted"
+                                      >@{leg.posting.payee}</span
+                                    >
                                   {/if}
                                 </div>
                                 <span class="num shrink-0 font-bold text-negative">
                                   {formatAmountDisplay(formatExactDecimal(leg.exactAmount), {
                                     minDecimals: defaultDisplayDecimals(leg.posting.currency),
                                   })}
-                                  <span class="ml-0.5 text-[9px] text-ink-muted">{leg.posting.currency}</span>
+                                  <span class="ml-0.5 text-[9px] text-ink-muted"
+                                    >{leg.posting.currency}</span
+                                  >
                                 </span>
                               </div>
                             {/each}
@@ -1700,13 +1951,21 @@
 
                         <!-- Allocations (+ Inflow) -->
                         <div class="rounded-[3px] border border-border bg-surface p-2">
-                          <div class="mb-1 flex items-center justify-between border-b border-border pb-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted">
+                          <div
+                            class="mb-1 flex items-center justify-between border-b border-border pb-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
+                          >
                             <span>Allocations (+ Inflow)</span>
-                            <span>{formatCompactList(analyzed.allocationTotalsByCurrency, true)}</span>
+                            <span
+                              >{formatCompactList(analyzed.allocationTotalsByCurrency, true)}</span
+                            >
                           </div>
                           <div class="space-y-0.5">
                             {#each analyzed.allocations as leg, lIdx (lIdx)}
-                              {@const lInfo = parsePostingAccountDisplay(leg.posting.account, knownOwners, ownerEmojis)}
+                              {@const lInfo = parsePostingAccountDisplay(
+                                leg.posting.account,
+                                knownOwners,
+                                ownerEmojis,
+                              )}
                               <div
                                 class="flex items-center justify-between gap-2 rounded-[2px] px-1.5 py-1 text-[11px] {leg.isSelf
                                   ? 'bg-accent-soft/60 shadow-[inset_2px_0_0_0_var(--accent-primary)]'
@@ -1714,30 +1973,42 @@
                               >
                                 <div class="flex min-w-0 items-center gap-1.5">
                                   {#if lInfo.ownerEmoji}
-                                    <span class="shrink-0 text-[12px] leading-none">{lInfo.ownerEmoji}</span>
+                                    <span class="shrink-0 text-[12px] leading-none"
+                                      >{lInfo.ownerEmoji}</span
+                                    >
                                   {/if}
                                   <button
                                     type="button"
                                     onclick={() => void ledger.openAccountView(leg.posting.account)}
-                                    class="truncate text-left hover:text-accent {leg.isSelf ? 'font-bold text-ink' : 'text-ink-secondary'}"
+                                    class="truncate text-left hover:text-accent {leg.isSelf
+                                      ? 'font-bold text-ink'
+                                      : 'text-ink-secondary'}"
                                     title={leg.posting.account}
                                   >
                                     {leg.posting.account}
                                   </button>
                                   {#if leg.isSelf}
-                                    <span class="num shrink-0 rounded-[2px] border border-accent/45 px-1 text-[8.5px] font-bold text-accent">
+                                    <span
+                                      class="num shrink-0 rounded-[2px] border border-accent/45 px-1 text-[8.5px] font-bold text-accent"
+                                    >
                                       THIS
                                     </span>
                                   {:else if analyzed.topology === 'pool-m-n' && analyzed.selfPostings.some((s) => s.exactAmount.mantissa > 0n)}
-                                    <span class="num shrink-0 rounded-[2px] border border-border px-1 text-[8.5px] font-semibold text-ink-muted">
+                                    <span
+                                      class="num shrink-0 rounded-[2px] border border-border px-1 text-[8.5px] font-semibold text-ink-muted"
+                                    >
                                       CO-LEG
                                     </span>
                                   {/if}
                                   {#if leg.posting.payee}
-                                    <span class="truncate text-[10px] text-ink-muted">@{leg.posting.payee}</span>
+                                    <span class="truncate text-[10px] text-ink-muted"
+                                      >@{leg.posting.payee}</span
+                                    >
                                   {/if}
                                   {#if leg.posting.memo}
-                                    <span class="truncate text-[10px] text-ink-muted">· {leg.posting.memo}</span>
+                                    <span class="truncate text-[10px] text-ink-muted"
+                                      >· {leg.posting.memo}</span
+                                    >
                                   {/if}
                                 </div>
                                 <span class="num shrink-0 font-bold text-positive">
@@ -1745,7 +2016,9 @@
                                     showPlus: true,
                                     minDecimals: defaultDisplayDecimals(leg.posting.currency),
                                   })}
-                                  <span class="ml-0.5 text-[9px] text-ink-muted">{leg.posting.currency}</span>
+                                  <span class="ml-0.5 text-[9px] text-ink-muted"
+                                    >{leg.posting.currency}</span
+                                  >
                                 </span>
                               </div>
                             {/each}
@@ -1760,7 +2033,10 @@
           {/each}
           {#if spacerBottomPx > 0}
             <tr aria-hidden="true">
-              <td colspan={isFlow ? 7 : 6} style="height: {spacerBottomPx}px; padding: 0; border: 0;"></td>
+              <td
+                colspan={isFlow ? 7 : 6}
+                style="height: {spacerBottomPx}px; padding: 0; border: 0;"
+              ></td>
             </tr>
           {/if}
         </tbody>
@@ -1769,7 +2045,9 @@
   </div>
 
   <!-- Closing Reconciliation Equation + Pagination Footer -->
-  <footer class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-1.5 text-[11px] text-ink-secondary">
+  <footer
+    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-1.5 text-[11px] text-ink-secondary"
+  >
     <div class="num flex flex-wrap items-center gap-2">
       {#if !isFlow && exactOpeningAllowed}
         <span class="font-sans text-ink-muted">Opening</span>
@@ -1808,7 +2086,8 @@
             <button
               type="button"
               onclick={() => goToPage(token)}
-              class="num min-w-[22px] rounded-[3px] border px-1 py-0.5 text-center text-[10.5px] {ledger.registerPage === token
+              class="num min-w-[22px] rounded-[3px] border px-1 py-0.5 text-center text-[10.5px] {ledger.registerPage ===
+              token
                 ? 'border-ink bg-ink font-semibold text-surface'
                 : 'border-border bg-surface text-ink-secondary hover:border-border-strong'}"
             >

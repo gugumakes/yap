@@ -6,10 +6,7 @@
   import { formatIsoWeekday } from '../../lib/date';
   import { defaultDisplayDecimals, formatAmountDisplay } from '../../lib/decimal';
   import { ledger, REGISTER_VIEW_PAGE_SIZE } from '../../state/ledger.svelte';
-  import {
-    classifyPostingLink,
-    formatPostingLinkLabel,
-  } from '../entry-form/postingActions';
+  import { classifyPostingLink, formatPostingLinkLabel } from '../entry-form/postingActions';
   import {
     buildRegisterDayBlocks,
     computeEffectiveColumns,
@@ -18,7 +15,7 @@
     formatHeroAmount,
     parsePostingAccountDisplay,
   } from './registerLayout';
-    import { rootBarClass } from '../../lib/utils';
+  import { rootBarClass } from '../../lib/utils';
 
   type MaxColsOption = 2 | 3 | 4 | 5;
   const MAX_COLS_STORAGE_KEY = 'ledger-register-max-cols';
@@ -98,7 +95,6 @@
     }
     expandedTxIds = next;
   }
-
 
   function rootLabel(rootType: AccountRootType): string {
     switch (rootType) {
@@ -222,14 +218,18 @@
   }
 </script>
 
-<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface" data-testid="transactions-page">
+<div
+  class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
+  data-testid="transactions-page"
+>
   <!-- Register Meta Bar -->
   <div
     class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-1.5 text-[11px] font-medium text-ink-muted"
   >
     <div class="flex min-w-0 items-center gap-3">
       <span class="num font-semibold text-ink">
-        {ledger.registerTotalCount} {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
+        {ledger.registerTotalCount}
+        {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
       </span>
       {#if ledger.filter.accountPrefix}
         <button
@@ -304,13 +304,16 @@
         role="group"
         aria-label="Max cards per row"
       >
-        <span class="select-none border-r border-border px-1.5 py-0.5 text-[10px] text-ink-muted">Cols</span>
+        <span class="select-none border-r border-border px-1.5 py-0.5 text-[10px] text-ink-muted"
+          >Cols</span
+        >
         {#each [2, 3, 4, 5] as colOpt (colOpt)}
           <button
             type="button"
             onclick={() => setMaxCols(colOpt as MaxColsOption)}
             aria-pressed={maxCols === colOpt}
-            class="num border-r border-border px-1.5 py-0.5 text-[10.5px] last:border-r-0 transition-colors {maxCols === colOpt
+            class="num border-r border-border px-1.5 py-0.5 text-[10.5px] last:border-r-0 transition-colors {maxCols ===
+            colOpt
               ? 'bg-ink font-semibold text-surface'
               : 'text-ink-muted hover:bg-surface-hover hover:text-ink'}"
           >
@@ -345,7 +348,9 @@
               style="grid-template-columns: repeat({effectiveColumns}, minmax(0, 1fr));"
             >
               {#each Array.from({ length: effectiveColumns }) as _, cIdx (cIdx)}
-                <div class="h-[86px] animate-pulse rounded-lg border border-border/70 bg-canvas/70"></div>
+                <div
+                  class="h-[86px] animate-pulse rounded-lg border border-border/70 bg-canvas/70"
+                ></div>
               {/each}
             </div>
           </div>
@@ -371,7 +376,12 @@
         {/if}
       </div>
     {:else}
-      <div class="relative w-full" style="height: {totalSize}px;" role="listbox" aria-label="Transaction Register">
+      <div
+        class="relative w-full"
+        style="height: {totalSize}px;"
+        role="listbox"
+        aria-label="Transaction Register"
+      >
         {#each virtualItems as vItem (vItem.key)}
           {@const block = visualBlocks[vItem.index]}
           <div
@@ -380,7 +390,9 @@
             style="position: absolute; top: 0; left: 0; width: 100%; transform: translateY({vItem.start}px);"
           >
             {#if !block || block.kind === 'skeleton'}
-              <div class="grid grid-cols-[104px_minmax(0,1fr)] items-start gap-3 border-b border-border/75 px-4 py-3">
+              <div
+                class="grid grid-cols-[104px_minmax(0,1fr)] items-start gap-3 border-b border-border/75 px-4 py-3"
+              >
                 <div class="space-y-1.5 pt-1">
                   <div class="h-3.5 w-20 animate-pulse rounded bg-surface-subtle"></div>
                   <div class="h-3 w-12 animate-pulse rounded bg-surface-subtle/70"></div>
@@ -389,8 +401,10 @@
                   class="grid gap-2"
                   style="grid-template-columns: repeat({effectiveColumns}, minmax(0, 1fr));"
                 >
-                  {#each Array.from({ length: Math.min(effectiveColumns, block?.count ?? effectiveColumns) }) as _, sIdx (sIdx)}
-                    <div class="h-[86px] animate-pulse rounded-lg border border-border/70 bg-canvas/70"></div>
+                  {#each Array.from( { length: Math.min(effectiveColumns, block?.count ?? effectiveColumns) } ) as _, sIdx (sIdx)}
+                    <div
+                      class="h-[86px] animate-pulse rounded-lg border border-border/70 bg-canvas/70"
+                    ></div>
                   {/each}
                 </div>
               </div>
@@ -401,7 +415,9 @@
                 class="grid grid-cols-[112px_minmax(0,1fr)] items-stretch border-b border-border/80"
               >
                 <!-- Fixed Left Date Rail (distinct architectural timeline column) -->
-                <header class="flex flex-col gap-0.5 border-r border-border/65 bg-canvas/45 py-3 pl-4 pr-3 select-none">
+                <header
+                  class="flex flex-col gap-0.5 border-r border-border/65 bg-canvas/45 py-3 pl-4 pr-3 select-none"
+                >
                   <span class="num text-[12px] font-bold tracking-tight text-ink">
                     {block.date}
                   </span>
@@ -432,7 +448,11 @@
                         {#each section.items as entry (entry.rowIndex)}
                           {@const bal = entry.row.balanceAssertion!}
                           {@const isSelected = ledger.selectedRowIndex === entry.rowIndex}
-                          {@const accInfo = parsePostingAccountDisplay(bal.account, knownOwners, ownerEmojis)}
+                          {@const accInfo = parsePostingAccountDisplay(
+                            bal.account,
+                            knownOwners,
+                            ownerEmojis,
+                          )}
                           <div
                             role="option"
                             aria-selected={isSelected}
@@ -450,7 +470,10 @@
                                   ? 'bg-positive-soft text-positive'
                                   : 'bg-negative-soft text-negative'}"
                               >
-                                <Icon name={bal.passed ? 'check-circle' : 'alert-octagon'} size={11} />
+                                <Icon
+                                  name={bal.passed ? 'check-circle' : 'alert-octagon'}
+                                  size={11}
+                                />
                                 {bal.passed ? 'EOD PASS' : 'EOD MISMATCH'}
                               </span>
                               {#if accInfo.ownerEmoji}
@@ -487,15 +510,20 @@
                                   {formatAmountDisplay(bal.expected, {
                                     minDecimals: defaultDisplayDecimals(bal.currency),
                                   })}
-                                  <span class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted">
+                                  <span
+                                    class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted"
+                                  >
                                     {bal.currency}
                                   </span>
                                 </span>
                                 {#if !bal.passed}
                                   <span class="ml-2 text-[11px] font-semibold text-negative">
-                                    actual {formatAmountDisplay(bal.actual)} (Δ {formatAmountDisplay(bal.difference, {
-                                      showPlus: true,
-                                    })})
+                                    actual {formatAmountDisplay(bal.actual)} (Δ {formatAmountDisplay(
+                                      bal.difference,
+                                      {
+                                        showPlus: true,
+                                      },
+                                    )})
                                   </span>
                                 {/if}
                               </div>
@@ -541,7 +569,8 @@
                             isLegsExpanded || visiblePostings.length <= MAX_COLLAPSED_LEGS
                               ? visiblePostings
                               : visiblePostings.slice(0, MAX_COLLAPSED_LEGS)}
-                          {@const collapsedLegsCount = visiblePostings.length - renderedPostings.length}
+                          {@const collapsedLegsCount =
+                            visiblePostings.length - renderedPostings.length}
                           {@const hasFooter = tx.tags.length > 0 || Boolean(tx.project)}
 
                           <div
@@ -746,9 +775,9 @@
                                 >
                                   <!-- Root Type Accent Bar -->
                                   <span
-                                    class="h-[18px] rounded-full {isDenseCols ? 'w-[2.5px]' : 'w-[2.5px]'} {rootBarClass(
-                                      accInfo.rootType,
-                                    )}"
+                                    class="h-[18px] rounded-full {isDenseCols
+                                      ? 'w-[2.5px]'
+                                      : 'w-[2.5px]'} {rootBarClass(accInfo.rootType)}"
                                     title={rootLabel(accInfo.rootType)}
                                   ></span>
 
@@ -837,7 +866,14 @@
                                                 ? 'border-accent bg-accent text-surface'
                                                 : 'border-accent/35 bg-accent-soft text-accent hover:border-accent'}"
                                         >
-                                          <Icon name={linkKind === 'rf' ? 'refund' : linkKind === 'rep' ? 'repeat' : 'link'} size={8.5} />
+                                          <Icon
+                                            name={linkKind === 'rf'
+                                              ? 'refund'
+                                              : linkKind === 'rep'
+                                                ? 'repeat'
+                                                : 'link'}
+                                            size={8.5}
+                                          />
                                           <span>{formatPostingLinkLabel(link)}</span>
                                         </button>
                                       {/each}
@@ -866,7 +902,10 @@
                                             type="button"
                                             onclick={(e) => {
                                               e.stopPropagation();
-                                              void ledger.setFilter({ tag: pTag, tagScope: 'posting' });
+                                              void ledger.setFilter({
+                                                tag: pTag,
+                                                tagScope: 'posting',
+                                              });
                                             }}
                                             title="Posting-level Tag"
                                             class="shrink-0 rounded bg-surface-subtle px-1 text-[9px] text-ink-muted hover:text-ink"
@@ -977,7 +1016,10 @@
                               <div
                                 class="mt-auto flex min-h-[20px] min-w-0 items-center justify-between gap-1.5 border-t border-border/55 pt-1"
                               >
-                                <div class="flex min-w-0 flex-wrap items-center gap-1" data-card-tags>
+                                <div
+                                  class="flex min-w-0 flex-wrap items-center gap-1"
+                                  data-card-tags
+                                >
                                   {#each tx.tags as tag (tag)}
                                     <button
                                       type="button"

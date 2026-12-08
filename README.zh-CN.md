@@ -51,7 +51,9 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 
 点击左上角的工作区名称，选择 **Switch workspace…**。选中含有 `workspace.toml` 的目录即可打开已有账本，选中空目录则会新建账本。下次打开应用时，YAP 会记住并打开上次选择的目录。
 
-启动时显式设置 `YAP_WORKSPACE` 可以覆盖这次启动的目录。首次使用时，账本默认保存在应用数据目录的 `workspace` 下。升级后若新默认目录尚无账本，应用会继续在原目录打开已有账本。在 macOS 上可用 `cargo tauri build --bundles app` 构建应用。
+启动时显式设置 `YAP_WORKSPACE` 可以覆盖这次启动的目录。首次使用时，账本默认保存在应用数据目录的 `workspace` 下。升级后若新默认目录尚无账本，应用会继续在原目录打开已有账本。
+
+在 macOS 上运行 `cargo tauri build`，然后在 Finder 中打开 `target/release/bundle/macos/YAP.app`。只需生成 `.app` 时，可运行 `cargo tauri build --bundles app`。
 
 ## 路线图
 

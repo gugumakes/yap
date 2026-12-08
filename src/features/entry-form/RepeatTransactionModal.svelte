@@ -271,7 +271,9 @@
     <!-- Header -->
     <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
       <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="num shrink-0 rounded-[2px] border border-positive/35 bg-positive-soft px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-positive">
+        <span
+          class="num shrink-0 rounded-[2px] border border-positive/35 bg-positive-soft px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-positive"
+        >
           REPEAT
         </span>
         <span
@@ -317,8 +319,13 @@
     </div>
 
     <!-- Unified Metadata Strip: Start Date | Project | Tags -->
-    <div class="grid grid-cols-1 divide-y divide-border border-b border-border bg-surface-subtle/35 md:grid-cols-[184px_176px_minmax(0,1fr)] md:divide-x md:divide-y-0">
-      <div class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface" title="First repeated date">
+    <div
+      class="grid grid-cols-1 divide-y divide-border border-b border-border bg-surface-subtle/35 md:grid-cols-[184px_176px_minmax(0,1fr)] md:divide-x md:divide-y-0"
+    >
+      <div
+        class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface"
+        title="First repeated date"
+      >
         <Icon name="calendar" size={12.5} class="text-ink-muted/75" />
         <SplitDateInput
           bind:this={splitDateRef}
@@ -327,7 +334,10 @@
         />
       </div>
 
-      <div class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface" title="Project">
+      <div
+        class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 focus-within:bg-surface"
+        title="Project"
+      >
         <Icon name="folder" size={12.5} class="text-ink-muted/75" />
         <FuzzyCombobox
           bind:value={project}
@@ -339,10 +349,15 @@
         />
       </div>
 
-      <div class="flex min-h-[34px] min-w-0 flex-wrap items-center gap-1 px-3 py-1 focus-within:bg-surface" title="Tags">
+      <div
+        class="flex min-h-[34px] min-w-0 flex-wrap items-center gap-1 px-3 py-1 focus-within:bg-surface"
+        title="Tags"
+      >
         <Icon name="tag" size={12} class="text-ink-muted/75" />
         {#each txTags as tag (tag)}
-          <span class="num inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-border bg-surface px-1.5 py-0.2 text-[10px] font-medium text-ink">
+          <span
+            class="num inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-border bg-surface px-1.5 py-0.2 text-[10px] font-medium text-ink"
+          >
             #{tag}
             <button
               type="button"
@@ -407,7 +422,9 @@
                   : 'text-ink-muted'}"
             >
               {hero.sign}{hero.intPart}{hero.fracPart}
-              <span class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted">{p.currency}</span>
+              <span class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted"
+                >{p.currency}</span
+              >
             </span>
           </div>
         {/each}
@@ -417,7 +434,9 @@
       <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[140px_minmax(0,1fr)]">
         <label class="flex flex-col gap-1">
           <span class="text-[10.5px] font-medium text-ink-muted">Count *</span>
-          <div class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong">
+          <div
+            class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
+          >
             <input
               bind:this={countInputEl}
               data-testid="repeat-count-input"
@@ -477,7 +496,9 @@
         <div class="overflow-hidden rounded border border-border">
           <div class="max-h-[260px] overflow-y-auto">
             <table class="w-full border-collapse text-[11.5px]">
-              <thead class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+              <thead
+                class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-[10px] font-semibold uppercase tracking-wider text-ink-muted"
+              >
                 <tr>
                   <th class="w-14 px-2.5 py-1.5 text-left">#</th>
                   <th class="w-36 px-2.5 py-1.5 text-left">Date</th>
@@ -527,7 +548,9 @@
     </div>
 
     <!-- Footer -->
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5">
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5"
+    >
       <span class="num text-[11px] text-ink-muted">
         {#if rows.length > 0}
           {rows[0]!.date} → {rows[rows.length - 1]!.date}
@@ -552,7 +575,11 @@
           class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-[11.5px] font-semibold text-surface hover:opacity-90 disabled:opacity-45"
           title="Create repeated entries ({mod}↵)"
         >
-          {saving ? 'Saving...' : rows.length >= 1 ? `Create ${rows.length} ${rows.length === 1 ? 'Entry' : 'Entries'}` : 'Create'}
+          {saving
+            ? 'Saving...'
+            : rows.length >= 1
+              ? `Create ${rows.length} ${rows.length === 1 ? 'Entry' : 'Entries'}`
+              : 'Create'}
         </button>
       </div>
     </div>

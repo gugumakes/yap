@@ -184,7 +184,9 @@
           {showRawSign ? 'Raw ±' : 'Display ±'}
         </button>
 
-        <div class="inline-flex overflow-hidden rounded-[4px] border border-border bg-surface text-[11px]">
+        <div
+          class="inline-flex overflow-hidden rounded-[4px] border border-border bg-surface text-[11px]"
+        >
           <button
             type="button"
             onclick={() => expandAll(true)}
@@ -222,14 +224,13 @@
         class="mx-auto grid w-full max-w-[1320px] grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-border"
       >
         <!-- Left Column: Balance Sheet (Assets, Liabilities, Equity) -->
-        <div
-          class="divide-y divide-border px-5 py-5"
-          data-testid="accounts-left-column"
-        >
+        <div class="divide-y divide-border px-5 py-5" data-testid="accounts-left-column">
           {#each leftRoots as root (root.name)}
             {@const balances = showRawSign ? root.rollupBalances : root.displayRollupBalances}
             <div class="py-4 first:pt-0 last:pb-0" data-account-root={root.rootType}>
-              <div class="mb-2 flex items-baseline justify-between gap-3 border-b border-border pb-2">
+              <div
+                class="mb-2 flex items-baseline justify-between gap-3 border-b border-border pb-2"
+              >
                 <button
                   type="button"
                   onclick={() => handleSelectAccount(root.name)}
@@ -292,7 +293,9 @@
           {#each rightRoots as root (root.name)}
             {@const balances = showRawSign ? root.rollupBalances : root.displayRollupBalances}
             <div class="py-4 first:pt-0 last:pb-0" data-account-root={root.rootType}>
-              <div class="mb-2 flex items-baseline justify-between gap-3 border-b border-border pb-2">
+              <div
+                class="mb-2 flex items-baseline justify-between gap-3 border-b border-border pb-2"
+              >
                 <button
                   type="button"
                   onclick={() => handleSelectAccount(root.name)}

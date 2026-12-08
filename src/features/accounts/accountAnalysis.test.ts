@@ -21,10 +21,42 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
       tags: [],
       memo: '买菜合并记账',
       postings: [
-        { account: 'Assets:Family:Bank:3985', amount: '-55', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Gugucool:Bank:Wechat', amount: '-23', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Family:Food:Raw', amount: '64', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Family:Food:早中晚餐及夜宵', amount: '14', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Family:Bank:3985',
+          amount: '-55',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Gugucool:Bank:Wechat',
+          amount: '-23',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Family:Food:Raw',
+          amount: '64',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Family:Food:早中晚餐及夜宵',
+          amount: '14',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     };
 
@@ -54,9 +86,33 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
       tags: [],
       memo: '',
       postings: [
-        { account: 'Expenses:Family:Food:Raw', amount: '53.93', currency: 'AUD', payee: 'Coles', tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Bohan:Bank:Commonwealth', amount: '-86.43', currency: 'AUD', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Family:Food:Raw', amount: '32.5', currency: 'AUD', payee: 'Maita', tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Expenses:Family:Food:Raw',
+          amount: '53.93',
+          currency: 'AUD',
+          payee: 'Coles',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Bohan:Bank:Commonwealth',
+          amount: '-86.43',
+          currency: 'AUD',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Family:Food:Raw',
+          amount: '32.5',
+          currency: 'AUD',
+          payee: 'Maita',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     };
 
@@ -95,7 +151,11 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
     );
     expect(allowed).toBe(true);
 
-    const opening = computeOpeningBalanceMap(node, [{ currency: 'AUD', amount: '2626.78' }], allowed);
+    const opening = computeOpeningBalanceMap(
+      node,
+      [{ currency: 'AUD', amount: '2626.78' }],
+      allowed,
+    );
     const running = computeRowDisplayRunningBalance(
       [{ currency: 'AUD', amount: '-108.14' }],
       opening,
@@ -134,8 +194,24 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
           tags: [],
           memo: '',
           postings: [
-            { account: 'Expenses:Family:Food:Raw', amount: '100', currency: 'AUD', payee: 'Coles', tags: [], memo: null, autoTrading: false },
-            { account: 'Assets:Bohan:Bank:Commonwealth', amount: '-100', currency: 'AUD', payee: null, tags: [], memo: null, autoTrading: false },
+            {
+              account: 'Expenses:Family:Food:Raw',
+              amount: '100',
+              currency: 'AUD',
+              payee: 'Coles',
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
+            {
+              account: 'Assets:Bohan:Bank:Commonwealth',
+              amount: '-100',
+              currency: 'AUD',
+              payee: null,
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
           ],
         },
         runningBalance: [{ currency: 'AUD', amount: '100' }],
@@ -152,8 +228,24 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
           tags: [],
           memo: 'refund',
           postings: [
-            { account: 'Expenses:Family:Food:Raw', amount: '-12', currency: 'AUD', payee: 'Coles', tags: [], memo: null, autoTrading: false },
-            { account: 'Assets:Bohan:Bank:Commonwealth', amount: '12', currency: 'AUD', payee: null, tags: [], memo: null, autoTrading: false },
+            {
+              account: 'Expenses:Family:Food:Raw',
+              amount: '-12',
+              currency: 'AUD',
+              payee: 'Coles',
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
+            {
+              account: 'Assets:Bohan:Bank:Commonwealth',
+              amount: '12',
+              currency: 'AUD',
+              payee: null,
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
           ],
         },
         runningBalance: [{ currency: 'AUD', amount: '88' }],
@@ -170,8 +262,24 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
           tags: [],
           memo: '',
           postings: [
-            { account: 'Expenses:Family:Food:Raw', amount: '50', currency: 'AUD', payee: 'Maita', tags: [], memo: null, autoTrading: false },
-            { account: 'Assets:Bohan:Bank:Commonwealth', amount: '-50', currency: 'AUD', payee: null, tags: [], memo: null, autoTrading: false },
+            {
+              account: 'Expenses:Family:Food:Raw',
+              amount: '50',
+              currency: 'AUD',
+              payee: 'Maita',
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
+            {
+              account: 'Assets:Bohan:Bank:Commonwealth',
+              amount: '-50',
+              currency: 'AUD',
+              payee: null,
+              tags: [],
+              memo: null,
+              autoTrading: false,
+            },
           ],
         },
         runningBalance: [{ currency: 'AUD', amount: '138' }],

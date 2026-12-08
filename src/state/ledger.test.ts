@@ -66,8 +66,22 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       tags: [],
       memo: 'Persisted before refresh failure',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-50.00', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '50.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-50.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '50.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
@@ -129,8 +143,22 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       tags: [],
       memo: 'Fast save despite slow refresh',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-25.00', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '25.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-25.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '25.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
     expect(saved).toBe(true);
@@ -148,7 +176,15 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       usingLkg: true,
       mutationsLocked: true,
       syncConflictFiles: [],
-      diagnostics: [{ code: 'TOML_ERR', severity: 'error', file: 'journals/2026-11.toml', message: 'bad', entityId: null }],
+      diagnostics: [
+        {
+          code: 'TOML_ERR',
+          severity: 'error',
+          file: 'journals/2026-11.toml',
+          message: 'bad',
+          entityId: null,
+        },
+      ],
     });
     expect(store.isMutationsLocked).toBe(true);
 
@@ -196,7 +232,15 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       usingLkg: true,
       mutationsLocked: true,
       syncConflictFiles: [],
-      diagnostics: [{ code: 'TOML_ERR', severity: 'error', file: 'accounts.toml', message: 'broken', entityId: null }],
+      diagnostics: [
+        {
+          code: 'TOML_ERR',
+          severity: 'error',
+          file: 'accounts.toml',
+          message: 'broken',
+          entityId: null,
+        },
+      ],
     });
 
     slowSummary.resolve(await inner.getWorkspaceSummary());
@@ -362,7 +406,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         registerCalls++;
         return innerBefore.queryRegister(r);
       },
-      getRegisterFilterOptions: (filter, date) => innerBefore.getRegisterFilterOptions(filter, date),
+      getRegisterFilterOptions: (filter, date) =>
+        innerBefore.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => innerBefore.getAutocompleteCatalog(),
       upsertTransaction: (i) => innerBefore.upsertTransaction(i),
       deleteTransaction: (id) => innerBefore.deleteTransaction(id),
@@ -523,8 +568,22 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       tags: [],
       memo: 'Seed 1',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '10.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-10.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '10.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
     const d2 = await inner.upsertTransaction({
@@ -536,8 +595,22 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       tags: [],
       memo: 'Seed 2',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-20.00', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '20.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-20.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '20.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
@@ -595,7 +668,9 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     await new Promise((r) => setTimeout(r, 15));
     expect(store.selectionNavSeq).toBe(4);
 
-    const bal = [...store.registerRows.values()].find((r) => r.kind === 'balance')!.balanceAssertion!;
+    const bal = [...store.registerRows.values()].find(
+      (r) => r.kind === 'balance',
+    )!.balanceAssertion!;
     await store.removeBalanceAssertion(bal.id);
     await new Promise((r) => setTimeout(r, 15));
     expect(store.selectionNavSeq).toBe(4);
@@ -725,7 +800,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
   test('Issue #1: vite.config.ts ignores runtime workspace/db files and src/app.css restricts Tailwind scanning', () => {
     const repoRoot = resolve(import.meta.dir, '../..');
     const viteConfig = readFileSync(resolve(repoRoot, 'vite.config.ts'), 'utf8');
-    const appCss = readFileSync(resolve(repoRoot, 'src/app.css'), 'utf8');
+    // The scanner paths are significant, either CSS string delimiter is valid.
+    const appCss = readFileSync(resolve(repoRoot, 'src/app.css'), 'utf8').replaceAll("'", '"');
 
     expect(viteConfig).toContain('**/workspace/**');
     expect(viteConfig).toContain('**/.ledger-state/**');
@@ -1224,7 +1300,9 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     expect(store.selectedRowIndex).toBe(0);
 
     // 3. Background refresh completes overview and supersedes sort's reloadRegisterFromStart()!
-    bgOverview.resolve(await inner.getOverview({ asOfDate: store.asOfDate, month: store.overviewMonth }));
+    bgOverview.resolve(
+      await inner.getOverview({ asOfDate: store.asOfDate, month: store.overviewMonth }),
+    );
     await new Promise((r) => setTimeout(r, 15));
     expect(bgQuerySeen).toBe(true);
 

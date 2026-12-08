@@ -8,10 +8,8 @@
   import { hasPrimaryMod, isComposing } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
 
-  let {
-    modalSeq,
-    defaultAccount = null,
-  }: { modalSeq?: number; defaultAccount?: string | null } = $props();
+  let { modalSeq, defaultAccount = null }: { modalSeq?: number; defaultAccount?: string | null } =
+    $props();
 
   const defaultCcy = ledger.summary?.displayCurrency ?? 'CNY';
   let date = $state<string>(todayIso());
@@ -35,14 +33,14 @@
     })),
   );
 
-  const currencyItems = $derived<FuzzyItem[]>(
-    ledger.catalog.currencies.map((c) => ({ value: c })),
-  );
+  const currencyItems = $derived<FuzzyItem[]>(ledger.catalog.currencies.map((c) => ({ value: c })));
 
   function autofillCurrency(accName: string, force: boolean) {
     const def = ledger.catalog.accounts.find((a) => a.name === accName.trim());
     if (!def) return;
-    const suggested = def.autofillCurrency ?? (def.allowedCurrencies.length === 1 ? def.allowedCurrencies[0]! : null);
+    const suggested =
+      def.autofillCurrency ??
+      (def.allowedCurrencies.length === 1 ? def.allowedCurrencies[0]! : null);
     if (!suggested) return;
     if (force || def.allowedCurrencies.length === 1 || !currency.trim() || currencyAutoFilled) {
       currency = suggested;
@@ -163,15 +161,15 @@
     </div>
 
     <div class="space-y-3 px-4 py-3.5">
-      <p class="rounded-[3px] border border-border bg-surface-subtle/50 px-3 py-2 text-[11.5px] text-ink-secondary">
-        Checks the exact account balance at <strong>End-of-Day</strong> (including all transactions
-        on the selected date). Use raw ledger sign (e.g., negative for credit card liabilities).
+      <p
+        class="rounded-[3px] border border-border bg-surface-subtle/50 px-3 py-2 text-[11.5px] text-ink-secondary"
+      >
+        Checks the exact account balance at <strong>End-of-Day</strong> (including all transactions on
+        the selected date). Use raw ledger sign (e.g., negative for credit card liabilities).
       </p>
 
       <div>
-        <div class="mb-1 text-[11px] font-medium text-ink-muted">
-          Statement Date (End-of-Day)
-        </div>
+        <div class="mb-1 text-[11px] font-medium text-ink-muted">Statement Date (End-of-Day)</div>
         <input
           type="text"
           bind:value={date}
@@ -237,7 +235,9 @@
       {/if}
     </div>
 
-    <div class="flex items-center justify-end gap-1.5 border-t border-border bg-surface-subtle/50 px-4 py-2.5">
+    <div
+      class="flex items-center justify-end gap-1.5 border-t border-border bg-surface-subtle/50 px-4 py-2.5"
+    >
       <button
         type="button"
         onclick={() => ledger.closeModal()}
@@ -252,7 +252,10 @@
         class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-[11.5px] font-semibold text-surface hover:opacity-90 disabled:opacity-50"
       >
         {saving ? 'Recording...' : 'Record Assertion'}
-        <span class="rounded-[2px] border border-surface/25 px-1 py-0.2 font-mono text-[9.5px] opacity-80">⌘↵</span>
+        <span
+          class="rounded-[2px] border border-surface/25 px-1 py-0.2 font-mono text-[9.5px] opacity-80"
+          >⌘↵</span
+        >
       </button>
     </div>
   </div>

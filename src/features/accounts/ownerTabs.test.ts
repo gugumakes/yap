@@ -20,7 +20,8 @@ function makeNode(
   const toAmounts = (pairs: [string, string][], flip = false) =>
     pairs.map(([currency, amount]) => ({
       currency,
-      amount: flip && amount !== '0' ? (amount.startsWith('-') ? amount.slice(1) : `-${amount}`) : amount,
+      amount:
+        flip && amount !== '0' ? (amount.startsWith('-') ? amount.slice(1) : `-${amount}`) : amount,
     }));
   return {
     name,
@@ -41,32 +42,102 @@ function makeNode(
 
 describe('ownerTabs — owner subtabs & two-column account slicing', () => {
   const tree: AccountTreeNodeDto[] = [
-    makeNode('Assets', 'assets', [['CNY', '1500.00']], [
-      makeNode('Assets:Bohan', 'assets', [['CNY', '1000.00']], [
-        makeNode('Assets:Bohan:Bank', 'assets', [['CNY', '1000.00']], [], [['CNY', '1000.00']]),
-      ]),
-      makeNode('Assets:Family', 'assets', [['CNY', '500.00']], [
-        makeNode('Assets:Family:Joint', 'assets', [['CNY', '500.00']], [], [['CNY', '500.00']]),
-      ]),
-    ]),
-    makeNode('Liabilities', 'liabilities', [['CNY', '-200.00']], [
-      makeNode('Liabilities:Bohan', 'liabilities', [['CNY', '-200.00']], [
-        makeNode('Liabilities:Bohan:Card', 'liabilities', [['CNY', '-200.00']], [], [['CNY', '-200.00']]),
-      ]),
-    ]),
-    makeNode('Equity', 'equity', [['CNY', '-1300.00']], [
-      makeNode('Equity:OpeningBalances', 'equity', [['CNY', '-1300.00']], [], [['CNY', '-1300.00']]),
-    ]),
-    makeNode('Income', 'income', [['CNY', '-3000.00']], [
-      makeNode('Income:Bohan', 'income', [['CNY', '-3000.00']], [
-        makeNode('Income:Bohan:Salary', 'income', [['CNY', '-3000.00']], [], [['CNY', '-3000.00']]),
-      ]),
-    ]),
-    makeNode('Expenses', 'expenses', [['CNY', '400.00']], [
-      makeNode('Expenses:Family', 'expenses', [['CNY', '400.00']], [
-        makeNode('Expenses:Family:Food', 'expenses', [['CNY', '400.00']], [], [['CNY', '400.00']]),
-      ]),
-    ]),
+    makeNode(
+      'Assets',
+      'assets',
+      [['CNY', '1500.00']],
+      [
+        makeNode(
+          'Assets:Bohan',
+          'assets',
+          [['CNY', '1000.00']],
+          [makeNode('Assets:Bohan:Bank', 'assets', [['CNY', '1000.00']], [], [['CNY', '1000.00']])],
+        ),
+        makeNode(
+          'Assets:Family',
+          'assets',
+          [['CNY', '500.00']],
+          [makeNode('Assets:Family:Joint', 'assets', [['CNY', '500.00']], [], [['CNY', '500.00']])],
+        ),
+      ],
+    ),
+    makeNode(
+      'Liabilities',
+      'liabilities',
+      [['CNY', '-200.00']],
+      [
+        makeNode(
+          'Liabilities:Bohan',
+          'liabilities',
+          [['CNY', '-200.00']],
+          [
+            makeNode(
+              'Liabilities:Bohan:Card',
+              'liabilities',
+              [['CNY', '-200.00']],
+              [],
+              [['CNY', '-200.00']],
+            ),
+          ],
+        ),
+      ],
+    ),
+    makeNode(
+      'Equity',
+      'equity',
+      [['CNY', '-1300.00']],
+      [
+        makeNode(
+          'Equity:OpeningBalances',
+          'equity',
+          [['CNY', '-1300.00']],
+          [],
+          [['CNY', '-1300.00']],
+        ),
+      ],
+    ),
+    makeNode(
+      'Income',
+      'income',
+      [['CNY', '-3000.00']],
+      [
+        makeNode(
+          'Income:Bohan',
+          'income',
+          [['CNY', '-3000.00']],
+          [
+            makeNode(
+              'Income:Bohan:Salary',
+              'income',
+              [['CNY', '-3000.00']],
+              [],
+              [['CNY', '-3000.00']],
+            ),
+          ],
+        ),
+      ],
+    ),
+    makeNode(
+      'Expenses',
+      'expenses',
+      [['CNY', '400.00']],
+      [
+        makeNode(
+          'Expenses:Family',
+          'expenses',
+          [['CNY', '400.00']],
+          [
+            makeNode(
+              'Expenses:Family:Food',
+              'expenses',
+              [['CNY', '400.00']],
+              [],
+              [['CNY', '400.00']],
+            ),
+          ],
+        ),
+      ],
+    ),
   ];
 
   test('detects owner tabs with emojis and Other bucket for unowned accounts', () => {

@@ -209,7 +209,11 @@ function rootFromAccountName(name: string): AccountRootType {
   }
 }
 
-function addBalanceMap(map: Map<string, ExactDecimal>, currency: string, delta: ExactDecimal): void {
+function addBalanceMap(
+  map: Map<string, ExactDecimal>,
+  currency: string,
+  delta: ExactDecimal,
+): void {
   const prev = map.get(currency) ?? ZERO_DECIMAL;
   map.set(currency, addExact(prev, delta));
 }
@@ -281,26 +285,166 @@ function combineValuationStatus(
 
 function buildInitialAccounts(): AccountDto[] {
   return [
-    { id: 1, name: 'Assets:Bank:CMB', rootType: 'assets', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['CNY'] },
-    { id: 2, name: 'Assets:Bank:USD', rootType: 'assets', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['USD'] },
-    { id: 3, name: 'Assets:Wallet:Alipay', rootType: 'assets', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['CNY'] },
-    { id: 4, name: 'Assets:Cash:JPY', rootType: 'assets', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['JPY'] },
-    { id: 5, name: 'Assets:Cash:EUR', rootType: 'assets', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['EUR'] },
-    { id: 6, name: 'Assets:Broker:IndexFund', rootType: 'assets', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['CNY', 'USD'] },
-    { id: 7, name: 'Liabilities:Card:Chase', rootType: 'liabilities', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['USD'] },
-    { id: 8, name: 'Liabilities:Card:CMB', rootType: 'liabilities', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['CNY'] },
-    { id: 9, name: 'Equity:OpeningBalances', rootType: 'equity', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 10, name: 'Income:Salary', rootType: 'income', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['CNY', 'USD'] },
-    { id: 11, name: 'Income:Consulting', rootType: 'income', openDate: '2025-01-01', closeDate: null, allowedCurrencies: ['USD', 'CNY'] },
-    { id: 12, name: 'Income:Interest', rootType: 'income', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 13, name: 'Expenses:Food:Groceries', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 14, name: 'Expenses:Food:Dining', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 15, name: 'Expenses:Housing:Rent', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 16, name: 'Expenses:Home:Supplies', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 17, name: 'Expenses:Transport:Transit', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 18, name: 'Expenses:Travel:Lodging', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 19, name: 'Expenses:Tech:Cloud', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
-    { id: 20, name: 'Expenses:Finance:Fees', rootType: 'expenses', openDate: '2025-01-01', closeDate: null, allowedCurrencies: [] },
+    {
+      id: 1,
+      name: 'Assets:Bank:CMB',
+      rootType: 'assets',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['CNY'],
+    },
+    {
+      id: 2,
+      name: 'Assets:Bank:USD',
+      rootType: 'assets',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['USD'],
+    },
+    {
+      id: 3,
+      name: 'Assets:Wallet:Alipay',
+      rootType: 'assets',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['CNY'],
+    },
+    {
+      id: 4,
+      name: 'Assets:Cash:JPY',
+      rootType: 'assets',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['JPY'],
+    },
+    {
+      id: 5,
+      name: 'Assets:Cash:EUR',
+      rootType: 'assets',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['EUR'],
+    },
+    {
+      id: 6,
+      name: 'Assets:Broker:IndexFund',
+      rootType: 'assets',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['CNY', 'USD'],
+    },
+    {
+      id: 7,
+      name: 'Liabilities:Card:Chase',
+      rootType: 'liabilities',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['USD'],
+    },
+    {
+      id: 8,
+      name: 'Liabilities:Card:CMB',
+      rootType: 'liabilities',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['CNY'],
+    },
+    {
+      id: 9,
+      name: 'Equity:OpeningBalances',
+      rootType: 'equity',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 10,
+      name: 'Income:Salary',
+      rootType: 'income',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['CNY', 'USD'],
+    },
+    {
+      id: 11,
+      name: 'Income:Consulting',
+      rootType: 'income',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: ['USD', 'CNY'],
+    },
+    {
+      id: 12,
+      name: 'Income:Interest',
+      rootType: 'income',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 13,
+      name: 'Expenses:Food:Groceries',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 14,
+      name: 'Expenses:Food:Dining',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 15,
+      name: 'Expenses:Housing:Rent',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 16,
+      name: 'Expenses:Home:Supplies',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 17,
+      name: 'Expenses:Transport:Transit',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 18,
+      name: 'Expenses:Travel:Lodging',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 19,
+      name: 'Expenses:Tech:Cloud',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
+    {
+      id: 20,
+      name: 'Expenses:Finance:Fees',
+      rootType: 'expenses',
+      openDate: '2025-01-01',
+      closeDate: null,
+      allowedCurrencies: [],
+    },
   ];
 }
 
@@ -357,17 +501,105 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'Opening balances migration',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '168000.00', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Wallet:Alipay', amount: '4200.00', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Broker:IndexFund', amount: '95000.00', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Equity:OpeningBalances', amount: '-267200.00', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Bank:USD', amount: '14500.00', currency: 'USD', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Broker:IndexFund', amount: '22000.00', currency: 'USD', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Equity:OpeningBalances', amount: '-36500.00', currency: 'USD', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Cash:JPY', amount: '85000', currency: 'JPY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Equity:OpeningBalances', amount: '-85000', currency: 'JPY', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Cash:EUR', amount: '620.00', currency: 'EUR', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Equity:OpeningBalances', amount: '-620.00', currency: 'EUR', payee: null, tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '168000.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Wallet:Alipay',
+          amount: '4200.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Broker:IndexFund',
+          amount: '95000.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-267200.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Bank:USD',
+          amount: '14500.00',
+          currency: 'USD',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Broker:IndexFund',
+          amount: '22000.00',
+          currency: 'USD',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-36500.00',
+          currency: 'USD',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Cash:JPY',
+          amount: '85000',
+          currency: 'JPY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-85000',
+          currency: 'JPY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Cash:EUR',
+          amount: '620.00',
+          currency: 'EUR',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-620.00',
+          currency: 'EUR',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -379,8 +611,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['shared/family'],
       memo: 'Shinjuku boutique hotel 4 nights',
       postings: [
-        { account: 'Assets:Cash:JPY', amount: '-52000', currency: 'JPY', payee: 'Hotel Gracery', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Travel:Lodging', amount: '52000', currency: 'JPY', payee: 'Hotel Gracery', tags: [], memo: 'Room + breakfast', autoTrading: false },
+        {
+          account: 'Assets:Cash:JPY',
+          amount: '-52000',
+          currency: 'JPY',
+          payee: 'Hotel Gracery',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Travel:Lodging',
+          amount: '52000',
+          currency: 'JPY',
+          payee: 'Hotel Gracery',
+          tags: [],
+          memo: 'Room + breakfast',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -392,9 +640,33 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'Tsukiji sushi & Suica top-up',
       postings: [
-        { account: 'Assets:Cash:JPY', amount: '-14800', currency: 'JPY', payee: 'Sushi Dai', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Food:Dining', amount: '11800', currency: 'JPY', payee: 'Sushi Dai', tags: ['daily'], memo: 'Omakase lunch', autoTrading: false },
-        { account: 'Expenses:Transport:Transit', amount: '3000', currency: 'JPY', payee: 'JR East', tags: [], memo: 'Suica reload', autoTrading: false },
+        {
+          account: 'Assets:Cash:JPY',
+          amount: '-14800',
+          currency: 'JPY',
+          payee: 'Sushi Dai',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '11800',
+          currency: 'JPY',
+          payee: 'Sushi Dai',
+          tags: ['daily'],
+          memo: 'Omakase lunch',
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Transport:Transit',
+          amount: '3000',
+          currency: 'JPY',
+          payee: 'JR East',
+          tags: [],
+          memo: 'Suica reload',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -406,8 +678,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'October payroll deposit',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '38500.00', currency: 'CNY', payee: 'Acme Tech Ltd', tags: [], memo: 'Net salary', autoTrading: false },
-        { account: 'Income:Salary', amount: '-38500.00', currency: 'CNY', payee: 'Acme Tech Ltd', tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '38500.00',
+          currency: 'CNY',
+          payee: 'Acme Tech Ltd',
+          tags: [],
+          memo: 'Net salary',
+          autoTrading: false,
+        },
+        {
+          account: 'Income:Salary',
+          amount: '-38500.00',
+          currency: 'CNY',
+          payee: 'Acme Tech Ltd',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -419,8 +707,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['shared/family'],
       memo: 'November apartment rent',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-9200.00', currency: 'CNY', payee: 'Landlord Chen', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Housing:Rent', amount: '9200.00', currency: 'CNY', payee: 'Landlord Chen', tags: ['daily'], memo: 'Nov 2026', autoTrading: false },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-9200.00',
+          currency: 'CNY',
+          payee: 'Landlord Chen',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Housing:Rent',
+          amount: '9200.00',
+          currency: 'CNY',
+          payee: 'Landlord Chen',
+          tags: ['daily'],
+          memo: 'Nov 2026',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -432,9 +736,33 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['shared/family'],
       memo: 'Renovation supplies & household groceries split',
       postings: [
-        { account: 'Liabilities:Card:Chase', amount: '-120.50', currency: 'USD', payee: 'Costco', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Home:Supplies', amount: '40.00', currency: 'USD', payee: 'Costco', tags: ['materials'], memo: 'Putty & masking tape', autoTrading: false },
-        { account: 'Expenses:Food:Groceries', amount: '80.50', currency: 'USD', payee: 'Costco', tags: ['daily'], memo: 'Weekly pantry', autoTrading: false },
+        {
+          account: 'Liabilities:Card:Chase',
+          amount: '-120.50',
+          currency: 'USD',
+          payee: 'Costco',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Home:Supplies',
+          amount: '40.00',
+          currency: 'USD',
+          payee: 'Costco',
+          tags: ['materials'],
+          memo: 'Putty & masking tape',
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Food:Groceries',
+          amount: '80.50',
+          currency: 'USD',
+          payee: 'Costco',
+          tags: ['daily'],
+          memo: 'Weekly pantry',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -446,8 +774,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['tax-deductible'],
       memo: 'Architecture advisory retainer (Nov)',
       postings: [
-        { account: 'Assets:Bank:USD', amount: '2400.00', currency: 'USD', payee: 'Northstar Studio', tags: [], memo: 'Invoice #2026-11', autoTrading: false },
-        { account: 'Income:Consulting', amount: '-2400.00', currency: 'USD', payee: 'Northstar Studio', tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Bank:USD',
+          amount: '2400.00',
+          currency: 'USD',
+          payee: 'Northstar Studio',
+          tags: [],
+          memo: 'Invoice #2026-11',
+          autoTrading: false,
+        },
+        {
+          account: 'Income:Consulting',
+          amount: '-2400.00',
+          currency: 'USD',
+          payee: 'Northstar Studio',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -459,8 +803,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'Oak desk lamp & acoustic panels',
       postings: [
-        { account: 'Liabilities:Card:CMB', amount: '-2680.00', currency: 'CNY', payee: 'IKEA', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Home:Supplies', amount: '2680.00', currency: 'CNY', payee: 'IKEA', tags: ['materials'], memo: 'Study lighting & wall panels', autoTrading: false },
+        {
+          account: 'Liabilities:Card:CMB',
+          amount: '-2680.00',
+          currency: 'CNY',
+          payee: 'IKEA',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Home:Supplies',
+          amount: '2680.00',
+          currency: 'CNY',
+          payee: 'IKEA',
+          tags: ['materials'],
+          memo: 'Study lighting & wall panels',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -472,9 +832,33 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'Cloud servers & domain renewal',
       postings: [
-        { account: 'Liabilities:Card:Chase', amount: '-68.40', currency: 'USD', payee: 'Cloudflare', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Tech:Cloud', amount: '48.40', currency: 'USD', payee: 'Fly.io', tags: ['reimbursable'], memo: 'Production compute', autoTrading: false },
-        { account: 'Expenses:Tech:Cloud', amount: '20.00', currency: 'USD', payee: 'Cloudflare', tags: [], memo: 'Domain renewals', autoTrading: false },
+        {
+          account: 'Liabilities:Card:Chase',
+          amount: '-68.40',
+          currency: 'USD',
+          payee: 'Cloudflare',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Tech:Cloud',
+          amount: '48.40',
+          currency: 'USD',
+          payee: 'Fly.io',
+          tags: ['reimbursable'],
+          memo: 'Production compute',
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Tech:Cloud',
+          amount: '20.00',
+          currency: 'USD',
+          payee: 'Cloudflare',
+          tags: [],
+          memo: 'Domain renewals',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -486,10 +870,42 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['fx-transfer'],
       memo: 'USD to CNY conversion via Wise',
       postings: [
-        { account: 'Assets:Bank:USD', amount: '-1000.00', currency: 'USD', payee: 'Wise', tags: [], memo: 'Wire out', autoTrading: false },
-        { account: 'Assets:Bank:CMB', amount: '7205.00', currency: 'CNY', payee: 'Wise', tags: [], memo: 'Settled CNY', autoTrading: false },
-        { account: 'Equity:Trading:USD', amount: '1000.00', currency: 'USD', payee: null, tags: [], memo: null, autoTrading: true },
-        { account: 'Equity:Trading:CNY', amount: '-7205.00', currency: 'CNY', payee: null, tags: [], memo: null, autoTrading: true },
+        {
+          account: 'Assets:Bank:USD',
+          amount: '-1000.00',
+          currency: 'USD',
+          payee: 'Wise',
+          tags: [],
+          memo: 'Wire out',
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '7205.00',
+          currency: 'CNY',
+          payee: 'Wise',
+          tags: [],
+          memo: 'Settled CNY',
+          autoTrading: false,
+        },
+        {
+          account: 'Equity:Trading:USD',
+          amount: '1000.00',
+          currency: 'USD',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: true,
+        },
+        {
+          account: 'Equity:Trading:CNY',
+          amount: '-7205.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: true,
+        },
       ],
     },
     {
@@ -501,9 +917,33 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['daily'],
       memo: 'Fresh market & specialty coffee beans',
       postings: [
-        { account: 'Assets:Wallet:Alipay', amount: '-346.80', currency: 'CNY', payee: 'Hema Fresh', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Food:Groceries', amount: '258.80', currency: 'CNY', payee: 'Hema Fresh', tags: ['shared/family'], memo: 'Produce & seafood', autoTrading: false },
-        { account: 'Expenses:Food:Dining', amount: '88.00', currency: 'CNY', payee: 'Manner Coffee', tags: [], memo: 'Single-origin beans', autoTrading: false },
+        {
+          account: 'Assets:Wallet:Alipay',
+          amount: '-346.80',
+          currency: 'CNY',
+          payee: 'Hema Fresh',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Food:Groceries',
+          amount: '258.80',
+          currency: 'CNY',
+          payee: 'Hema Fresh',
+          tags: ['shared/family'],
+          memo: 'Produce & seafood',
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '88.00',
+          currency: 'CNY',
+          payee: 'Manner Coffee',
+          tags: [],
+          memo: 'Single-origin beans',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -515,8 +955,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'Monthly metro & airport express passes',
       postings: [
-        { account: 'Assets:Wallet:Alipay', amount: '-240.00', currency: 'CNY', payee: 'Shanghai Metro', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Transport:Transit', amount: '240.00', currency: 'CNY', payee: 'Shanghai Metro', tags: ['daily'], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Wallet:Alipay',
+          amount: '-240.00',
+          currency: 'CNY',
+          payee: 'Shanghai Metro',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Transport:Transit',
+          amount: '240.00',
+          currency: 'CNY',
+          payee: 'Shanghai Metro',
+          tags: ['daily'],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -528,9 +984,33 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['materials'],
       memo: 'Custom walnut shelving installation',
       postings: [
-        { account: 'Liabilities:Card:CMB', amount: '-4850.00', currency: 'CNY', payee: 'CraftWood Studio', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Home:Supplies', amount: '4650.00', currency: 'CNY', payee: 'CraftWood Studio', tags: ['shared/family'], memo: 'Walnut boards', autoTrading: false },
-        { account: 'Expenses:Finance:Fees', amount: '200.00', currency: 'CNY', payee: 'Lalamove', tags: [], memo: 'Freight delivery', autoTrading: false },
+        {
+          account: 'Liabilities:Card:CMB',
+          amount: '-4850.00',
+          currency: 'CNY',
+          payee: 'CraftWood Studio',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Home:Supplies',
+          amount: '4650.00',
+          currency: 'CNY',
+          payee: 'CraftWood Studio',
+          tags: ['shared/family'],
+          memo: 'Walnut boards',
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Finance:Fees',
+          amount: '200.00',
+          currency: 'CNY',
+          payee: 'Lalamove',
+          tags: [],
+          memo: 'Freight delivery',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -542,8 +1022,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'November payroll deposit',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '38500.00', currency: 'CNY', payee: 'Acme Tech Ltd', tags: [], memo: 'Net salary', autoTrading: false },
-        { account: 'Income:Salary', amount: '-38500.00', currency: 'CNY', payee: 'Acme Tech Ltd', tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '38500.00',
+          currency: 'CNY',
+          payee: 'Acme Tech Ltd',
+          tags: [],
+          memo: 'Net salary',
+          autoTrading: false,
+        },
+        {
+          account: 'Income:Salary',
+          amount: '-38500.00',
+          currency: 'CNY',
+          payee: 'Acme Tech Ltd',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -555,8 +1051,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'Monthly ETF dollar-cost averaging',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-15000.00', currency: 'CNY', payee: 'ChinaAMC', tags: [], memo: null, autoTrading: false },
-        { account: 'Assets:Broker:IndexFund', amount: '15000.00', currency: 'CNY', payee: 'ChinaAMC', tags: [], memo: 'CSI 300 Index', autoTrading: false },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-15000.00',
+          currency: 'CNY',
+          payee: 'ChinaAMC',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Assets:Broker:IndexFund',
+          amount: '15000.00',
+          currency: 'CNY',
+          payee: 'ChinaAMC',
+          tags: [],
+          memo: 'CSI 300 Index',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -568,8 +1080,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['shared/family'],
       memo: 'Weekend bistro dinner',
       postings: [
-        { account: 'Liabilities:Card:CMB', amount: '-528.00', currency: 'CNY', payee: 'Bistro Le Petit', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Food:Dining', amount: '528.00', currency: 'CNY', payee: 'Bistro Le Petit', tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Liabilities:Card:CMB',
+          amount: '-528.00',
+          currency: 'CNY',
+          payee: 'Bistro Le Petit',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '528.00',
+          currency: 'CNY',
+          payee: 'Bistro Le Petit',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -581,8 +1109,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: ['reimbursable'],
       memo: 'Team offsite lunch (awaiting receipt settlement)',
       postings: [
-        { account: 'Liabilities:Card:Chase', amount: '-145.00', currency: 'USD', payee: 'Blue Bottle & Tartine', tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Food:Dining', amount: '145.00', currency: 'USD', payee: 'Blue Bottle & Tartine', tags: [], memo: 'Pending reimbursement', autoTrading: false },
+        {
+          account: 'Liabilities:Card:Chase',
+          amount: '-145.00',
+          currency: 'USD',
+          payee: 'Blue Bottle & Tartine',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '145.00',
+          currency: 'USD',
+          payee: 'Blue Bottle & Tartine',
+          tags: [],
+          memo: 'Pending reimbursement',
+          autoTrading: false,
+        },
       ],
     },
     {
@@ -594,8 +1138,24 @@ function buildInitialTransactions(): TransactionDto[] {
       tags: [],
       memo: 'Money market savings interest',
       postings: [
-        { account: 'Assets:Bank:USD', amount: '42.18', currency: 'USD', payee: 'Mercury Savings', tags: [], memo: null, autoTrading: false },
-        { account: 'Income:Interest', amount: '-42.18', currency: 'USD', payee: 'Mercury Savings', tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Bank:USD',
+          amount: '42.18',
+          currency: 'USD',
+          payee: 'Mercury Savings',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Income:Interest',
+          amount: '-42.18',
+          currency: 'USD',
+          payee: 'Mercury Savings',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
   ];
@@ -919,13 +1479,13 @@ export class DemoLedgerBackend implements LedgerApi {
     if (!f) return false;
     return Boolean(
       f.accountPrefix ||
-        f.project ||
-        f.tag ||
-        f.payee ||
-        f.link ||
-        f.status ||
-        f.kind ||
-        (f.search && f.search.trim()),
+      f.project ||
+      f.tag ||
+      f.payee ||
+      f.link ||
+      f.status ||
+      f.kind ||
+      (f.search && f.search.trim()),
     );
   }
 
@@ -937,10 +1497,14 @@ export class DemoLedgerBackend implements LedgerApi {
     return `${y}-${m}-${day}`;
   }
 
-  private stepYearMonth(year: number, month: number, delta: number): { year: number; month: number } {
+  private stepYearMonth(
+    year: number,
+    month: number,
+    delta: number,
+  ): { year: number; month: number } {
     const total = year * 12 + (month - 1) + delta;
     const nextYear = Math.floor(total / 12);
-    const nextMonth = ((total % 12) + 12) % 12 + 1;
+    const nextMonth = (((total % 12) + 12) % 12) + 1;
     return { year: nextYear, month: nextMonth };
   }
 
@@ -1343,7 +1907,12 @@ export class DemoLedgerBackend implements LedgerApi {
 
     const allowAssertions =
       !filter ||
-      (!filter.project && !filter.tag && !filter.payee && !filter.link && !filter.status && !filter.kind);
+      (!filter.project &&
+        !filter.tag &&
+        !filter.payee &&
+        !filter.link &&
+        !filter.status &&
+        !filter.kind);
     const failedAssertions = allowAssertions
       ? this.evaluateAllBalanceAssertions().filter((a) => {
           if (a.passed || a.date > asOfDate) return false;
@@ -1382,18 +1951,20 @@ export class DemoLedgerBackend implements LedgerApi {
       fxCoverageStatus = 'stale';
     }
 
-    const fxQuotes: FxQuoteDisplayDto[] = this.collectWorkspaceForeignCurrencies().map((currency) => {
-      const quote = this.lookupFxQuote(currency, asOfDate);
-      if (!quote) {
-        return { currency, rate: null, quoteDate: null, isStale: false };
-      }
-      return {
-        currency,
-        rate: quote.rate,
-        quoteDate: quote.date,
-        isStale: daysBetweenIso(quote.date, asOfDate) > STALE_FX_DAYS,
-      };
-    });
+    const fxQuotes: FxQuoteDisplayDto[] = this.collectWorkspaceForeignCurrencies().map(
+      (currency) => {
+        const quote = this.lookupFxQuote(currency, asOfDate);
+        if (!quote) {
+          return { currency, rate: null, quoteDate: null, isStale: false };
+        }
+        return {
+          currency,
+          rate: quote.rate,
+          quoteDate: quote.date,
+          isStale: daysBetweenIso(quote.date, asOfDate) > STALE_FX_DAYS,
+        };
+      },
+    );
 
     return {
       asOfDate,
@@ -1642,8 +2213,9 @@ export class DemoLedgerBackend implements LedgerApi {
     const account = filter.accountPrefix;
     const totals = new Map<string, ExactDecimal>();
     const history = account
-      ? [...this.transactions].sort((a, b) =>
-          a.date.localeCompare(b.date) || (a.seq ?? 0) - (b.seq ?? 0) || a.id - b.id)
+      ? [...this.transactions].sort(
+          (a, b) => a.date.localeCompare(b.date) || (a.seq ?? 0) - (b.seq ?? 0) || a.id - b.id,
+        )
       : this.transactions;
     const amounts = (currencies: Iterable<string>): CurrencyAmount[] =>
       [...currencies].sort().map((currency) => ({
@@ -1673,7 +2245,12 @@ export class DemoLedgerBackend implements LedgerApi {
     }
 
     const includeBalances =
-      !filter.project && !filter.tag && !filter.payee && !filter.link && !filter.status && !filter.kind;
+      !filter.project &&
+      !filter.tag &&
+      !filter.payee &&
+      !filter.link &&
+      !filter.status &&
+      !filter.kind;
     if (includeBalances) {
       for (const bal of assertionStatuses) {
         if (filter.dateFrom && bal.date < filter.dateFrom) continue;
@@ -1687,7 +2264,8 @@ export class DemoLedgerBackend implements LedgerApi {
         }
         if (filter.search) {
           const q = filter.search.toLowerCase();
-          const hay = `balance assertion ${bal.account} ${bal.currency} ${bal.expected}`.toLowerCase();
+          const hay =
+            `balance assertion ${bal.account} ${bal.currency} ${bal.expected}`.toLowerCase();
           if (!hay.includes(q)) continue;
         }
         combined.push({
@@ -1700,8 +2278,11 @@ export class DemoLedgerBackend implements LedgerApi {
     }
 
     combined.sort((a, b) => {
-      const cmp = a.date.localeCompare(b.date) || a.kindOrder - b.kindOrder ||
-        (a.row.transaction?.seq ?? 0) - (b.row.transaction?.seq ?? 0) || a.id - b.id;
+      const cmp =
+        a.date.localeCompare(b.date) ||
+        a.kindOrder - b.kindOrder ||
+        (a.row.transaction?.seq ?? 0) - (b.row.transaction?.seq ?? 0) ||
+        a.id - b.id;
       return sortDirection === 'asc' ? cmp : -cmp;
     });
 
@@ -1716,8 +2297,16 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  private matchesPostingFilter(tx: TransactionDto, p: PostingDto, f: RegisterPageRequest['filter']): boolean {
-    if (f.accountPrefix && p.account !== f.accountPrefix && !p.account.startsWith(`${f.accountPrefix}:`)) {
+  private matchesPostingFilter(
+    tx: TransactionDto,
+    p: PostingDto,
+    f: RegisterPageRequest['filter'],
+  ): boolean {
+    if (
+      f.accountPrefix &&
+      p.account !== f.accountPrefix &&
+      !p.account.startsWith(`${f.accountPrefix}:`)
+    ) {
       return false;
     }
     if (f.payee && p.payee !== f.payee) return false;
@@ -1726,7 +2315,8 @@ export class DemoLedgerBackend implements LedgerApi {
       if (!(p.links ?? []).includes(targetLink)) return false;
     }
     if (f.tag && f.tagScope === 'posting') return p.tags.includes(f.tag);
-    if (f.tag && f.tagScope === 'effective') return p.tags.includes(f.tag) || tx.tags.includes(f.tag);
+    if (f.tag && f.tagScope === 'effective')
+      return p.tags.includes(f.tag) || tx.tags.includes(f.tag);
     return true;
   }
 
@@ -1744,9 +2334,9 @@ export class DemoLedgerBackend implements LedgerApi {
     // Evaluate posting-scoped filters (accountPrefix, payee, posting/effective tags) on the SAME posting leg!
     const hasPostingFilters = Boolean(
       f.accountPrefix ||
-        f.payee ||
-        f.link ||
-        (f.tag && (f.tagScope === 'posting' || f.tagScope === 'effective')),
+      f.payee ||
+      f.link ||
+      (f.tag && (f.tagScope === 'posting' || f.tagScope === 'effective')),
     );
     if (hasPostingFilters && !tx.postings.some((p) => this.matchesPostingFilter(tx, p, f))) {
       return false;
@@ -1777,7 +2367,10 @@ export class DemoLedgerBackend implements LedgerApi {
     return true;
   }
 
-  async getRegisterFilterOptions(filter: RegisterFilter, asOfDate: IsoDate | null): Promise<RegisterFilterOptions> {
+  async getRegisterFilterOptions(
+    filter: RegisterFilter,
+    asOfDate: IsoDate | null,
+  ): Promise<RegisterFilterOptions> {
     const projects = new Set<string>();
     const accounts = new Set<string>();
     const tags = new Set<string>();
@@ -1808,7 +2401,12 @@ export class DemoLedgerBackend implements LedgerApi {
         if (balance.date <= asOfDate) accounts.add(balance.account);
       }
     }
-    return { projects: [...projects], accounts: [...accounts], tags: [...tags], payees: [...payees] };
+    return {
+      projects: [...projects],
+      accounts: [...accounts],
+      tags: [...tags],
+      payees: [...payees],
+    };
   }
 
   async getAutocompleteCatalog(): Promise<AutocompleteCatalogDto> {
@@ -2177,7 +2775,9 @@ export class DemoLedgerBackend implements LedgerApi {
     }
   }
 
-  private transactionCatalogAdditions(rows: readonly TransactionDto[]): TransactionCatalogAdditions {
+  private transactionCatalogAdditions(
+    rows: readonly TransactionDto[],
+  ): TransactionCatalogAdditions {
     const existingAccounts = this.getAccountMap();
     const existingProjects = this.getProjectSet();
     const existingTags = new Set(this.tags.map((tag) => tag.name));
@@ -2288,7 +2888,9 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async createTransactionsBatch(input: CreateTransactionsBatchInput): Promise<BatchMutationResultDto> {
+  async createTransactionsBatch(
+    input: CreateTransactionsBatchInput,
+  ): Promise<BatchMutationResultDto> {
     this.ensureMutable();
     if (!input.transactions || input.transactions.length === 0) {
       throw new Error('Batch must contain at least one transaction.');
@@ -2332,7 +2934,9 @@ export class DemoLedgerBackend implements LedgerApi {
     this.undoStack.push({
       label:
         input.description?.trim() ||
-        (createdIds.length === 1 ? `Add tx ${input.transactions[0]!.date}` : `Add ${createdIds.length} txs`),
+        (createdIds.length === 1
+          ? `Add tx ${input.transactions[0]!.date}`
+          : `Add ${createdIds.length} txs`),
       txsBefore,
       balancesBefore,
       txsAfter: cloneTxs(this.transactions),
@@ -2612,9 +3216,7 @@ export class DemoLedgerBackend implements LedgerApi {
       const fxBefore = this.fxQuotes.map((q) => ({ ...q }));
       const updated = this.fxQuotes.filter(
         (q) =>
-          !syncedQuotes.some(
-            (s) => s.date === q.date && s.base === q.base && s.quote === q.quote,
-          ),
+          !syncedQuotes.some((s) => s.date === q.date && s.base === q.base && s.quote === q.quote),
       );
       updated.push(...syncedQuotes);
       this.fxQuotes = updated;

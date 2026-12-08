@@ -25,7 +25,12 @@
     onNavigateUp?: () => void;
   } = $props();
 
-  function splitParts(iso: string): { year: string; month: string; day: string; validIso: IsoDate } {
+  function splitParts(iso: string): {
+    year: string;
+    month: string;
+    day: string;
+    validIso: IsoDate;
+  } {
     const validIso = isValidIsoDate(iso) ? iso : todayIso();
     const [year, month, day] = validIso.split('-');
     return { year: year!, month: month!, day: day!, validIso };
@@ -176,7 +181,10 @@
     updatePartDraft(part, sanitized);
   }
 
-  function handlePartPaste(part: SplitDatePart, e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
+  function handlePartPaste(
+    part: SplitDatePart,
+    e: ClipboardEvent & { currentTarget: HTMLInputElement },
+  ) {
     const pasted = e.clipboardData?.getData('text') ?? '';
     const trimmed = pasted.trim();
     if (isValidIsoDate(trimmed)) {

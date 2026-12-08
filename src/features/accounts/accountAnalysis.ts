@@ -179,11 +179,7 @@ export function analyzeTransactionForAccount(
   const selfNegCount = selfPostings.filter((a) => isNegativeExact(a.exactAmount)).length;
   const selfPosCount = selfPostings.filter((a) => isPositiveExact(a.exactAmount)).length;
   const selfPrimarySign: -1 | 1 | 0 =
-    selfNegCount > 0 && selfPosCount === 0
-      ? -1
-      : selfPosCount > 0 && selfNegCount === 0
-        ? 1
-        : 0;
+    selfNegCount > 0 && selfPosCount === 0 ? -1 : selfPosCount > 0 && selfNegCount === 0 ? 1 : 0;
 
   let coSideCount = 0;
   let oppositeCount = 0;
@@ -291,12 +287,17 @@ export function computeRowDisplayRunningBalance(
   if (!rawRunning || rawRunning.length === 0) return [];
   return rawRunning.map((entry) => {
     const base = parseExactDecimal(entry.amount) ?? ZERO_DECIMAL;
-    const opening = includeOpening ? (openingMap.get(entry.currency) ?? ZERO_DECIMAL) : ZERO_DECIMAL;
+    const opening = includeOpening
+      ? (openingMap.get(entry.currency) ?? ZERO_DECIMAL)
+      : ZERO_DECIMAL;
     const rawTotal = addExact(opening, base);
     const signed = applyAccountSign(rawTotal, rootType, showRawSign);
     return {
       currency: entry.currency,
-      amount: formatExactDecimal(signed, Math.max(signed.scale, defaultDisplayDecimals(entry.currency))),
+      amount: formatExactDecimal(
+        signed,
+        Math.max(signed.scale, defaultDisplayDecimals(entry.currency)),
+      ),
     };
   });
 }
@@ -317,14 +318,16 @@ export function computeAccountPeriodMetrics(
 ): AccountPeriodMetrics {
   // Sort chronologically for series computation
   const ordered = [...rows].sort((a, b) => {
-    const da = a.kind === 'transaction' ? a.transaction?.date ?? '' : a.balanceAssertion?.date ?? '';
-    const db = b.kind === 'transaction' ? b.transaction?.date ?? '' : b.balanceAssertion?.date ?? '';
+    const da =
+      a.kind === 'transaction' ? (a.transaction?.date ?? '') : (a.balanceAssertion?.date ?? '');
+    const db =
+      b.kind === 'transaction' ? (b.transaction?.date ?? '') : (b.balanceAssertion?.date ?? '');
     if (da !== db) return da.localeCompare(db);
     const ka = a.kind === 'transaction' ? 1 : 2;
     const kb = b.kind === 'transaction' ? 1 : 2;
     if (ka !== kb) return ka - kb;
-    const ia = a.kind === 'transaction' ? a.transaction?.id ?? 0 : a.balanceAssertion?.id ?? 0;
-    const ib = b.kind === 'transaction' ? b.transaction?.id ?? 0 : b.balanceAssertion?.id ?? 0;
+    const ia = a.kind === 'transaction' ? (a.transaction?.id ?? 0) : (a.balanceAssertion?.id ?? 0);
+    const ib = b.kind === 'transaction' ? (b.transaction?.id ?? 0) : (b.balanceAssertion?.id ?? 0);
     return ia - ib;
   });
 
@@ -352,9 +355,15 @@ export function computeAccountPeriodMetrics(
       if (isPositiveExact(displayVal)) {
         inflowMap.set(p.currency, addExact(inflowMap.get(p.currency) ?? ZERO_DECIMAL, displayVal));
       } else if (isNegativeExact(displayVal)) {
-        outflowMap.set(p.currency, addExact(outflowMap.get(p.currency) ?? ZERO_DECIMAL, displayVal));
+        outflowMap.set(
+          p.currency,
+          addExact(outflowMap.get(p.currency) ?? ZERO_DECIMAL, displayVal),
+        );
         if (isFlowAccount(rootType)) {
-          refundMap.set(p.currency, addExact(refundMap.get(p.currency) ?? ZERO_DECIMAL, displayVal));
+          refundMap.set(
+            p.currency,
+            addExact(refundMap.get(p.currency) ?? ZERO_DECIMAL, displayVal),
+          );
         }
       }
     }
@@ -363,7 +372,9 @@ export function computeAccountPeriodMetrics(
 
   let primaryCurrency: string | null = null;
   if (currencyCounts.size > 0) {
-    primaryCurrency = [...currencyCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]![0];
+    primaryCurrency = [...currencyCounts.entries()].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    )[0]![0];
   } else if (node && node.rollupBalances.length > 0) {
     primaryCurrency = node.rollupBalances[0]!.currency;
   } else if (node && node.allowedCurrencies.length > 0) {
@@ -377,7 +388,11 @@ export function computeAccountPeriodMetrics(
     for (const row of ordered) {
       if (row.kind !== 'transaction' || !row.transaction) continue;
       for (const p of row.transaction.postings) {
-        if (p.autoTrading || p.currency !== primaryCurrency || !matchesAccountPrefix(p.account, accountPrefix)) {
+        if (
+          p.autoTrading ||
+          p.currency !== primaryCurrency ||
+          !matchesAccountPrefix(p.account, accountPrefix)
+        ) {
           continue;
         }
         const label = p.payee?.trim() || row.transaction.memo.trim() || '(Unattributed)';
@@ -418,7 +433,9 @@ export function computeAccountPeriodMetrics(
         const match = row.runningBalance?.find((rb) => rb.currency === primaryCurrency);
         if (!match) continue;
         const base = parseExactDecimal(match.amount) ?? ZERO_DECIMAL;
-        const open = includeOpening ? (openingMap.get(primaryCurrency) ?? ZERO_DECIMAL) : ZERO_DECIMAL;
+        const open = includeOpening
+          ? (openingMap.get(primaryCurrency) ?? ZERO_DECIMAL)
+          : ZERO_DECIMAL;
         const signed = applyAccountSign(addExact(open, base), rootType, showRawSign);
         const existing = stepByDate.get(row.transaction.date);
         stepByDate.set(row.transaction.date, {
@@ -429,7 +446,11 @@ export function computeAccountPeriodMetrics(
           }),
           assertion: existing?.assertion ?? null,
         });
-      } else if (row.kind === 'balance' && row.balanceAssertion && row.balanceAssertion.currency === primaryCurrency) {
+      } else if (
+        row.kind === 'balance' &&
+        row.balanceAssertion &&
+        row.balanceAssertion.currency === primaryCurrency
+      ) {
         const bal = row.balanceAssertion;
         const actual = parseExactDecimal(bal.actual) ?? ZERO_DECIMAL;
         const signed = applyAccountSign(actual, rootType, showRawSign);
@@ -454,7 +475,12 @@ export function computeAccountPeriodMetrics(
     const kept: StepBalancePoint[] = [];
     const stride = Math.ceil(stepPoints.length / 16);
     stepPoints.forEach((pt, idx) => {
-      if (idx === 0 || idx === stepPoints.length - 1 || pt.assertion !== null || idx % stride === 0) {
+      if (
+        idx === 0 ||
+        idx === stepPoints.length - 1 ||
+        pt.assertion !== null ||
+        idx % stride === 0
+      ) {
         kept.push(pt);
       }
     });
@@ -468,7 +494,11 @@ export function computeAccountPeriodMetrics(
       if (row.kind !== 'transaction' || !row.transaction) continue;
       const month = row.transaction.date.slice(0, 7);
       for (const p of row.transaction.postings) {
-        if (p.autoTrading || p.currency !== primaryCurrency || !matchesAccountPrefix(p.account, accountPrefix)) {
+        if (
+          p.autoTrading ||
+          p.currency !== primaryCurrency ||
+          !matchesAccountPrefix(p.account, accountPrefix)
+        ) {
           continue;
         }
         const raw = parsePostingAmount(p.amount)?.sum ?? ZERO_DECIMAL;

@@ -51,7 +51,9 @@ If port 1420 is free, start both Vite and the desktop app with `cargo tauri dev`
 
 Click the workspace name in the upper-left corner and choose **Switch workspace…**. Select a folder containing `workspace.toml` to open a ledger, or an empty folder to create one. YAP remembers your selection the next time you open the app.
 
-Setting `YAP_WORKSPACE` explicitly overrides the remembered folder for that launch. On first use, the app saves the ledger under `workspace` in its application data directory. Existing ledgers in the previous default directory are opened in place when the new default has no ledger. On macOS, `cargo tauri build --bundles app` builds an application bundle.
+Setting `YAP_WORKSPACE` explicitly overrides the remembered folder for that launch. On first use, the app saves the ledger under `workspace` in its application data directory. Existing ledgers in the previous default directory are opened in place when the new default has no ledger.
+
+On macOS, run `cargo tauri build` and open `target/release/bundle/macos/YAP.app` in Finder. Use `cargo tauri build --bundles app` to build just the `.app`.
 
 ## Roadmap
 

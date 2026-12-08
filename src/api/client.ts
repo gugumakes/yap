@@ -105,7 +105,10 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.queryRegister, { request });
   }
 
-  getRegisterFilterOptions(filter: RegisterFilter, asOfDate: IsoDate | null): Promise<RegisterFilterOptions> {
+  getRegisterFilterOptions(
+    filter: RegisterFilter,
+    asOfDate: IsoDate | null,
+  ): Promise<RegisterFilterOptions> {
     return this.invokeCmd(TAURI_IPC_COMMANDS.getRegisterFilterOptions, { filter, asOfDate });
   }
 

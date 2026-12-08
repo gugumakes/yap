@@ -27,7 +27,11 @@
   let lastGoKeyAt = 0;
 
   $effect(() => {
-    if (ledger.commandPaletteOpen || ledger.shortcutsHelpOpen || ledger.activeModal.kind !== 'none') {
+    if (
+      ledger.commandPaletteOpen ||
+      ledger.shortcutsHelpOpen ||
+      ledger.activeModal.kind !== 'none'
+    ) {
       lastMainEscapeAt = 0;
       lastGoKeyAt = 0;
     }
@@ -254,10 +258,7 @@
       }
       if (key === 'a') {
         e.preventDefault();
-        ledger.openNewTransaction(
-          ledger.getSelectedRowDate(),
-          ledger.filter.accountPrefix,
-        );
+        ledger.openNewTransaction(ledger.getSelectedRowDate(), ledger.filter.accountPrefix);
         return;
       }
       if (key === 'd') {
@@ -281,7 +282,10 @@
 
 <svelte:window onkeydown={handleGlobalKeyDown} />
 
-<div inert={ledger.switchingWorkspace} class="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
+<div
+  inert={ledger.switchingWorkspace}
+  class="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink"
+>
   <!-- Top Horizontal Navigation Bar -->
   <TopNav />
 

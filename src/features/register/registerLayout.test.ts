@@ -21,8 +21,24 @@ function txRow(id: number, date: string, memo = ''): RegisterRowDto {
       tags: [],
       memo,
       postings: [
-        { account: 'Assets:Bohan:Bank:Commonwealth', amount: '-67.92', currency: 'AUD', payee: null, tags: [], memo: null, autoTrading: false },
-        { account: 'Expenses:Family:Food:Raw', amount: '67.92', currency: 'AUD', payee: 'Coles', tags: [], memo: null, autoTrading: false },
+        {
+          account: 'Assets:Bohan:Bank:Commonwealth',
+          amount: '-67.92',
+          currency: 'AUD',
+          payee: null,
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
+        {
+          account: 'Expenses:Family:Food:Raw',
+          amount: '67.92',
+          currency: 'AUD',
+          payee: 'Coles',
+          tags: [],
+          memo: null,
+          autoTrading: false,
+        },
       ],
     },
     balanceAssertion: null,
@@ -99,7 +115,11 @@ describe('registerLayout helpers', () => {
     const cjk = parsePostingAccountDisplay('Expenses:Family:Food:早中晚餐及夜宵', owners, emojis);
     expect(cjk.shortName).toBe('早中晚餐及夜宵');
 
-    const credit = parsePostingAccountDisplay('Liabilities:Bohan:CreditCard:蚂蚁花呗', owners, emojis);
+    const credit = parsePostingAccountDisplay(
+      'Liabilities:Bohan:CreditCard:蚂蚁花呗',
+      owners,
+      emojis,
+    );
     expect(credit.rootType).toBe('liabilities');
     expect(credit.shortName).toBe('蚂蚁花呗');
 

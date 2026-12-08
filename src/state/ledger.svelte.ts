@@ -91,7 +91,8 @@ export class LedgerStore {
   private optionsGen = 0;
   readonly periodAccounts = $derived.by(() => {
     const effectiveCutoff =
-      this.registerCutoff ?? (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
+      this.registerCutoff ??
+      (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
     if (!effectiveCutoff) return null;
     const names = new Set<string>();
     for (const account of this.options?.accounts ?? []) {
@@ -110,16 +111,21 @@ export class LedgerStore {
     const options = this.options;
     if (!options) return this.catalog;
     const effectiveCutoff =
-      this.registerCutoff ?? (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
+      this.registerCutoff ??
+      (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
     const accounts = this.periodAccounts;
     const projects = new Set(options.projects);
     const tags = new Set(options.tags);
     const payees = new Set(options.payees);
     return {
-      projects: effectiveCutoff ? this.catalog.projects.filter(p => projects.has(p.name)) : this.catalog.projects,
-      accounts: accounts ? this.catalog.accounts.filter(a => accounts.has(a.name)) : this.catalog.accounts,
-      tags: this.catalog.tags.filter(t => tags.has(t.name)),
-      payees: this.catalog.payees.filter(p => payees.has(p.name)),
+      projects: effectiveCutoff
+        ? this.catalog.projects.filter((p) => projects.has(p.name))
+        : this.catalog.projects,
+      accounts: accounts
+        ? this.catalog.accounts.filter((a) => accounts.has(a.name))
+        : this.catalog.accounts,
+      tags: this.catalog.tags.filter((t) => tags.has(t.name)),
+      payees: this.catalog.payees.filter((p) => payees.has(p.name)),
     };
   });
 
@@ -134,7 +140,8 @@ export class LedgerStore {
   private async refreshFilterOptions(): Promise<void> {
     const gen = ++this.optionsGen;
     const effectiveCutoff =
-      this.registerCutoff ?? (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
+      this.registerCutoff ??
+      (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
     if (!this.hasActiveFilter && !effectiveCutoff && this.filter.tagScope === 'effective') {
       this.options = null;
       return;
@@ -220,27 +227,27 @@ export class LedgerStore {
   readonly hasSliceFilter = $derived(
     Boolean(
       this.filter.accountPrefix ||
-        this.filter.project ||
-        this.filter.tag ||
-        this.filter.payee ||
-        this.filter.link ||
-        this.filter.status ||
-        this.filter.kind ||
-        (this.filter.search && this.filter.search.trim()),
+      this.filter.project ||
+      this.filter.tag ||
+      this.filter.payee ||
+      this.filter.link ||
+      this.filter.status ||
+      this.filter.kind ||
+      (this.filter.search && this.filter.search.trim()),
     ),
   );
   readonly hasFilterBarFilter = $derived(
     Boolean(
       this.filter.dateFrom ||
-        this.filter.dateTo !== this.defaultDateTo ||
-        this.filter.accountPrefix ||
-        this.filter.project ||
-        this.filter.tag ||
-        this.filter.payee ||
-        this.filter.link ||
-        this.filter.status ||
-        this.filter.kind ||
-        (this.filter.search && this.filter.search.trim()),
+      this.filter.dateTo !== this.defaultDateTo ||
+      this.filter.accountPrefix ||
+      this.filter.project ||
+      this.filter.tag ||
+      this.filter.payee ||
+      this.filter.link ||
+      this.filter.status ||
+      this.filter.kind ||
+      (this.filter.search && this.filter.search.trim()),
     ),
   );
   readonly hasActiveFilter = $derived(this.hasFilterBarFilter);
@@ -354,10 +361,7 @@ export class LedgerStore {
     return max;
   }
 
-  private applyMutationSummary(
-    nextSummary: WorkspaceSummaryDto,
-    startedHealthGen: number,
-  ): void {
+  private applyMutationSummary(nextSummary: WorkspaceSummaryDto, startedHealthGen: number): void {
     const latestKnownVersion = Math.max(
       this.summary?.snapshotVersion ?? 0,
       this.registerLoadedVersion,
@@ -888,7 +892,10 @@ export class LedgerStore {
         }
         if (!this.visibleRange) break;
         const maxIdx = Math.max(0, this.registerTotalCount - 1);
-        const sPage = Math.max(0, Math.floor(Math.min(this.visibleRange.start, maxIdx) / PAGE_SIZE));
+        const sPage = Math.max(
+          0,
+          Math.floor(Math.min(this.visibleRange.start, maxIdx) / PAGE_SIZE),
+        );
         const ePage = Math.max(
           sPage,
           Math.floor(Math.min(this.visibleRange.end, maxIdx) / PAGE_SIZE),
@@ -1006,7 +1013,10 @@ export class LedgerStore {
 
   openNewTransaction(initialDate?: IsoDate | null, initialAccount?: string | null): void {
     if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot. Fix diagnostics first.');
+      this.pushToast(
+        'warning',
+        'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
+      );
       return;
     }
     this.commandPaletteOpen = false;
@@ -1085,7 +1095,11 @@ export class LedgerStore {
       return;
     }
     try {
-      const { draft, sourceTxUpdate, link } = buildRefundDraft(tx, businessPostingIndex, todayIso());
+      const { draft, sourceTxUpdate, link } = buildRefundDraft(
+        tx,
+        businessPostingIndex,
+        todayIso(),
+      );
       this.commandPaletteOpen = false;
       this.shortcutsHelpOpen = false;
       this.activeModal = {
@@ -1175,7 +1189,11 @@ export class LedgerStore {
 
   closeShortcutsHelp(restoreFocus = true): void {
     this.shortcutsHelpOpen = false;
-    if (restoreFocus && this.focusBeforeShortcutsHelp && this.focusBeforeShortcutsHelp.isConnected) {
+    if (
+      restoreFocus &&
+      this.focusBeforeShortcutsHelp &&
+      this.focusBeforeShortcutsHelp.isConnected
+    ) {
       const target = this.focusBeforeShortcutsHelp;
       this.focusBeforeShortcutsHelp = null;
       queueMicrotask(() => {
@@ -1367,8 +1385,13 @@ export class LedgerStore {
   }
 
   get canSwitchWorkspace(): boolean {
-    return !!this.api.switchWorkspace && !this.switchingWorkspace && !this.busy &&
-      !this.fxSyncing && this.activeModal.kind === 'none';
+    return (
+      !!this.api.switchWorkspace &&
+      !this.switchingWorkspace &&
+      !this.busy &&
+      !this.fxSyncing &&
+      this.activeModal.kind === 'none'
+    );
   }
 
   async switchWorkspace(): Promise<void> {
@@ -1416,17 +1439,17 @@ export class LedgerStore {
       this.busy = false;
       const covered = Math.max(this.appliedRefreshVersion, this.maxInFlightRefreshVersion());
       if (pendingVersion > covered) {
-        this.requestRefreshForVersion(
-          pendingVersion,
-          'Snapshot updated, but view refresh failed',
-        );
+        this.requestRefreshForVersion(pendingVersion, 'Snapshot updated, but view refresh failed');
       }
     }
   }
 
   async syncLatestFxRates(): Promise<SyncFxRatesResultDto | null> {
     if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot. Fix diagnostics first.');
+      this.pushToast(
+        'warning',
+        'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
+      );
       return null;
     }
     if (this.fxSyncing) return null;

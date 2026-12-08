@@ -245,7 +245,10 @@
             ? 'border-positive/45 bg-positive-soft text-positive hover:border-positive'
             : 'border-accent/45 bg-accent-soft text-accent hover:border-accent'}"
       >
-        <Icon name={linkKind === 'rf' ? 'refund' : linkKind === 'rep' ? 'repeat' : 'link'} size={11} />
+        <Icon
+          name={linkKind === 'rf' ? 'refund' : linkKind === 'rep' ? 'repeat' : 'link'}
+          size={11}
+        />
         <span>{formatPostingLinkLabel(ledger.filter.link)}</span>
         <Icon name="x" size={11} />
       </button>

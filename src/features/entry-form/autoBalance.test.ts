@@ -76,7 +76,9 @@ describe('TransactionForm autoBalance & empty-row helpers (P1.2, P1.3, P2.3, Iss
       row({ account: '', amount: '5', currency: '' }),
       row({ account: '', amount: '', currency: '' }),
     ];
-    const mixedRes = evaluateAutoBalanceDraft(buildAutoBalanceRequest(mixedEmptyRows, 2, 'standard'));
+    const mixedRes = evaluateAutoBalanceDraft(
+      buildAutoBalanceRequest(mixedEmptyRows, 2, 'standard'),
+    );
     expect(mixedRes.kind).toBe('error');
   });
 
@@ -106,10 +108,14 @@ describe('TransactionForm autoBalance & empty-row helpers (P1.2, P1.3, P2.3, Iss
     expect(findFirstEmptyPostingField(row())).toBe('account');
     expect(findFirstEmptyPostingField(row({ account: 'Assets:Bank:CMB' }))).toBe('amount');
     expect(
-      findFirstEmptyPostingField(row({ account: 'Assets:Bank:CMB', amount: '-50', currency: '   ' })),
+      findFirstEmptyPostingField(
+        row({ account: 'Assets:Bank:CMB', amount: '-50', currency: '   ' }),
+      ),
     ).toBe('currency');
     expect(
-      findFirstEmptyPostingField(row({ account: 'Assets:Bank:CMB', amount: '-50', currency: 'CNY' })),
+      findFirstEmptyPostingField(
+        row({ account: 'Assets:Bank:CMB', amount: '-50', currency: 'CNY' }),
+      ),
     ).toBe('payee');
     expect(
       findFirstEmptyPostingField(
@@ -144,9 +150,10 @@ describe('TransactionForm autoBalance & empty-row helpers (P1.2, P1.3, P2.3, Iss
   test('Issue #5: findFirstEmptyPostingTarget scans rows top-to-bottom and falls back to row 0 account', () => {
     expect(findFirstEmptyPostingTarget([])).toBeNull();
     expect(findFirstEmptyPostingTarget([row(), row()])).toEqual({ rowIndex: 0, field: 'account' });
-    expect(
-      findFirstEmptyPostingTarget([row({ account: 'Assets:Bank:CMB' }), row()]),
-    ).toEqual({ rowIndex: 0, field: 'amount' });
+    expect(findFirstEmptyPostingTarget([row({ account: 'Assets:Bank:CMB' }), row()])).toEqual({
+      rowIndex: 0,
+      field: 'amount',
+    });
     expect(
       findFirstEmptyPostingTarget([
         row({

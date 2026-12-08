@@ -29,8 +29,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: [],
       memo: 'Unsafe id test',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '10.00', currency: 'CNY', payee: null, tags: [], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-10.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '10.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     };
 
@@ -67,8 +81,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: [],
       memo: 'Sub-cent CNY test',
       postings: [
-        { account: 'Assets:Wallet:Alipay', amount: '1.005', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Income:Interest', amount: '-1.005', currency: 'CNY', payee: null, tags: [], memo: null },
+        {
+          account: 'Assets:Wallet:Alipay',
+          amount: '1.005',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Income:Interest',
+          amount: '-1.005',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
@@ -106,8 +134,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         tags: [],
         memo: 'Unbalanced',
         postings: [
-          { account: 'Assets:Bank:CMB', amount: '-100.00', currency: 'CNY', payee: null, tags: [], memo: null },
-          { account: 'Expenses:Food:Dining', amount: '99.99', currency: 'CNY', payee: null, tags: [], memo: null },
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-100.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '99.99',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
         ],
       }),
     ).rejects.toThrow(/balance to zero/);
@@ -121,8 +163,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: ['fx-transfer'],
       memo: 'FX test',
       postings: [
-        { account: 'Assets:Bank:USD', amount: '-50.00', currency: 'USD', payee: 'Wise', tags: [], memo: null },
-        { account: 'Assets:Bank:CMB', amount: '362.25', currency: 'CNY', payee: 'Wise', tags: [], memo: null },
+        {
+          account: 'Assets:Bank:USD',
+          amount: '-50.00',
+          currency: 'USD',
+          payee: 'Wise',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '362.25',
+          currency: 'CNY',
+          payee: 'Wise',
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
@@ -183,7 +239,9 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         tagScope: 'posting',
         search: 'Suica',
       },
-      offset: 0, limit: 1, sortDirection: 'desc',
+      offset: 0,
+      limit: 1,
+      sortDirection: 'desc',
     });
     expect(split.rows[0]?.runningBalance).toEqual([{ currency: 'JPY', amount: '11800' }]);
     expect(split.finalBalance).toEqual(split.rows[0]?.runningBalance);
@@ -215,11 +273,27 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: ['new-tag'],
       memo: '',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-10.00', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Expenses:New', amount: '10.00', currency: 'CNY', payee: null, tags: ['posting-tag'], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-10.00',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:New',
+          amount: '10.00',
+          currency: 'CNY',
+          payee: null,
+          tags: ['posting-tag'],
+          memo: null,
+        },
       ],
     };
-    await api.createTransactionsBatch({ transactions: [transaction, { ...transaction, date: '2026-11-01' }] });
+    await api.createTransactionsBatch({
+      transactions: [transaction, { ...transaction, date: '2026-11-01' }],
+    });
     const names = async () => {
       const { accounts, projects, tags } = await api.getAutocompleteCatalog();
       return [
@@ -316,8 +390,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: [],
       memo: 'Minus 1 CNY',
       postings: [
-        { account: 'Assets:Wallet:Alipay', amount: '-1', currency: 'CNY', payee: null, tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '1', currency: 'CNY', payee: null, tags: [], memo: null },
+        {
+          account: 'Assets:Wallet:Alipay',
+          amount: '-1',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '1',
+          currency: 'CNY',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
@@ -428,8 +516,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: [],
       memo: 'Cancel USD net exposure',
       postings: [
-        { account: 'Liabilities:Card:Chase', amount: '-36500.00', currency: 'USD', payee: null, tags: [], memo: null },
-        { account: 'Equity:OpeningBalances', amount: '36500.00', currency: 'USD', payee: null, tags: [], memo: null },
+        {
+          account: 'Liabilities:Card:Chase',
+          amount: '-36500.00',
+          currency: 'USD',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '36500.00',
+          currency: 'USD',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
@@ -453,8 +555,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: [],
       memo: 'Coffee',
       postings: [
-        { account: 'Assets:Wallet:Alipay', amount: '-32.00', currency: 'CNY', payee: 'Manner', tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '32.00', currency: 'CNY', payee: 'Manner', tags: [], memo: null },
+        {
+          account: 'Assets:Wallet:Alipay',
+          amount: '-32.00',
+          currency: 'CNY',
+          payee: 'Manner',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '32.00',
+          currency: 'CNY',
+          payee: 'Manner',
+          tags: [],
+          memo: null,
+        },
       ],
     });
     expect((await api.getWorkspaceSummary()).txCount).toBe(beforeCount + 1);
@@ -491,8 +607,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: [],
       memo: 'Receipt split',
       postings: [
-        { account: 'Assets:Bank:CMB', amount: '-44.7', currency: 'CNY', payee: 'Cafe', tags: [], memo: null },
-        { account: 'Expenses:Food:Dining', amount: '22.3 + 22.4', currency: 'CNY', payee: 'Cafe', tags: [], memo: null },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-44.7',
+          currency: 'CNY',
+          payee: 'Cafe',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '22.3 + 22.4',
+          currency: 'CNY',
+          payee: 'Cafe',
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
@@ -509,7 +639,9 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
     // Recency updates Expenses:Food:Dining autofillCurrency to CNY
     const cat1 = await api.getAutocompleteCatalog();
-    expect(cat1.accounts.find((a) => a.name === 'Expenses:Food:Dining')?.autofillCurrency).toBe('CNY');
+    expect(cat1.accounts.find((a) => a.name === 'Expenses:Food:Dining')?.autofillCurrency).toBe(
+      'CNY',
+    );
 
     // Backend autoBalancePostings handles +/- expressions
     const balanced = await api.autoBalancePostings({
@@ -536,8 +668,22 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       tags: [],
       memo: 'Custom token',
       postings: [
-        { account: 'Expenses:Food:Dining', amount: '10', currency: 'XYZ', payee: null, tags: [], memo: null },
-        { account: 'Equity:OpeningBalances', amount: '-10', currency: 'XYZ', payee: null, tags: [], memo: null },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '10',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-10',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
       ],
     });
 
