@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { DashboardMonthPointDto, ValuedTotalDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import { formatShortMonth } from '../../lib/date';
+  import { formatAxisTick, niceCeiling } from '../../lib/chart';
+  import { formatShortMonth, formatShortMonthTick, monthDateRange } from '../../lib/date';
   import {
     currencySymbol,
     defaultDisplayDecimals,
@@ -87,63 +88,8 @@
       .join(' · ');
   }
 
-  function niceCeiling(rawMax: number): number {
-    if (rawMax <= 0) return 1000;
-    const mag = Math.pow(10, Math.floor(Math.log10(rawMax)));
-    const norm = rawMax / mag;
-    if (norm <= 1.2) return 1.2 * mag;
-    if (norm <= 2) return 2 * mag;
-    if (norm <= 3) return 3 * mag;
-    if (norm <= 4) return 4 * mag;
-    if (norm <= 5) return 5 * mag;
-    if (norm <= 6) return 6 * mag;
-    if (norm <= 8) return 8 * mag;
-    return 10 * mag;
-  }
-
-  function formatAxisTick(v: number): string {
-    const abs = Math.abs(v);
-    const sign = v < 0 ? '-' : '';
-    if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`;
-    if (abs >= 10_000) return `${sign}${Math.round(abs / 1_000)}k`;
-    if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}k`;
-    return `${sign}${Math.round(abs)}`;
-  }
-
-  function shortMonthTick(ym: string): string {
-    const [year, month] = ym.split('-');
-    const names = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    const idx = Number(month) - 1;
-    if (!Number.isInteger(idx) || idx < 0 || idx > 11) return ym;
-    return month === '01' ? `${names[idx]} ${year?.slice(2) ?? ''}` : names[idx]!;
-  }
-
-  function monthRange(ym: string): { from: string; to: string } {
-    const [yStr, mStr] = ym.split('-');
-    const y = Number(yStr);
-    const m = Number(mStr);
-    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    return {
-      from: `${yStr}-${mStr}-01`,
-      to: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`,
-    };
-  }
-
   function selectChartMonth(ym: string) {
-    const { from, to } = monthRange(ym);
+    const { from, to } = monthDateRange(ym);
     if (ledger.filter.dateFrom === from && ledger.filter.dateTo === to) {
       void ledger.setFilter({ dateFrom: null, dateTo: ledger.defaultDateTo });
     } else {
@@ -214,7 +160,7 @@
         cx,
         slotX: padL + slotW * idx,
         slotW,
-        label: shortMonthTick(pt.month),
+        label: formatShortMonthTick(pt.month),
         incX: cx - barW - 2,
         incY,
         incH: Math.max(inc > 0 ? 2 : 0, H - padB - incY),
@@ -259,7 +205,7 @@
       point: pt,
       x: xAt(idx),
       y: yAt(vals[idx]!),
-      label: shortMonthTick(pt.month),
+      label: formatShortMonthTick(pt.month),
     }));
 
     const path = coords

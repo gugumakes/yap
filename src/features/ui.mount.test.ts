@@ -2149,7 +2149,6 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       flushSync();
       expect(ledger.filter.accountPrefix).toBeNull();
     } finally {
-      ledger.setAccountViewMode('statement');
       await ledger.resetFilter();
     }
   });
@@ -2264,7 +2263,6 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(target.querySelector('[data-testid="dashboard-overview"]')).toBeTruthy();
     } finally {
       ledger.switchDemoHealthMode('healthy');
-      ledger.setAccountViewMode('statement');
       await ledger.resetFilter();
       await ledger.navigate('dashboard');
     }

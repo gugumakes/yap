@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import ModalShell from '../../lib/components/ModalShell.svelte';
   import { modKeyLabel } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
 
@@ -76,65 +76,53 @@
       ],
     },
   ];
-
-  let dialogEl = $state<HTMLDivElement | null>(null);
-
-  onMount(() => {
-    dialogEl?.focus({ preventScroll: true });
-  });
 </script>
 
-<div
-  class="fixed inset-0 z-[65] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
-  role="presentation"
-  onmousedown={(e) => {
-    if (e.target === e.currentTarget) ledger.closeShortcutsHelp(true);
-  }}
+<ModalShell
+  ariaLabel="Keyboard Shortcuts"
+  testId="shortcuts-help-modal"
+  maxWidthClass="max-w-2xl"
+  zIndexClass="z-[65]"
+  backdropClass="items-center justify-center p-4 backdrop-blur-[1px]"
+  dialogClass="flex max-h-[84vh] flex-col rounded-xl border border-border-strong bg-surface shadow-2xl outline-none"
+  closeOnEscape={false}
+  focusDialogOnMount={true}
+  onClose={() => ledger.closeShortcutsHelp(true)}
 >
-  <div
-    bind:this={dialogEl}
-    class="flex max-h-[84vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border-strong bg-surface shadow-2xl outline-none"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Keyboard Shortcuts"
-    data-testid="shortcuts-help-modal"
-    tabindex="-1"
-  >
-    <div class="flex items-center justify-between border-b border-border px-5 py-3">
-      <div class="flex items-center gap-2">
-        <Icon name="keyboard" size={16} class="text-accent" />
-        <h2 class="text-[14px] font-semibold text-ink">Keyboard Shortcuts</h2>
-      </div>
-      <button
-        type="button"
-        onclick={() => ledger.closeShortcutsHelp(true)}
-        class="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
-        aria-label="Close keyboard shortcuts"
-      >
-        <Icon name="x" size={15} />
-      </button>
+  <div class="flex items-center justify-between border-b border-border px-5 py-3">
+    <div class="flex items-center gap-2">
+      <Icon name="keyboard" size={16} class="text-accent" />
+      <h2 class="text-[14px] font-semibold text-ink">Keyboard Shortcuts</h2>
     </div>
-
-    <div class="grid flex-1 grid-cols-1 gap-4 overflow-y-auto px-5 py-4 sm:grid-cols-2">
-      {#each groups as group (group.title)}
-        <section class="rounded-lg border border-border/80 bg-canvas/55 p-3">
-          <h3 class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-            {group.title}
-          </h3>
-          <div class="space-y-1.5">
-            {#each group.items as item (item.label)}
-              <div class="flex items-center justify-between gap-3 text-[12px]">
-                <span class="text-ink-secondary">{item.label}</span>
-                <span class="inline-flex shrink-0 items-center gap-1">
-                  {#each item.keys as k (k)}
-                    <span class="kbd">{k}</span>
-                  {/each}
-                </span>
-              </div>
-            {/each}
-          </div>
-        </section>
-      {/each}
-    </div>
+    <button
+      type="button"
+      onclick={() => ledger.closeShortcutsHelp(true)}
+      class="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
+      aria-label="Close keyboard shortcuts"
+    >
+      <Icon name="x" size={15} />
+    </button>
   </div>
-</div>
+
+  <div class="grid flex-1 grid-cols-1 gap-4 overflow-y-auto px-5 py-4 sm:grid-cols-2">
+    {#each groups as group (group.title)}
+      <section class="rounded-lg border border-border/80 bg-canvas/55 p-3">
+        <h3 class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          {group.title}
+        </h3>
+        <div class="space-y-1.5">
+          {#each group.items as item (item.label)}
+            <div class="flex items-center justify-between gap-3 text-[12px]">
+              <span class="text-ink-secondary">{item.label}</span>
+              <span class="inline-flex shrink-0 items-center gap-1">
+                {#each item.keys as k (k)}
+                  <span class="kbd">{k}</span>
+                {/each}
+              </span>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/each}
+  </div>
+</ModalShell>

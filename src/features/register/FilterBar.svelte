@@ -3,8 +3,8 @@
   import type { TagFilterScope, TxKind, TxStatus } from '../../api/types';
   import DateInput from '../../lib/components/DateInput.svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import LinkBadge from '../../lib/components/LinkBadge.svelte';
   import { ledger } from '../../state/ledger.svelte';
-  import { classifyPostingLink, formatPostingLinkLabel } from '../entry-form/postingActions';
 
   let searchDraft = $state(ledger.filter.search ?? '');
   let lastExternalSearch = ledger.filter.search ?? '';
@@ -232,26 +232,14 @@
     </select>
 
     {#if ledger.filter.link}
-      {@const linkKind = classifyPostingLink(ledger.filter.link)}
-      <button
-        type="button"
-        data-testid="active-link-filter-chip"
-        onclick={() => void ledger.setFilter({ link: null })}
+      <LinkBadge
+        link={ledger.filter.link}
+        size="md"
+        removable={true}
+        testId="active-link-filter-chip"
         title="Clear link filter: ^{ledger.filter.link}"
-        class="num inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[11px] font-semibold transition-colors {linkKind ===
-        'rf'
-          ? 'border-exchange/45 bg-exchange-soft text-exchange hover:border-exchange'
-          : linkKind === 'rep'
-            ? 'border-positive/45 bg-positive-soft text-positive hover:border-positive'
-            : 'border-accent/45 bg-accent-soft text-accent hover:border-accent'}"
-      >
-        <Icon
-          name={linkKind === 'rf' ? 'refund' : linkKind === 'rep' ? 'repeat' : 'link'}
-          size={11}
-        />
-        <span>{formatPostingLinkLabel(ledger.filter.link)}</span>
-        <Icon name="x" size={11} />
-      </button>
+        onclick={() => void ledger.setFilter({ link: null })}
+      />
     {/if}
 
     {#if ledger.hasActiveFilter}

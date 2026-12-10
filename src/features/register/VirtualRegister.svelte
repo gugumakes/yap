@@ -1,21 +1,22 @@
 <script lang="ts">
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
   import { untrack } from 'svelte';
-  import type { AccountRootType } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
+  import LinkBadge from '../../lib/components/LinkBadge.svelte';
+  import OwnerBadge from '../../lib/components/OwnerBadge.svelte';
+  import PaginationBar from '../../lib/components/PaginationBar.svelte';
   import { formatIsoWeekday } from '../../lib/date';
   import { defaultDisplayDecimals, formatAmountDisplay } from '../../lib/decimal';
+  import { parsePostingAccountDisplay, rootBarClass, rootLabel } from '../../lib/ledger/account';
+  import { formatHeroAmount } from '../../lib/ledger/currency';
   import { ledger, REGISTER_VIEW_PAGE_SIZE } from '../../state/ledger.svelte';
-  import { classifyPostingLink, formatPostingLinkLabel } from '../entry-form/postingActions';
+  import TxRowActions from '../shared/TxRowActions.svelte';
   import {
     buildRegisterDayBlocks,
     computeEffectiveColumns,
     estimateDayBlockHeight,
     findBlockIndexForRow,
-    formatHeroAmount,
-    parsePostingAccountDisplay,
   } from './registerLayout';
-  import { rootBarClass } from '../../lib/utils';
 
   type MaxColsOption = 2 | 3 | 4 | 5;
   const MAX_COLS_STORAGE_KEY = 'ledger-register-max-cols';
@@ -55,25 +56,6 @@
     ),
   );
 
-  type PageToken = number | 'ellipsis-left' | 'ellipsis-right';
-
-  const pageTokens = $derived.by((): PageToken[] => {
-    const total = ledger.registerTotalPages;
-    const current = ledger.registerPage;
-    if (total <= 1) return [];
-    if (total <= 7) {
-      return Array.from({ length: total }, (_, i) => i);
-    }
-    const tokens: PageToken[] = [0];
-    const start = Math.max(1, current - 1);
-    const end = Math.min(total - 2, current + 1);
-    if (start > 1) tokens.push('ellipsis-left');
-    for (let p = start; p <= end; p++) tokens.push(p);
-    if (end < total - 2) tokens.push('ellipsis-right');
-    tokens.push(total - 1);
-    return tokens;
-  });
-
   function goToPage(nextPage: number) {
     void ledger.setRegisterPage(nextPage);
     scrollEl?.scrollTo({ top: 0 });
@@ -94,21 +76,6 @@
       next.add(txId);
     }
     expandedTxIds = next;
-  }
-
-  function rootLabel(rootType: AccountRootType): string {
-    switch (rootType) {
-      case 'expenses':
-        return 'Expenses';
-      case 'assets':
-        return 'Assets';
-      case 'liabilities':
-        return 'Liabilities';
-      case 'income':
-        return 'Income';
-      case 'equity':
-        return 'Equity';
-    }
   }
 
   const virtualizerStore = createVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -333,27 +300,33 @@
     </div>
   </div>
 
+  {#snippet skeletonDayRow(count: number, withBorder = false)}
+    <div
+      class="grid grid-cols-[104px_minmax(0,1fr)] items-start gap-3 px-4 py-3 {withBorder
+        ? 'border-b border-border/75'
+        : ''}"
+    >
+      <div class="space-y-1.5 pt-1">
+        <div class="h-3.5 w-20 animate-pulse rounded bg-surface-subtle"></div>
+        <div class="h-3 w-14 animate-pulse rounded bg-surface-subtle/70"></div>
+      </div>
+      <div
+        class="grid gap-2"
+        style="grid-template-columns: repeat({effectiveColumns}, minmax(0, 1fr));"
+      >
+        {#each Array.from({ length: count }) as _, cIdx (cIdx)}
+          <div class="h-[86px] animate-pulse rounded-lg border border-border/70 bg-canvas/70"></div>
+        {/each}
+      </div>
+    </div>
+  {/snippet}
+
   <!-- Continuous Ledger Sheet with Left Date Rail + Right Card Grid -->
   <div bind:this={scrollEl} class="relative min-h-0 flex-1 overflow-y-auto bg-surface">
     {#if ledger.loading}
       <div class="divide-y divide-border/80">
         {#each [0, 1, 2, 3] as idx (idx)}
-          <div class="grid grid-cols-[104px_minmax(0,1fr)] items-start gap-3 px-4 py-3">
-            <div class="space-y-1.5 pt-1">
-              <div class="h-3.5 w-20 animate-pulse rounded bg-surface-subtle"></div>
-              <div class="h-3 w-14 animate-pulse rounded bg-surface-subtle/70"></div>
-            </div>
-            <div
-              class="grid gap-2"
-              style="grid-template-columns: repeat({effectiveColumns}, minmax(0, 1fr));"
-            >
-              {#each Array.from({ length: effectiveColumns }) as _, cIdx (cIdx)}
-                <div
-                  class="h-[86px] animate-pulse rounded-lg border border-border/70 bg-canvas/70"
-                ></div>
-              {/each}
-            </div>
-          </div>
+          {@render skeletonDayRow(effectiveColumns)}
         {/each}
       </div>
     {:else if ledger.registerTotalCount === 0}
@@ -390,24 +363,10 @@
             style="position: absolute; top: 0; left: 0; width: 100%; transform: translateY({vItem.start}px);"
           >
             {#if !block || block.kind === 'skeleton'}
-              <div
-                class="grid grid-cols-[104px_minmax(0,1fr)] items-start gap-3 border-b border-border/75 px-4 py-3"
-              >
-                <div class="space-y-1.5 pt-1">
-                  <div class="h-3.5 w-20 animate-pulse rounded bg-surface-subtle"></div>
-                  <div class="h-3 w-12 animate-pulse rounded bg-surface-subtle/70"></div>
-                </div>
-                <div
-                  class="grid gap-2"
-                  style="grid-template-columns: repeat({effectiveColumns}, minmax(0, 1fr));"
-                >
-                  {#each Array.from( { length: Math.min(effectiveColumns, block?.count ?? effectiveColumns) } ) as _, sIdx (sIdx)}
-                    <div
-                      class="h-[86px] animate-pulse rounded-lg border border-border/70 bg-canvas/70"
-                    ></div>
-                  {/each}
-                </div>
-              </div>
+              {@render skeletonDayRow(
+                Math.min(effectiveColumns, block?.count ?? effectiveColumns),
+                true,
+              )}
             {:else}
               {@const weekday = formatIsoWeekday(block.date)}
               <section
@@ -476,21 +435,7 @@
                                 />
                                 {bal.passed ? 'EOD PASS' : 'EOD MISMATCH'}
                               </span>
-                              {#if accInfo.ownerEmoji}
-                                <span
-                                  class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[13px] leading-none"
-                                  title="{accInfo.owner} · {bal.account}"
-                                >
-                                  {accInfo.ownerEmoji}
-                                </span>
-                              {:else if accInfo.ownerFallback}
-                                <span
-                                  class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] bg-surface-subtle font-mono text-[9.5px] font-bold text-ink-secondary"
-                                  title="{accInfo.owner} · {bal.account}"
-                                >
-                                  {accInfo.ownerFallback}
-                                </span>
-                              {/if}
+                              <OwnerBadge info={accInfo} size="md" emptyPlaceholder="none" />
                               <button
                                 type="button"
                                 onclick={(e) => {
@@ -591,55 +536,7 @@
                               <div
                                 class="pointer-events-none absolute right-0 top-0 z-10 flex items-center gap-0.5 rounded-bl-[3px] rounded-tr border-b border-l border-border bg-surface px-1 py-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100"
                               >
-                                <button
-                                  type="button"
-                                  onclick={(e) => {
-                                    e.stopPropagation();
-                                    ledger.openEditTransaction(tx);
-                                  }}
-                                  disabled={ledger.isMutationsLocked}
-                                  class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-                                  title="Edit transaction (Enter / E)"
-                                >
-                                  <Icon name="edit" size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onclick={(e) => {
-                                    e.stopPropagation();
-                                    ledger.openDuplicateTransaction(tx);
-                                  }}
-                                  disabled={ledger.isMutationsLocked}
-                                  class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-                                  title="Duplicate transaction (D)"
-                                >
-                                  <Icon name="copy" size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid="tx-posting-actions-btn-{tx.id}"
-                                  onclick={(e) => {
-                                    e.stopPropagation();
-                                    ledger.openPostingActions(tx);
-                                  }}
-                                  disabled={ledger.isMutationsLocked}
-                                  class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-accent disabled:opacity-40"
-                                  title="Refund / Installment / Repeat (R)"
-                                >
-                                  <Icon name="split" size={11} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onclick={(e) => {
-                                    e.stopPropagation();
-                                    void ledger.removeTransaction(tx.id);
-                                  }}
-                                  disabled={ledger.isMutationsLocked}
-                                  class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-negative disabled:opacity-40"
-                                  title="Delete transaction"
-                                >
-                                  <Icon name="trash" size={11} />
-                                </button>
+                                <TxRowActions {tx} iconSize={11} includeTestId={true} />
                               </div>
                             {/if}
 
@@ -691,55 +588,7 @@
                                     ? 'opacity-100'
                                     : ''}"
                                 >
-                                  <button
-                                    type="button"
-                                    onclick={(e) => {
-                                      e.stopPropagation();
-                                      ledger.openEditTransaction(tx);
-                                    }}
-                                    disabled={ledger.isMutationsLocked}
-                                    class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-                                    title="Edit transaction (Enter / E)"
-                                  >
-                                    <Icon name="edit" size={11} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onclick={(e) => {
-                                      e.stopPropagation();
-                                      ledger.openDuplicateTransaction(tx);
-                                    }}
-                                    disabled={ledger.isMutationsLocked}
-                                    class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-                                    title="Duplicate transaction (D)"
-                                  >
-                                    <Icon name="copy" size={11} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid="tx-posting-actions-btn-{tx.id}"
-                                    onclick={(e) => {
-                                      e.stopPropagation();
-                                      ledger.openPostingActions(tx);
-                                    }}
-                                    disabled={ledger.isMutationsLocked}
-                                    class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-accent disabled:opacity-40"
-                                    title="Refund / Installment / Repeat (R)"
-                                  >
-                                    <Icon name="split" size={11} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onclick={(e) => {
-                                      e.stopPropagation();
-                                      void ledger.removeTransaction(tx.id);
-                                    }}
-                                    disabled={ledger.isMutationsLocked}
-                                    class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-negative disabled:opacity-40"
-                                    title="Delete transaction"
-                                  >
-                                    <Icon name="trash" size={11} />
-                                  </button>
+                                  <TxRowActions {tx} iconSize={11} includeTestId={true} />
                                 </div>
                               </div>
                             {/if}
@@ -775,46 +624,21 @@
                                 >
                                   <!-- Root Type Accent Bar -->
                                   <span
-                                    class="h-[18px] rounded-full {isDenseCols
-                                      ? 'w-[2.5px]'
-                                      : 'w-[2.5px]'} {rootBarClass(accInfo.rootType)}"
+                                    class="h-[18px] w-[2.5px] rounded-full {rootBarClass(
+                                      accInfo.rootType,
+                                    )}"
                                     title={rootLabel(accInfo.rootType)}
                                   ></span>
 
                                   <!-- Per-Posting Owner Emoji Slot -->
                                   {#if hasOwnerColumn}
-                                    {#if accInfo.ownerEmoji}
-                                      <span
-                                        data-owner-emoji={accInfo.owner}
-                                        class="inline-flex shrink-0 select-none items-center justify-center leading-none {isDenseCols
-                                          ? 'h-4 w-4 text-[12px]'
-                                          : isWideCols
-                                            ? 'h-5 w-5 text-[15px]'
-                                            : 'h-[18px] w-[18px] text-[13.5px]'}"
-                                        title="{accInfo.owner} · {accInfo.fullName}"
-                                      >
-                                        {accInfo.ownerEmoji}
-                                      </span>
-                                    {:else if accInfo.ownerFallback}
-                                      <span
-                                        data-owner-fallback={accInfo.owner}
-                                        class="inline-flex shrink-0 select-none items-center justify-center rounded bg-surface-subtle font-mono font-bold text-ink-secondary {isDenseCols
-                                          ? 'h-4 w-4 text-[8.5px]'
-                                          : 'h-[18px] w-[18px] text-[9.5px]'}"
-                                        title="{accInfo.owner} · {accInfo.fullName}"
-                                      >
-                                        {accInfo.ownerFallback}
-                                      </span>
-                                    {:else if accInfo.isTrading || p.autoTrading}
-                                      <span
-                                        class="inline-flex shrink-0 items-center justify-center text-[10px] text-exchange"
-                                        title={accInfo.fullName}
-                                      >
-                                        ⇄
-                                      </span>
-                                    {:else}
-                                      <span class="inline-block shrink-0"></span>
-                                    {/if}
+                                    <OwnerBadge
+                                      info={accInfo}
+                                      size={isDenseCols ? 'sm' : isWideCols ? 'lg' : 'md'}
+                                      showTrading={true}
+                                      tradingOverride={p.autoTrading}
+                                      testAttr="register"
+                                    />
                                   {/if}
 
                                   <!-- Left Info: Account Name + Payee / Posting Tags / Posting Memo -->
@@ -843,39 +667,16 @@
                                         </span>
                                       {/if}
                                       {#each p.links ?? [] as link (link)}
-                                        {@const linkKind = classifyPostingLink(link)}
-                                        {@const isActiveLink = ledger.filter.link === link}
-                                        <button
-                                          type="button"
-                                          data-posting-link={link}
+                                        <LinkBadge
+                                          {link}
+                                          size="xs"
+                                          active={ledger.filter.link === link}
+                                          dataPostingLink={true}
                                           onclick={(e) => {
                                             e.stopPropagation();
                                             void ledger.filterByLink(link);
                                           }}
-                                          title="Filter linked group: ^{link}"
-                                          class="num inline-flex shrink-0 items-center gap-0.5 rounded-[2px] border px-1 py-0 text-[8.5px] font-semibold leading-[1.35] transition-colors {linkKind ===
-                                          'rf'
-                                            ? isActiveLink
-                                              ? 'border-exchange bg-exchange text-surface'
-                                              : 'border-exchange/35 bg-exchange-soft text-exchange hover:border-exchange'
-                                            : linkKind === 'rep'
-                                              ? isActiveLink
-                                                ? 'border-positive bg-positive text-surface'
-                                                : 'border-positive/35 bg-positive-soft text-positive hover:border-positive'
-                                              : isActiveLink
-                                                ? 'border-accent bg-accent text-surface'
-                                                : 'border-accent/35 bg-accent-soft text-accent hover:border-accent'}"
-                                        >
-                                          <Icon
-                                            name={linkKind === 'rf'
-                                              ? 'refund'
-                                              : linkKind === 'rep'
-                                                ? 'repeat'
-                                                : 'link'}
-                                            size={8.5}
-                                          />
-                                          <span>{formatPostingLinkLabel(link)}</span>
-                                        </button>
+                                        />
                                       {/each}
                                     </div>
 
@@ -1071,58 +872,16 @@
 
   <!-- Entry-based Pagination Footer (1,000 entries per page, rendered when total pages > 1) -->
   {#if ledger.registerTotalPages > 1}
-    <div
-      class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/75 px-4 py-1.5 text-[11px] text-ink-secondary"
-      data-testid="register-pagination-bar"
-    >
-      <div class="flex items-center gap-2">
-        <span class="num font-medium text-ink">
-          {ledger.registerPageStart + 1}–{ledger.registerPageEnd}
-        </span>
-        <span class="num text-ink-muted">
-          of {ledger.registerTotalCount} entries ({REGISTER_VIEW_PAGE_SIZE}/page)
-        </span>
-      </div>
-
-      <nav class="flex items-center gap-1" aria-label="Register pages">
-        <button
-          type="button"
-          disabled={ledger.registerPage <= 0}
-          onclick={() => goToPage(ledger.registerPage - 1)}
-          class="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-        >
-          <Icon name="chevron-left" size={12} />
-          <span>Prev</span>
-        </button>
-
-        {#each pageTokens as token (token)}
-          {#if token === 'ellipsis-left' || token === 'ellipsis-right'}
-            <span class="px-1 text-ink-muted">…</span>
-          {:else}
-            <button
-              type="button"
-              onclick={() => goToPage(token)}
-              aria-current={ledger.registerPage === token ? 'page' : undefined}
-              class="num min-w-[24px] rounded-[3px] border px-1.5 py-0.5 text-center text-[11px] font-medium transition-colors {ledger.registerPage ===
-              token
-                ? 'border-ink bg-ink font-semibold text-surface'
-                : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink'}"
-            >
-              {token + 1}
-            </button>
-          {/if}
-        {/each}
-
-        <button
-          type="button"
-          disabled={ledger.registerPage >= ledger.registerTotalPages - 1}
-          onclick={() => goToPage(ledger.registerPage + 1)}
-          class="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-        >
-          <span>Next</span>
-          <Icon name="chevron-right" size={12} />
-        </button>
-      </nav>
-    </div>
+    <PaginationBar
+      page={ledger.registerPage}
+      totalPages={ledger.registerTotalPages}
+      pageStart={ledger.registerPageStart}
+      pageEnd={ledger.registerPageEnd}
+      totalCount={ledger.registerTotalCount}
+      pageSize={REGISTER_VIEW_PAGE_SIZE}
+      variant="full"
+      ariaLabel="Register pages"
+      onPageChange={goToPage}
+    />
   {/if}
 </div>

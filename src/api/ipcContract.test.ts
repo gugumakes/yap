@@ -1,5 +1,10 @@
 import { describe, expect, mock, test } from 'bun:test';
-import { TAURI_IPC_COMMANDS, TAURI_IPC_EVENTS, TauriLedgerClient } from './client';
+import {
+  LazyDemoLedgerClient,
+  TAURI_IPC_COMMANDS,
+  TAURI_IPC_EVENTS,
+  TauriLedgerClient,
+} from './client';
 import { DemoLedgerBackend } from './mockBackend';
 import { EMPTY_REGISTER_FILTER } from './types';
 
@@ -235,5 +240,52 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
         expect(typeof row.balanceAssertion.difference).toBe('string');
       }
     }
+  });
+});
+
+describe('LazyDemoLedgerClient cold-start lifecycle', () => {
+  test('clears rejected load promise so subsequent retries recover cleanly', async () => {
+    let attempts = 0;
+    const client = new LazyDemoLedgerClient(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error('transient chunk failure');
+      }
+      return new DemoLedgerBackend();
+    });
+
+    await expect(client.getWorkspaceSummary()).rejects.toThrow('transient chunk failure');
+    expect(attempts).toBe(1);
+
+    const summary = await client.getWorkspaceSummary();
+    expect(attempts).toBe(2);
+    expect(summary.health.mutationsLocked).toBe(false);
+  });
+
+  test('preserves call order between cold-start subscribeEvents and setDemoHealthMode', async () => {
+    let resolveBackend!: (backend: DemoLedgerBackend) => void;
+    const client = new LazyDemoLedgerClient(
+      () =>
+        new Promise<DemoLedgerBackend>((resolve) => {
+          resolveBackend = resolve;
+        }),
+    );
+
+    const receivedLocks: boolean[] = [];
+    const unsubPromise = client.subscribeEvents({
+      onValidityChanged: (health) => {
+        receivedLocks.push(health.mutationsLocked);
+      },
+    });
+    client.setDemoHealthMode('lkg-invalid');
+    const summaryPromise = client.getWorkspaceSummary();
+
+    resolveBackend(new DemoLedgerBackend());
+
+    const [unsub, summary] = await Promise.all([unsubPromise, summaryPromise]);
+    unsub();
+
+    expect(receivedLocks).toEqual([true]);
+    expect(summary.health.mutationsLocked).toBe(true);
   });
 });

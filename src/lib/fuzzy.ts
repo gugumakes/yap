@@ -1,3 +1,5 @@
+import { daysBetweenIso, isValidIsoDate } from './date';
+
 /**
  * Lightweight prefix + fuzzy subsequence scoring for Account / Payee / Tag / Project
  * and the Cmd+K Command Palette, ranked by match quality + recency + historical frequency (§6.1).
@@ -70,15 +72,8 @@ function computeRecencyBonus(
   newestDate: string | null,
 ): number {
   if (!lastUsedDate || !newestDate) return 0;
-  const parseUtc = (iso: string): number | null => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
-    const [y, m, d] = iso.split('-').map(Number);
-    return Date.UTC(y!, m! - 1, d!);
-  };
-  const tItem = parseUtc(lastUsedDate);
-  const tNewest = parseUtc(newestDate);
-  if (tItem === null || tNewest === null) return 0;
-  const ageDays = Math.max(0, Math.round((tNewest - tItem) / 86_400_000));
+  if (!isValidIsoDate(lastUsedDate) || !isValidIsoDate(newestDate)) return 0;
+  const ageDays = Math.max(0, daysBetweenIso(lastUsedDate, newestDate));
   if (ageDays <= 3) return 45;
   if (ageDays <= 14) return 32;
   if (ageDays <= 45) return 18;

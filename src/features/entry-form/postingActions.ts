@@ -1,133 +1,41 @@
 import type {
   CreateTransactionsBatchInput,
   IsoDate,
-  PostingDto,
   PostingInput,
   TransactionDto,
   TxStatus,
   UpsertTransactionInput,
 } from '../../api/types';
+import { isValidIsoDate, nudgeIsoDate, nudgeIsoDateMonths } from '../../lib/date';
 import {
   absExact,
   addExact,
   defaultDisplayDecimals,
   formatExactDecimal,
   isNegativeExact,
-  isPositiveExact,
   isZeroExact,
   negExact,
   parseExactDecimal,
   parsePostingAmountResult,
+  pow10,
   type ExactDecimal,
 } from '../../lib/decimal';
+import {
+  buildSourceTxWithLink,
+  getBusinessPostings,
+  resolvePostingActionLink,
+} from '../../lib/ledger/links';
 
-export type PostingLinkKind = 'rf' | 'inst' | 'rep' | 'generic';
-
-export function classifyPostingLink(link: string): PostingLinkKind {
-  const normalized = link.trim().replace(/^\^+/, '');
-  if (normalized.startsWith('rf-')) return 'rf';
-  if (normalized.startsWith('inst-')) return 'inst';
-  if (normalized.startsWith('rep-')) return 'rep';
-  return 'generic';
-}
-
-/**
- * Compact display label for a posting link inside dense register cards.
- * Keeps short links verbatim (`rf-412`) and shortens 16-digit entity IDs (`rf-2026120351234829` -> `^rf·4829`).
- */
-export function formatPostingLinkLabel(link: string): string {
-  const clean = link.trim().replace(/^\^+/, '');
-  const m = /^(rf|inst|rep)-(\d+)(-\d+)?$/.exec(clean);
-  if (!m) return `^${clean}`;
-  const [, prefix, digits, suffix] = m;
-  const shortDigits = digits!.length > 6 ? digits!.slice(-4) : digits!;
-  return `^${prefix}·${shortDigits}${suffix ?? ''}`;
-}
-
-export function getBusinessPostings(tx: TransactionDto): PostingDto[] {
-  return tx.postings.filter((p) => !p.autoTrading);
-}
-
-/**
- * Resolve or generate a deterministic causal link ID (`rf-<txId>` or `inst-<txId>`) for a posting.
- * Reuses an existing link of the same kind on the target posting (e.g. multiple partial refunds);
- * disambiguates with `-<idx>` if another posting in the same transaction already owns the base ID.
- */
-export function resolvePostingActionLink(
-  tx: TransactionDto,
-  businessPostingIndex: number,
-  kind: 'rf' | 'inst' | 'rep',
-): string {
-  const business = getBusinessPostings(tx);
-  const target = business[businessPostingIndex];
-  const prefix = `${kind}-`;
-
-  const existingOwn = (target?.links ?? []).find((l) => l.startsWith(prefix));
-  if (existingOwn) return existingOwn;
-
-  const base = `${kind}-${tx.id}`;
-  const usedElsewhere = new Set<string>();
-  business.forEach((p, idx) => {
-    if (idx === businessPostingIndex) return;
-    for (const l of p.links ?? []) {
-      usedElsewhere.add(l);
-    }
-  });
-
-  if (!usedElsewhere.has(base)) {
-    return base;
-  }
-
-  let seq = 2;
-  while (usedElsewhere.has(`${base}-${seq}`)) {
-    seq++;
-  }
-  return `${base}-${seq}`;
-}
-
-/**
- * Build an `UpsertTransactionInput` for the source transaction with `link` attached to `businessPostingIndex`.
- * Returns `null` if the posting already carries `link`.
- */
-export function buildSourceTxWithLink(
-  tx: TransactionDto,
-  businessPostingIndex: number,
-  link: string,
-): UpsertTransactionInput | null {
-  const business = getBusinessPostings(tx);
-  const target = business[businessPostingIndex];
-  if (!target) return null;
-  if ((target.links ?? []).includes(link)) {
-    return null;
-  }
-
-  const postings: PostingInput[] = business.map((p, idx) => {
-    const existingLinks = [...(p.links ?? [])];
-    if (idx === businessPostingIndex && !existingLinks.includes(link)) {
-      existingLinks.push(link);
-    }
-    return {
-      account: p.account,
-      amount: p.amount,
-      currency: p.currency,
-      payee: p.payee,
-      tags: [...p.tags],
-      links: existingLinks,
-      memo: p.memo,
-    };
-  });
-
-  return {
-    id: tx.id,
-    date: tx.date,
-    kind: tx.kind,
-    status: tx.status,
-    project: tx.project,
-    tags: [...tx.tags],
-    memo: tx.memo,
-    postings,
-  };
-}
+export {
+  buildRefundDraft,
+  buildSourceTxWithLink,
+  classifyPostingLink,
+  formatPostingLinkLabel,
+  getBusinessPostings,
+  resolvePostingActionLink,
+  type PostingLinkKind,
+  type RefundDraftPayload,
+} from '../../lib/ledger/links';
 
 /**
  * Match `<prefix>:Unbilled` (case-insensitive) to an existing `<prefix>:billed` account in catalog.
@@ -187,37 +95,14 @@ export function resolvePayPeriodStep(cfg: PayPeriodConfig): { every: number; uni
   }
 }
 
-/**
- * Add `daysToAdd` calendar days to an ISO date (`YYYY-MM-DD`) in UTC to avoid DST drift.
- */
 export function addCalendarDays(iso: IsoDate, daysToAdd: number): IsoDate {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (!m) return iso;
-  const year = Number(m[1]);
-  const monthIdx = Number(m[2]) - 1;
-  const day = Number(m[3]);
-  const dt = new Date(Date.UTC(year, monthIdx, day + daysToAdd));
-  return `${String(dt.getUTCFullYear()).padStart(4, '0')}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  const trimmed = iso.trim();
+  return isValidIsoDate(trimmed) ? nudgeIsoDate(trimmed, daysToAdd) : iso;
 }
 
-/**
- * Add `monthsToAdd` calendar months to an ISO date (`YYYY-MM-DD`), clamping to the target month's end
- * (e.g. `2026-01-31` + 1 month -> `2026-02-28`, + 2 months -> `2026-03-31`).
- */
 export function addCalendarMonths(iso: IsoDate, monthsToAdd: number): IsoDate {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (!m) return iso;
-  const year = Number(m[1]);
-  const monthIdx = Number(m[2]) - 1;
-  const day = Number(m[3]);
-
-  const totalMonths = year * 12 + monthIdx + monthsToAdd;
-  const targetYear = Math.floor(totalMonths / 12);
-  const targetMonthIdx = ((totalMonths % 12) + 12) % 12;
-  const maxDay = new Date(Date.UTC(targetYear, targetMonthIdx + 1, 0)).getUTCDate();
-  const clampedDay = Math.min(day, maxDay);
-
-  return `${String(targetYear).padStart(4, '0')}-${String(targetMonthIdx + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+  const trimmed = iso.trim();
+  return isValidIsoDate(trimmed) ? nudgeIsoDateMonths(trimmed, monthsToAdd) : iso;
 }
 
 /**
@@ -241,14 +126,6 @@ export function advanceDateByPayPeriod(
   }
 }
 
-function pow10BigInt(exp: number): bigint {
-  let result = 1n;
-  for (let i = 0; i < exp; i++) {
-    result *= 10n;
-  }
-  return result;
-}
-
 /**
  * Split a total exact amount into `periods` exact positive shares using BigInt integer division,
  * placing any remainder into the FIRST period (余数留在前面).
@@ -263,7 +140,7 @@ export function splitPrincipalExact(
   }
   const absTotal = absExact(totalAmount);
   const targetScale = Math.max(absTotal.scale, defaultDisplayDecimals(currency));
-  const scaledMantissa = absTotal.mantissa * pow10BigInt(targetScale - absTotal.scale);
+  const scaledMantissa = absTotal.mantissa * pow10(targetScale - absTotal.scale);
 
   const divisor = BigInt(periods);
   const base = scaledMantissa / divisor;
@@ -278,101 +155,7 @@ export function splitPrincipalExact(
 }
 
 export function formatFixedExact(dec: ExactDecimal, minScale: number): string {
-  const canonical = formatExactDecimal(dec);
-  if (minScale <= 0) return canonical;
-  const [intPart, fracPart = ''] = canonical.split('.');
-  if (fracPart.length >= minScale) return canonical;
-  return `${intPart}.${fracPart.padEnd(minScale, '0')}`;
-}
-
-export interface RefundDraftPayload {
-  link: string;
-  sourceTxUpdate: UpsertTransactionInput | null;
-  draft: TransactionDto;
-}
-
-/**
- * Build a prefilled Refund TransactionDto (with negated target posting, inferred counterparty, and link)
- * plus the atomic `sourceTxUpdate` to link the original posting on save.
- */
-export function buildRefundDraft(
-  tx: TransactionDto,
-  businessPostingIndex: number,
-  today: IsoDate,
-): RefundDraftPayload {
-  const business = getBusinessPostings(tx);
-  const target = business[businessPostingIndex];
-  if (!target) {
-    throw new Error('Selected posting not found.');
-  }
-
-  const parsedTarget = parsePostingAmountResult(target.amount);
-  if (!parsedTarget.ok) {
-    throw new Error(`Invalid posting amount: ${parsedTarget.message}`);
-  }
-
-  const originalSum = parsedTarget.value.sum;
-  const invertedSum = negExact(originalSum);
-  const link = resolvePostingActionLink(tx, businessPostingIndex, 'rf');
-  const sourceTxUpdate = buildSourceTxWithLink(tx, businessPostingIndex, link);
-
-  // Infer counterparty from other business postings of the same currency with opposite sign,
-  // preferring funding accounts (Assets / Liabilities).
-  let counterparty: PostingDto | null = null;
-  let bestScore = -1;
-  business.forEach((p, idx) => {
-    if (idx === businessPostingIndex || p.currency !== target.currency) return;
-    const parsed = parsePostingAmountResult(p.amount);
-    if (!parsed.ok) return;
-    const opposite =
-      (isPositiveExact(originalSum) && isNegativeExact(parsed.value.sum)) ||
-      (isNegativeExact(originalSum) && isPositiveExact(parsed.value.sum));
-    if (!opposite) return;
-    const root = p.account.split(':')[0]?.toLowerCase();
-    const score = root === 'assets' || root === 'liabilities' ? 2 : 1;
-    if (score > bestScore) {
-      bestScore = score;
-      counterparty = p;
-    }
-  });
-
-  const minDecimals = defaultDisplayDecimals(target.currency);
-
-  const refundPostings: PostingDto[] = [
-    {
-      account: target.account,
-      amount: formatFixedExact(invertedSum, minDecimals),
-      currency: target.currency,
-      payee: target.payee,
-      tags: [...target.tags],
-      links: [link],
-      memo: target.memo,
-      autoTrading: false,
-    },
-    {
-      account: counterparty ? (counterparty as PostingDto).account : '',
-      amount: formatFixedExact(originalSum, minDecimals),
-      currency: target.currency,
-      payee: null,
-      tags: [],
-      links: [],
-      memo: null,
-      autoTrading: false,
-    },
-  ];
-
-  const draft: TransactionDto = {
-    id: 0,
-    date: today,
-    kind: 'standard',
-    status: 'cleared',
-    project: tx.project,
-    tags: [...tx.tags],
-    memo: tx.memo ? `Refund: ${tx.memo}` : 'Refund',
-    postings: refundPostings,
-  };
-
-  return { link, sourceTxUpdate, draft };
+  return formatExactDecimal(dec, minScale > 0 ? minScale : undefined);
 }
 
 export interface InstallmentRowDraft {

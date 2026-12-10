@@ -454,47 +454,25 @@ export function equalsExact(a: ExactDecimal, b: ExactDecimal): boolean {
   return compareExact(a, b) === 0;
 }
 
-export function normalizeWireDecimal(raw: WireDecimal, minScale?: number): WireDecimal | null {
-  const parsed = parseExactDecimal(raw);
-  if (!parsed) return null;
-  return formatExactDecimal(parsed, minScale);
+function parseWireOrThrow(raw: WireDecimal): ExactDecimal {
+  const parsed = parseExactDecimalResult(raw);
+  if (!parsed.ok) {
+    if (parsed.code === 'overflow') throw new DecimalOverflowError(parsed.message);
+    throw new Error(parsed.message);
+  }
+  return parsed.value;
 }
 
 export function addWireDecimals(a: WireDecimal, b: WireDecimal): WireDecimal {
-  const pa = parseExactDecimalResult(a);
-  if (!pa.ok) {
-    if (pa.code === 'overflow') throw new DecimalOverflowError(pa.message);
-    throw new Error(pa.message);
-  }
-  const pb = parseExactDecimalResult(b);
-  if (!pb.ok) {
-    if (pb.code === 'overflow') throw new DecimalOverflowError(pb.message);
-    throw new Error(pb.message);
-  }
-  return formatExactDecimal(addExact(pa.value, pb.value));
+  return formatExactDecimal(addExact(parseWireOrThrow(a), parseWireOrThrow(b)));
 }
 
 export function subWireDecimals(a: WireDecimal, b: WireDecimal): WireDecimal {
-  const pa = parseExactDecimalResult(a);
-  if (!pa.ok) {
-    if (pa.code === 'overflow') throw new DecimalOverflowError(pa.message);
-    throw new Error(pa.message);
-  }
-  const pb = parseExactDecimalResult(b);
-  if (!pb.ok) {
-    if (pb.code === 'overflow') throw new DecimalOverflowError(pb.message);
-    throw new Error(pb.message);
-  }
-  return formatExactDecimal(subExact(pa.value, pb.value));
+  return formatExactDecimal(subExact(parseWireOrThrow(a), parseWireOrThrow(b)));
 }
 
 export function negWireDecimal(a: WireDecimal): WireDecimal {
-  const pa = parseExactDecimalResult(a);
-  if (!pa.ok) {
-    if (pa.code === 'overflow') throw new DecimalOverflowError(pa.message);
-    throw new Error(pa.message);
-  }
-  return formatExactDecimal(negExact(pa.value));
+  return formatExactDecimal(negExact(parseWireOrThrow(a)));
 }
 
 export function isZeroWire(a: WireDecimal): boolean {
@@ -510,12 +488,7 @@ export function isNegativeWire(a: WireDecimal): boolean {
 export function sumWireDecimals(values: readonly WireDecimal[]): WireDecimal {
   let acc: ExactDecimal = ZERO_DECIMAL;
   for (const v of values) {
-    const parsed = parseExactDecimalResult(v);
-    if (!parsed.ok) {
-      if (parsed.code === 'overflow') throw new DecimalOverflowError(parsed.message);
-      throw new Error(parsed.message);
-    }
-    acc = addExact(acc, parsed.value);
+    acc = addExact(acc, parseWireOrThrow(v));
   }
   return formatExactDecimal(acc);
 }

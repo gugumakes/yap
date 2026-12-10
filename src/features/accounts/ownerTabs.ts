@@ -1,16 +1,14 @@
 import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../../api/types';
+import { parseExactDecimal, type ExactDecimal } from '../../lib/decimal';
 import {
-  addExact,
-  formatExactDecimal,
-  isZeroExact,
-  negExact,
-  parseExactDecimal,
-  type ExactDecimal,
-} from '../../lib/decimal';
-import { detectKnownOwners } from '../register/registerLayout';
+  detectKnownOwners,
+  isDisplaySignFlipped,
+  OWNER_TAB_ALL,
+  OWNER_TAB_OTHER,
+} from '../../lib/ledger/account';
+import { addBalanceMap, formatCurrencyMap } from '../../lib/ledger/currency';
 
-export const OWNER_TAB_ALL = '__all__';
-export const OWNER_TAB_OTHER = '__other__';
+export { OWNER_TAB_ALL, OWNER_TAB_OTHER };
 
 export interface OwnerTabItem {
   id: string;
@@ -20,8 +18,6 @@ export interface OwnerTabItem {
 
 export const LEFT_COLUMN_ROOTS: readonly AccountRootType[] = ['assets', 'liabilities', 'equity'];
 export const RIGHT_COLUMN_ROOTS: readonly AccountRootType[] = ['income', 'expenses'];
-
-const DISPLAY_NEGATED_ROOTS = new Set<AccountRootType>(['liabilities', 'equity', 'income']);
 
 function collectAccountNames(nodes: readonly AccountTreeNodeDto[], out: { name: string }[]): void {
   for (const node of nodes) {
@@ -43,22 +39,17 @@ function sumRollupBalances(
     for (const bal of child.rollupBalances) {
       const parsed = parseExactDecimal(bal.amount);
       if (!parsed) continue;
-      const prev = map.get(bal.currency);
-      map.set(bal.currency, prev ? addExact(prev, parsed) : parsed);
+      addBalanceMap(map, bal.currency, parsed);
     }
   }
-
-  const currencies = [...map.keys()].sort();
-  const rollup: CurrencyAmount[] = [];
-  const displayRollup: CurrencyAmount[] = [];
-  for (const currency of currencies) {
-    const val = map.get(currency)!;
-    if (isZeroExact(val)) continue;
-    rollup.push({ currency, amount: formatExactDecimal(val) });
-    const disp = negateForDisplay ? negExact(val) : val;
-    displayRollup.push({ currency, amount: formatExactDecimal(disp) });
-  }
-  return { rollup, displayRollup };
+  return {
+    rollup: formatCurrencyMap(map, { omitZero: true, padDisplayDecimals: false }),
+    displayRollup: formatCurrencyMap(map, {
+      negateForDisplay,
+      omitZero: true,
+      padDisplayDecimals: false,
+    }),
+  };
 }
 
 /**
@@ -132,7 +123,7 @@ export function sliceAccountTreeForOwner(
   }
 
   return accountTree.map((root) => {
-    const negate = DISPLAY_NEGATED_ROOTS.has(root.rootType);
+    const negate = isDisplaySignFlipped(root.rootType);
 
     if (ownerTabId === OWNER_TAB_OTHER) {
       const otherChildren = root.children.filter((c) => !knownOwners.has(c.segment));

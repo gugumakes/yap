@@ -50,13 +50,6 @@
     return Boolean(target.closest('button, a, input, textarea, select, [contenteditable="true"]'));
   }
 
-  function isRegisterActive(): boolean {
-    return (
-      ledger.activePage === 'transactions' ||
-      (ledger.activePage === 'accounts' && ledger.filter.accountPrefix !== null)
-    );
-  }
-
   function handleGlobalKeyDown(e: KeyboardEvent) {
     if (ledger.switchingWorkspace || isComposing(e)) return;
 
@@ -126,7 +119,7 @@
       ) {
         e.preventDefault();
         ledger.openNewTransaction(
-          isRegisterActive() ? ledger.getSelectedRowDate() : null,
+          ledger.isRegisterActive ? ledger.getSelectedRowDate() : null,
           ledger.filter.accountPrefix,
         );
         return;
@@ -226,7 +219,7 @@
       lastGoKeyAt = 0;
 
       // Register keyboard navigation (active on Transactions page and Single Account statement)
-      if (!isRegisterActive()) return;
+      if (!ledger.isRegisterActive) return;
 
       if (key === 'j' || e.key === 'ArrowDown' || e.key === 'ArrowRight') {
         e.preventDefault();

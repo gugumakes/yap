@@ -166,10 +166,17 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
     // 14820.45 - 2626.78 = 12193.67; 12193.67 - 108.14 = 12085.53
     expect(running).toEqual([{ currency: 'AUD', amount: '12085.53' }]);
 
-    // Disallows exact opening when a payee/tag filter is active
+    // Disallows exact opening when a payee/tag/link filter is active
     expect(
       canComputeExactOpeningBalance(
         { ...EMPTY_REGISTER_FILTER, accountPrefix: node.name, payee: 'Coles' },
+        '2026-12-07',
+        node,
+      ),
+    ).toBe(false);
+    expect(
+      canComputeExactOpeningBalance(
+        { ...EMPTY_REGISTER_FILTER, accountPrefix: node.name, link: 'rf-2026111400000001' },
         '2026-12-07',
         node,
       ),

@@ -2,6 +2,7 @@
   import type { AccountRootType, AccountTreeNodeDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../lib/decimal';
+  import { rootAccentClass } from '../../lib/ledger/account';
   import { ledger } from '../../state/ledger.svelte';
   import AccountTreeNode from './AccountTreeNode.svelte';
   import SingleAccountView from './SingleAccountView.svelte';
@@ -87,21 +88,6 @@
 
   function handleSelectAccount(name: string) {
     void ledger.openAccountView(name);
-  }
-
-  function rootAccentClass(rootType: AccountRootType): string {
-    switch (rootType) {
-      case 'assets':
-        return 'text-positive';
-      case 'liabilities':
-        return 'text-negative';
-      case 'equity':
-        return 'text-exchange';
-      case 'income':
-        return 'text-positive';
-      case 'expenses':
-        return 'text-ink';
-    }
   }
 </script>
 
@@ -219,6 +205,63 @@
     </div>
 
     <!-- Two-Column Account Grid: Left = Assets / Liabilities / Equity | Right = Income / Expenses -->
+    {#snippet rootSection(root: AccountTreeNodeDto)}
+      {@const balances = showRawSign ? root.rollupBalances : root.displayRollupBalances}
+      <div class="py-4 first:pt-0 last:pb-0" data-account-root={root.rootType}>
+        <div class="mb-2 flex items-baseline justify-between gap-3 border-b border-border pb-2">
+          <button
+            type="button"
+            onclick={() => handleSelectAccount(root.name)}
+            class="text-[13px] font-semibold tracking-tight hover:underline {rootAccentClass(
+              root.rootType,
+            )}"
+          >
+            {root.segment}
+          </button>
+          <div class="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5">
+            {#if balances.length === 0}
+              <span class="num text-[12px] text-ink-muted">—</span>
+            {:else}
+              {#each balances as bal (bal.currency)}
+                <span
+                  class="num text-[12.5px] font-semibold {isNegativeWire(bal.amount)
+                    ? 'text-negative'
+                    : 'text-ink'}"
+                >
+                  {formatAmountDisplay(bal.amount, {
+                    minDecimals: defaultDisplayDecimals(bal.currency),
+                  })}
+                  <span class="ml-0.5 text-[10.5px] font-medium text-ink-muted">
+                    {bal.currency}
+                  </span>
+                </span>
+              {/each}
+            {/if}
+          </div>
+        </div>
+
+        {#if root.children.length === 0}
+          <div class="py-2 text-[11.5px] text-ink-muted">No accounts</div>
+        {:else}
+          <div class="space-y-0.5">
+            {#each root.children as child (child.name)}
+              <AccountTreeNode
+                node={child}
+                depth={0}
+                selectedPrefix={ledger.filter.accountPrefix}
+                {expandedMap}
+                {showRawSign}
+                defaultExpanded={true}
+                onToggleExpand={toggleExpand}
+                onSelectAccount={handleSelectAccount}
+                onAssertAccount={(acc) => ledger.openNewBalanceAssertion(acc)}
+              />
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/snippet}
+
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div
         class="mx-auto grid w-full max-w-[1320px] grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-border"
@@ -226,62 +269,7 @@
         <!-- Left Column: Balance Sheet (Assets, Liabilities, Equity) -->
         <div class="divide-y divide-border px-5 py-5" data-testid="accounts-left-column">
           {#each leftRoots as root (root.name)}
-            {@const balances = showRawSign ? root.rollupBalances : root.displayRollupBalances}
-            <div class="py-4 first:pt-0 last:pb-0" data-account-root={root.rootType}>
-              <div
-                class="mb-2 flex items-baseline justify-between gap-3 border-b border-border pb-2"
-              >
-                <button
-                  type="button"
-                  onclick={() => handleSelectAccount(root.name)}
-                  class="text-[13px] font-semibold tracking-tight hover:underline {rootAccentClass(
-                    root.rootType,
-                  )}"
-                >
-                  {root.segment}
-                </button>
-                <div class="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5">
-                  {#if balances.length === 0}
-                    <span class="num text-[12px] text-ink-muted">—</span>
-                  {:else}
-                    {#each balances as bal (bal.currency)}
-                      <span
-                        class="num text-[12.5px] font-semibold {isNegativeWire(bal.amount)
-                          ? 'text-negative'
-                          : 'text-ink'}"
-                      >
-                        {formatAmountDisplay(bal.amount, {
-                          minDecimals: defaultDisplayDecimals(bal.currency),
-                        })}
-                        <span class="ml-0.5 text-[10.5px] font-medium text-ink-muted">
-                          {bal.currency}
-                        </span>
-                      </span>
-                    {/each}
-                  {/if}
-                </div>
-              </div>
-
-              {#if root.children.length === 0}
-                <div class="py-2 text-[11.5px] text-ink-muted">No accounts</div>
-              {:else}
-                <div class="space-y-0.5">
-                  {#each root.children as child (child.name)}
-                    <AccountTreeNode
-                      node={child}
-                      depth={0}
-                      selectedPrefix={ledger.filter.accountPrefix}
-                      {expandedMap}
-                      {showRawSign}
-                      defaultExpanded={true}
-                      onToggleExpand={toggleExpand}
-                      onSelectAccount={handleSelectAccount}
-                      onAssertAccount={(acc) => ledger.openNewBalanceAssertion(acc)}
-                    />
-                  {/each}
-                </div>
-              {/if}
-            </div>
+            {@render rootSection(root)}
           {/each}
         </div>
 
@@ -291,62 +279,7 @@
           data-testid="accounts-right-column"
         >
           {#each rightRoots as root (root.name)}
-            {@const balances = showRawSign ? root.rollupBalances : root.displayRollupBalances}
-            <div class="py-4 first:pt-0 last:pb-0" data-account-root={root.rootType}>
-              <div
-                class="mb-2 flex items-baseline justify-between gap-3 border-b border-border pb-2"
-              >
-                <button
-                  type="button"
-                  onclick={() => handleSelectAccount(root.name)}
-                  class="text-[13px] font-semibold tracking-tight hover:underline {rootAccentClass(
-                    root.rootType,
-                  )}"
-                >
-                  {root.segment}
-                </button>
-                <div class="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5">
-                  {#if balances.length === 0}
-                    <span class="num text-[12px] text-ink-muted">—</span>
-                  {:else}
-                    {#each balances as bal (bal.currency)}
-                      <span
-                        class="num text-[12.5px] font-semibold {isNegativeWire(bal.amount)
-                          ? 'text-negative'
-                          : 'text-ink'}"
-                      >
-                        {formatAmountDisplay(bal.amount, {
-                          minDecimals: defaultDisplayDecimals(bal.currency),
-                        })}
-                        <span class="ml-0.5 text-[10.5px] font-medium text-ink-muted">
-                          {bal.currency}
-                        </span>
-                      </span>
-                    {/each}
-                  {/if}
-                </div>
-              </div>
-
-              {#if root.children.length === 0}
-                <div class="py-2 text-[11.5px] text-ink-muted">No accounts</div>
-              {:else}
-                <div class="space-y-0.5">
-                  {#each root.children as child (child.name)}
-                    <AccountTreeNode
-                      node={child}
-                      depth={0}
-                      selectedPrefix={ledger.filter.accountPrefix}
-                      {expandedMap}
-                      {showRawSign}
-                      defaultExpanded={true}
-                      onToggleExpand={toggleExpand}
-                      onSelectAccount={handleSelectAccount}
-                      onAssertAccount={(acc) => ledger.openNewBalanceAssertion(acc)}
-                    />
-                  {/each}
-                </div>
-              {/if}
-            </div>
+            {@render rootSection(root)}
           {/each}
         </div>
       </div>

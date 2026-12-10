@@ -2,6 +2,7 @@
   import type { AccountTreeNodeDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../lib/decimal';
+  import { rootAccentClass } from '../../lib/ledger/account';
   import AccountTreeNode from './AccountTreeNode.svelte';
 
   let {
@@ -31,21 +32,7 @@
   const isCanonicalRoot = $derived(!node.name.includes(':'));
   const isSelected = $derived(selectedPrefix === node.name);
   const balances = $derived(showRawSign ? node.rollupBalances : node.displayRollupBalances);
-
-  const rootAccentClass = $derived.by(() => {
-    switch (node.rootType) {
-      case 'assets':
-        return 'text-positive';
-      case 'liabilities':
-        return 'text-negative';
-      case 'equity':
-        return 'text-exchange';
-      case 'income':
-        return 'text-positive';
-      case 'expenses':
-        return 'text-ink';
-    }
-  });
+  const accentClass = $derived(rootAccentClass(node.rootType));
 </script>
 
 <div>
@@ -77,7 +64,7 @@
       >
         <span
           class="truncate {isCanonicalRoot
-            ? 'text-[11.5px] font-semibold uppercase tracking-wider ' + rootAccentClass
+            ? 'text-[11.5px] font-semibold uppercase tracking-wider ' + accentClass
             : node.isVirtual
               ? 'text-[12px] font-medium text-ink-secondary'
               : 'text-[12.5px] font-normal text-ink'} {node.isClosed

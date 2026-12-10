@@ -78,25 +78,44 @@ export function daysBetweenIso(earlier: IsoDate, later: IsoDate): number {
   return Math.round((t2 - t1) / 86_400_000);
 }
 
+export const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
 export function formatShortMonth(month: string): string {
   const [y, m] = month.split('-');
   if (!y || !m) return month;
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
   const idx = Number(m) - 1;
-  return `${months[idx] ?? m} ${y}`;
+  return `${SHORT_MONTHS[idx] ?? m} ${y}`;
+}
+
+export function formatShortMonthTick(ym: string): string {
+  const [year, month] = ym.split('-');
+  const idx = Number(month) - 1;
+  if (!Number.isInteger(idx) || idx < 0 || idx > 11) return ym;
+  return month === '01' ? `${SHORT_MONTHS[idx]} ${year?.slice(2) ?? ''}` : SHORT_MONTHS[idx]!;
+}
+
+export function monthDateRange(ym: string): { from: IsoDate; to: IsoDate } {
+  const [yStr, mStr] = ym.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const lastDay = daysInMonth(y, m);
+  return {
+    from: `${yStr}-${mStr}-01`,
+    to: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`,
+  };
 }
 
 export function parseCompleteNativeDate(raw: string): IsoDate | null {

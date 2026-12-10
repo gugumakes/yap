@@ -15,13 +15,16 @@ import {
   isNegativeExact,
   isPositiveExact,
   isZeroExact,
-  negExact,
   parseExactDecimal,
   parsePostingAmount,
   subExact,
   ZERO_DECIMAL,
   type ExactDecimal,
 } from '../../lib/decimal';
+import { accountRootType, applyAccountSign, isDisplaySignFlipped } from '../../lib/ledger/account';
+import { addBalanceMap, formatCurrencyMap } from '../../lib/ledger/currency';
+
+export { applyAccountSign, isDisplaySignFlipped };
 
 export type AccountTxTopology =
   | 'simple-1-1'
@@ -90,21 +93,6 @@ export function isFlowAccount(rootType: AccountRootType): boolean {
   return rootType === 'expenses' || rootType === 'income';
 }
 
-export function isDisplaySignFlipped(rootType: AccountRootType): boolean {
-  return rootType === 'liabilities' || rootType === 'equity' || rootType === 'income';
-}
-
-export function applyAccountSign(
-  val: ExactDecimal,
-  rootType: AccountRootType,
-  showRawSign: boolean,
-): ExactDecimal {
-  if (!showRawSign && isDisplaySignFlipped(rootType)) {
-    return negExact(val);
-  }
-  return val;
-}
-
 export function matchesAccountPrefix(account: string, prefix: string): boolean {
   return account === prefix || account.startsWith(`${prefix}:`);
 }
@@ -124,26 +112,15 @@ export function findAccountTreeNode(
 }
 
 export function inferRootTypeFromName(accountName: string): AccountRootType {
-  const root = accountName.split(':')[0]?.toLowerCase();
-  if (root === 'assets') return 'assets';
-  if (root === 'liabilities') return 'liabilities';
-  if (root === 'equity') return 'equity';
-  if (root === 'income') return 'income';
-  return 'expenses';
+  return accountRootType(accountName, 'expenses');
 }
 
 function sumByCurrency(items: { currency: string; amount: ExactDecimal }[]): CurrencyAmount[] {
   const map = new Map<string, ExactDecimal>();
   for (const item of items) {
-    const prev = map.get(item.currency) ?? ZERO_DECIMAL;
-    map.set(item.currency, addExact(prev, item.amount));
+    addBalanceMap(map, item.currency, item.amount);
   }
-  return [...map.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([currency, exact]) => ({
-      currency,
-      amount: formatExactDecimal(exact, Math.max(exact.scale, defaultDisplayDecimals(currency))),
-    }));
+  return formatCurrencyMap(map);
 }
 
 export function analyzeTransactionForAccount(
@@ -233,6 +210,7 @@ export function canComputeExactOpeningBalance(
     filter.project ||
     filter.tag ||
     filter.payee ||
+    filter.link ||
     filter.status ||
     filter.kind ||
     (filter.search && filter.search.trim().length > 0)
@@ -531,22 +509,14 @@ export function computeAccountPeriodMetrics(
         })
       : '0';
 
-  const mapToList = (m: Map<string, ExactDecimal>): CurrencyAmount[] =>
-    [...m.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([currency, exact]) => ({
-        currency,
-        amount: formatExactDecimal(exact, Math.max(exact.scale, defaultDisplayDecimals(currency))),
-      }));
-
   return {
     primaryCurrency,
     postingCount,
     txCount,
-    inflowByCurrency: mapToList(inflowMap),
-    outflowByCurrency: mapToList(outflowMap),
-    netByCurrency: mapToList(netMap),
-    refundByCurrency: mapToList(refundMap),
+    inflowByCurrency: formatCurrencyMap(inflowMap),
+    outflowByCurrency: formatCurrencyMap(outflowMap),
+    netByCurrency: formatCurrencyMap(netMap),
+    refundByCurrency: formatCurrencyMap(refundMap),
     topPayees,
     stepPoints,
     monthlyBars,

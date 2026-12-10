@@ -22,8 +22,8 @@ import {
   type WorkspaceSummaryDto,
 } from '../api/types';
 import { currentMonthIso, todayIso } from '../lib/date';
-import { buildRefundDraft } from '../features/entry-form/postingActions';
-import { detectKnownOwners } from '../features/register/registerLayout';
+import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from '../lib/ledger/account';
+import { buildRefundDraft } from '../lib/ledger/links';
 
 export type ActiveModal =
   | { kind: 'none' }
@@ -43,7 +43,6 @@ export type ActiveModal =
   | { kind: 'repeat'; seq: number; transaction: TransactionDto; postingIndex: number };
 
 export type AppPage = 'dashboard' | 'transactions' | 'accounts';
-export type AccountViewMode = 'statement' | 'cards';
 
 export interface ToastNotice {
   id: number;
@@ -71,7 +70,7 @@ export class LedgerStore {
   });
 
   activePage = $state<AppPage>('dashboard');
-  accountsOwnerTab = $state<string>('__all__');
+  accountsOwnerTab = $state<string>(OWNER_TAB_ALL);
   readonly ownerMode = $derived(this.summary?.ownerMode ?? false);
   readonly ownerEmojis = $derived(
     (this.ownerMode ? this.summary?.ownerEmojis : undefined) ?? EMPTY_OWNER_EMOJIS,
@@ -87,13 +86,17 @@ export class LedgerStore {
   readonly registerCutoff = $derived(this.asOfDate === todayIso() ? null : this.asOfDate);
   readonly defaultDateTo = $derived<IsoDate>(this.registerCutoff ?? todayIso());
   readonly effectiveAsOfDate = $derived<IsoDate>(this.filter.dateTo ?? this.asOfDate);
+  private readonly effectiveCutoff = $derived<IsoDate | null>(
+    this.registerCutoff ?? (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null),
+  );
+  readonly isRegisterActive = $derived(
+    this.activePage === 'transactions' ||
+      (this.activePage === 'accounts' && this.filter.accountPrefix !== null),
+  );
   private options = $state.raw<RegisterFilterOptions | null>(null);
   private optionsGen = 0;
   readonly periodAccounts = $derived.by(() => {
-    const effectiveCutoff =
-      this.registerCutoff ??
-      (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
-    if (!effectiveCutoff) return null;
+    if (!this.effectiveCutoff) return null;
     const names = new Set<string>();
     for (const account of this.options?.accounts ?? []) {
       // Every ancestor is a valid subtree filter, including accounts with no direct postings.
@@ -110,15 +113,12 @@ export class LedgerStore {
   readonly filterCatalog = $derived.by(() => {
     const options = this.options;
     if (!options) return this.catalog;
-    const effectiveCutoff =
-      this.registerCutoff ??
-      (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
     const accounts = this.periodAccounts;
     const projects = new Set(options.projects);
     const tags = new Set(options.tags);
     const payees = new Set(options.payees);
     return {
-      projects: effectiveCutoff
+      projects: this.effectiveCutoff
         ? this.catalog.projects.filter((p) => projects.has(p.name))
         : this.catalog.projects,
       accounts: accounts
@@ -133,20 +133,14 @@ export class LedgerStore {
     return { ...this.filter, dateTo: this.filter.dateTo ?? this.registerCutoff };
   }
 
-  private get registerQueryFilter(): RegisterFilter {
-    return this.globalQueryFilter;
-  }
-
   private async refreshFilterOptions(): Promise<void> {
     const gen = ++this.optionsGen;
-    const effectiveCutoff =
-      this.registerCutoff ??
-      (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null);
-    if (!this.hasActiveFilter && !effectiveCutoff && this.filter.tagScope === 'effective') {
+    const cutoff = this.effectiveCutoff;
+    if (!this.hasActiveFilter && !cutoff && this.filter.tagScope === 'effective') {
       this.options = null;
       return;
     }
-    const result = await this.api.getRegisterFilterOptions({ ...this.filter }, effectiveCutoff);
+    const result = await this.api.getRegisterFilterOptions({ ...this.filter }, cutoff);
     if (gen === this.optionsGen) this.options = result;
   }
 
@@ -154,7 +148,6 @@ export class LedgerStore {
   filterResetSeq = $state<number>(0);
   /** Monotonic counter incremented on double-ESC so AccountsPage clears its local account search */
   accountTreeFilterResetSeq = $state<number>(0);
-  accountViewMode = $state<AccountViewMode>('statement');
   sortDirection = $state<'desc' | 'asc'>('desc');
 
   registerFinalBalance = $state.raw<CurrencyAmount[] | undefined>();
@@ -237,18 +230,8 @@ export class LedgerStore {
     ),
   );
   readonly hasFilterBarFilter = $derived(
-    Boolean(
-      this.filter.dateFrom ||
-      this.filter.dateTo !== this.defaultDateTo ||
-      this.filter.accountPrefix ||
-      this.filter.project ||
-      this.filter.tag ||
-      this.filter.payee ||
-      this.filter.link ||
-      this.filter.status ||
-      this.filter.kind ||
-      (this.filter.search && this.filter.search.trim()),
-    ),
+    Boolean(this.filter.dateFrom || this.filter.dateTo !== this.defaultDateTo) ||
+      this.hasSliceFilter,
   );
   readonly hasActiveFilter = $derived(this.hasFilterBarFilter);
 
@@ -527,60 +510,7 @@ export class LedgerStore {
     }
   }
 
-  async setAsOfDate(date: IsoDate): Promise<void> {
-    const wasDefaultDateTo = this.filter.dateTo === this.defaultDateTo;
-    this.asOfDate = date;
-    this.overviewMonth = currentMonthIso(date);
-    this.filter = this.boundedFilter(
-      wasDefaultDateTo ? { ...this.filter, dateTo: this.defaultDateTo } : this.filter,
-    );
-    this.selectedRowIndex = 0;
-
-    const errGen = ++this.refreshErrGen;
-    const ovGen = ++this.overviewGen;
-    const trGen = ++this.treeGen;
-    const targetAsOf = this.effectiveAsOfDate;
-    const targetMonth = currentMonthIso(targetAsOf);
-    const globalFilter = this.globalQueryFilter;
-
-    try {
-      const [overview, tree] = await Promise.all([
-        this.api.getOverview({ asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }),
-        this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
-        this.reloadRegisterFromStart(),
-        this.refreshFilterOptions(),
-      ]);
-      if (ovGen === this.overviewGen) {
-        this.overview = overview;
-      }
-      if (trGen === this.treeGen) {
-        this.accountTree = tree;
-      }
-      if (ovGen === this.overviewGen && trGen === this.treeGen) {
-        this.clearRefreshErrorGuarded(errGen);
-      }
-    } catch (err) {
-      if (ovGen === this.overviewGen || trGen === this.treeGen) {
-        this.setRefreshErrorGuarded(
-          errGen,
-          `Failed to load workspace as of ${targetAsOf}: ${this.errMsg(err)}`,
-        );
-      }
-    }
-  }
-
-  private boundedFilter(filter: RegisterFilter): RegisterFilter {
-    const cutoff = this.registerCutoff;
-    if (!cutoff) return filter;
-    return {
-      ...filter,
-      dateFrom: filter.dateFrom && filter.dateFrom > cutoff ? cutoff : filter.dateFrom,
-      dateTo: filter.dateTo && filter.dateTo > cutoff ? cutoff : filter.dateTo,
-    };
-  }
-
-  async setFilter(patch: Partial<RegisterFilter>): Promise<void> {
-    this.filter = this.boundedFilter({ ...this.filter, ...patch });
+  private async refreshFilteredViews(errorPrefix: string): Promise<void> {
     this.selectedRowIndex = 0;
     const errGen = ++this.refreshErrGen;
     const ovGen = ++this.overviewGen;
@@ -607,9 +537,34 @@ export class LedgerStore {
       }
     } catch (err) {
       if (ovGen === this.overviewGen || trGen === this.treeGen) {
-        this.setRefreshErrorGuarded(errGen, `Failed to apply global filter: ${this.errMsg(err)}`);
+        this.setRefreshErrorGuarded(errGen, `${errorPrefix}: ${this.errMsg(err)}`);
       }
     }
+  }
+
+  async setAsOfDate(date: IsoDate): Promise<void> {
+    const wasDefaultDateTo = this.filter.dateTo === this.defaultDateTo;
+    this.asOfDate = date;
+    this.overviewMonth = currentMonthIso(date);
+    this.filter = this.boundedFilter(
+      wasDefaultDateTo ? { ...this.filter, dateTo: this.defaultDateTo } : this.filter,
+    );
+    await this.refreshFilteredViews(`Failed to load workspace as of ${this.effectiveAsOfDate}`);
+  }
+
+  private boundedFilter(filter: RegisterFilter): RegisterFilter {
+    const cutoff = this.registerCutoff;
+    if (!cutoff) return filter;
+    return {
+      ...filter,
+      dateFrom: filter.dateFrom && filter.dateFrom > cutoff ? cutoff : filter.dateFrom,
+      dateTo: filter.dateTo && filter.dateTo > cutoff ? cutoff : filter.dateTo,
+    };
+  }
+
+  async setFilter(patch: Partial<RegisterFilter>): Promise<void> {
+    this.filter = this.boundedFilter({ ...this.filter, ...patch });
+    await this.refreshFilteredViews('Failed to apply global filter');
   }
 
   navigate(page: AppPage): void {
@@ -623,14 +578,9 @@ export class LedgerStore {
 
   async openAccountView(accountName: string): Promise<void> {
     this.activePage = 'accounts';
-    this.accountViewMode = 'statement';
     if (this.filter.accountPrefix !== accountName) {
       await this.setFilter({ accountPrefix: accountName });
     }
-  }
-
-  setAccountViewMode(mode: AccountViewMode): void {
-    this.accountViewMode = mode;
   }
 
   async resetFilter(): Promise<void> {
@@ -696,7 +646,7 @@ export class LedgerStore {
       this.registerPage = 0;
     }
 
-    const filterSnapshot = this.registerQueryFilter;
+    const filterSnapshot = this.globalQueryFilter;
     const sortSnapshot = this.sortDirection;
     let targetPage = Math.max(0, this.registerPage);
     let offset = targetPage * REGISTER_VIEW_PAGE_SIZE;
@@ -750,7 +700,7 @@ export class LedgerStore {
     const gen = ++this.registerGen;
     this.inflightPages.clear();
 
-    const filterSnapshot = this.registerQueryFilter;
+    const filterSnapshot = this.globalQueryFilter;
     const sortSnapshot = this.sortDirection;
 
     const fetchPage = (page: number) =>
@@ -928,7 +878,7 @@ export class LedgerStore {
     if (this.registerTotalCount === 0) return;
     const gen = this.registerGen;
     const errGen = this.refreshErrGen;
-    const filterSnapshot = this.registerQueryFilter;
+    const filterSnapshot = this.globalQueryFilter;
     const sortSnapshot = this.sortDirection;
 
     const startPage = Math.max(0, Math.floor(startIndex / PAGE_SIZE));
@@ -993,10 +943,7 @@ export class LedgerStore {
 
   getSelectedRowDate(): IsoDate | null {
     const row = this.getSelectedRow();
-    if (!row) return null;
-    if (row.kind === 'transaction' && row.transaction) return row.transaction.date;
-    if (row.kind === 'balance' && row.balanceAssertion) return row.balanceAssertion.date;
-    return null;
+    return row ? getRowDate(row) : null;
   }
 
   moveSelection(delta: number): void {
@@ -1011,82 +958,69 @@ export class LedgerStore {
 
   // ---- Modals & Command Palette (P1.1 keyed seq, P1.7 palette never unmounts forms) ----
 
-  openNewTransaction(initialDate?: IsoDate | null, initialAccount?: string | null): void {
+  private openGuardedModal(
+    buildModal: (seq: number) => ActiveModal,
+    lockedMessage = 'Writes are locked while viewing LKG snapshot.',
+  ): boolean {
     if (this.isMutationsLocked) {
-      this.pushToast(
-        'warning',
-        'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
-      );
-      return;
+      this.pushToast('warning', lockedMessage);
+      return false;
     }
     this.commandPaletteOpen = false;
     this.shortcutsHelpOpen = false;
-    this.activeModal = {
-      kind: 'transaction',
-      seq: this.nextModalSeq++,
-      mode: 'create',
-      initial: null,
-      initialDate: initialDate ?? null,
-      initialAccount: initialAccount ?? null,
-    };
+    this.activeModal = buildModal(this.nextModalSeq++);
+    return true;
+  }
+
+  openNewTransaction(initialDate?: IsoDate | null, initialAccount?: string | null): void {
+    this.openGuardedModal(
+      (seq) => ({
+        kind: 'transaction',
+        seq,
+        mode: 'create',
+        initial: null,
+        initialDate: initialDate ?? null,
+        initialAccount: initialAccount ?? null,
+      }),
+      'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
+    );
   }
 
   openEditTransaction(tx: TransactionDto): void {
-    if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Editing is locked while viewing LKG snapshot.');
-      return;
-    }
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
-    this.activeModal = {
-      kind: 'transaction',
-      seq: this.nextModalSeq++,
-      mode: 'edit',
-      initial: tx,
-    };
+    this.openGuardedModal(
+      (seq) => ({
+        kind: 'transaction',
+        seq,
+        mode: 'edit',
+        initial: tx,
+      }),
+      'Editing is locked while viewing LKG snapshot.',
+    );
   }
 
   openDuplicateTransaction(tx: TransactionDto): void {
-    if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot.');
-      return;
-    }
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
-    this.activeModal = {
+    this.openGuardedModal((seq) => ({
       kind: 'transaction',
-      seq: this.nextModalSeq++,
+      seq,
       mode: 'duplicate',
       initial: tx,
-    };
+    }));
   }
 
   openNewBalanceAssertion(defaultAccount?: string | null): void {
-    if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot.');
-      return;
-    }
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
-    this.activeModal = {
+    this.openGuardedModal((seq) => ({
       kind: 'balance',
-      seq: this.nextModalSeq++,
+      seq,
       defaultAccount: defaultAccount ?? this.filter.accountPrefix ?? null,
-    };
+    }));
   }
 
   openPostingActions(tx: TransactionDto): void {
-    if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot.');
-      return;
-    }
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
-    this.activeModal = {
+    this.openGuardedModal((seq) => ({
       kind: 'posting-actions',
-      seq: this.nextModalSeq++,
+      seq,
       transaction: tx,
-    };
+    }));
   }
 
   openRefundTransaction(tx: TransactionDto, businessPostingIndex: number): void {
@@ -1095,55 +1029,38 @@ export class LedgerStore {
       return;
     }
     try {
-      const { draft, sourceTxUpdate, link } = buildRefundDraft(
-        tx,
-        businessPostingIndex,
-        todayIso(),
-      );
-      this.commandPaletteOpen = false;
-      this.shortcutsHelpOpen = false;
-      this.activeModal = {
+      const today = todayIso();
+      const { draft, sourceTxUpdate, link } = buildRefundDraft(tx, businessPostingIndex, today);
+      this.openGuardedModal((seq) => ({
         kind: 'transaction',
-        seq: this.nextModalSeq++,
+        seq,
         mode: 'refund',
         initial: draft,
-        initialDate: todayIso(),
+        initialDate: today,
         sourceTxUpdate,
         refundLink: link,
-      };
+      }));
     } catch (err) {
       this.pushToast('error', this.errMsg(err));
     }
   }
 
   openInstallmentPlan(tx: TransactionDto, businessPostingIndex: number): void {
-    if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot.');
-      return;
-    }
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
-    this.activeModal = {
+    this.openGuardedModal((seq) => ({
       kind: 'installment',
-      seq: this.nextModalSeq++,
+      seq,
       transaction: tx,
       postingIndex: businessPostingIndex,
-    };
+    }));
   }
 
   openRepeatTransaction(tx: TransactionDto, businessPostingIndex: number): void {
-    if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot.');
-      return;
-    }
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
-    this.activeModal = {
+    this.openGuardedModal((seq) => ({
       kind: 'repeat',
-      seq: this.nextModalSeq++,
+      seq,
       transaction: tx,
       postingIndex: businessPostingIndex,
-    };
+    }));
   }
 
   async filterByLink(link: string | null): Promise<void> {
@@ -1158,50 +1075,44 @@ export class LedgerStore {
     await this.setFilter(patch);
   }
 
+  private captureActiveElement(): HTMLElement | null {
+    return typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  }
+
+  private restoreFocusTo(target: HTMLElement | null, restoreFocus: boolean): void {
+    if (restoreFocus && target && target.isConnected) {
+      queueMicrotask(() => {
+        if (target.isConnected) target.focus();
+      });
+    }
+  }
+
   openCommandPalette(): void {
     this.shortcutsHelpOpen = false;
-    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-      this.focusBeforePalette = document.activeElement;
-    }
+    this.focusBeforePalette = this.captureActiveElement();
     this.commandPaletteOpen = true;
   }
 
   closeCommandPalette(restoreFocus = true): void {
     this.commandPaletteOpen = false;
-    if (restoreFocus && this.focusBeforePalette && this.focusBeforePalette.isConnected) {
-      const target = this.focusBeforePalette;
-      this.focusBeforePalette = null;
-      queueMicrotask(() => {
-        if (target.isConnected) target.focus();
-      });
-    } else {
-      this.focusBeforePalette = null;
-    }
+    const target = this.focusBeforePalette;
+    this.focusBeforePalette = null;
+    this.restoreFocusTo(target, restoreFocus);
   }
 
   openShortcutsHelp(): void {
     this.commandPaletteOpen = false;
-    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-      this.focusBeforeShortcutsHelp = document.activeElement;
-    }
+    this.focusBeforeShortcutsHelp = this.captureActiveElement();
     this.shortcutsHelpOpen = true;
   }
 
   closeShortcutsHelp(restoreFocus = true): void {
     this.shortcutsHelpOpen = false;
-    if (
-      restoreFocus &&
-      this.focusBeforeShortcutsHelp &&
-      this.focusBeforeShortcutsHelp.isConnected
-    ) {
-      const target = this.focusBeforeShortcutsHelp;
-      this.focusBeforeShortcutsHelp = null;
-      queueMicrotask(() => {
-        if (target.isConnected) target.focus();
-      });
-    } else {
-      this.focusBeforeShortcutsHelp = null;
-    }
+    const target = this.focusBeforeShortcutsHelp;
+    this.focusBeforeShortcutsHelp = null;
+    this.restoreFocusTo(target, restoreFocus);
   }
 
   toggleShortcutsHelp(): void {
@@ -1223,133 +1134,100 @@ export class LedgerStore {
 
   // ---- Mutations (P1.2: Commit returns immediately; read refresh runs asynchronously) ----
 
-  async saveTransaction(input: UpsertTransactionInput): Promise<boolean> {
-    this.busy = true;
-    const hGen = this.healthGen;
-    try {
-      const res = await this.api.upsertTransaction(input);
-      this.applyMutationSummary(res.summary, hGen);
-      this.pushToast('success', input.id !== null ? 'Transaction updated' : 'Transaction saved');
-      this.busy = false;
-
-      // Refresh views asynchronously without blocking form close or risking duplicate saves (P1.2)
-      this.requestRefreshForVersion(
-        res.snapshotVersion,
-        'Transaction was saved, but view refresh failed',
-      );
-      return true;
-    } catch (err) {
-      this.pushToast('error', this.errMsg(err));
-      this.busy = false;
-      return false;
-    }
-  }
-
-  async saveTransactionsBatch(
-    input: CreateTransactionsBatchInput,
-    successMessage?: string,
+  private async runMutation<T extends { summary: WorkspaceSummaryDto; snapshotVersion: number }>(
+    execute: () => Promise<T>,
+    toastTone: ToastNotice['tone'],
+    getToastMessage: (res: T) => string,
+    refreshFailurePrefix: string,
   ): Promise<boolean> {
     this.busy = true;
     const hGen = this.healthGen;
     try {
-      const res = await this.api.createTransactionsBatch(input);
+      const res = await execute();
       this.applyMutationSummary(res.summary, hGen);
-      this.pushToast(
-        'success',
-        successMessage ??
-          (res.entityIds.length === 1
-            ? 'Transaction saved'
-            : `${res.entityIds.length} transactions saved`),
-      );
+      this.pushToast(toastTone, getToastMessage(res));
       this.busy = false;
-
-      this.requestRefreshForVersion(
-        res.snapshotVersion,
-        'Transactions were saved, but view refresh failed',
-      );
+      this.requestRefreshForVersion(res.snapshotVersion, refreshFailurePrefix);
       return true;
     } catch (err) {
       this.pushToast('error', this.errMsg(err));
       this.busy = false;
       return false;
     }
+  }
+
+  saveTransaction(input: UpsertTransactionInput): Promise<boolean> {
+    return this.runMutation(
+      () => this.api.upsertTransaction(input),
+      'success',
+      () => (input.id !== null ? 'Transaction updated' : 'Transaction saved'),
+      'Transaction was saved, but view refresh failed',
+    );
+  }
+
+  saveTransactionsBatch(
+    input: CreateTransactionsBatchInput,
+    successMessage?: string,
+  ): Promise<boolean> {
+    return this.runMutation(
+      () => this.api.createTransactionsBatch(input),
+      'success',
+      (res) =>
+        successMessage ??
+        (res.entityIds.length === 1
+          ? 'Transaction saved'
+          : `${res.entityIds.length} transactions saved`),
+      'Transactions were saved, but view refresh failed',
+    );
   }
 
   async removeTransaction(id: EntityId): Promise<void> {
-    this.busy = true;
-    const hGen = this.healthGen;
-    try {
-      const res = await this.api.deleteTransaction(id);
-      this.applyMutationSummary(res.summary, hGen);
-      this.pushToast('info', 'Transaction deleted');
-      this.busy = false;
-      this.requestRefreshForVersion(
-        res.snapshotVersion,
-        'Transaction deleted, but view refresh failed',
-      );
-    } catch (err) {
-      this.pushToast('error', this.errMsg(err));
-      this.busy = false;
-    }
+    await this.runMutation(
+      () => this.api.deleteTransaction(id),
+      'info',
+      () => 'Transaction deleted',
+      'Transaction deleted, but view refresh failed',
+    );
   }
 
-  async saveBalanceAssertion(input: CreateBalanceAssertionInput): Promise<boolean> {
-    this.busy = true;
-    const hGen = this.healthGen;
-    try {
-      const res = await this.api.createBalanceAssertion(input);
-      this.applyMutationSummary(res.summary, hGen);
-      this.pushToast('success', `Balance assertion recorded for ${input.account} (${input.date})`);
-      this.busy = false;
-
-      this.requestRefreshForVersion(
-        res.snapshotVersion,
-        'Balance assertion was saved, but view refresh failed',
-      );
-      return true;
-    } catch (err) {
-      this.pushToast('error', this.errMsg(err));
-      this.busy = false;
-      return false;
-    }
+  saveBalanceAssertion(input: CreateBalanceAssertionInput): Promise<boolean> {
+    return this.runMutation(
+      () => this.api.createBalanceAssertion(input),
+      'success',
+      () => `Balance assertion recorded for ${input.account} (${input.date})`,
+      'Balance assertion was saved, but view refresh failed',
+    );
   }
 
   async removeBalanceAssertion(id: EntityId): Promise<void> {
-    this.busy = true;
-    const hGen = this.healthGen;
-    try {
-      const res = await this.api.deleteBalanceAssertion(id);
-      this.applyMutationSummary(res.summary, hGen);
-      this.pushToast('info', 'Balance assertion deleted');
-      this.busy = false;
-      this.requestRefreshForVersion(
-        res.snapshotVersion,
-        'Balance assertion deleted, but view refresh failed',
-      );
-    } catch (err) {
-      this.pushToast('error', this.errMsg(err));
-      this.busy = false;
-    }
+    await this.runMutation(
+      () => this.api.deleteBalanceAssertion(id),
+      'info',
+      () => 'Balance assertion deleted',
+      'Balance assertion deleted, but view refresh failed',
+    );
   }
 
-  async undo(): Promise<void> {
+  private async runHistoryAction(direction: 'undo' | 'redo'): Promise<void> {
+    const label = direction === 'undo' ? 'Undo' : 'Redo';
     if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Undo is locked while workspace is invalid.');
+      this.pushToast('warning', `${label} is locked while workspace is invalid.`);
       return;
     }
     this.busy = true;
     const hGen = this.healthGen;
     try {
-      const res = await this.api.undoLastAction();
+      const res =
+        direction === 'undo' ? await this.api.undoLastAction() : await this.api.redoLastAction();
       this.applyMutationSummary(res.summary, hGen);
       this.busy = false;
       if (res.conflictReason) {
-        this.pushToast('warning', `Undo refused: ${res.conflictReason}`);
+        this.pushToast('warning', `${label} refused: ${res.conflictReason}`);
       } else if (res.applied) {
-        this.pushToast('info', 'Undid last change');
+        this.pushToast('info', direction === 'undo' ? 'Undid last change' : 'Redid change');
         this.requestRefreshForVersion(
           res.summary.snapshotVersion,
-          'Undo succeeded, but view refresh failed',
+          `${label} succeeded, but view refresh failed`,
         );
       }
     } catch (err) {
@@ -1358,30 +1236,12 @@ export class LedgerStore {
     }
   }
 
-  async redo(): Promise<void> {
-    if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Redo is locked while workspace is invalid.');
-      return;
-    }
-    this.busy = true;
-    const hGen = this.healthGen;
-    try {
-      const res = await this.api.redoLastAction();
-      this.applyMutationSummary(res.summary, hGen);
-      this.busy = false;
-      if (res.conflictReason) {
-        this.pushToast('warning', `Redo refused: ${res.conflictReason}`);
-      } else if (res.applied) {
-        this.pushToast('info', 'Redid change');
-        this.requestRefreshForVersion(
-          res.summary.snapshotVersion,
-          'Redo succeeded, but view refresh failed',
-        );
-      }
-    } catch (err) {
-      this.pushToast('error', this.errMsg(err));
-      this.busy = false;
-    }
+  undo(): Promise<void> {
+    return this.runHistoryAction('undo');
+  }
+
+  redo(): Promise<void> {
+    return this.runHistoryAction('redo');
   }
 
   get canSwitchWorkspace(): boolean {

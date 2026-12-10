@@ -1,5 +1,5 @@
 /**
- * Pure exact helpers for the Transaction Entry Form:
+ * Pure exact helpers for transaction posting drafts & auto-balance:
  * - Single consistent empty-row predicate (P2.3)
  * - Exact auto-balance preserving manually entered Exchange legs (P1.2) and surfacing i128 overflow (P1.3)
  */
@@ -14,7 +14,7 @@ import {
   negExact,
   parsePostingAmountResult,
   type ExactDecimal,
-} from '../../lib/decimal';
+} from '../decimal';
 
 export type { AutoBalanceOutcome };
 
@@ -106,14 +106,6 @@ export function buildAutoBalanceRequest(
 /**
  * Pure mirror of Rust `ledger_core::auto_balance_draft` used by `DemoLedgerBackend`
  * (browser demo mode). Production desktop mode executes this logic in Rust over Tauri IPC.
- *
- * P1.2 invariant:
- * - Inspects ALL business rows first. If multiple distinct currencies have populated amounts
- *   across the business rows (e.g., `-100 USD` and `720.50 CNY`), NEVER overwrites the target
- *   row's amount or currency — instead returns `{ kind: 'switch-exchange' }` so both legs are
- *   preserved and symmetric `Equity:Trading:<CCY>` legs are previewed.
- * - Supports `+` and `-` posting expressions and preserves natural exact scale (zero rounding)
- *   with strict signed i128 overflow checks.
  */
 export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalanceOutcome {
   const { postings, targetIndex, kind } = request;

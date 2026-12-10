@@ -7,26 +7,6 @@
 
   let open = $state(false);
   let triggerEl = $state<HTMLButtonElement | null>(null);
-  let popoverEl = $state<HTMLDivElement | null>(null);
-
-  $effect(() => {
-    if (!open) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (triggerEl?.contains(target) || popoverEl?.contains(target)) return;
-      open = false;
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') open = false;
-    };
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  });
 
   const health = $derived(ledger.health);
   const hasSyncConflict = $derived((health?.syncConflictFiles.length ?? 0) > 0);
@@ -95,12 +75,12 @@
 
     {#if open}
       <div
-        bind:this={popoverEl}
         use:portalFloating={{
           reference: triggerEl,
           placement: 'bottom-end',
           offset: 6,
           maxHeight: 420,
+          onDismiss: () => (open = false),
         }}
         data-testid="diagnostics-popover"
         role={hasAlert ? 'alert' : 'dialog'}

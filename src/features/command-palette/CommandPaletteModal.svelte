@@ -1,92 +1,92 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import Icon, { type IconName } from "../../lib/components/Icon.svelte";
-  import { rankFuzzyItems, type FuzzyItem } from "../../lib/fuzzy";
-  import { isComposing } from "../../lib/shortcuts";
-  import { ledger } from "../../state/ledger.svelte";
+  import { onMount } from 'svelte';
+  import Icon, { type IconName } from '../../lib/components/Icon.svelte';
+  import { rankFuzzyItems, type FuzzyItem } from '../../lib/fuzzy';
+  import { isComposing, modKeyLabel } from '../../lib/shortcuts';
+  import { ledger } from '../../state/ledger.svelte';
 
   interface PaletteCommand extends FuzzyItem {
     id: string;
-    category: "Page" | "Action" | "Account" | "Project" | "Tag" | "Payee";
+    category: 'Page' | 'Action' | 'Account' | 'Project' | 'Tag' | 'Payee';
     icon: IconName;
     shortcut?: string;
     run: () => void;
   }
 
-  let query = $state("");
+  const mod = modKeyLabel();
+
+  let query = $state('');
   let activeIdx = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
 
   const allCommands = $derived.by<PaletteCommand[]>(() => {
     const cmds: PaletteCommand[] = [
       {
-        id: "nav:dashboard",
-        value: "Go to Dashboard",
-        sublabel: "Overview of net worth, cashflow, and expenses",
-        category: "Page",
-        icon: "chevron-right",
-        shortcut: "G D",
+        id: 'nav:dashboard',
+        value: 'Go to Dashboard',
+        sublabel: 'Overview of net worth, cashflow, and expenses',
+        category: 'Page',
+        icon: 'chevron-right',
+        shortcut: 'G D',
         usageCount: 35,
         run: () => {
           ledger.closeCommandPalette();
-          void ledger.navigate("dashboard");
+          void ledger.navigate('dashboard');
         },
       },
       {
-        id: "nav:transactions",
-        value: "Go to Transactions",
-        sublabel: "Browse day-grouped transaction list",
-        category: "Page",
-        icon: "chevron-right",
-        shortcut: "G T",
+        id: 'nav:transactions',
+        value: 'Go to Transactions',
+        sublabel: 'Browse day-grouped transaction list',
+        category: 'Page',
+        icon: 'chevron-right',
+        shortcut: 'G T',
         usageCount: 34,
         run: () => {
           ledger.closeCommandPalette();
-          void ledger.navigate("transactions");
+          void ledger.navigate('transactions');
         },
       },
       {
-        id: "nav:accounts",
-        value: "Go to Accounts",
-        sublabel: "Chart of accounts grouped by owner",
-        category: "Page",
-        icon: "chevron-right",
-        shortcut: "G A",
+        id: 'nav:accounts',
+        value: 'Go to Accounts',
+        sublabel: 'Chart of accounts grouped by owner',
+        category: 'Page',
+        icon: 'chevron-right',
+        shortcut: 'G A',
         usageCount: 33,
         run: () => {
           ledger.closeCommandPalette();
-          void ledger.navigate("accounts");
+          void ledger.navigate('accounts');
         },
       },
       {
-        id: "act:new-tx",
-        value: "New Transaction",
-        sublabel: "Record a transaction",
-        category: "Action",
-        icon: "plus",
-        shortcut: "⌘N",
+        id: 'act:new-tx',
+        value: 'New Transaction',
+        sublabel: 'Record a transaction',
+        category: 'Action',
+        icon: 'plus',
+        shortcut: `${mod}N`,
         usageCount: 30,
         run: () => ledger.openNewTransaction(),
       },
       {
-        id: "act:new-balance",
-        value: "New End-of-Day Balance Assertion",
-        sublabel: "Verify an account balance at end of day",
-        category: "Action",
-        icon: "scale",
-        shortcut: "⌘B",
+        id: 'act:new-balance',
+        value: 'New End-of-Day Balance Assertion',
+        sublabel: 'Verify an account balance at end of day',
+        category: 'Action',
+        icon: 'scale',
+        shortcut: `${mod}B`,
         usageCount: 25,
         run: () => ledger.openNewBalanceAssertion(),
       },
       {
-        id: "act:undo",
-        value: ledger.summary?.undoLabel
-          ? `Undo: ${ledger.summary.undoLabel}`
-          : "Undo Last Action",
-        sublabel: "Revert the last change",
-        category: "Action",
-        icon: "undo",
-        shortcut: "⌘Z",
+        id: 'act:undo',
+        value: ledger.summary?.undoLabel ? `Undo: ${ledger.summary.undoLabel}` : 'Undo Last Action',
+        sublabel: 'Revert the last change',
+        category: 'Action',
+        icon: 'undo',
+        shortcut: `${mod}Z`,
         usageCount: 15,
         run: () => {
           ledger.closeCommandPalette();
@@ -94,14 +94,12 @@
         },
       },
       {
-        id: "act:redo",
-        value: ledger.summary?.redoLabel
-          ? `Redo: ${ledger.summary.redoLabel}`
-          : "Redo Action",
-        sublabel: "Re-apply undone change",
-        category: "Action",
-        icon: "redo",
-        shortcut: "⇧⌘Z",
+        id: 'act:redo',
+        value: ledger.summary?.redoLabel ? `Redo: ${ledger.summary.redoLabel}` : 'Redo Action',
+        sublabel: 'Re-apply undone change',
+        category: 'Action',
+        icon: 'redo',
+        shortcut: `⇧${mod}Z`,
         usageCount: 14,
         run: () => {
           ledger.closeCommandPalette();
@@ -109,11 +107,11 @@
         },
       },
       {
-        id: "act:clear-filters",
-        value: "Clear Global Filters",
-        sublabel: "Reset date range and all active filters",
-        category: "Action",
-        icon: "x",
+        id: 'act:clear-filters',
+        value: 'Clear Global Filters',
+        sublabel: 'Reset date range and all active filters',
+        category: 'Action',
+        icon: 'x',
         usageCount: 18,
         run: () => {
           ledger.closeCommandPalette();
@@ -121,35 +119,35 @@
         },
       },
       {
-        id: "act:filter-pending",
-        value: "Filter: Pending Transactions",
-        sublabel: "Show only pending transactions",
-        category: "Action",
-        icon: "filter",
+        id: 'act:filter-pending',
+        value: 'Filter: Pending Transactions',
+        sublabel: 'Show only pending transactions',
+        category: 'Action',
+        icon: 'filter',
         usageCount: 12,
         run: () => {
           ledger.closeCommandPalette();
-          void ledger.setFilter({ status: "pending" });
+          void ledger.setFilter({ status: 'pending' });
         },
       },
       {
-        id: "act:filter-exchange",
-        value: "Filter: Multi-Currency Exchanges",
-        sublabel: "Show currency exchange transactions",
-        category: "Action",
-        icon: "arrows-exchange",
+        id: 'act:filter-exchange',
+        value: 'Filter: Multi-Currency Exchanges',
+        sublabel: 'Show currency exchange transactions',
+        category: 'Action',
+        icon: 'arrows-exchange',
         usageCount: 12,
         run: () => {
           ledger.closeCommandPalette();
-          void ledger.setFilter({ kind: "exchange" });
+          void ledger.setFilter({ kind: 'exchange' });
         },
       },
       {
-        id: "act:sync-fx",
+        id: 'act:sync-fx',
         value: "Sync Today's FX Rates",
-        sublabel: "Fetch latest exchange rates",
-        category: "Action",
-        icon: "refresh",
+        sublabel: 'Fetch latest exchange rates',
+        category: 'Action',
+        icon: 'refresh',
         usageCount: 16,
         run: () => {
           ledger.closeCommandPalette();
@@ -157,11 +155,11 @@
         },
       },
       {
-        id: "act:reload",
-        value: "Reload Workspace from Disk",
-        sublabel: "Re-read workspace files",
-        category: "Action",
-        icon: "refresh",
+        id: 'act:reload',
+        value: 'Reload Workspace from Disk',
+        sublabel: 'Re-read workspace files',
+        category: 'Action',
+        icon: 'refresh',
         usageCount: 10,
         run: () => {
           ledger.closeCommandPalette();
@@ -169,12 +167,12 @@
         },
       },
       {
-        id: "act:shortcuts",
-        value: "Keyboard Shortcuts",
-        sublabel: "View all keyboard shortcuts",
-        category: "Action",
-        icon: "keyboard",
-        shortcut: "?",
+        id: 'act:shortcuts',
+        value: 'Keyboard Shortcuts',
+        sublabel: 'View all keyboard shortcuts',
+        category: 'Action',
+        icon: 'keyboard',
+        shortcut: '?',
         usageCount: 9,
         run: () => {
           ledger.closeCommandPalette(false);
@@ -182,11 +180,11 @@
         },
       },
       {
-        id: "act:theme",
-        value: `Switch to ${ledger.theme === "dark" ? "Light" : "Dark"} Theme`,
-        sublabel: "Toggle color appearance",
-        category: "Action",
-        icon: ledger.theme === "dark" ? "sun" : "moon",
+        id: 'act:theme',
+        value: `Switch to ${ledger.theme === 'dark' ? 'Light' : 'Dark'} Theme`,
+        sublabel: 'Toggle color appearance',
+        category: 'Action',
+        icon: ledger.theme === 'dark' ? 'sun' : 'moon',
         usageCount: 8,
         run: () => {
           ledger.toggleTheme();
@@ -201,8 +199,8 @@
         value: acc.name,
         label: acc.name,
         sublabel: `Filter account · ${acc.rootType}`,
-        category: "Account",
-        icon: "chevron-right",
+        category: 'Account',
+        icon: 'chevron-right',
         usageCount: acc.usageCount,
         lastUsedDate: acc.lastUsedDate ?? null,
         run: () => {
@@ -218,8 +216,8 @@
         value: proj.name,
         label: proj.name,
         sublabel: `Filter Project · ${proj.status}`,
-        category: "Project",
-        icon: "folder",
+        category: 'Project',
+        icon: 'folder',
         usageCount: proj.usageCount,
         lastUsedDate: proj.lastUsedDate ?? null,
         run: () => {
@@ -235,8 +233,8 @@
         value: `#${tag.name}`,
         label: `#${tag.name}`,
         sublabel: `Filter tag · ${ledger.filter.tagScope}`,
-        category: "Tag",
-        icon: "tag",
+        category: 'Tag',
+        icon: 'tag',
         usageCount: tag.usageCount,
         lastUsedDate: tag.lastUsedDate ?? null,
         run: () => {
@@ -251,9 +249,9 @@
         id: `payee:${payee.name}`,
         value: `@${payee.name}`,
         label: `@${payee.name}`,
-        sublabel: "Filter Posting-level Payee",
-        category: "Payee",
-        icon: "user",
+        sublabel: 'Filter Posting-level Payee',
+        category: 'Payee',
+        icon: 'user',
         usageCount: payee.usageCount,
         lastUsedDate: payee.lastUsedDate ?? null,
         run: () => {
@@ -281,24 +279,23 @@
   function handleKeyDown(e: KeyboardEvent) {
     if (isComposing(e)) return;
 
-    if (e.key === "Escape") {
+    if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       ledger.closeCommandPalette(true);
       return;
     }
-    if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
+    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key.toLowerCase() === 'n')) {
       e.preventDefault();
       if (ranked.length > 0) activeIdx = (activeIdx + 1) % ranked.length;
       return;
     }
-    if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
+    if (e.key === 'ArrowUp' || (e.ctrlKey && e.key.toLowerCase() === 'p')) {
       e.preventDefault();
-      if (ranked.length > 0)
-        activeIdx = (activeIdx - 1 + ranked.length) % ranked.length;
+      if (ranked.length > 0) activeIdx = (activeIdx - 1 + ranked.length) % ranked.length;
       return;
     }
-    if (e.key === "Enter") {
+    if (e.key === 'Enter') {
       e.preventDefault();
       ranked[activeIdx]?.item.run();
     }
@@ -338,9 +335,7 @@
 
     <div class="max-h-96 overflow-y-auto p-1.5">
       {#if ranked.length === 0}
-        <div class="py-8 text-center text-[12.5px] text-ink-muted">
-          No matching commands
-        </div>
+        <div class="py-8 text-center text-[12.5px] text-ink-muted">No matching commands</div>
       {:else}
         {#each ranked as entry, idx (entry.item.id)}
           {@const cmd = entry.item}
@@ -357,7 +352,7 @@
               <Icon
                 name={cmd.icon}
                 size={14}
-                class={idx === activeIdx ? "text-accent" : "text-ink-muted"}
+                class={idx === activeIdx ? 'text-accent' : 'text-ink-muted'}
               />
               <div class="min-w-0">
                 <div class="truncate text-[12.5px] font-medium">

@@ -4,9 +4,9 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { portalFloating } from '../floating';
   import { rankFuzzyItems, type FuzzyItem } from '../fuzzy';
   import { isComposing } from '../shortcuts';
+  import FloatingListbox from './FloatingListbox.svelte';
 
   let {
     value = $bindable(''),
@@ -223,42 +223,12 @@
   />
 
   {#if open && ranked.length > 0}
-    <div
+    <FloatingListbox
       id={listboxId}
-      use:portalFloating={{
-        reference: inputEl,
-        placement: 'bottom-start',
-        offset: 4,
-        matchWidth: 'min',
-        maxWidth: 448,
-        maxHeight: 224,
-      }}
-      onmousedown={(e) => e.preventDefault()}
-      class="z-[55] overflow-y-auto rounded-lg border border-border-strong bg-surface p-1 shadow-lg"
-      role="listbox"
-      tabindex="-1"
-    >
-      {#each ranked as entry, idx (entry.item.value)}
-        <button
-          type="button"
-          role="option"
-          aria-selected={idx === activeIdx}
-          onmousedown={(e) => {
-            e.preventDefault();
-            choose(entry.item.value);
-          }}
-          onmouseenter={() => (activeIdx = idx)}
-          class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors {idx ===
-          activeIdx
-            ? 'bg-accent-soft text-accent font-medium'
-            : 'text-ink hover:bg-surface-hover'}"
-        >
-          <span class="truncate">{entry.item.label ?? entry.item.value}</span>
-          {#if entry.item.sublabel}
-            <span class="shrink-0 text-[11px] text-ink-muted">{entry.item.sublabel}</span>
-          {/if}
-        </button>
-      {/each}
-    </div>
+      reference={inputEl}
+      entries={ranked}
+      bind:activeIdx
+      onPick={choose}
+    />
   {/if}
 </div>

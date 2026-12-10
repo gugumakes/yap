@@ -27,6 +27,8 @@ export interface FloatingOptions {
   maxHeight?: number;
   /** Portal into document.body to escape overflow/stacking contexts (default: true). */
   portal?: boolean;
+  /** Optional dismiss handler triggered on outside mousedown or Escape key. */
+  onDismiss?: () => void;
 }
 
 /**
@@ -39,6 +41,7 @@ export function portalFloating(
 ): ActionReturn<FloatingOptions> {
   let options = initialOptions;
   let cleanupAutoUpdate: (() => void) | null = null;
+  let cleanupDismiss: (() => void) | null = null;
   let destroyed = false;
   let runId = 0;
 
@@ -123,12 +126,37 @@ export function portalFloating(
     cleanupAutoUpdate = autoUpdate(ref, node, updatePosition);
   }
 
+  function bindDismiss() {
+    cleanupDismiss?.();
+    cleanupDismiss = null;
+    if (destroyed || !options.onDismiss || typeof window === 'undefined') return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (options.reference?.contains(target) || node.contains(target)) return;
+      options.onDismiss?.();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        options.onDismiss?.();
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    cleanupDismiss = () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }
+
   bindAutoUpdate();
+  bindDismiss();
 
   return {
     update(nextOptions: FloatingOptions) {
       const prevRef = options.reference;
       const prevPortal = shouldPortal();
+      const hadDismiss = Boolean(options.onDismiss);
       options = nextOptions;
 
       if (
@@ -145,12 +173,17 @@ export function portalFloating(
       } else {
         updatePosition();
       }
+      if (Boolean(nextOptions.onDismiss) !== hadDismiss) {
+        bindDismiss();
+      }
     },
     destroy() {
       destroyed = true;
       runId++;
       cleanupAutoUpdate?.();
       cleanupAutoUpdate = null;
+      cleanupDismiss?.();
+      cleanupDismiss = null;
       if (node.parentNode === document.body) {
         node.remove();
       }

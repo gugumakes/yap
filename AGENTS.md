@@ -9,7 +9,7 @@ YAP 是本地多币种复式记账桌面应用。用户工作区的 TOML 文件�
 | 金额、复式规则、查询和估值 | [ledger-core](crates/ledger-core/src/lib.rs) | 纯 Rust，无文件 I/O。`decimal.rs` 管金额与表达式，`model.rs` 管实体，`ledger.rs` 和 [batch.rs](crates/ledger-core/src/ledger/batch.rs) 编译与修改账本，`index.rs` 管索引，`display.rs` 管展示符号与估值。 |
 | 持久化、外部编辑、历史 | [WorkspaceManager](crates/ledger-workspace/src/manager.rs)、[codec.rs](crates/ledger-workspace/src/codec.rs) | manager 协调加载、写入、重载和撤销。codec 负责受管文件解析、迁移及规范化输出，[writer.rs](crates/ledger-workspace/src/writer.rs) 执行磁盘写入计划。 |
 | 桌面 IPC | [宿主入口](src-tauri/src/lib.rs)、[commands.rs](src-tauri/src/commands.rs)、[mapper.rs](src-tauri/src/mapper.rs) | `AppState` 持有 manager、watcher、事件订阅和 dashboard 缓存。命令读写 manager，mapper 构造概览、流水分页和补全目录。 |
-| 工作台与状态 | [App.svelte](src/App.svelte)、[LedgerStore](src/state/ledger.svelte.ts)、[client.ts](src/api/client.ts) | App 管全局快捷键、页面和弹窗，store 管全局筛选、快照及分页。桌面使用 IPC，单独运行 Vite 使用内存中的 [DemoLedgerBackend](src/api/mockBackend.ts)。 |
+| 工作台与状态 | [App.svelte](src/App.svelte)、[LedgerStore](src/state/ledger.svelte.ts)、[client.ts](src/api/client.ts)、[src/lib/ledger/](src/lib/ledger/account.ts) | App 管全局快捷键、页面和弹窗，store 管全局筛选、快照及分页，`src/lib/ledger/` 放纯领域规则（账户展示、币种汇总、关联链接与自动配平）。桌面使用 IPC，单独运行 Vite 按需懒加载内存中的 [DemoLedgerBackend](src/api/mockBackend.ts)。 |
 | 命令行与基准 | [ledger-cli](crates/ledger-cli/src/lib.rs) | 二进制名为 `ledger`。`check` 和 `balances` 只读打开账本。`bench` 生成合成工作区，测量冷加载、筛选、增量修改和磁盘提交。 |
 
 ## 工作区与文件格式

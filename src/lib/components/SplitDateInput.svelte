@@ -43,12 +43,31 @@
   let dayDraft = $state<string>(initialParts.day);
   let lastSyncedValue = initialParts.validIso;
 
-  let yearEl = $state<HTMLInputElement | null>(null);
-  let monthEl = $state<HTMLInputElement | null>(null);
-  let dayEl = $state<HTMLInputElement | null>(null);
+  const DATE_PARTS: readonly {
+    part: SplitDatePart;
+    maxLength: number;
+    ariaLabel: string;
+    widthClass: string;
+  }[] = [
+    { part: 'year', maxLength: 4, ariaLabel: 'Date year', widthClass: 'w-10' },
+    { part: 'month', maxLength: 2, ariaLabel: 'Date month', widthClass: 'w-6' },
+    { part: 'day', maxLength: 2, ariaLabel: 'Date day', widthClass: 'w-6' },
+  ];
+
+  let partEls = $state<Record<SplitDatePart, HTMLInputElement | null>>({
+    year: null,
+    month: null,
+    day: null,
+  });
   let selectOnMouseUp: SplitDatePart | null = null;
 
   const weekday = $derived(formatIsoWeekday(value));
+
+  function getPartDraft(part: SplitDatePart): string {
+    if (part === 'year') return yearDraft;
+    if (part === 'month') return monthDraft;
+    return dayDraft;
+  }
 
   function syncAllDrafts(iso: IsoDate) {
     const parts = splitParts(iso);
@@ -73,9 +92,7 @@
   });
 
   function getPartEl(part: SplitDatePart): HTMLInputElement | null {
-    if (part === 'year') return yearEl;
-    if (part === 'month') return monthEl;
-    return dayEl;
+    return partEls[part];
   }
 
   export function focus(part: SplitDatePart = 'year') {
@@ -288,95 +305,40 @@
   role="group"
   aria-label="Transaction date"
 >
-  <input
-    bind:this={yearEl}
-    type="text"
-    inputmode="numeric"
-    maxlength={4}
-    value={yearDraft}
-    aria-label="Date year"
-    autocomplete="off"
-    spellcheck="false"
-    onfocus={(e) => {
-      e.currentTarget.select();
-      selectOnMouseUp = 'year';
-    }}
-    onmouseup={(e) => {
-      if (selectOnMouseUp === 'year') {
-        e.preventDefault();
+  {#each DATE_PARTS as cfg, idx (cfg.part)}
+    {#if idx > 0}
+      <span aria-hidden="true" class="select-none text-ink-muted/70">-</span>
+    {/if}
+    <input
+      bind:this={partEls[cfg.part]}
+      type="text"
+      inputmode="numeric"
+      maxlength={cfg.maxLength}
+      value={getPartDraft(cfg.part)}
+      aria-label={cfg.ariaLabel}
+      autocomplete="off"
+      spellcheck="false"
+      onfocus={(e) => {
         e.currentTarget.select();
-        selectOnMouseUp = null;
-      }
-    }}
-    onblur={() => {
-      if (selectOnMouseUp === 'year') selectOnMouseUp = null;
-      commitDraft();
-    }}
-    oninput={(e) => handlePartInput('year', e)}
-    onpaste={(e) => handlePartPaste('year', e)}
-    onkeydown={(e) => handlePartKeyDown('year', e)}
-    class="num w-10 rounded bg-transparent px-0.5 py-0.5 text-center text-[12.5px] text-ink focus:bg-accent-soft/70 focus:text-accent focus:outline-none"
-  />
-  <span aria-hidden="true" class="select-none text-ink-muted/70">-</span>
-  <input
-    bind:this={monthEl}
-    type="text"
-    inputmode="numeric"
-    maxlength={2}
-    value={monthDraft}
-    aria-label="Date month"
-    autocomplete="off"
-    spellcheck="false"
-    onfocus={(e) => {
-      e.currentTarget.select();
-      selectOnMouseUp = 'month';
-    }}
-    onmouseup={(e) => {
-      if (selectOnMouseUp === 'month') {
-        e.preventDefault();
-        e.currentTarget.select();
-        selectOnMouseUp = null;
-      }
-    }}
-    onblur={() => {
-      if (selectOnMouseUp === 'month') selectOnMouseUp = null;
-      commitDraft();
-    }}
-    oninput={(e) => handlePartInput('month', e)}
-    onpaste={(e) => handlePartPaste('month', e)}
-    onkeydown={(e) => handlePartKeyDown('month', e)}
-    class="num w-6 rounded bg-transparent px-0.5 py-0.5 text-center text-[12.5px] text-ink focus:bg-accent-soft/70 focus:text-accent focus:outline-none"
-  />
-  <span aria-hidden="true" class="select-none text-ink-muted/70">-</span>
-  <input
-    bind:this={dayEl}
-    type="text"
-    inputmode="numeric"
-    maxlength={2}
-    value={dayDraft}
-    aria-label="Date day"
-    autocomplete="off"
-    spellcheck="false"
-    onfocus={(e) => {
-      e.currentTarget.select();
-      selectOnMouseUp = 'day';
-    }}
-    onmouseup={(e) => {
-      if (selectOnMouseUp === 'day') {
-        e.preventDefault();
-        e.currentTarget.select();
-        selectOnMouseUp = null;
-      }
-    }}
-    onblur={() => {
-      if (selectOnMouseUp === 'day') selectOnMouseUp = null;
-      commitDraft();
-    }}
-    oninput={(e) => handlePartInput('day', e)}
-    onpaste={(e) => handlePartPaste('day', e)}
-    onkeydown={(e) => handlePartKeyDown('day', e)}
-    class="num w-6 rounded bg-transparent px-0.5 py-0.5 text-center text-[12.5px] text-ink focus:bg-accent-soft/70 focus:text-accent focus:outline-none"
-  />
+        selectOnMouseUp = cfg.part;
+      }}
+      onmouseup={(e) => {
+        if (selectOnMouseUp === cfg.part) {
+          e.preventDefault();
+          e.currentTarget.select();
+          selectOnMouseUp = null;
+        }
+      }}
+      onblur={() => {
+        if (selectOnMouseUp === cfg.part) selectOnMouseUp = null;
+        commitDraft();
+      }}
+      oninput={(e) => handlePartInput(cfg.part, e)}
+      onpaste={(e) => handlePartPaste(cfg.part, e)}
+      onkeydown={(e) => handlePartKeyDown(cfg.part, e)}
+      class="num {cfg.widthClass} rounded bg-transparent px-0.5 py-0.5 text-center text-[12.5px] text-ink focus:bg-accent-soft/70 focus:text-accent focus:outline-none"
+    />
+  {/each}
 
   {#if weekday}
     <span

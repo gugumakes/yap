@@ -8,6 +8,9 @@
     RegisterRowDto,
   } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
+  import LinkBadge from '../../lib/components/LinkBadge.svelte';
+  import OwnerBadge from '../../lib/components/OwnerBadge.svelte';
+  import PaginationBar from '../../lib/components/PaginationBar.svelte';
   import { nudgeIsoDate } from '../../lib/date';
   import {
     defaultDisplayDecimals,
@@ -17,9 +20,10 @@
     parseExactDecimal,
     ZERO_DECIMAL,
   } from '../../lib/decimal';
+  import { parsePostingAccountDisplay } from '../../lib/ledger/account';
+  import { formatCompactCurrencyList, formatHeroAmount } from '../../lib/ledger/currency';
   import { ledger } from '../../state/ledger.svelte';
-  import { classifyPostingLink, formatPostingLinkLabel } from '../entry-form/postingActions';
-  import { formatHeroAmount, parsePostingAccountDisplay } from '../register/registerLayout';
+  import TxRowActions from '../shared/TxRowActions.svelte';
   import {
     analyzeTransactionForAccount,
     applyAccountSign,
@@ -32,8 +36,10 @@
     isFlowAccount,
     type AnalyzedAccountTx,
   } from './accountAnalysis';
-
-  type RangePreset = '30d' | '90d' | 'ytd' | 'all' | 'custom';
+  import AccountChartBand from './AccountChartBand.svelte';
+  import AccountHeader, { type RangePreset } from './AccountHeader.svelte';
+  import AccountKpiStrip from './AccountKpiStrip.svelte';
+  import BalancedJournalDrawer from './BalancedJournalDrawer.svelte';
 
   let showRawSign = $state(false);
   let showAutoTrading = $state(false);
@@ -58,16 +64,13 @@
   );
   const rootType = $derived(accountNode?.rootType ?? inferRootTypeFromName(accountName));
   const isFlow = $derived(isFlowAccount(rootType));
+  const leafSegment = $derived(accountName ? (accountName.split(':').pop() ?? accountName) : '');
 
   const ownerEmojis = $derived(ledger.ownerEmojis);
   const knownOwners = $derived(ledger.knownOwners);
   const selfAccountInfo = $derived.by(() =>
     accountName ? parsePostingAccountDisplay(accountName, knownOwners, ownerEmojis) : null,
   );
-
-  const segments = $derived(accountName ? accountName.split(':') : []);
-  const breadcrumbSegments = $derived(segments.slice(0, -1));
-  const leafSegment = $derived(segments[segments.length - 1] ?? accountName);
 
   // Determine active time-range preset relative to effectiveAsOfDate
   const date30d = $derived(nudgeIsoDate(ledger.effectiveAsOfDate, -30));
@@ -188,7 +191,6 @@
         return { localIndex: vi.index, rowIndex, row: ledger.registerRows.get(rowIndex) ?? null };
       });
     }
-    // Layout-free DOM fallback (e.g. unit tests where clientHeight === 0)
     const fallbackCount = Math.min(25, pageItemCount);
     return Array.from({ length: fallbackCount }, (_, idx) => {
       const rowIndex = start + idx;
@@ -226,6 +228,10 @@
       includeOpeningInRunning,
       accountNode,
     ),
+  );
+
+  const hasChartData = $derived(
+    isFlow ? metrics.monthlyBars.length > 0 : metrics.stepPoints.length >= 2,
   );
 
   const currentBalances = $derived.by((): CurrencyAmount[] => {
@@ -272,23 +278,6 @@
     expandedTxIds = next;
   }
 
-  function formatCompactList(list: CurrencyAmount[], showPlus = false): string {
-    if (list.length === 0) return '0.00';
-    return list
-      .map(
-        (c) =>
-          `${formatAmountDisplay(c.amount, {
-            showPlus,
-            minDecimals: defaultDisplayDecimals(c.currency),
-          })} ${c.currency}`,
-      )
-      .join(' · ');
-  }
-
-  function splitHeroNumber(amount: string, currency: string) {
-    return formatHeroAmount(amount, currency);
-  }
-
   function getFlowCounterpartyAccounts(analyzed: AnalyzedAccountTx): string[] {
     const preferred =
       rootType === 'expenses'
@@ -319,133 +308,6 @@
     return null;
   }
 
-  // Step-balance SVG geometry (Stock accounts)
-  const stepChartGeom = $derived.by(() => {
-    const pts = metrics.stepPoints;
-    if (pts.length < 2) return null;
-    const W = 680;
-    const H = 96;
-    const padL = 48;
-    const padR = 16;
-    const padT = 12;
-    const padB = 20;
-    const vals = pts.map((p) => p.value);
-    const minV = Math.min(...vals);
-    const maxV = Math.max(...vals);
-    const span = Math.max(maxV - minV, 1);
-    const yMin = minV - span * 0.14;
-    const yMax = maxV + span * 0.14;
-
-    const xAt = (i: number) => padL + (i / (pts.length - 1)) * (W - padL - padR);
-    const yAt = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * (H - padT - padB);
-
-    let stepPath = '';
-    const coords = pts.map((p, i) => {
-      const x = xAt(i);
-      const y = yAt(p.value);
-      if (i === 0) {
-        stepPath += `M ${x.toFixed(1)} ${y.toFixed(1)}`;
-      } else {
-        const prevY = yAt(pts[i - 1]!.value);
-        stepPath += ` L ${x.toFixed(1)} ${prevY.toFixed(1)} L ${x.toFixed(1)} ${y.toFixed(1)}`;
-      }
-      return {
-        ...p,
-        x,
-        y,
-        showLabel:
-          i === 0 || i === pts.length - 1 || i % Math.max(1, Math.floor(pts.length / 5)) === 0,
-      };
-    });
-
-    const areaPath = `${stepPath} L ${xAt(pts.length - 1).toFixed(1)} ${(H - padB).toFixed(1)} L ${xAt(0).toFixed(1)} ${(H - padB).toFixed(1)} Z`;
-
-    const fmtAxis = (v: number) => {
-      const abs = Math.abs(v);
-      if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-      if (abs >= 10_000) return `${(v / 1_000).toFixed(0)}k`;
-      if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
-      return `${Math.round(v)}`;
-    };
-
-    const gridLines = [yMin, (yMin + yMax) / 2, yMax].map((gv) => ({
-      y: yAt(gv),
-      label: fmtAxis(gv),
-    }));
-
-    return { W, H, padL, padR, padB, stepPath, areaPath, coords, gridLines };
-  });
-
-  // Monthly Flow Bar SVG geometry (Flow accounts)
-  const flowChartGeom = $derived.by(() => {
-    const bars = metrics.monthlyBars;
-    if (bars.length === 0) return null;
-    const W = 680;
-    const H = 96;
-    const padL = 48;
-    const padR = 16;
-    const padT = 16;
-    const padB = 20;
-    const maxV = Math.max(...bars.map((b) => b.value), metrics.monthlyAvg, 1) * 1.15;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-    const slotW = plotW / bars.length;
-    const barW = Math.min(54, Math.max(16, slotW * 0.56));
-    const yAt = (v: number) => padT + (1 - v / maxV) * plotH;
-
-    const fmtAxis = (v: number) => {
-      if (v >= 10_000) return `${(v / 1_000).toFixed(0)}k`;
-      if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
-      return `${Math.round(v)}`;
-    };
-
-    const rects = bars.map((b, idx) => {
-      const cx = padL + slotW * idx + slotW / 2;
-      const y = yAt(b.value);
-      const h = Math.max(2, H - padB - y);
-      return {
-        ...b,
-        x: cx - barW / 2,
-        cx,
-        y,
-        w: barW,
-        h,
-        isRecent: idx >= bars.length - 3,
-        isLatest: idx === bars.length - 1,
-      };
-    });
-
-    return {
-      W,
-      H,
-      padL,
-      padR,
-      padT,
-      padB,
-      rects,
-      avgY: yAt(metrics.monthlyAvg),
-      avgLabel: fmtAxis(metrics.monthlyAvg),
-      topLabel: fmtAxis(maxV),
-    };
-  });
-
-  type PageToken = number | 'ellipsis-left' | 'ellipsis-right';
-
-  const pageTokens = $derived.by((): PageToken[] => {
-    const total = ledger.registerTotalPages;
-    const current = ledger.registerPage;
-    if (total <= 1) return [];
-    if (total <= 7) return Array.from({ length: total }, (_, i) => i);
-    const tokens: PageToken[] = [0];
-    const start = Math.max(1, current - 1);
-    const end = Math.min(total - 2, current + 1);
-    if (start > 1) tokens.push('ellipsis-left');
-    for (let p = start; p <= end; p++) tokens.push(p);
-    if (end < total - 2) tokens.push('ellipsis-right');
-    tokens.push(total - 1);
-    return tokens;
-  });
-
   function goToPage(nextPage: number) {
     void ledger.setRegisterPage(nextPage);
     scrollEl?.scrollTo({ top: 0 });
@@ -453,373 +315,28 @@
 </script>
 
 <section class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface" data-testid="single-account-view">
-  <!-- Account Identity & Lifecycle Header (Elevated Account Page Header Band) -->
-  <header
-    class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-canvas/70 px-4 py-2.5"
-  >
-    <div class="flex min-w-0 flex-col gap-0.5">
-      <div class="flex flex-wrap items-center gap-1 font-mono text-[10.5px] text-ink-muted">
-        <button
-          type="button"
-          onclick={() => void ledger.setFilter({ accountPrefix: null })}
-          class="inline-flex items-center gap-0.5 rounded-[2px] px-1 py-0.5 font-sans text-[11px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink"
-          title="Clear account filter and show all accounts"
-        >
-          <Icon name="chevron-left" size={11} />
-          <span>Accounts</span>
-        </button>
-        {#each breadcrumbSegments as seg, idx (idx)}
-          {@const ancestorPath = segments.slice(0, idx + 1).join(':')}
-          <span class="opacity-45">/</span>
-          <button
-            type="button"
-            onclick={() => void ledger.openAccountView(ancestorPath)}
-            class="rounded-[2px] px-0.5 hover:bg-surface-hover hover:text-ink"
-          >
-            {seg}
-          </button>
-        {/each}
-      </div>
+  <AccountHeader
+    {accountName}
+    {accountNode}
+    {rootType}
+    {isFlow}
+    {selfAccountInfo}
+    {activeRangePreset}
+    bind:showRawSign
+    onSelectRangePreset={selectRangePreset}
+  />
 
-      <div class="flex flex-wrap items-center gap-2">
-        {#if selfAccountInfo?.ownerEmoji}
-          <span
-            class="text-[16px] leading-none select-none"
-            title="{selfAccountInfo.owner} · {accountName}"
-          >
-            {selfAccountInfo.ownerEmoji}
-          </span>
-        {/if}
-        <h1 class="truncate text-[16px] font-bold tracking-tight text-ink" title={accountName}>
-          {leafSegment}
-        </h1>
-        <span
-          class="num rounded-[2px] border px-1.5 py-0.2 text-[9.5px] font-bold uppercase tracking-wider {isFlow
-            ? 'border-warning/35 bg-warning-soft text-warning'
-            : 'border-accent/35 bg-accent-soft text-accent'}"
-        >
-          {rootType} · {isFlow ? 'FLOW' : 'STOCK'}
-        </span>
-        {#if accountNode?.openDate}
-          <span
-            class="num rounded-[2px] border border-border bg-surface-subtle/60 px-1.5 py-0.2 text-[9.5px] text-ink-secondary"
-          >
-            open {accountNode.openDate}
-          </span>
-        {/if}
-        {#if accountNode?.isClosed}
-          <span
-            class="num rounded-[2px] border border-negative/35 bg-negative-soft px-1.5 py-0.2 text-[9.5px] font-semibold uppercase text-negative"
-          >
-            closed {accountNode.closeDate ?? ''}
-          </span>
-        {/if}
-        {#if accountNode && accountNode.allowedCurrencies.length > 0}
-          <span
-            class="num rounded-[2px] border border-border bg-surface-subtle/60 px-1.5 py-0.2 text-[9.5px] text-ink-secondary"
-          >
-            {accountNode.allowedCurrencies.join(' · ')}
-          </span>
-        {/if}
-      </div>
-    </div>
-
-    <div class="flex flex-wrap items-center gap-1.5">
-      <!-- Time Window Preset -->
-      <div
-        class="inline-flex overflow-hidden rounded-[3px] border border-border bg-surface text-[10.5px]"
-        role="group"
-        aria-label="Account time range"
-      >
-        {#each [{ key: '30d', label: '30D' }, { key: '90d', label: '90D' }, { key: 'ytd', label: 'YTD' }, { key: 'all', label: 'ALL' }] as opt (opt.key)}
-          <button
-            type="button"
-            onclick={() => selectRangePreset(opt.key as '30d' | '90d' | 'ytd' | 'all')}
-            aria-pressed={activeRangePreset === opt.key}
-            class="num border-r border-border px-2 py-1 last:border-r-0 transition-colors {activeRangePreset ===
-            opt.key
-              ? 'bg-ink font-semibold text-surface'
-              : 'text-ink-muted hover:bg-surface-hover hover:text-ink'}"
-          >
-            {opt.label}
-          </button>
-        {/each}
-      </div>
-
-      <button
-        type="button"
-        onclick={() => (showRawSign = !showRawSign)}
-        class="rounded-[3px] border border-border bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
-        title="Toggle Display Sign vs Raw Double-Entry Sign"
-      >
-        {showRawSign ? 'Raw ±' : 'Display ±'}
-      </button>
-
-      {#if !isFlow && !accountNode?.isVirtual}
-        <button
-          type="button"
-          disabled={ledger.isMutationsLocked}
-          onclick={() => ledger.openNewBalanceAssertion(accountName)}
-          class="inline-flex items-center gap-1 rounded-[3px] border border-border bg-surface px-2 py-1 text-[11px] font-medium text-ink hover:border-border-strong disabled:opacity-40"
-          title="Add End-of-Day Balance Assertion for {accountName}"
-        >
-          <Icon name="scale" size={12} />
-          <span>Assert EOD</span>
-        </button>
-      {/if}
-
-      <button
-        type="button"
-        disabled={ledger.isMutationsLocked}
-        onclick={() => ledger.openNewTransaction(ledger.getSelectedRowDate(), accountName)}
-        class="inline-flex items-center gap-1 rounded-[3px] bg-ink px-2.5 py-1 text-[11px] font-semibold text-surface hover:opacity-90 disabled:opacity-40"
-        title="Record new entry for {accountName}"
-      >
-        <Icon name="plus" size={12} />
-        <span>{isFlow ? 'Record Flow' : 'Record Entry'}</span>
-      </button>
-    </div>
-  </header>
-
-  <!-- 3-Column Hairline Telemetry Strip (Stock vs Flow adaptive) -->
-  <div
-    class="grid grid-cols-1 divide-y divide-border border-b border-border bg-canvas/40 md:grid-cols-3 md:divide-x md:divide-y-0"
-  >
-    {#if isFlow}
-      <!-- FLOW KPI 1: Period Spend / Income -->
-      <div class="min-w-0 px-4 py-2.5">
-        <div class="flex items-center justify-between text-[10px] font-medium text-ink-muted">
-          <span>
-            {rootType === 'expenses' ? 'Period Spend' : 'Period Income'}
-            ({activeRangePreset.toUpperCase()})
-          </span>
-          <span class="num uppercase">Exact Native</span>
-        </div>
-        {#if periodFinalDisplay.length === 0}
-          <div class="num mt-1 text-[20px] font-bold text-ink-muted">0.00</div>
-        {:else if periodFinalDisplay.length === 1}
-          {@const hero = splitHeroNumber(
-            periodFinalDisplay[0]!.amount,
-            periodFinalDisplay[0]!.currency,
-          )}
-          <div class="num mt-1 flex items-baseline">
-            {#if hero.sign}<span class="mr-0.5 text-[16px] font-bold">{hero.sign}</span>{/if}
-            <span class="text-[22px] font-bold tracking-tight text-ink">{hero.intPart}</span>
-            {#if hero.fracPart}
-              <span class="text-[13px] font-semibold text-ink-secondary">{hero.fracPart}</span>
-            {/if}
-            <span class="ml-1.5 text-[10.5px] font-bold uppercase text-ink-muted">
-              {periodFinalDisplay[0]!.currency}
-            </span>
-          </div>
-        {:else}
-          <div class="mt-1 space-y-0.5">
-            {#each periodFinalDisplay.slice(0, 3) as bal (bal.currency)}
-              <div class="num flex items-baseline justify-between text-[13px] font-bold text-ink">
-                <span
-                  >{formatAmountDisplay(bal.amount, {
-                    minDecimals: defaultDisplayDecimals(bal.currency),
-                  })}</span
-                >
-                <span class="text-[10px] text-ink-muted">{bal.currency}</span>
-              </div>
-            {/each}
-          </div>
-        {/if}
-        {#if currentBalances.length > 0}
-          <div class="num mt-1 truncate text-[10px] text-ink-muted">
-            Lifetime: {formatCompactList(currentBalances)}
-          </div>
-        {/if}
-      </div>
-
-      <!-- FLOW KPI 2: Cadence & Offsets -->
-      <div class="min-w-0 px-4 py-2.5">
-        <div class="flex items-center justify-between text-[10px] font-medium text-ink-muted">
-          <span>Cadence &amp; Offsets</span>
-          <span class="num">{metrics.postingCount} postings</span>
-        </div>
-        <div class="num mt-1.5 space-y-0.5 text-[11px]">
-          <div class="flex items-baseline justify-between">
-            <span class="font-sans text-ink-muted">Monthly avg</span>
-            <span class="font-semibold text-ink">
-              {metrics.monthlyAvgFormatted}
-              {#if metrics.primaryCurrency}
-                <span class="text-[9.5px] text-ink-muted">{metrics.primaryCurrency}</span>
-              {/if}
-            </span>
-          </div>
-          <div class="flex items-baseline justify-between">
-            <span class="font-sans text-ink-muted">Entries loaded</span>
-            <span class="font-semibold text-ink"
-              >{metrics.txCount} / {ledger.registerTotalCount}</span
-            >
-          </div>
-          {#if metrics.refundByCurrency.length > 0}
-            <div class="flex items-baseline justify-between">
-              <span class="font-sans text-ink-muted">Offsets / refunds</span>
-              <span class="font-semibold text-positive"
-                >{formatCompactList(metrics.refundByCurrency)}</span
-              >
-            </div>
-          {/if}
-        </div>
-      </div>
-
-      <!-- FLOW KPI 3: Top Payees -->
-      <div class="min-w-0 px-4 py-2.5">
-        <div class="flex items-center justify-between text-[10px] font-medium text-ink-muted">
-          <span>Top Payees</span>
-          <span class="num">Share</span>
-        </div>
-        {#if metrics.topPayees.length === 0}
-          <div class="mt-2 text-[11px] text-ink-muted">No payee breakdown in current window</div>
-        {:else}
-          <div class="mt-1.5 space-y-1">
-            {#each metrics.topPayees as item (item.payee)}
-              <div
-                class="grid grid-cols-[96px_minmax(0,1fr)_32px] items-center gap-2 text-[10.5px]"
-              >
-                <button
-                  type="button"
-                  onclick={() => {
-                    if (item.payee !== '(Unattributed)') {
-                      void ledger.setFilter({ payee: item.payee });
-                    }
-                  }}
-                  class="truncate text-left text-ink-secondary hover:text-accent"
-                  title="{item.payee}: {item.amount} {item.currency} ({item.count}×)"
-                >
-                  {item.payee === '(Unattributed)' ? item.payee : `@${item.payee}`}
-                </button>
-                <div class="h-[5px] overflow-hidden rounded-[1px] bg-ink/10">
-                  <div class="h-full rounded-[1px] bg-ink" style="width: {item.sharePct}%;"></div>
-                </div>
-                <span class="num text-right text-ink-muted">{item.sharePct}%</span>
-              </div>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {:else}
-      <!-- STOCK KPI 1: Current Exact Native Balance -->
-      <div class="min-w-0 px-4 py-2.5">
-        <div class="flex items-center justify-between text-[10px] font-medium text-ink-muted">
-          <span>Current Balance (Exact Native)</span>
-          <span class="num">as of {ledger.effectiveAsOfDate}</span>
-        </div>
-        {#if currentBalances.length === 0}
-          <div class="num mt-1 text-[20px] font-bold text-ink-muted">0.00</div>
-        {:else if currentBalances.length === 1}
-          {@const hero = splitHeroNumber(currentBalances[0]!.amount, currentBalances[0]!.currency)}
-          <div class="num mt-1 flex items-baseline">
-            {#if hero.sign}<span class="mr-0.5 text-[16px] font-bold">{hero.sign}</span>{/if}
-            <span class="text-[22px] font-bold tracking-tight text-ink">{hero.intPart}</span>
-            {#if hero.fracPart}
-              <span class="text-[13px] font-semibold text-ink-secondary">{hero.fracPart}</span>
-            {/if}
-            <span class="ml-1.5 text-[10.5px] font-bold uppercase text-ink-muted">
-              {currentBalances[0]!.currency}
-            </span>
-          </div>
-        {:else}
-          <div class="mt-1 space-y-0.5">
-            {#each currentBalances.slice(0, 3) as bal (bal.currency)}
-              <div class="num flex items-baseline justify-between text-[13px] font-bold text-ink">
-                <span
-                  >{formatAmountDisplay(bal.amount, {
-                    minDecimals: defaultDisplayDecimals(bal.currency),
-                  })}</span
-                >
-                <span class="text-[10px] text-ink-muted">{bal.currency}</span>
-              </div>
-            {/each}
-          </div>
-        {/if}
-        <div class="num mt-1 truncate text-[10px] text-ink-muted">
-          {#if accountNode && accountNode.children.length > 0}
-            Rollup across {accountNode.children.length} sub-accounts
-          {:else}
-            {showRawSign ? 'Raw ledger sign' : 'Display sign'} · Zero rounding
-          {/if}
-        </div>
-      </div>
-
-      <!-- STOCK KPI 2: Period Activity -->
-      <div class="min-w-0 px-4 py-2.5">
-        <div class="flex items-center justify-between text-[10px] font-medium text-ink-muted">
-          <span>Period Activity ({activeRangePreset.toUpperCase()})</span>
-          <span class="num">{ledger.registerTotalCount} rows</span>
-        </div>
-        <div class="num mt-1.5 space-y-0.5 text-[11px]">
-          <div class="flex items-baseline justify-between gap-2">
-            <span class="font-sans text-ink-muted">Inflow</span>
-            <span class="truncate font-semibold text-positive">
-              {metrics.inflowByCurrency.length > 0
-                ? formatCompactList(metrics.inflowByCurrency, true)
-                : '0.00'}
-            </span>
-          </div>
-          <div class="flex items-baseline justify-between gap-2">
-            <span class="font-sans text-ink-muted">Outflow</span>
-            <span class="truncate font-semibold text-negative">
-              {metrics.outflowByCurrency.length > 0
-                ? formatCompactList(metrics.outflowByCurrency)
-                : '0.00'}
-            </span>
-          </div>
-          <div class="flex items-baseline justify-between gap-2 border-t border-border pt-0.5">
-            <span class="font-sans text-ink-secondary">Net Δ</span>
-            <span class="truncate font-bold text-ink">
-              {formatCompactList(periodFinalDisplay, true)}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <!-- STOCK KPI 3: Latest EOD Reconciliation -->
-      <div class="min-w-0 px-4 py-2.5">
-        <div class="flex items-center justify-between text-[10px] font-medium text-ink-muted">
-          <span>EOD Reconciliation</span>
-          <span class="num">{accountNode?.latestAssertion?.date ?? '—'}</span>
-        </div>
-        {#if accountNode?.latestAssertion}
-          {@const a = accountNode.latestAssertion}
-          <div
-            class="num mt-1.5 text-[13px] font-bold {a.passed ? 'text-positive' : 'text-negative'}"
-          >
-            {#if a.passed}
-              Δ 0.00 PASS
-            {:else}
-              Δ {formatAmountDisplay(a.difference, { showPlus: true })} {a.currency} MISMATCH
-            {/if}
-          </div>
-          <div class="num mt-0.5 truncate text-[10px] text-ink-muted">
-            Expected {formatAmountDisplay(a.expected, {
-              minDecimals: defaultDisplayDecimals(a.currency),
-            })}
-            {a.currency}
-            {#if !a.passed}
-              · Actual {formatAmountDisplay(a.actual, {
-                minDecimals: defaultDisplayDecimals(a.currency),
-              })}
-            {/if}
-          </div>
-        {:else}
-          <div class="mt-1.5 text-[11.5px] text-ink-muted">No EOD assertion recorded</div>
-          {#if !accountNode?.isVirtual && !ledger.isMutationsLocked}
-            <button
-              type="button"
-              onclick={() => ledger.openNewBalanceAssertion(accountName)}
-              class="mt-1 text-[10.5px] font-medium text-accent hover:underline"
-            >
-              + Record assertion
-            </button>
-          {/if}
-        {/if}
-      </div>
-    {/if}
-  </div>
+  <AccountKpiStrip
+    {accountName}
+    {accountNode}
+    {rootType}
+    {isFlow}
+    {showRawSign}
+    {activeRangePreset}
+    {currentBalances}
+    {periodFinalDisplay}
+    {metrics}
+  />
 
   <!-- Sub-Accounts Drilldown Strip (when viewing a parent account) -->
   {#if accountNode && accountNode.children.length > 0}
@@ -839,218 +356,15 @@
         >
           <span class="font-semibold text-ink">{child.segment}</span>
           <span class="num text-[10.5px] text-ink-secondary">
-            {childBals.length > 0 ? formatCompactList(childBals) : '0'}
+            {childBals.length > 0 ? formatCompactCurrencyList(childBals) : '0'}
           </span>
         </button>
       {/each}
     </div>
   {/if}
 
-  <!-- Minimalist SVG Chart Band (Step-Balance for Stock | Monthly Cadence Bars for Flow) -->
-  {#if showChart && ((isFlow && flowChartGeom) || (!isFlow && stepChartGeom))}
-    <div class="border-b border-border bg-surface px-4 py-2">
-      <div class="mb-1 flex items-center justify-between text-[10.5px] text-ink-muted">
-        <span class="font-semibold text-ink">
-          {#if isFlow}
-            Monthly {rootType === 'expenses' ? 'Spend' : 'Income'} Cadence · {metrics.primaryCurrency}
-          {:else}
-            Running Balance Trajectory · {metrics.primaryCurrency}
-          {/if}
-        </span>
-        <div class="flex items-center gap-3 font-mono text-[10px]">
-          {#if isFlow}
-            <span class="text-warning"
-              >— — Avg {metrics.monthlyAvgFormatted} {metrics.primaryCurrency}/mo</span
-            >
-          {:else}
-            <span class="inline-flex items-center gap-1"
-              ><span class="h-1.5 w-1.5 rounded-full bg-ink"></span>EOD</span
-            >
-            <span class="inline-flex items-center gap-1"
-              ><span class="h-1.5 w-1.5 rounded-full bg-positive"></span>Pass</span
-            >
-            <span class="inline-flex items-center gap-1"
-              ><span class="h-1.5 w-1.5 rounded-full bg-negative"></span>Mismatch</span
-            >
-          {/if}
-          <button
-            type="button"
-            onclick={() => (showChart = false)}
-            class="rounded-[2px] px-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
-            title="Hide chart"
-          >
-            Hide
-          </button>
-        </div>
-      </div>
-
-      {#if isFlow && flowChartGeom}
-        <svg
-          viewBox="0 0 {flowChartGeom.W} {flowChartGeom.H}"
-          class="h-[96px] w-full"
-          role="img"
-          aria-label="Monthly flow bar chart"
-        >
-          <line
-            x1={flowChartGeom.padL}
-            y1={flowChartGeom.padT}
-            x2={flowChartGeom.W - flowChartGeom.padR}
-            y2={flowChartGeom.padT}
-            stroke="var(--border-default)"
-            stroke-width="1"
-            stroke-dasharray="2 2"
-          />
-          <line
-            x1={flowChartGeom.padL}
-            y1={flowChartGeom.avgY}
-            x2={flowChartGeom.W - flowChartGeom.padR}
-            y2={flowChartGeom.avgY}
-            stroke="var(--semantic-warning)"
-            stroke-width="1"
-            stroke-dasharray="4 3"
-            opacity="0.75"
-          />
-          <line
-            x1={flowChartGeom.padL}
-            y1={flowChartGeom.H - flowChartGeom.padB}
-            x2={flowChartGeom.W - flowChartGeom.padR}
-            y2={flowChartGeom.H - flowChartGeom.padB}
-            stroke="var(--border-default)"
-            stroke-width="1"
-          />
-          <text
-            x={flowChartGeom.padL - 6}
-            y={flowChartGeom.padT + 3}
-            text-anchor="end"
-            fill="var(--text-muted)"
-            class="num"
-            font-size="9"
-          >
-            {flowChartGeom.topLabel}
-          </text>
-          <text
-            x={flowChartGeom.padL - 6}
-            y={flowChartGeom.avgY + 3}
-            text-anchor="end"
-            fill="var(--semantic-warning)"
-            class="num"
-            font-size="9"
-          >
-            {flowChartGeom.avgLabel}
-          </text>
-          <text
-            x={flowChartGeom.padL - 6}
-            y={flowChartGeom.H - flowChartGeom.padB + 3}
-            text-anchor="end"
-            fill="var(--text-muted)"
-            class="num"
-            font-size="9"
-          >
-            0
-          </text>
-
-          {#each flowChartGeom.rects as bar (bar.month)}
-            <rect
-              x={bar.x}
-              y={bar.y}
-              width={bar.w}
-              height={bar.h}
-              rx="1.5"
-              fill="var(--text-primary)"
-              opacity={bar.isLatest ? 0.92 : bar.isRecent ? 0.65 : 0.25}
-            >
-              <title>{bar.month}: {bar.formatted} {metrics.primaryCurrency}</title>
-            </rect>
-            <text
-              x={bar.cx}
-              y={Math.max(10, bar.y - 3)}
-              text-anchor="middle"
-              fill="var(--text-secondary)"
-              class="num"
-              font-size="8.5"
-            >
-              {bar.formatted}
-            </text>
-            <text
-              x={bar.cx}
-              y={flowChartGeom.H - 5}
-              text-anchor="middle"
-              fill="var(--text-muted)"
-              class="num"
-              font-size="9"
-            >
-              {bar.month}
-            </text>
-          {/each}
-        </svg>
-      {:else if !isFlow && stepChartGeom}
-        <svg
-          viewBox="0 0 {stepChartGeom.W} {stepChartGeom.H}"
-          class="h-[96px] w-full"
-          role="img"
-          aria-label="Account step balance chart"
-        >
-          {#each stepChartGeom.gridLines as gl (gl.y)}
-            <line
-              x1={stepChartGeom.padL}
-              y1={gl.y}
-              x2={stepChartGeom.W - stepChartGeom.padR}
-              y2={gl.y}
-              stroke="var(--border-default)"
-              stroke-width="1"
-              stroke-dasharray="2 2"
-            />
-            <text
-              x={stepChartGeom.padL - 6}
-              y={gl.y + 3}
-              text-anchor="end"
-              fill="var(--text-muted)"
-              class="num"
-              font-size="9"
-            >
-              {gl.label}
-            </text>
-          {/each}
-
-          <path d={stepChartGeom.areaPath} fill="var(--text-primary)" fill-opacity="0.045" />
-          <path
-            d={stepChartGeom.stepPath}
-            fill="none"
-            stroke="var(--text-primary)"
-            stroke-width="1.5"
-          />
-
-          {#each stepChartGeom.coords as pt (pt.date)}
-            <circle
-              cx={pt.x}
-              cy={pt.y}
-              r={pt.assertion ? 3.5 : 2}
-              fill={pt.assertion === 'pass'
-                ? 'var(--semantic-positive)'
-                : pt.assertion === 'fail'
-                  ? 'var(--semantic-negative)'
-                  : 'var(--text-primary)'}
-              stroke={pt.assertion ? 'var(--bg-surface)' : 'none'}
-              stroke-width="1.5"
-            >
-              <title>{pt.date}: {pt.formatted} {metrics.primaryCurrency}</title>
-            </circle>
-            {#if pt.showLabel}
-              <text
-                x={pt.x}
-                y={stepChartGeom.H - 5}
-                text-anchor="middle"
-                fill="var(--text-muted)"
-                class="num"
-                font-size="8.5"
-              >
-                {pt.date.slice(5)}
-              </text>
-            {/if}
-          {/each}
-        </svg>
-      {/if}
-    </div>
+  {#if showChart && hasChartData}
+    <AccountChartBand {isFlow} {rootType} {metrics} onHide={() => (showChart = false)} />
   {/if}
 
   <!-- Statement Toolbar -->
@@ -1071,7 +385,7 @@
             : 'Exact running balance · Click split/M:N rows to inspect full journal'
           : 'Filtered activity cumulative (from 0)'}
       </span>
-      {#if !showChart && ((isFlow && flowChartGeom) || (!isFlow && stepChartGeom))}
+      {#if !showChart && hasChartData}
         <button
           type="button"
           onclick={() => (showChart = true)}
@@ -1134,23 +448,16 @@
         role="group"
         aria-label="Account view mode"
       >
-        <button
-          type="button"
-          onclick={() => ledger.setAccountViewMode('statement')}
-          aria-pressed={ledger.accountViewMode === 'statement'}
-          class="border-r border-border px-2 py-0.5 {ledger.accountViewMode === 'statement'
-            ? 'bg-ink font-semibold text-surface'
-            : 'text-ink-muted hover:text-ink'}"
+        <span
+          aria-current="page"
+          class="border-r border-border bg-ink px-2 py-0.5 font-semibold text-surface"
         >
           Statement
-        </button>
+        </span>
         <button
           type="button"
           onclick={() => void ledger.drillToTransactions({ accountPrefix: accountName })}
-          aria-pressed={ledger.accountViewMode === 'cards'}
-          class="px-2 py-0.5 {ledger.accountViewMode === 'cards'
-            ? 'bg-ink font-semibold text-surface'
-            : 'text-ink-muted hover:text-ink'}"
+          class="px-2 py-0.5 text-ink-muted hover:text-ink"
         >
           Day Cards
         </button>
@@ -1340,7 +647,6 @@
                   ? 'bg-accent-soft/35 shadow-[inset_2.5px_0_0_0_var(--accent-primary)]'
                   : 'hover:bg-surface-subtle/50'}"
               >
-                <!-- Date (guaranteed single-line) -->
                 <td
                   class="num whitespace-nowrap py-2 pl-4 pr-2.5 align-top text-[11px] text-ink-secondary"
                 >
@@ -1355,7 +661,6 @@
 
                 {#if isFlow}
                   {@const flowCounterparties = getFlowCounterpartyAccounts(analyzed)}
-                  <!-- FLOW COL 2: Self Postings Payee & Detail (never repeats current leaf account name!) -->
                   <td class="px-2.5 py-2 align-top">
                     {#if analyzed.selfPostings.length > 1}
                       <div class="space-y-0.5">
@@ -1436,31 +741,14 @@
                             <span class="num truncate">({exprHero.exprText})</span>
                           {/if}
                           {#each txLinks as link (link)}
-                            {@const linkKind = classifyPostingLink(link)}
-                            <button
-                              type="button"
+                            <LinkBadge
+                              {link}
+                              size="sm"
                               onclick={(e) => {
                                 e.stopPropagation();
                                 void ledger.filterByLink(link);
                               }}
-                              title="Filter linked group: ^{link}"
-                              class="num inline-flex items-center gap-0.5 rounded-[2px] border px-1 text-[9px] font-semibold {linkKind ===
-                              'rf'
-                                ? 'border-exchange/35 bg-exchange-soft text-exchange hover:border-exchange'
-                                : linkKind === 'rep'
-                                  ? 'border-positive/35 bg-positive-soft text-positive hover:border-positive'
-                                  : 'border-accent/35 bg-accent-soft text-accent hover:border-accent'}"
-                            >
-                              <Icon
-                                name={linkKind === 'rf'
-                                  ? 'refund'
-                                  : linkKind === 'rep'
-                                    ? 'repeat'
-                                    : 'link'}
-                                size={8.5}
-                              />
-                              {formatPostingLinkLabel(link)}
-                            </button>
+                            />
                           {/each}
                           {#each tx.tags as tag (tag)}
                             <span
@@ -1479,8 +767,7 @@
                     {/if}
                   </td>
 
-                  <!-- FLOW COL 3: Dedicated Topology Column (M→N / FX / Split) to the left of Paid From -->
-                  <td class="whitespace-nowrap px-2 py-2 align-top text-center">
+                  <td class="whitespace-nowrap px-2 py-2 text-center align-top">
                     {#if analyzed.topology === 'pool-m-n'}
                       <span
                         class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-[9.5px] font-bold text-exchange"
@@ -1510,7 +797,6 @@
                     {/if}
                   </td>
 
-                  <!-- FLOW COL 4: Uniform Paid From / Deposited To (Owner Emoji + Account Name, 1 account per line) -->
                   <td class="px-2.5 py-2 align-top">
                     <div class="flex flex-col gap-0.5">
                       {#each flowCounterparties as accPath (accPath)}
@@ -1529,26 +815,13 @@
                           class="flex max-w-full items-center gap-1.5 text-left text-[11px] text-ink-secondary hover:text-accent"
                           title="Open {accPath}"
                         >
-                          {#if accInfo.ownerEmoji}
-                            <span
-                              class="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[12px] leading-none"
-                            >
-                              {accInfo.ownerEmoji}
-                            </span>
-                          {:else if accInfo.ownerFallback}
-                            <span
-                              class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] bg-surface-subtle font-mono text-[8.5px] font-bold text-ink-secondary"
-                            >
-                              {accInfo.ownerFallback}
-                            </span>
-                          {/if}
+                          <OwnerBadge info={accInfo} size="sm" emptyPlaceholder="none" />
                           <span class="truncate">{accInfo.shortName}</span>
                         </button>
                       {/each}
                     </div>
                   </td>
                 {:else}
-                  <!-- STOCK COL 2: Counterparty & Memo (strict topology honesty!) -->
                   <td class="px-2.5 py-2 align-top">
                     {#if analyzed.topology === 'pool-m-n'}
                       <div class="flex min-w-0 items-center gap-1.5">
@@ -1699,35 +972,17 @@
                     {/if}
                   </td>
 
-                  <!-- STOCK COL 3: Tags & Project -->
                   <td class="px-2.5 py-2 align-top">
                     <div class="flex flex-wrap items-center gap-1">
                       {#each [...new Set(tx.postings.flatMap((p) => p.links ?? []))] as link (link)}
-                        {@const linkKind = classifyPostingLink(link)}
-                        <button
-                          type="button"
+                        <LinkBadge
+                          {link}
+                          size="sm"
                           onclick={(e) => {
                             e.stopPropagation();
                             void ledger.filterByLink(link);
                           }}
-                          title="Filter linked group: ^{link}"
-                          class="num inline-flex items-center gap-0.5 rounded-[2px] border px-1 text-[9px] font-semibold {linkKind ===
-                          'rf'
-                            ? 'border-exchange/35 bg-exchange-soft text-exchange hover:border-exchange'
-                            : linkKind === 'rep'
-                              ? 'border-positive/35 bg-positive-soft text-positive hover:border-positive'
-                              : 'border-accent/35 bg-accent-soft text-accent hover:border-accent'}"
-                        >
-                          <Icon
-                            name={linkKind === 'rf'
-                              ? 'refund'
-                              : linkKind === 'rep'
-                                ? 'repeat'
-                                : 'link'}
-                            size={8.5}
-                          />
-                          {formatPostingLinkLabel(link)}
-                        </button>
+                        />
                       {/each}
                       {#each tx.tags as tag (tag)}
                         <button
@@ -1757,8 +1012,7 @@
                   </td>
                 {/if}
 
-                <!-- Delta / Expense / Income (strictly THIS account's own leg(s), guaranteed single-line!) -->
-                <td class="num whitespace-nowrap px-2.5 py-2 align-top text-right">
+                <td class="num whitespace-nowrap px-2.5 py-2 text-right align-top">
                   {#each analyzed.selfNetByCurrency as itemAmt (itemAmt.currency)}
                     {@const parsed = parseExactDecimal(itemAmt.amount) ?? ZERO_DECIMAL}
                     {@const signed = applyAccountSign(parsed, rootType, showRawSign)}
@@ -1784,8 +1038,7 @@
                   {/each}
                 </td>
 
-                <!-- Running Bal / Period Cumul (dedicated width, zero action-icon collision or currency wrap!) -->
-                <td class="num whitespace-nowrap px-2.5 py-2 align-top text-right">
+                <td class="num whitespace-nowrap px-2.5 py-2 text-right align-top">
                   <div class="space-y-0.5">
                     {#each runningList as rb (rb.currency)}
                       <div class="whitespace-nowrap text-[12px] font-bold text-ink">
@@ -1800,234 +1053,25 @@
                   </div>
                 </td>
 
-                <!-- Dedicated Trailing Row Actions Column -->
-                <td class="whitespace-nowrap py-2 pl-1 pr-3 align-top text-right">
+                <td class="whitespace-nowrap py-2 pl-1 pr-3 text-right align-top">
                   <div
                     class="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 {isSelected
                       ? 'opacity-100'
                       : ''}"
                   >
-                    <button
-                      type="button"
-                      disabled={ledger.isMutationsLocked}
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        ledger.openEditTransaction(tx);
-                      }}
-                      class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-                      title="Edit transaction (Enter / E)"
-                    >
-                      <Icon name="edit" size={11.5} />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ledger.isMutationsLocked}
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        ledger.openDuplicateTransaction(tx);
-                      }}
-                      class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-                      title="Duplicate (D)"
-                    >
-                      <Icon name="copy" size={11.5} />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ledger.isMutationsLocked}
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        ledger.openPostingActions(tx);
-                      }}
-                      class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-accent disabled:opacity-40"
-                      title="Refund / Installment / Repeat (R)"
-                    >
-                      <Icon name="split" size={11.5} />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ledger.isMutationsLocked}
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        void ledger.removeTransaction(tx.id);
-                      }}
-                      class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-negative disabled:opacity-40"
-                      title="Delete"
-                    >
-                      <Icon name="trash" size={11.5} />
-                    </button>
+                    <TxRowActions {tx} iconSize={11.5} />
                   </div>
                 </td>
               </tr>
 
-              <!-- Expanded Balanced Journal Pool Drawer (honest two-sided pool for M:N, splits, and FX!) -->
               {#if isExpandable && isExpanded}
-                <tr class="bg-surface-subtle/50" data-testid="balanced-journal-drawer">
-                  <td colspan={isFlow ? 7 : 6} class="p-0">
-                    <div class="border-l-[2.5px] border-accent px-4 py-2.5">
-                      <div
-                        class="mb-2 flex items-center justify-between border-b border-dashed border-border-strong pb-1 font-mono text-[10px] text-ink-muted"
-                      >
-                        <span>
-                          COMPLETE BALANCED JOURNAL · tx #{tx.id}
-                          {#if analyzed.topology === 'pool-m-n'}
-                            (Unattributed M:N Pool)
-                          {:else if analyzed.topology === 'fx-exchange'}
-                            (Multi-Currency Exchange)
-                          {/if}
-                        </span>
-                        <span class="font-bold text-positive">
-                          {analyzed.isBalancedSingleCurrency ? 'Σ = 0.00 ✓' : 'Balanced ✓'}
-                        </span>
-                      </div>
-
-                      <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                        <!-- Sources (− Outflow) -->
-                        <div class="rounded-[3px] border border-border bg-surface p-2">
-                          <div
-                            class="mb-1 flex items-center justify-between border-b border-border pb-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
-                          >
-                            <span>Sources (− Outflow)</span>
-                            <span>{formatCompactList(analyzed.sourceTotalsByCurrency)}</span>
-                          </div>
-                          <div class="space-y-0.5">
-                            {#each analyzed.sources as leg, lIdx (lIdx)}
-                              {@const lInfo = parsePostingAccountDisplay(
-                                leg.posting.account,
-                                knownOwners,
-                                ownerEmojis,
-                              )}
-                              <div
-                                class="flex items-center justify-between gap-2 rounded-[2px] px-1.5 py-1 text-[11px] {leg.isSelf
-                                  ? 'bg-accent-soft/60 shadow-[inset_2px_0_0_0_var(--accent-primary)]'
-                                  : ''}"
-                              >
-                                <div class="flex min-w-0 items-center gap-1.5">
-                                  {#if lInfo.ownerEmoji}
-                                    <span class="shrink-0 text-[12px] leading-none"
-                                      >{lInfo.ownerEmoji}</span
-                                    >
-                                  {/if}
-                                  <button
-                                    type="button"
-                                    onclick={() => void ledger.openAccountView(leg.posting.account)}
-                                    class="truncate text-left hover:text-accent {leg.isSelf
-                                      ? 'font-bold text-ink'
-                                      : 'text-ink-secondary'}"
-                                    title={leg.posting.account}
-                                  >
-                                    {leg.posting.account}
-                                  </button>
-                                  {#if leg.isSelf}
-                                    <span
-                                      class="num shrink-0 rounded-[2px] border border-accent/45 px-1 text-[8.5px] font-bold text-accent"
-                                    >
-                                      THIS
-                                    </span>
-                                  {:else if analyzed.topology === 'pool-m-n' && analyzed.selfPostings.some((s) => s.exactAmount.mantissa < 0n)}
-                                    <span
-                                      class="num shrink-0 rounded-[2px] border border-border px-1 text-[8.5px] font-semibold text-ink-muted"
-                                    >
-                                      CO-PAYER
-                                    </span>
-                                  {/if}
-                                  {#if leg.posting.payee}
-                                    <span class="truncate text-[10px] text-ink-muted"
-                                      >@{leg.posting.payee}</span
-                                    >
-                                  {/if}
-                                </div>
-                                <span class="num shrink-0 font-bold text-negative">
-                                  {formatAmountDisplay(formatExactDecimal(leg.exactAmount), {
-                                    minDecimals: defaultDisplayDecimals(leg.posting.currency),
-                                  })}
-                                  <span class="ml-0.5 text-[9px] text-ink-muted"
-                                    >{leg.posting.currency}</span
-                                  >
-                                </span>
-                              </div>
-                            {/each}
-                          </div>
-                        </div>
-
-                        <!-- Allocations (+ Inflow) -->
-                        <div class="rounded-[3px] border border-border bg-surface p-2">
-                          <div
-                            class="mb-1 flex items-center justify-between border-b border-border pb-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
-                          >
-                            <span>Allocations (+ Inflow)</span>
-                            <span
-                              >{formatCompactList(analyzed.allocationTotalsByCurrency, true)}</span
-                            >
-                          </div>
-                          <div class="space-y-0.5">
-                            {#each analyzed.allocations as leg, lIdx (lIdx)}
-                              {@const lInfo = parsePostingAccountDisplay(
-                                leg.posting.account,
-                                knownOwners,
-                                ownerEmojis,
-                              )}
-                              <div
-                                class="flex items-center justify-between gap-2 rounded-[2px] px-1.5 py-1 text-[11px] {leg.isSelf
-                                  ? 'bg-accent-soft/60 shadow-[inset_2px_0_0_0_var(--accent-primary)]'
-                                  : ''}"
-                              >
-                                <div class="flex min-w-0 items-center gap-1.5">
-                                  {#if lInfo.ownerEmoji}
-                                    <span class="shrink-0 text-[12px] leading-none"
-                                      >{lInfo.ownerEmoji}</span
-                                    >
-                                  {/if}
-                                  <button
-                                    type="button"
-                                    onclick={() => void ledger.openAccountView(leg.posting.account)}
-                                    class="truncate text-left hover:text-accent {leg.isSelf
-                                      ? 'font-bold text-ink'
-                                      : 'text-ink-secondary'}"
-                                    title={leg.posting.account}
-                                  >
-                                    {leg.posting.account}
-                                  </button>
-                                  {#if leg.isSelf}
-                                    <span
-                                      class="num shrink-0 rounded-[2px] border border-accent/45 px-1 text-[8.5px] font-bold text-accent"
-                                    >
-                                      THIS
-                                    </span>
-                                  {:else if analyzed.topology === 'pool-m-n' && analyzed.selfPostings.some((s) => s.exactAmount.mantissa > 0n)}
-                                    <span
-                                      class="num shrink-0 rounded-[2px] border border-border px-1 text-[8.5px] font-semibold text-ink-muted"
-                                    >
-                                      CO-LEG
-                                    </span>
-                                  {/if}
-                                  {#if leg.posting.payee}
-                                    <span class="truncate text-[10px] text-ink-muted"
-                                      >@{leg.posting.payee}</span
-                                    >
-                                  {/if}
-                                  {#if leg.posting.memo}
-                                    <span class="truncate text-[10px] text-ink-muted"
-                                      >· {leg.posting.memo}</span
-                                    >
-                                  {/if}
-                                </div>
-                                <span class="num shrink-0 font-bold text-positive">
-                                  {formatAmountDisplay(formatExactDecimal(leg.exactAmount), {
-                                    showPlus: true,
-                                    minDecimals: defaultDisplayDecimals(leg.posting.currency),
-                                  })}
-                                  <span class="ml-0.5 text-[9px] text-ink-muted"
-                                    >{leg.posting.currency}</span
-                                  >
-                                </span>
-                              </div>
-                            {/each}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                </tr>
+                <BalancedJournalDrawer
+                  {tx}
+                  {analyzed}
+                  colSpan={isFlow ? 7 : 6}
+                  {knownOwners}
+                  {ownerEmojis}
+                />
               {/if}
             {/if}
           {/each}
@@ -2051,59 +1095,34 @@
     <div class="num flex flex-wrap items-center gap-2">
       {#if !isFlow && exactOpeningAllowed}
         <span class="font-sans text-ink-muted">Opening</span>
-        <strong class="text-ink">{formatCompactList(openingDisplay)}</strong>
+        <strong class="text-ink">{formatCompactCurrencyList(openingDisplay)}</strong>
         <span class="text-ink-muted">+</span>
         <span class="font-sans text-ink-muted">Period Δ</span>
-        <strong class="text-ink">{formatCompactList(periodFinalDisplay, true)}</strong>
+        <strong class="text-ink"
+          >{formatCompactCurrencyList(periodFinalDisplay, { showPlus: true })}</strong
+        >
         <span class="text-ink-muted">=</span>
         <span class="font-sans text-ink-muted">Closing</span>
-        <strong class="text-ink">{formatCompactList(currentBalances)}</strong>
+        <strong class="text-ink">{formatCompactCurrencyList(currentBalances)}</strong>
       {:else}
         <span class="font-sans text-ink-muted">
           {isFlow ? 'Period Total:' : 'Filtered Net:'}
         </span>
-        <strong class="text-ink">{formatCompactList(periodFinalDisplay)}</strong>
+        <strong class="text-ink">{formatCompactCurrencyList(periodFinalDisplay)}</strong>
       {/if}
     </div>
 
     {#if ledger.registerTotalPages > 1}
-      <nav class="flex items-center gap-1" aria-label="Account statement pages">
-        <span class="num mr-1 text-[10.5px] text-ink-muted">
-          {ledger.registerPageStart + 1}–{ledger.registerPageEnd} / {ledger.registerTotalCount}
-        </span>
-        <button
-          type="button"
-          disabled={ledger.registerPage <= 0}
-          onclick={() => goToPage(ledger.registerPage - 1)}
-          class="rounded-[3px] border border-border bg-surface px-1.5 py-0.5 text-[10.5px] hover:border-border-strong disabled:opacity-40"
-        >
-          Prev
-        </button>
-        {#each pageTokens as token (token)}
-          {#if token === 'ellipsis-left' || token === 'ellipsis-right'}
-            <span class="px-1 text-ink-muted">…</span>
-          {:else}
-            <button
-              type="button"
-              onclick={() => goToPage(token)}
-              class="num min-w-[22px] rounded-[3px] border px-1 py-0.5 text-center text-[10.5px] {ledger.registerPage ===
-              token
-                ? 'border-ink bg-ink font-semibold text-surface'
-                : 'border-border bg-surface text-ink-secondary hover:border-border-strong'}"
-            >
-              {token + 1}
-            </button>
-          {/if}
-        {/each}
-        <button
-          type="button"
-          disabled={ledger.registerPage >= ledger.registerTotalPages - 1}
-          onclick={() => goToPage(ledger.registerPage + 1)}
-          class="rounded-[3px] border border-border bg-surface px-1.5 py-0.5 text-[10.5px] hover:border-border-strong disabled:opacity-40"
-        >
-          Next
-        </button>
-      </nav>
+      <PaginationBar
+        page={ledger.registerPage}
+        totalPages={ledger.registerTotalPages}
+        pageStart={ledger.registerPageStart}
+        pageEnd={ledger.registerPageEnd}
+        totalCount={ledger.registerTotalCount}
+        variant="compact"
+        ariaLabel="Account statement pages"
+        onPageChange={goToPage}
+      />
     {:else}
       <span class="num text-[10px] text-ink-muted">Exact BigInt · Zero Rounding</span>
     {/if}

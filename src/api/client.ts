@@ -2,11 +2,11 @@
  * Unified API Client for Ledger Workbench.
  *
  * Automatically detects Tauri v2 (`window.__TAURI_INTERNALS__`) and dispatches typed IPC
- * commands to `src-tauri/`. When running standalone in Vite browser, falls back cleanly
- * to `DemoLedgerBackend`.
+ * commands to `src-tauri/`. When running standalone in Vite browser, lazily loads
+ * `DemoLedgerBackend` in an async chunk so demo code is never bundled into desktop startup.
  */
 
-import { DemoLedgerBackend, type DemoHealthMode } from './mockBackend';
+import type { DemoHealthMode, DemoLedgerBackend } from './mockBackend';
 import type {
   AccountTreeNodeDto,
   AutoBalanceOutcome,
@@ -187,25 +187,153 @@ export class TauriLedgerClient implements LedgerApi {
   }
 }
 
+export class LazyDemoLedgerClient implements LedgerApi {
+  readonly mode = 'demo' as const;
+  private instance: DemoLedgerBackend | null = null;
+  private loadingPromise: Promise<DemoLedgerBackend> | null = null;
+  private readonly loader: () => Promise<DemoLedgerBackend>;
+
+  constructor(
+    loader: () => Promise<DemoLedgerBackend> = () =>
+      import('./mockBackend').then(({ DemoLedgerBackend: Ctor }) => new Ctor()),
+  ) {
+    this.loader = loader;
+  }
+
+  private load(): Promise<DemoLedgerBackend> {
+    if (this.instance) return Promise.resolve(this.instance);
+    if (!this.loadingPromise) {
+      const pending = this.loader()
+        .then((backend) => {
+          this.instance = backend;
+          this.loadingPromise = null;
+          return backend;
+        })
+        .catch((err) => {
+          if (this.loadingPromise === pending) {
+            this.loadingPromise = null;
+          }
+          throw err;
+        });
+      this.loadingPromise = pending;
+    }
+    return this.loadingPromise;
+  }
+
+  setDemoHealthMode(mode: DemoHealthMode): void {
+    if (this.instance) {
+      this.instance.setDemoHealthMode(mode);
+      return;
+    }
+    void this.load()
+      .then((backend) => {
+        backend.setDemoHealthMode(mode);
+      })
+      .catch(() => {});
+  }
+
+  private call<T>(fn: (backend: DemoLedgerBackend) => Promise<T>): Promise<T> {
+    if (this.instance) return fn(this.instance);
+    return this.load().then(fn);
+  }
+
+  getWorkspaceSummary(): Promise<WorkspaceSummaryDto> {
+    return this.call((b) => b.getWorkspaceSummary());
+  }
+
+  getOverview(params?: {
+    asOfDate?: IsoDate;
+    month?: string;
+    filter?: RegisterFilter | null;
+  }): Promise<OverviewDto> {
+    return this.call((b) => b.getOverview(params));
+  }
+
+  getAccountTree(params?: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+  }): Promise<AccountTreeNodeDto[]> {
+    return this.call((b) => b.getAccountTree(params));
+  }
+
+  queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse> {
+    return this.call((b) => b.queryRegister(request));
+  }
+
+  getRegisterFilterOptions(
+    filter: RegisterFilter,
+    asOfDate: IsoDate | null,
+  ): Promise<RegisterFilterOptions> {
+    return this.call((b) => b.getRegisterFilterOptions(filter, asOfDate));
+  }
+
+  getAutocompleteCatalog(): Promise<AutocompleteCatalogDto> {
+    return this.call((b) => b.getAutocompleteCatalog());
+  }
+
+  upsertTransaction(input: UpsertTransactionInput): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertTransaction(input));
+  }
+
+  createTransactionsBatch(input: CreateTransactionsBatchInput): Promise<BatchMutationResultDto> {
+    return this.call((b) => b.createTransactionsBatch(input));
+  }
+
+  deleteTransaction(id: EntityId): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteTransaction(id));
+  }
+
+  createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto> {
+    return this.call((b) => b.createBalanceAssertion(input));
+  }
+
+  deleteBalanceAssertion(id: EntityId): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteBalanceAssertion(id));
+  }
+
+  undoLastAction(): Promise<UndoRedoResultDto> {
+    return this.call((b) => b.undoLastAction());
+  }
+
+  redoLastAction(): Promise<UndoRedoResultDto> {
+    return this.call((b) => b.redoLastAction());
+  }
+
+  reloadWorkspace(): Promise<WorkspaceSummaryDto> {
+    return this.call((b) => b.reloadWorkspace());
+  }
+
+  autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome> {
+    return this.call((b) => b.autoBalancePostings(request));
+  }
+
+  syncLatestFxRates(): Promise<SyncFxRatesResultDto> {
+    return this.call((b) => b.syncLatestFxRates());
+  }
+
+  subscribeEvents(handlers: {
+    onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
+    onValidityChanged?: (health: WorkspaceHealthDto) => void;
+  }): Promise<() => void> {
+    return this.call((b) => b.subscribeEvents(handlers));
+  }
+}
+
 let cachedClient: LedgerApi | null = null;
-let demoBackendRef: DemoLedgerBackend | null = null;
+let demoClientRef: LazyDemoLedgerClient | null = null;
 
 export function getLedgerClient(): LedgerApi {
   if (!cachedClient) {
     if (isTauriRuntime()) {
       cachedClient = new TauriLedgerClient();
     } else {
-      demoBackendRef = new DemoLedgerBackend();
-      cachedClient = demoBackendRef;
+      demoClientRef = new LazyDemoLedgerClient();
+      cachedClient = demoClientRef;
     }
   }
   return cachedClient;
 }
 
 export function setDemoHealthMode(mode: DemoHealthMode): void {
-  demoBackendRef?.setDemoHealthMode(mode);
-}
-
-export function getDemoHealthMode(): DemoHealthMode | null {
-  return demoBackendRef?.getDemoHealthMode() ?? null;
+  demoClientRef?.setDemoHealthMode(mode);
 }

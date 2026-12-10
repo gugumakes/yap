@@ -23,7 +23,6 @@
 
   let workspaceMenuOpen = $state(false);
   let brandBtnEl = $state<HTMLButtonElement | null>(null);
-  let menuEl = $state<HTMLDivElement | null>(null);
 
   const workspaceName = $derived.by(() => {
     const raw = ledger.summary?.workspacePath;
@@ -43,27 +42,6 @@
       ledger.refreshError,
     ),
   );
-
-  $effect(() => {
-    if (!workspaceMenuOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (brandBtnEl?.contains(target) || menuEl?.contains(target)) return;
-      workspaceMenuOpen = false;
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        workspaceMenuOpen = false;
-      }
-    };
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  });
 </script>
 
 <header
@@ -95,12 +73,12 @@
 
       {#if workspaceMenuOpen}
         <div
-          bind:this={menuEl}
           use:portalFloating={{
             reference: brandBtnEl,
             placement: 'bottom-start',
             offset: 6,
             maxHeight: 420,
+            onDismiss: () => (workspaceMenuOpen = false),
           }}
           role="menu"
           data-testid="workspace-popover"
@@ -312,10 +290,7 @@
       disabled={ledger.isMutationsLocked}
       onclick={() =>
         ledger.openNewTransaction(
-          ledger.activePage === 'transactions' ||
-            (ledger.activePage === 'accounts' && ledger.filter.accountPrefix !== null)
-            ? ledger.getSelectedRowDate()
-            : null,
+          ledger.isRegisterActive ? ledger.getSelectedRowDate() : null,
           ledger.filter.accountPrefix,
         )}
       data-testid="new-transaction-btn"
