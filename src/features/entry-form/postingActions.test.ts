@@ -422,6 +422,8 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
 
   test('PostingActionsModal opens RepeatTransactionModal and creates fortnightly batch via create_transactions_batch', async () => {
     await ledger.init();
+    ledger.setRegisterViewPref('days');
+    await ledger.navigate('transactions');
     const firstRow = ledger.getRowAt(0);
     const liveTx = firstRow?.kind === 'transaction' ? firstRow.transaction! : SAMPLE_TX;
 

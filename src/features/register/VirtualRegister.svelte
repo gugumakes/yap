@@ -12,21 +12,38 @@
   import { ledger, REGISTER_VIEW_PAGE_SIZE } from '../../state/ledger.svelte';
   import TxRowActions from '../shared/TxRowActions.svelte';
   import {
+    buildBookshelfLedgerItems,
     buildHorizontalLedgerItems,
     buildRegisterDayBlocks,
+    computeOpenedBookStickySpan,
+    countLoadedDistinctDates,
     createWheelArbitrationState,
     DAY_COLUMN_GAP_PX,
     estimateHorizontalItemStride,
     findBlockIndexForDate,
+    findBookshelfItemIndexForMonth,
     findHorizontalItemIndexForRow,
+    formatMonthFull,
+    formatMonthShort,
     MONTH_DIVIDER_WIDTH_PX,
+    monthDateBounds,
+    OPENED_BOOK_COVER_WIDTH_PX,
+    OPENED_BOOK_ENDCAP_WIDTH_PX,
+    resolveBookSpineWidth,
     resolveDayColumnWidth,
     resolveHorizontalWheelGesture,
+    type BookshelfLedgerItem,
     type DayColumnDensity,
+    type DaySection,
   } from './registerLayout';
 
   const COL_DENSITY_STORAGE_KEY = 'ledger-register-col-density';
   const SCROLLER_HORIZONTAL_PAD_PX = 24; // px-3 = 12px left + 12px right
+  const FLOATING_PRINTER_CLEARANCE_PX = 456;
+  const INITIAL_ROWS_PER_DAY = 60;
+  const DAY_ROWS_STEP = 60;
+  const REGISTER_CHUNK_SIZE = 200;
+  const BUSY_DAY_AUTO_FETCH_CUTOFF = 150;
 
   const DENSITY_OPTIONS: readonly { id: DayColumnDensity; label: string }[] = [
     { id: 'compact', label: 'Compact' },
@@ -52,7 +69,92 @@
   let stretchOffsetPx = $state<number>(0);
   let stretchActive = $state<boolean>(false);
   let stretchReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+  let dayRowLimits = $state<Record<string, number>>({});
   const wheelState = createWheelArbitrationState();
+
+  function sliceDaySections(
+    sections: readonly DaySection[],
+    limit: number,
+  ): { sections: DaySection[]; renderedCount: number; totalLoadedCount: number } {
+    let totalLoadedCount = 0;
+    for (const s of sections) {
+      totalLoadedCount += s.items.length;
+    }
+    if (totalLoadedCount <= limit) {
+      return {
+        sections: sections as DaySection[],
+        renderedCount: totalLoadedCount,
+        totalLoadedCount,
+      };
+    }
+    const sliced: DaySection[] = [];
+    let remaining = limit;
+    for (const s of sections) {
+      if (remaining <= 0) break;
+      if (s.items.length <= remaining) {
+        sliced.push(s);
+        remaining -= s.items.length;
+      } else {
+        sliced.push({ kind: s.kind, items: s.items.slice(0, remaining) });
+        remaining = 0;
+      }
+    }
+    return { sections: sliced, renderedCount: limit, totalLoadedCount };
+  }
+
+  function loadChunkAt(startIndex: number) {
+    if (isBooksMode) {
+      if (!ledger.openArchiveMonth || ledger.archiveMonthTotalCount <= 0) return;
+      const end = Math.min(ledger.archiveMonthTotalCount - 1, startIndex + REGISTER_CHUNK_SIZE - 1);
+      if (end >= startIndex) {
+        void ledger.ensureArchiveMonthRangeLoaded(startIndex, end);
+      }
+    } else {
+      if (ledger.registerPageEnd <= 0) return;
+      const end = Math.min(ledger.registerPageEnd - 1, startIndex + REGISTER_CHUNK_SIZE - 1);
+      if (end >= startIndex) {
+        void ledger.ensureRangeLoaded(startIndex, end);
+      }
+    }
+  }
+
+  function expandDayColumnRows(
+    limitKey: string,
+    currentLimit: number,
+    totalLoadedInDay: number,
+    dayEndIndex: number,
+    hasUnloadedContinuation: boolean,
+  ) {
+    const nextLimit = currentLimit + DAY_ROWS_STEP;
+    dayRowLimits = { ...dayRowLimits, [limitKey]: nextLimit };
+    if (hasUnloadedContinuation && nextLimit >= totalLoadedInDay) {
+      loadChunkAt(dayEndIndex + 1);
+    }
+  }
+
+  function handleDayColBodyScroll(
+    e: Event,
+    limitKey: string,
+    currentLimit: number,
+    renderedCount: number,
+    totalLoadedInDay: number,
+    dayEndIndex: number,
+    hasUnloadedContinuation: boolean,
+  ) {
+    if (renderedCount >= totalLoadedInDay && !hasUnloadedContinuation) return;
+    const target = e.currentTarget as HTMLElement | null;
+    if (!target) return;
+    const distanceToBottom = target.scrollHeight - target.scrollTop - target.clientHeight;
+    if (distanceToBottom <= 120) {
+      expandDayColumnRows(
+        limitKey,
+        currentLimit,
+        totalLoadedInDay,
+        dayEndIndex,
+        hasUnloadedContinuation,
+      );
+    }
+  }
 
   const columnWidthPx = $derived(resolveDayColumnWidth(columnDensity));
   const isCompactDensity = $derived(columnDensity === 'compact');
@@ -66,23 +168,95 @@
   const activeDraftDate = $derived(ledger.activeDraftDate);
   const editingTxId = $derived(ledger.editingTxId);
   const lastPastedTx = $derived(ledger.lastPastedTx);
+  const isBooksMode = $derived(ledger.effectiveRegisterViewMode === 'books');
+  const isPrinterOpen = $derived(ledger.activeModal.kind === 'transaction');
+  const activeSelectedIndex = $derived(
+    isBooksMode ? ledger.archiveMonthSelectedIndex : ledger.selectedRowIndex,
+  );
+
+  function selectRowIndex(idx: number) {
+    if (isBooksMode) {
+      ledger.archiveMonthSelectedIndex = idx;
+    } else {
+      ledger.selectedRowIndex = idx;
+    }
+  }
 
   const dayBlocks = $derived.by(() =>
-    buildRegisterDayBlocks(
-      ledger.registerTotalCount,
-      ledger.registerRows,
-      4,
-      ledger.registerPageStart,
-      ledger.registerPageEnd,
-    ),
+    isBooksMode
+      ? []
+      : buildRegisterDayBlocks(
+          ledger.registerTotalCount,
+          ledger.registerRows,
+          4,
+          ledger.registerPageStart,
+          ledger.registerPageEnd,
+        ),
   );
+
+  const openArchiveBucket = $derived.by(() =>
+    isBooksMode && ledger.openArchiveMonth
+      ? (ledger.activeArchiveYearMonths.find((m) => m.yearMonth === ledger.openArchiveMonth) ??
+        null)
+      : null,
+  );
+
+  const openMonthDayBlocks = $derived.by(() => {
+    if (!isBooksMode || !ledger.openArchiveMonth) return [];
+    const loadedDates = countLoadedDistinctDates(ledger.archiveMonthRows);
+    const maxSkels = openArchiveBucket
+      ? Math.max(0, Math.min(31, openArchiveBucket.dayCount - loadedDates))
+      : 31;
+    return buildRegisterDayBlocks(
+      ledger.archiveMonthTotalCount,
+      ledger.archiveMonthRows,
+      4,
+      0,
+      ledger.archiveMonthTotalCount,
+      maxSkels,
+    );
+  });
 
   const isOutOfFilterDraft = $derived(
     activeDraftDate !== null ? ledger.isDraftDateOutOfRegisterSpan(activeDraftDate) : false,
   );
 
-  const horizontalItems = $derived.by(() =>
-    buildHorizontalLedgerItems(
+  const horizontalItems = $derived.by<BookshelfLedgerItem[]>(() => {
+    if (isBooksMode) {
+      const openYm = ledger.openArchiveMonth;
+      const ymBounds = openYm ? monthDateBounds(openYm) : null;
+      const filterMin = ledger.filter.dateFrom;
+      const filterMax = ledger.filter.dateTo ?? ledger.registerCutoff;
+      const openMin =
+        ymBounds && filterMin && filterMin > ymBounds.start
+          ? filterMin
+          : (ymBounds?.start ?? filterMin);
+      const openMax =
+        ymBounds && filterMax && filterMax < ymBounds.end
+          ? filterMax
+          : (ymBounds?.end ?? filterMax);
+
+      return buildBookshelfLedgerItems({
+        yearMonths: ledger.activeArchiveYearMonths,
+        openMonth: openYm,
+        openMonthDayBlocks,
+        openMonthLoading: ledger.archiveMonthLoading,
+        openMonthError: ledger.archiveMonthError,
+        draftDate: activeDraftDate && !isOutOfFilterDraft ? activeDraftDate : null,
+        sortDirection: ledger.sortDirection,
+        activeYear: ledger.activeArchiveYear,
+        openMonthBounds: {
+          minDate: openMin,
+          maxDate: openMax,
+          allowWhenEmpty: !ledger.hasSliceFilter,
+          hasUnloadedOlderRows: ledger.hasUnloadedOlderRowsInOpenMonth,
+          hasUnloadedNewerRows: ledger.hasUnloadedNewerRowsInOpenMonth,
+        },
+        allowDraftVolume: !ledger.hasSliceFilter,
+      });
+    }
+
+    return buildHorizontalLedgerItems(
       dayBlocks,
       activeDraftDate && !isOutOfFilterDraft ? activeDraftDate : null,
       ledger.sortDirection,
@@ -93,16 +267,31 @@
         hasUnloadedOlderRows: ledger.hasUnloadedOlderRowsOnPage,
         hasUnloadedNewerRows: ledger.hasUnloadedNewerRowsOnPage,
       },
-    ),
+    );
+  });
+
+  const hasPinnedOutOfFilterPreview = $derived(activeDraftDate !== null && isOutOfFilterDraft);
+
+  // Trailing slack when the floating bottom-right NO.80 PRESS is open so rightmost books/columns clear the printer
+  const trailingPrinterSlackPx = $derived(
+    isPrinterOpen && !hasPinnedOutOfFilterPreview ? FLOATING_PRINTER_CLEARANCE_PX : 0,
   );
 
-  // Leading horizontal slack when NO.80 PRESS is docked on Transactions so even Column 0 aligns flush beside the printer
+  // Leading horizontal slack in flat days mode so even Column 0 can align cleanly to the left of NO.80 PRESS
   const leadingAlignSlackPx = $derived.by(() => {
-    if (!activeDraftDate || isOutOfFilterDraft) return 0;
+    if (isBooksMode || !activeDraftDate || isOutOfFilterDraft) return 0;
     const innerWidth = Math.max(0, scrollerClientWidth - SCROLLER_HORIZONTAL_PAD_PX);
-    if (innerWidth <= columnWidthPx) return 0;
-    return innerWidth - columnWidthPx;
+    const visibleLane = Math.max(columnWidthPx, innerWidth - FLOATING_PRINTER_CLEARANCE_PX);
+    if (visibleLane <= columnWidthPx) return 0;
+    return visibleLane - columnWidthPx;
   });
+
+  // Sticky left-spine track spanning the single opened month book so its cover stays pinned while scrolling rightward
+  const openBookStickySpan = $derived.by(() =>
+    isBooksMode && ledger.openArchiveMonth
+      ? computeOpenedBookStickySpan(horizontalItems, columnDensity, leadingAlignSlackPx)
+      : null,
+  );
 
   function goToPage(nextPage: number) {
     void ledger.setRegisterPage(nextPage);
@@ -166,14 +355,18 @@
     const el = scrollEl;
     const density = columnDensity;
     const padStart = leadingAlignSlackPx;
+    const padEnd = trailingPrinterSlackPx;
     const _v = ledger.registerLoadedVersion;
+    const _mv = ledger.archiveMonthLoadedVersion;
     void _v;
+    void _mv;
 
     if (virtualizerInstance && el) {
       virtualizerInstance.setOptions({
         horizontal: true,
         count: items.length,
         paddingStart: padStart,
+        paddingEnd: padEnd,
         getScrollElement: () => el,
         getItemKey: (index: number) => items[index]?.key ?? index,
         estimateSize: (index: number) => estimateHorizontalItemStride(items[index], density),
@@ -183,7 +376,7 @@
     }
   });
 
-  // Auto-scroll target day column flush against the left edge of NO.80 PRESS whenever activeDraftDate or viewport width changes
+  // Auto-scroll target day column or closed month spine clear to the left of NO.80 PRESS whenever activeDraftDate changes
   let lastAlignedDraftKey = '';
   $effect(() => {
     const draft = activeDraftDate;
@@ -194,25 +387,51 @@
     const density = columnDensity;
     const colW = columnWidthPx;
     const clientW = scrollerClientWidth;
+    const booksMode = isBooksMode;
     if (!draft) {
       lastAlignedDraftKey = '';
       return;
     }
     if (outOfSpan || !virtualizerInstance || !el || items.length === 0) return;
-    const key = `${draft}:${items.length}:${ledger.sortDirection}:${padStart}:${colW}:${clientW}`;
+    const key = `${draft}:${items.length}:${ledger.sortDirection}:${padStart}:${colW}:${clientW}:${booksMode}:${ledger.openArchiveMonth ?? ''}`;
     if (key === lastAlignedDraftKey) return;
-    const targetIdx = findBlockIndexForDate(items, draft);
+    let targetIdx = findBlockIndexForDate(items, draft);
+    if (targetIdx < 0 && booksMode) {
+      targetIdx = findBookshelfItemIndexForMonth(items, draft.slice(0, 7));
+    }
     if (targetIdx >= 0) {
       lastAlignedDraftKey = key;
       const innerWidth = Math.max(0, (clientW || el.clientWidth) - SCROLLER_HORIZONTAL_PAD_PX);
+      const visibleLane = isPrinterOpen
+        ? Math.max(colW, innerWidth - FLOATING_PRINTER_CLEARANCE_PX)
+        : innerWidth;
       let itemStart = padStart;
       for (let i = 0; i < targetIdx; i++) {
         itemStart += estimateHorizontalItemStride(items[i], density);
       }
-      const itemWidth = items[targetIdx]?.kind === 'month-divider' ? MONTH_DIVIDER_WIDTH_PX : colW;
-      const targetScrollLeft = Math.max(0, itemStart + itemWidth - innerWidth);
+      const targetItem = items[targetIdx];
+      const itemWidth = targetItem
+        ? estimateHorizontalItemStride(targetItem, density) - DAY_COLUMN_GAP_PX
+        : colW;
+      const targetScrollLeft = Math.max(0, itemStart + itemWidth - visibleLane);
       el.scrollLeft = targetScrollLeft;
       el.dispatchEvent(new Event('scroll'));
+    }
+  });
+
+  // Scroll an opened month book smoothly into view when user clicks its spine
+  let lastOpenedBookSeq = 0;
+  $effect(() => {
+    const openSeq = ledger.archiveMonthOpenSeq;
+    const openYm = ledger.openArchiveMonth;
+    if (openSeq === lastOpenedBookSeq || !openYm || !isBooksMode) return;
+    lastOpenedBookSeq = openSeq;
+    const items = untrack(() => horizontalItems);
+    if (virtualizerInstance && items.length > 0) {
+      const idx = findBookshelfItemIndexForMonth(items, openYm);
+      if (idx >= 0) {
+        virtualizerInstance.scrollToIndex(idx, { align: 'start' });
+      }
     }
   });
 
@@ -286,20 +505,73 @@
     return () => host.removeEventListener('wheel', handleWheel);
   });
 
-  // Trigger windowed page fetching when visible range of day columns changes
+  // Reset per-day vertical expansion caps when switching book, page, view mode, or sort order
+  $effect(() => {
+    const _openYm = ledger.openArchiveMonth;
+    const _page = ledger.registerPage;
+    const _books = isBooksMode;
+    const _sort = ledger.sortDirection;
+    void _openYm;
+    void _page;
+    void _books;
+    void _sort;
+    untrack(() => {
+      if (Object.keys(dayRowLimits).length > 0) {
+        dayRowLimits = {};
+      }
+    });
+  });
+
+  // Trigger bounded windowed page fetching when visible range of day columns changes.
+  // Bounded to at most one 200-row chunk per skeleton, and pauses auto-fetching immediately
+  // after a busy day (>= 150 rows in one column) so opening a dense day never cascades requests.
   $effect(() => {
     if (virtualItems.length === 0 || horizontalItems.length === 0) return;
-    let minRow = Infinity;
-    let maxRow = -1;
+    let minLoadedRow = Infinity;
+    let maxLoadedRow = -1;
+    let firstSkelStart: number | null = null;
+    let firstSkelEnd = -1;
+
     for (const vi of virtualItems) {
       const item = horizontalItems[vi.index];
-      if (item && (item.kind === 'day' || item.kind === 'skeleton')) {
-        if (item.startIndex < minRow) minRow = item.startIndex;
-        if (item.endIndex > maxRow) maxRow = item.endIndex;
+      if (!item) continue;
+      if (item.kind === 'day') {
+        if (item.startIndex < minLoadedRow) minLoadedRow = item.startIndex;
+        if (item.endIndex > maxLoadedRow) maxLoadedRow = item.endIndex;
+      } else if (
+        item.kind === 'skeleton' &&
+        !item.key.startsWith('book-skel:') &&
+        firstSkelStart === null
+      ) {
+        let prevDayCount = 0;
+        for (let k = vi.index - 1; k >= 0; k--) {
+          const prev = horizontalItems[k];
+          if (prev?.kind === 'day') {
+            prevDayCount = prev.txCount + prev.balanceCount;
+            break;
+          }
+          if (prev?.kind === 'opened-book-cover' || prev?.kind === 'closed-spine') {
+            break;
+          }
+        }
+        if (prevDayCount < BUSY_DAY_AUTO_FETCH_CUTOFF) {
+          firstSkelStart = item.startIndex;
+          firstSkelEnd = Math.min(item.endIndex, item.startIndex + REGISTER_CHUNK_SIZE - 1);
+        }
       }
     }
-    if (maxRow >= minRow && minRow !== Infinity) {
-      void ledger.ensureRangeLoaded(minRow, maxRow);
+
+    const reqMin = firstSkelStart !== null ? Math.min(minLoadedRow, firstSkelStart) : minLoadedRow;
+    const reqMax = firstSkelStart !== null ? Math.max(maxLoadedRow, firstSkelEnd) : maxLoadedRow;
+
+    if (reqMax >= reqMin && reqMin !== Infinity) {
+      if (isBooksMode) {
+        if (ledger.openArchiveMonth) {
+          void ledger.ensureArchiveMonthRangeLoaded(reqMin, reqMax);
+        }
+      } else {
+        void ledger.ensureRangeLoaded(reqMin, reqMax);
+      }
     }
   });
 
@@ -309,12 +581,25 @@
     const navSeq = ledger.selectionNavSeq;
     if (navSeq === lastScrolledNavSeq) return;
     lastScrolledNavSeq = navSeq;
-    const idx = untrack(() => ledger.selectedRowIndex);
+    const idx = untrack(() => activeSelectedIndex);
     const items = untrack(() => horizontalItems);
     if (virtualizerInstance && items.length > 0 && idx >= 0) {
       const itemIdx = findHorizontalItemIndexForRow(items, idx);
       if (itemIdx >= 0) {
         virtualizerInstance.scrollToIndex(itemIdx, { align: 'auto' });
+        const span = untrack(() => openBookStickySpan);
+        const el = scrollEl;
+        if (span && el) {
+          let itemStart = untrack(() => leadingAlignSlackPx);
+          const density = untrack(() => columnDensity);
+          for (let i = 0; i < itemIdx; i++) {
+            itemStart += estimateHorizontalItemStride(items[i], density);
+          }
+          const minClearLeft = OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX;
+          if (itemStart > span.startPx && el.scrollLeft > itemStart - minClearLeft) {
+            el.scrollLeft = Math.max(0, itemStart - minClearLeft);
+          }
+        }
         void tick().then(() => {
           const rowNode = scrollEl?.querySelector<HTMLElement>(`[data-row-index="${idx}"]`);
           rowNode?.scrollIntoView?.({ block: 'nearest' });
@@ -332,11 +617,22 @@
   <div
     class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper px-3.5 py-1.5 text-[11px] text-ink-muted"
   >
-    <div class="flex min-w-0 items-center gap-3">
+    <div class="flex min-w-0 flex-wrap items-center gap-2.5">
       <span class="num font-bold text-ink">
-        {ledger.registerTotalCount}
-        {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
+        {#if isBooksMode && ledger.archiveIndex}
+          {ledger.archiveIndex.totalCount}
+          {ledger.archiveIndex.totalCount === 1 ? 'entry' : 'entries'}
+        {:else}
+          {ledger.registerTotalCount}
+          {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
+        {/if}
       </span>
+      {#if isBooksMode && ledger.activeArchiveYearMonths.length > 0}
+        <span class="num text-[10px] uppercase tracking-[0.05em] text-ink-muted">
+          · {ledger.activeArchiveYearMonths.length}
+          {ledger.activeArchiveYearMonths.length === 1 ? 'book' : 'books'}
+        </span>
+      {/if}
       {#if ledger.filter.accountPrefix}
         <button
           type="button"
@@ -347,7 +643,43 @@
           <span>Statement view</span>
         </button>
       {/if}
-      {#if ledger.registerTotalPages > 1}
+      {#if isBooksMode && ledger.archiveYearsForPager.length > 0}
+        <div
+          class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+          role="group"
+          aria-label="Archive year"
+          data-testid="register-year-pager"
+        >
+          <span
+            class="select-none border-r border-border bg-surface-subtle px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          >
+            Year
+          </span>
+          {#each ledger.archiveYearsForPager as year (year)}
+            {@const isDraftYear = !(ledger.archiveIndex?.years ?? []).includes(year)}
+            <button
+              type="button"
+              onclick={() => {
+                ledger.setArchiveYear(year);
+                scrollEl?.scrollTo({ left: 0 });
+              }}
+              aria-pressed={ledger.activeArchiveYear === year}
+              data-archive-year={year}
+              data-draft-year={isDraftYear ? 'true' : undefined}
+              class="num border-r border-border px-2 py-0.5 text-[10.5px] last:border-r-0 {ledger.activeArchiveYear ===
+              year
+                ? isDraftYear
+                  ? 'bg-accent font-bold text-slip'
+                  : 'bg-ink font-bold text-slip'
+                : isDraftYear
+                  ? 'text-accent hover:bg-accent-soft'
+                  : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
+            >
+              {year}
+            </button>
+          {/each}
+        </div>
+      {:else if !isBooksMode && ledger.registerTotalPages > 1}
         <div
           class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1 py-0.5 text-[10.5px] text-ink-secondary"
           data-testid="register-top-pager"
@@ -377,6 +709,19 @@
           </button>
         </div>
       {/if}
+      {#if ledger.isArchiveAutoFlattened}
+        <button
+          type="button"
+          data-testid="auto-flatten-pill"
+          onclick={() => ledger.overrideAutoFlattenToBooks()}
+          class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft/65 px-2 py-0.5 text-[10px] font-bold text-accent hover:border-accent"
+          title="Filtered results auto-expanded into day columns. Click to view monthly books."
+        >
+          <span>Auto-expanded</span>
+          <span class="opacity-60">·</span>
+          <span class="underline decoration-dotted underline-offset-2">View books</span>
+        </button>
+      {/if}
       {#if ownerEmojiEntries.length > 0}
         <div
           class="hidden items-center gap-2.5 text-[10.5px] text-ink-secondary xl:inline-flex"
@@ -393,6 +738,39 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2.5">
+      <!-- Monthly Bookshelf vs Daily Columns view toggle -->
+      <div
+        class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+        role="group"
+        aria-label="Register view mode"
+        data-testid="register-view-mode-toggle"
+      >
+        <button
+          type="button"
+          onclick={() => ledger.setRegisterViewPref('books')}
+          aria-pressed={isBooksMode}
+          data-view-mode="books"
+          title="Monthly bound ledgers with yearly pagination"
+          class="border-r border-border px-2 py-0.5 text-[10.5px] {isBooksMode
+            ? 'bg-ink font-bold text-slip'
+            : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
+        >
+          Books
+        </button>
+        <button
+          type="button"
+          onclick={() => ledger.setRegisterViewPref('days')}
+          aria-pressed={!isBooksMode}
+          data-view-mode="days"
+          title="Continuous horizontal day columns"
+          class="px-2 py-0.5 text-[10.5px] {!isBooksMode
+            ? 'bg-ink font-bold text-slip'
+            : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
+        >
+          Days
+        </button>
+      </div>
+
       <!-- Sort direction -->
       <button
         type="button"
@@ -522,7 +900,214 @@
               )}px; transform: translateX({vItem.start}px);"
             >
               {#if !item || item.kind === 'skeleton'}
-                {@render skeletonDayColumn()}
+                <div class="relative h-full">
+                  {@render skeletonDayColumn()}
+                  {#if item && !item.key.startsWith('book-skel:')}
+                    <div
+                      class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3"
+                    >
+                      <button
+                        type="button"
+                        data-testid="skeleton-load-more"
+                        onclick={() => loadChunkAt(item.startIndex)}
+                        class="pointer-events-auto num rounded-[1.5px] border border-border-strong bg-slip px-2.5 py-1 text-[10.5px] font-bold text-ink shadow-sm hover:border-accent hover:text-accent"
+                      >
+                        Load next entries ({item.startIndex + 1}–{Math.min(
+                          item.endIndex + 1,
+                          item.startIndex + REGISTER_CHUNK_SIZE,
+                        )})
+                      </button>
+                    </div>
+                  {/if}
+                </div>
+              {:else if item.kind === 'opened-book-error'}
+                <section
+                  data-testid="opened-book-error"
+                  data-error-month={item.yearMonth}
+                  role="alert"
+                  class="flex h-full flex-col justify-center gap-3 overflow-hidden rounded-[3px] border border-dashed border-negative/60 bg-paper px-4 py-5 text-center shadow-[0_1px_3px_rgba(28,25,22,0.08)]"
+                  style="width: {columnWidthPx}px;"
+                >
+                  <div
+                    class="mx-auto rounded-[2px] border border-negative/40 bg-negative-soft p-2 text-negative"
+                  >
+                    <Icon name="alert-octagon" size={18} />
+                  </div>
+                  <div class="ink-display text-[15px] text-ink">
+                    Failed to open {item.yearMonth} ledger
+                  </div>
+                  <p class="num text-[11px] leading-[1.45] text-negative">
+                    {item.message}
+                  </p>
+                  <div class="mt-1 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="opened-book-retry"
+                      onclick={() => void ledger.reloadOpenArchiveMonth()}
+                      class="rounded-[1.5px] border border-border-strong bg-slip px-3 py-1 text-[11px] font-bold text-ink hover:bg-surface-hover"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="opened-book-fold"
+                      onclick={() => ledger.closeArchiveMonth()}
+                      class="rounded-[1.5px] border border-border bg-paper px-3 py-1 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+                    >
+                      Fold book
+                    </button>
+                  </div>
+                </section>
+              {:else if item.kind === 'closed-spine'}
+                {@const totalEntries = item.bucket.txCount + item.bucket.balanceCount}
+                {@const spineWidthPx = resolveBookSpineWidth(totalEntries)}
+                {@const isSpineDraftTarget =
+                  !isOutOfFilterDraft &&
+                  activeDraftDate !== null &&
+                  activeDraftDate.slice(0, 7) === item.yearMonth}
+                {@const isSpineJustLanded =
+                  lastPastedTx !== null && lastPastedTx.date.slice(0, 7) === item.yearMonth}
+                <button
+                  type="button"
+                  data-month-spine={item.yearMonth}
+                  data-draft-spine={item.isDraftVolume ? 'true' : undefined}
+                  data-spine-target={isSpineDraftTarget ? 'true' : undefined}
+                  data-spine-landed={isSpineJustLanded ? 'true' : undefined}
+                  disabled={item.isDraftVolume}
+                  onclick={() => {
+                    if (!item.isDraftVolume) {
+                      void ledger.toggleArchiveMonth(item.yearMonth);
+                    }
+                  }}
+                  style="width: {spineWidthPx}px;"
+                  title={item.isDraftVolume
+                    ? `Draft volume ${item.yearMonth} (will be created on save)`
+                    : `Open ${formatMonthFull(item.bucket.month)} ${item.bucket.year} ledger (${totalEntries} ${totalEntries === 1 ? 'entry' : 'entries'}, ${item.bucket.dayCount} ${item.bucket.dayCount === 1 ? 'day' : 'days'})`}
+                  class="book-spine-btn group relative flex h-full cursor-pointer items-stretch overflow-visible rounded-[3px] text-left focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default {isSpineJustLanded
+                    ? 'animate-spine-pulse'
+                    : ''}"
+                >
+                  {#if isSpineJustLanded}
+                    <span
+                      data-testid="spine-landed-badge"
+                      class="animate-stamp-pop num pointer-events-none absolute -top-2 right-1 z-20 rounded-[2px] border border-positive bg-positive px-1.5 py-[1px] text-[10px] font-bold text-slip shadow-sm"
+                    >
+                      {lastPastedTx?.mutationKind === 'update' ? '✓' : '+1'}
+                    </span>
+                  {/if}
+
+                  <!-- Natural Raw-Linen Book Spine (Prototype Parchment Cloth + Double-Line Binding Bands + Right Page Stack) -->
+                  <div
+                    class="relative flex min-w-0 flex-1 flex-col items-center justify-between overflow-hidden rounded-[3px_2px_2px_3px] border py-3 pr-2.5 pl-1.5 text-center {item.isDraftVolume
+                      ? 'border-dashed border-accent bg-paper/90 text-ink shadow-[2px_4px_10px_rgba(24,19,12,0.08)]'
+                      : isSpineDraftTarget
+                        ? 'book-spine-surface book-spine-target border-accent text-ink'
+                        : 'book-spine-surface border-border-strong text-ink group-hover:border-ink-secondary'}"
+                  >
+                    <!-- Top Double-Line Bookbinding Band -->
+                    <div
+                      class="w-[calc(100%-6px)] {item.isDraftVolume
+                        ? 'h-[4px] border-y border-dashed border-accent/45'
+                        : 'book-spine-band'}"
+                    ></div>
+
+                    <!-- Recessed Cream Month Plaque -->
+                    <div
+                      class="mt-2 flex w-[calc(100%-6px)] flex-col items-center rounded-[1.5px] border px-1 py-2 text-center shadow-[inset_0_0_0_1px_var(--bg-paper)] {item.isDraftVolume
+                        ? 'border-dashed border-accent/60 bg-accent-soft/55'
+                        : isSpineDraftTarget
+                          ? 'border-accent bg-slip'
+                          : 'border-border-strong bg-slip'}"
+                    >
+                      <span class="num text-[9px] tracking-[0.08em] text-ink-muted">
+                        {item.bucket.year}
+                      </span>
+                      <span class="ink-display mt-0.5 text-[23px] leading-[1.08] text-ink">
+                        {String(item.bucket.month).padStart(2, '0')}
+                      </span>
+                      <span
+                        class="num mt-0.5 text-[9.5px] font-bold uppercase tracking-[0.14em] {isSpineDraftTarget
+                          ? 'text-accent'
+                          : 'text-ink-secondary'}"
+                      >
+                        {formatMonthShort(item.bucket.month)}
+                      </span>
+                    </div>
+
+                    {#if isSpineDraftTarget}
+                      <div
+                        class="num mt-1.5 rounded-[1.5px] border border-dashed border-accent bg-accent-soft px-1 py-[1px] text-center text-[8.5px] font-bold uppercase tracking-[0.08em] text-accent"
+                      >
+                        {item.isDraftVolume ? 'NEW VOL' : 'TARGET'}
+                      </div>
+                    {/if}
+
+                    <!-- Vertical Spine Title -->
+                    <div class="my-auto flex flex-1 items-center justify-center py-2">
+                      <span
+                        class="num select-none text-[10px] tracking-[0.16em] {item.isDraftVolume
+                          ? 'font-bold text-accent'
+                          : 'text-ink-secondary'}"
+                        style="writing-mode: vertical-rl;"
+                      >
+                        {item.isDraftVolume
+                          ? 'DRAFT LEDGER'
+                          : `${formatMonthFull(item.bucket.month).toUpperCase()} FOLIO`}
+                      </span>
+                    </div>
+
+                    <!-- Spine Entry & Day Counters + Health Micro-Dots -->
+                    <div class="flex flex-col items-center gap-1 pb-1.5">
+                      {#if item.bucket.pendingCount > 0 || item.bucket.failedAssertionCount > 0}
+                        <div class="flex items-center gap-1.5">
+                          {#if item.bucket.pendingCount > 0}
+                            <span
+                              class="h-[6px] w-[6px] rounded-[1px] bg-warning"
+                              title="{item.bucket.pendingCount} pending"
+                            ></span>
+                          {/if}
+                          {#if item.bucket.failedAssertionCount > 0}
+                            <span
+                              class="h-[6px] w-[6px] rounded-[1px] bg-negative"
+                              title="{item.bucket.failedAssertionCount} EOD balance mismatch"
+                            ></span>
+                          {/if}
+                        </div>
+                      {/if}
+                      <span
+                        class="num text-[10.5px] font-bold {item.isDraftVolume
+                          ? 'text-accent'
+                          : 'text-ink'}"
+                      >
+                        {item.isDraftVolume ? '0 tx' : `${totalEntries}`}
+                      </span>
+                      <span class="num text-[9px] uppercase tracking-[0.06em] text-ink-muted">
+                        {item.isDraftVolume ? 'empty' : `${item.bucket.dayCount}d`}
+                      </span>
+                    </div>
+
+                    <!-- Bottom Double-Line Bookbinding Band -->
+                    <div
+                      class="w-[calc(100%-6px)] {item.isDraftVolume
+                        ? 'h-[4px] border-y border-dashed border-accent/45'
+                        : 'book-spine-band'}"
+                    ></div>
+                  </div>
+                </button>
+              {:else if item.kind === 'opened-book-cover'}
+                <!-- Virtualizer slot spacer; interactive sticky book cover renders in the dedicated sticky track below -->
+                <div
+                  class="h-full"
+                  style="width: {OPENED_BOOK_COVER_WIDTH_PX}px;"
+                  aria-hidden="true"
+                ></div>
+              {:else if item.kind === 'opened-book-endcap'}
+                <div
+                  data-opened-book-endcap={item.yearMonth}
+                  style="width: {OPENED_BOOK_ENDCAP_WIDTH_PX}px;"
+                  class="animate-book-spread book-open-endcap h-full rounded-r-[3px] border border-l-0 border-border-strong shadow-[2px_2px_6px_rgba(28,25,22,0.1)] select-none"
+                  aria-hidden="true"
+                ></div>
               {:else if item.kind === 'month-divider'}
                 <div
                   data-month-divider={item.yearMonth}
@@ -585,6 +1170,21 @@
                 {@const weekday = formatIsoWeekday(item.date)}
                 {@const isDraftTarget = !isOutOfFilterDraft && activeDraftDate === item.date}
                 {@const isDayJustPasted = lastPastedTx?.date === item.date}
+                {@const scopeRows = isBooksMode ? ledger.archiveMonthRows : ledger.registerRows}
+                {@const scopeEnd = isBooksMode
+                  ? ledger.archiveMonthTotalCount
+                  : ledger.registerPageEnd}
+                {@const hasUnloadedContinuation =
+                  item.endIndex + 1 < scopeEnd && !scopeRows.has(item.endIndex + 1)}
+                {@const dayLimitKey = `${isBooksMode ? (ledger.openArchiveMonth ?? 'books') : `days:${ledger.registerPage}`}:${item.date}`}
+                {@const baseDayLimit = dayRowLimits[dayLimitKey] ?? INITIAL_ROWS_PER_DAY}
+                {@const selectedWithinDay =
+                  activeSelectedIndex >= item.startIndex && activeSelectedIndex <= item.endIndex
+                    ? activeSelectedIndex - item.startIndex + 1
+                    : 0}
+                {@const effectiveDayLimit = Math.max(baseDayLimit, selectedWithinDay)}
+                {@const slicedDay = sliceDaySections(item.sections, effectiveDayLimit)}
+                {@const remainingLoadedInDay = slicedDay.totalLoadedCount - slicedDay.renderedCount}
                 <section
                   data-day-group={item.date}
                   data-draft-target={isDraftTarget ? 'true' : undefined}
@@ -621,7 +1221,8 @@
                     >
                       <span>
                         {#if item.txCount > 0}
-                          {item.txCount} {item.txCount === 1 ? 'tx' : 'txs'}
+                          {item.txCount}{hasUnloadedContinuation ? '+' : ''}
+                          {item.txCount === 1 && !hasUnloadedContinuation ? 'tx' : 'txs'}
                         {/if}
                         {#if item.txCount > 0 && item.balanceCount > 0}
                           ·
@@ -639,6 +1240,16 @@
                   <!-- Cotton Paper Folio Body with 24px Ruled Lines & Vermilion Spine (Hidden Native Scrollbar + Rubber-Band Edge Stretch) -->
                   <div
                     data-day-col-body={item.date}
+                    onscroll={(e) =>
+                      handleDayColBodyScroll(
+                        e,
+                        dayLimitKey,
+                        effectiveDayLimit,
+                        slicedDay.renderedCount,
+                        slicedDay.totalLoadedCount,
+                        item.endIndex,
+                        hasUnloadedContinuation,
+                      )}
                     class="day-col-scroll paper-ruled ledger-spine min-h-0 flex-1 overflow-y-auto py-2.5 pr-2.5"
                   >
                     <div
@@ -652,12 +1263,12 @@
                         ? `transform: translate3d(0, ${stretchOffsetPx}px, 0);`
                         : undefined}
                     >
-                      {#each item.sections as section, sIdx (`${item.key}:${section.kind}:${sIdx}`)}
+                      {#each slicedDay.sections as section, sIdx (`${item.key}:${section.kind}:${sIdx}`)}
                         {#if section.kind === 'balances'}
                           <div class="flex flex-col gap-1.5">
                             {#each section.items as entry (entry.rowIndex)}
                               {@const bal = entry.row.balanceAssertion!}
-                              {@const isSelected = ledger.selectedRowIndex === entry.rowIndex}
+                              {@const isSelected = activeSelectedIndex === entry.rowIndex}
                               {@const accInfo = parsePostingAccountDisplay(
                                 bal.account,
                                 knownOwners,
@@ -668,7 +1279,7 @@
                                 aria-selected={isSelected}
                                 tabindex="-1"
                                 data-row-index={entry.rowIndex}
-                                onmousedown={() => (ledger.selectedRowIndex = entry.rowIndex)}
+                                onmousedown={() => selectRowIndex(entry.rowIndex)}
                                 class="group flex flex-col gap-1 rounded-[1.5px] border border-dashed px-2.5 py-1.5 text-[11px] {bal.passed
                                   ? 'border-positive/60 bg-positive-soft text-ink'
                                   : 'border-negative/65 bg-negative-soft text-ink'} {isSelected
@@ -747,7 +1358,7 @@
                           <div class="flex flex-col gap-2">
                             {#each section.items as entry (entry.rowIndex)}
                               {@const tx = entry.row.transaction!}
-                              {@const isSelected = ledger.selectedRowIndex === entry.rowIndex}
+                              {@const isSelected = activeSelectedIndex === entry.rowIndex}
                               {@const isDetachedEditing =
                                 editingTxId !== null && editingTxId === tx.id}
                               {@const isCardJustPasted =
@@ -773,7 +1384,7 @@
                                   data-tx-card={tx.id}
                                   data-detached-slot="true"
                                   data-row-index={entry.rowIndex}
-                                  onmousedown={() => (ledger.selectedRowIndex = entry.rowIndex)}
+                                  onmousedown={() => selectRowIndex(entry.rowIndex)}
                                   class="flex flex-col gap-1 rounded-[2px] border border-dashed border-accent bg-accent-soft/55 px-2.5 py-3 text-[11px] text-accent select-none"
                                 >
                                   <div class="flex items-center justify-between gap-2">
@@ -795,7 +1406,7 @@
                                   tabindex="-1"
                                   data-tx-card={tx.id}
                                   data-row-index={entry.rowIndex}
-                                  onmousedown={() => (ledger.selectedRowIndex = entry.rowIndex)}
+                                  onmousedown={() => selectRowIndex(entry.rowIndex)}
                                   ondblclick={() => ledger.openEditTransaction(tx)}
                                   class="group relative flex min-w-0 flex-col rounded-[2px] border border-t-2 px-2.5 py-2 shadow-[0_1px_2px_rgba(28,25,22,0.06)] {isCardJustPasted
                                     ? 'animate-slip-land'
@@ -1103,6 +1714,31 @@
                         {/if}
                       {/each}
 
+                      {#if remainingLoadedInDay > 0 || hasUnloadedContinuation}
+                        <button
+                          type="button"
+                          data-testid="day-col-load-more"
+                          onclick={() =>
+                            expandDayColumnRows(
+                              dayLimitKey,
+                              effectiveDayLimit,
+                              slicedDay.totalLoadedCount,
+                              item.endIndex,
+                              hasUnloadedContinuation,
+                            )}
+                          class="num mt-0.5 flex items-center justify-center gap-1.5 rounded-[1.5px] border border-dashed border-border-strong bg-slip/85 px-2.5 py-1.5 text-[10.5px] font-bold text-ink-secondary hover:border-accent hover:text-accent"
+                        >
+                          {#if remainingLoadedInDay > 0}
+                            <span>
+                              Show more ({slicedDay.renderedCount} / {slicedDay.totalLoadedCount}
+                              loaded{hasUnloadedContinuation ? '+' : ''})
+                            </span>
+                          {:else}
+                            <span>Load next entries ({scopeEnd - item.endIndex - 1} more)</span>
+                          {/if}
+                        </button>
+                      {/if}
+
                       {#if isDraftTarget}
                         {@render pendingPasteSlot()}
                       {/if}
@@ -1112,17 +1748,87 @@
               {/if}
             </div>
           {/each}
+
+          <!-- Sticky Left-Edge Opened Book Spine Track: stays pinned at left while scrolling rightward through the open month -->
+          {#if openBookStickySpan}
+            {@const openEntries =
+              openBookStickySpan.bucket.txCount + openBookStickySpan.bucket.balanceCount}
+            <div
+              data-sticky-book-track={openBookStickySpan.yearMonth}
+              class="pointer-events-none absolute top-0 bottom-0 z-25"
+              style="left: {openBookStickySpan.startPx}px; width: {openBookStickySpan.widthPx}px;"
+            >
+              <div
+                class="pointer-events-auto sticky top-0 left-0 h-full"
+                style="width: {OPENED_BOOK_COVER_WIDTH_PX}px;"
+              >
+                <button
+                  type="button"
+                  data-opened-book={openBookStickySpan.yearMonth}
+                  data-close-month-spine={openBookStickySpan.yearMonth}
+                  data-testid="close-opened-book"
+                  onclick={() => ledger.closeArchiveMonth()}
+                  style="width: {OPENED_BOOK_COVER_WIDTH_PX}px;"
+                  title="Fold {formatMonthFull(openBookStickySpan.bucket.month)} {openBookStickySpan
+                    .bucket.year} book closed"
+                  class="animate-book-spread book-open-cover group flex h-full cursor-pointer flex-col items-center justify-between rounded-l-[3px] rounded-r-[1.5px] border border-ink py-2.5 hover:opacity-92"
+                >
+                  <div class="mx-1.5 h-[4px] w-[70%] border-y border-current/35"></div>
+
+                  <div class="mt-1.5 flex flex-col items-center px-1 text-center">
+                    <span class="num text-[8.5px] opacity-70">
+                      {openBookStickySpan.bucket.year}
+                    </span>
+                    <span class="ink-display mt-0.5 text-[20px] leading-none">
+                      {String(openBookStickySpan.bucket.month).padStart(2, '0')}
+                    </span>
+                    <span
+                      class="num mt-0.5 text-[8.5px] font-bold uppercase tracking-[0.12em] opacity-85"
+                    >
+                      {formatMonthShort(openBookStickySpan.bucket.month)}
+                    </span>
+                  </div>
+
+                  <div class="my-auto flex flex-1 flex-col items-center justify-center gap-2 py-2">
+                    <span
+                      class="num text-[9px] font-bold uppercase tracking-[0.14em] opacity-80 group-hover:opacity-100"
+                      style="writing-mode: vertical-rl;"
+                    >
+                      FOLD BOOK
+                    </span>
+                    <Icon
+                      name="chevron-left"
+                      size={12}
+                      class="opacity-75 group-hover:opacity-100"
+                    />
+                  </div>
+
+                  <div class="flex flex-col items-center gap-0.5 pb-1">
+                    <span class="num text-[9.5px] font-bold">{openEntries}</span>
+                    <span class="num text-[8px] uppercase opacity-70">
+                      {openBookStickySpan.bucket.dayCount}d
+                    </span>
+                  </div>
+
+                  <div class="mx-1.5 h-[4px] w-[70%] border-y border-current/35"></div>
+                </button>
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
 
-    <!-- State C: Pinned Read-Only Out-of-Filter / Out-of-Page Folio Preview Column flush next to NO.80 PRESS -->
+    <!-- State C: Pinned Read-Only Out-of-Filter / Out-of-Page Folio Preview Column flush left of NO.80 PRESS -->
     {#if activeDraftDate && isOutOfFilterDraft}
       {@const preview =
         ledger.draftDatePreview?.date === activeDraftDate ? ledger.draftDatePreview : null}
       {@const previewWeekday = formatIsoWeekday(activeDraftDate)}
       <div
-        class="shrink-0 border-l border-dashed border-border-strong bg-desk py-2.5 pr-[12px] pl-[8px]"
+        data-testid="out-of-filter-folio-preview-lane"
+        class="shrink-0 border-l border-dashed border-border-strong bg-desk py-2.5 pr-[12px] pl-[8px] {isPrinterOpen
+          ? 'mr-[416px] min-[1200px]:mr-[444px]'
+          : ''}"
       >
         <section
           data-testid="out-of-filter-folio-preview"
@@ -1255,7 +1961,7 @@
     {/if}
   </div>
 
-  {#if ledger.registerTotalPages > 1}
+  {#if !isBooksMode && ledger.registerTotalPages > 1}
     <PaginationBar
       page={ledger.registerPage}
       totalPages={ledger.registerTotalPages}

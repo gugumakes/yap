@@ -20,6 +20,8 @@ import type {
   LedgerApi,
   MutationResultDto,
   OverviewDto,
+  RegisterArchiveIndexDto,
+  RegisterArchiveIndexRequest,
   RegisterFilter,
   RegisterFilterOptions,
   RegisterPageRequest,
@@ -47,6 +49,7 @@ export const TAURI_IPC_COMMANDS = {
   getOverview: 'get_overview',
   getAccountTree: 'get_account_tree',
   queryRegister: 'query_register',
+  getRegisterArchiveIndex: 'get_register_archive_index',
   getRegisterFilterOptions: 'get_register_filter_options',
   getAutocompleteCatalog: 'get_autocomplete_catalog',
   upsertTransaction: 'upsert_transaction',
@@ -103,6 +106,10 @@ export class TauriLedgerClient implements LedgerApi {
 
   queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse> {
     return this.invokeCmd(TAURI_IPC_COMMANDS.queryRegister, { request });
+  }
+
+  getRegisterArchiveIndex(request: RegisterArchiveIndexRequest): Promise<RegisterArchiveIndexDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getRegisterArchiveIndex, { request });
   }
 
   getRegisterFilterOptions(
@@ -258,6 +265,10 @@ export class LazyDemoLedgerClient implements LedgerApi {
 
   queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse> {
     return this.call((b) => b.queryRegister(request));
+  }
+
+  getRegisterArchiveIndex(request: RegisterArchiveIndexRequest): Promise<RegisterArchiveIndexDto> {
+    return this.call((b) => b.getRegisterArchiveIndex(request));
   }
 
   getRegisterFilterOptions(

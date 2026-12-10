@@ -19,12 +19,90 @@
     isComposing,
     isEditableTarget,
   } from './lib/shortcuts';
-  import { ledger } from './state/ledger.svelte';
+  import { ledger, type PastedSlipFeedback } from './state/ledger.svelte';
 
   const GO_CHORD_WINDOW_MS = 700;
 
   let lastMainEscapeAt = 0;
   let lastGoKeyAt = 0;
+
+  /**
+   * Animates a freshly torn receipt from the bottom-right NO.80 PRESS slot directly onto its
+   * matching open day column (`[data-day-group]`) or closed monthly ledger spine (`[data-month-spine]`).
+   * Gracefully falls back when reduced-motion is enabled or WAAPI / layout rects are unavailable.
+   */
+  function flyTornSlip(node: HTMLElement, ghost: PastedSlipFeedback) {
+    if (
+      typeof window === 'undefined' ||
+      typeof node.animate !== 'function' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const start = ghost.startRect;
+    const targetEl =
+      document.querySelector<HTMLElement>(`[data-day-group="${ghost.date}"]`) ??
+      document.querySelector<HTMLElement>(`[data-month-spine="${ghost.date.slice(0, 7)}"]`) ??
+      document.querySelector<HTMLElement>(`[data-opened-book="${ghost.date.slice(0, 7)}"]`);
+    const liveRect = targetEl?.getBoundingClientRect();
+    const targetRect =
+      liveRect && liveRect.width > 0 && liveRect.height > 0
+        ? {
+            left: liveRect.left,
+            top: liveRect.top,
+            width: liveRect.width,
+            height: liveRect.height,
+          }
+        : ghost.targetRect;
+
+    if (
+      !start ||
+      start.width <= 0 ||
+      start.height <= 0 ||
+      !targetRect ||
+      targetRect.width <= 0 ||
+      targetRect.height <= 0
+    ) {
+      node.classList.add('animate-slip-tear');
+      return;
+    }
+
+    const startCenterX = start.left + start.width / 2;
+    const startCenterY = start.top + Math.min(start.height * 0.35, 96);
+    const targetCenterX = targetRect.left + targetRect.width / 2;
+    const targetCenterY = targetRect.top + Math.min(targetRect.height * 0.35, 160);
+    const dx = targetCenterX - startCenterX;
+    const dy = targetCenterY - startCenterY;
+
+    const anim = node.animate(
+      [
+        {
+          transform: 'translate3d(0px, 0px, 0px) scale(1) rotate(0deg)',
+          opacity: 1,
+        },
+        {
+          transform: `translate3d(${Math.round(dx * 0.22)}px, ${Math.round(Math.min(dy * 0.25, -30))}px, 0px) scale(0.92) rotate(-2deg)`,
+          opacity: 0.98,
+          offset: 0.28,
+        },
+        {
+          transform: `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0px) scale(0.32) rotate(-5deg)`,
+          opacity: 0,
+        },
+      ],
+      {
+        duration: 330,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'forwards',
+      },
+    );
+
+    return {
+      destroy() {
+        anim.cancel();
+      },
+    };
+  }
 
   $effect(() => {
     if (
@@ -316,35 +394,76 @@
       {/if}
     </main>
 
-    <!-- Non-blocking 240ms Torn-Slip Paste Ghost (plays even after POS closes or resets for Save & New) -->
+    <!-- Non-blocking Dynamic Torn-Slip Flight Ghost (flies from NO.80 PRESS to target Day Column or Month Book Spine) -->
     {#if ledger.tornSlipGhost && ledger.activePage === 'transactions'}
-      {#key ledger.tornSlipGhost.seq}
+      {@const ghost = ledger.tornSlipGhost}
+      {#key ghost.seq}
         <div
+          use:flyTornSlip={ghost}
           aria-hidden="true"
           data-testid="torn-slip-ghost"
-          class="animate-slip-tear pointer-events-none fixed top-[94px] right-[18px] z-45 w-[372px] min-[1200px]:w-[412px]"
+          style={ghost.startRect
+            ? `left: ${Math.round(ghost.startRect.left)}px; top: ${Math.round(ghost.startRect.top)}px; width: ${Math.round(ghost.startRect.width)}px;`
+            : undefined}
+          class="pointer-events-none fixed z-45 {ghost.startRect
+            ? ''
+            : 'right-6 bottom-[120px] w-[380px] min-[1200px]:w-[408px]'}"
         >
+          <div class="serrated-edge-top"></div>
           <div
-            class="rounded-t-[2px] border border-border-strong border-t-2 border-t-positive bg-slip px-3 py-2.5 shadow-lg"
+            class="border-x border-border-strong border-t border-t-positive/40 bg-slip px-3 py-2.5 shadow-xl"
           >
             <div class="flex items-center justify-between gap-2 text-[10px] text-positive">
-              <span class="num font-bold uppercase tracking-[0.08em]">PASTING TO FOLIO</span>
-              <span class="num font-bold">{ledger.tornSlipGhost.date}</span>
+              <span class="num font-bold uppercase tracking-[0.08em]">
+                {ghost.mutationKind === 'update' ? 'UPDATING LEDGER' : 'PASTING TO LEDGER'}
+              </span>
+              <span class="num font-bold">{ghost.date}</span>
             </div>
             <div class="ink-display mt-1 truncate text-[13.5px] text-ink">
-              {ledger.tornSlipGhost.memo || 'Journal Entry'}
+              {ghost.memo || 'Journal Entry'}
             </div>
+            {#if ghost.summaryLine}
+              <div class="num mt-0.5 truncate text-[10.5px] text-ink-muted">
+                {ghost.summaryLine}
+              </div>
+            {/if}
           </div>
           <div class="serrated-edge"></div>
         </div>
       {/key}
     {/if}
 
-    <!-- Right-Docked NO.80 PRESS POS Workbench (split on Transactions, context-preserving drawer on Dashboard/Accounts) -->
+    <!-- Lightweight Retracting NO.80 PRESS Base Ghost (plays 200ms downward slide after normal Save or Cancel) -->
+    {#if ledger.exitingPrinterVisible && ledger.activeModal.kind !== 'transaction'}
+      {#key ledger.exitingPrinterSeq}
+        <div
+          aria-hidden="true"
+          data-testid="pos-printer-retract"
+          class="animate-pos-base-retract pointer-events-none fixed right-4 bottom-0 z-39 w-[396px] max-w-[calc(100vw-24px)] min-[1200px]:w-[424px]"
+        >
+          <div
+            class="rounded-t-[8px] border border-b-0 border-bezel-edge bg-bezel px-3 pt-1.5 pb-2.5 text-[#efe9dc] shadow-[0_-6px_24px_rgba(0,0,0,0.28)]"
+          >
+            <div class="mb-2 h-[6px] rounded-[2px] border border-bezel-edge bg-black/80"></div>
+            <div class="flex items-center gap-2">
+              <span class="h-[6px] w-[6px] rounded-[1px] bg-[#4ec493]/70"></span>
+              <span class="num text-[10px] font-bold uppercase tracking-[0.14em] text-[#efe9dc]">
+                NO.80 PRESS
+              </span>
+              <span class="num text-[9.5px] uppercase tracking-[0.06em] text-[#8f8679]">
+                · DOUBLE-ENTRY TICKET
+              </span>
+            </div>
+          </div>
+        </div>
+      {/key}
+    {/if}
+
+    <!-- Unified Bottom-Right Upward-Feeding NO.80 PRESS POS Printer -->
     {#if ledger.activeModal.kind === 'transaction'}
       {#if ledger.activePage !== 'transactions'}
         <div
-          class="fixed inset-0 z-35 bg-black/25"
+          class="fixed inset-0 z-35 bg-black/15"
           role="presentation"
           onmousedown={(e) => {
             if (e.target === e.currentTarget && ledger.activeModal.kind === 'transaction') {
@@ -356,14 +475,12 @@
 
       <aside
         data-testid="pos-printer-dock"
-        data-dock-mode={ledger.activePage === 'transactions' ? 'split' : 'drawer'}
-        class={ledger.activePage === 'transactions'
-          ? 'relative z-20 flex h-full w-[396px] shrink-0 flex-col border-l border-border-strong bg-desk p-2 min-[1200px]:w-[436px]'
-          : 'fixed top-[42px] right-0 bottom-0 z-40 flex w-[396px] flex-col border-l border-border-strong bg-desk p-2 shadow-2xl min-[1200px]:w-[436px]'}
+        data-dock-mode="corner"
+        class="animate-pos-base-rise fixed right-4 bottom-0 z-40 flex w-[396px] max-w-[calc(100vw-24px)] flex-col justify-end min-[1200px]:w-[424px]"
       >
         {#key `tx:${ledger.activeModal.seq}`}
           <TransactionFormModal
-            presentation={ledger.activePage === 'transactions' ? 'split' : 'drawer'}
+            presentation="corner"
             modalSeq={ledger.activeModal.seq}
             mode={ledger.activeModal.mode}
             initial={ledger.activeModal.initial}
@@ -420,9 +537,14 @@
     <ShortcutsHelpModal />
   {/if}
 
-  <!-- Toast Notifications -->
+  <!-- Toast Notifications (shift to bottom-left while bottom-right NO.80 PRESS is open so keys stay clear) -->
   {#if ledger.toasts.length > 0}
-    <div class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+    <div
+      class="pointer-events-none fixed bottom-4 z-50 flex flex-col gap-2 {ledger.activeModal
+        .kind === 'transaction'
+        ? 'left-4'
+        : 'right-4'}"
+    >
       {#each ledger.toasts as toast (toast.id)}
         <div
           class="pointer-events-auto flex items-center gap-2 rounded-[3px] border border-t-2 px-3 py-2 text-[12px] shadow-lg {toast.tone ===

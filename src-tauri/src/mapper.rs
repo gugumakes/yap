@@ -1,21 +1,23 @@
 //! Pure mapping functions between `ledger_core::Ledger` domain models and Tauri IPC DTOs.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate};
 use ledger_core::{
     compute_net_worth, month_end_date, reconcile_difference_valuation, AccountBalance,
     AccountBalances, AccountId, AccountType, BalanceMap, ExactDecimal, FilteredPostingSummary,
-    FxValuation, Ledger, ValuationConfig, ValuationStatus, ValuedAmount, YearMonth,
+    FxValuation, Ledger, TransactionStatus, ValuationConfig, ValuationStatus, ValuedAmount,
+    YearMonth,
 };
 
 use crate::dto::{
     AutocompleteAccountItemDto, AutocompleteCatalogDto, AutocompletePayeeItemDto,
     AutocompleteProjectItemDto, AutocompleteTagItemDto, CurrencyAmountDto,
     DashboardCategoryItemDto, DashboardMonthPointDto, FxQuoteDisplayDto, OverviewDto,
-    RegisterFilter, RegisterFilterOptionsDto, RegisterPageRequestDto, RegisterPageResponseDto,
-    RegisterRowDto, RegisterRowKindDto, SortDirectionDto, TagFilterScope, ValuationStatusDto,
-    ValuedTotalDto,
+    RegisterArchiveIndexDto, RegisterArchiveIndexRequestDto, RegisterFilter,
+    RegisterFilterOptionsDto, RegisterMonthBucketDto, RegisterPageRequestDto,
+    RegisterPageResponseDto, RegisterRowDto, RegisterRowKindDto, SortDirectionDto, TagFilterScope,
+    ValuationStatusDto, ValuedTotalDto,
 };
 use crate::fx_sync::collect_workspace_fx_currencies;
 
@@ -827,6 +829,78 @@ pub fn query_register_page(
         rows: page_rows,
         final_balance: balances.map(|b| b.final_balance),
     })
+}
+
+pub fn query_register_archive_index(
+    ledger: &Ledger,
+    snapshot_version: u64,
+    req: &RegisterArchiveIndexRequestDto,
+) -> RegisterArchiveIndexDto {
+    #[derive(Default)]
+    struct MonthAccumulator {
+        tx_count: u32,
+        balance_count: u32,
+        pending_count: u32,
+        failed_assertion_count: u32,
+        days: BTreeSet<NaiveDate>,
+    }
+
+    let mut buckets: BTreeMap<(i32, u8), MonthAccumulator> = BTreeMap::new();
+    let mut year_set: BTreeSet<i32> = BTreeSet::new();
+    let mut total_count: u32 = 0;
+
+    for tx_idx in ledger.query_transactions(&req.filter) {
+        if let Some(tx) = ledger.transaction(tx_idx) {
+            let key = (tx.date.year(), tx.date.month() as u8);
+            year_set.insert(key.0);
+            let acc = buckets.entry(key).or_default();
+            acc.days.insert(tx.date);
+            acc.tx_count += 1;
+            if tx.status == TransactionStatus::Pending {
+                acc.pending_count += 1;
+            }
+            total_count += 1;
+        }
+    }
+
+    for assertion in ledger.query_balance_assertions(&req.filter) {
+        let key = (assertion.date.year(), assertion.date.month() as u8);
+        year_set.insert(key.0);
+        let acc = buckets.entry(key).or_default();
+        acc.days.insert(assertion.date);
+        acc.balance_count += 1;
+        if !assertion.passed {
+            acc.failed_assertion_count += 1;
+        }
+        total_count += 1;
+    }
+
+    let mut years: Vec<i32> = year_set.into_iter().collect();
+    let mut months: Vec<RegisterMonthBucketDto> = buckets
+        .into_iter()
+        .map(|((year, month), acc)| RegisterMonthBucketDto {
+            year,
+            month,
+            year_month: format!("{year:04}-{month:02}"),
+            tx_count: acc.tx_count,
+            balance_count: acc.balance_count,
+            day_count: acc.days.len() as u32,
+            pending_count: acc.pending_count,
+            failed_assertion_count: acc.failed_assertion_count,
+        })
+        .collect();
+
+    if req.sort_direction == SortDirectionDto::Desc {
+        years.reverse();
+        months.reverse();
+    }
+
+    RegisterArchiveIndexDto {
+        snapshot_version,
+        total_count,
+        years,
+        months,
+    }
 }
 
 pub fn register_filter_options(

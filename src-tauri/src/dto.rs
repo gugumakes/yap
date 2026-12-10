@@ -105,6 +105,35 @@ pub struct RegisterPageResponseDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct RegisterArchiveIndexRequestDto {
+    pub filter: RegisterFilter,
+    pub sort_direction: SortDirectionDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterMonthBucketDto {
+    pub year: i32,
+    pub month: u8,
+    pub year_month: String,
+    pub tx_count: u32,
+    pub balance_count: u32,
+    pub day_count: u32,
+    pub pending_count: u32,
+    pub failed_assertion_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterArchiveIndexDto {
+    pub snapshot_version: u64,
+    pub total_count: u32,
+    pub years: Vec<i32>,
+    pub months: Vec<RegisterMonthBucketDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ValuedTotalDto {
     pub display_currency: String,
     pub amount: Option<WireDecimal>,

@@ -715,4 +715,38 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const ovRedone = await api.getOverview({ asOfDate: syncRes.date });
     expect(ovRedone.fxQuotes.find((q) => q.currency === 'EUR')?.quoteDate).toBe(syncRes.date);
   });
+
+  test('queryRegister and getRegisterArchiveIndex match balance assertions by date search with Rust parity', async () => {
+    const api = new DemoLedgerBackend();
+    const allRows = await api.queryRegister({
+      filter: { ...EMPTY_REGISTER_FILTER },
+      offset: 0,
+      limit: 200,
+      sortDirection: 'desc',
+    });
+    const balanceRow = allRows.rows.find((r) => r.kind === 'balance' && r.balanceAssertion);
+    expect(balanceRow?.balanceAssertion).toBeDefined();
+    const bal = balanceRow!.balanceAssertion!;
+
+    // Search strictly by the assertion's date string
+    const dateFilter = { ...EMPTY_REGISTER_FILTER, search: bal.date };
+    const pageRes = await api.queryRegister({
+      filter: dateFilter,
+      offset: 0,
+      limit: 200,
+      sortDirection: 'desc',
+    });
+    const archiveRes = await api.getRegisterArchiveIndex({
+      filter: dateFilter,
+      sortDirection: 'desc',
+    });
+
+    const pageBalances = pageRes.rows.filter((r) => r.kind === 'balance');
+    expect(pageBalances.some((r) => r.balanceAssertion?.id === bal.id)).toBe(true);
+    expect(archiveRes.totalCount).toBe(pageRes.totalCount);
+    const ym = bal.date.slice(0, 7);
+    const bucket = archiveRes.months.find((m) => m.yearMonth === ym);
+    expect(bucket).toBeDefined();
+    expect(bucket!.balanceCount).toBeGreaterThanOrEqual(1);
+  });
 });

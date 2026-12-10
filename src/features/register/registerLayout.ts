@@ -1,4 +1,9 @@
-import type { IsoDate, RegisterRowDto } from '../../api/types';
+import type {
+  IsoDate,
+  RegisterFilter,
+  RegisterMonthBucketDto,
+  RegisterRowDto,
+} from '../../api/types';
 import { getRowDate } from '../../lib/ledger/account';
 
 export {
@@ -16,6 +21,87 @@ export type DayColumnDensity = 'compact' | 'standard' | 'wide';
 
 export const DAY_COLUMN_GAP_PX = 12;
 export const MONTH_DIVIDER_WIDTH_PX = 28;
+export const OPENED_BOOK_COVER_WIDTH_PX = 56;
+export const OPENED_BOOK_ENDCAP_WIDTH_PX = 14;
+
+export const MONTH_ABBR_EN = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+] as const;
+
+export const MONTH_FULL_EN = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+export function formatMonthShort(month: number): string {
+  return MONTH_ABBR_EN[month - 1] ?? String(month).padStart(2, '0');
+}
+
+export function formatMonthFull(month: number): string {
+  return MONTH_FULL_EN[month - 1] ?? String(month).padStart(2, '0');
+}
+
+/**
+ * Scales bound ledger spine thickness cleanly by monthly entry volume.
+ */
+export function resolveBookSpineWidth(entryCount: number): number {
+  if (entryCount >= 60) return 88;
+  if (entryCount >= 25) return 78;
+  return 68;
+}
+
+/**
+ * Returns exact `[YYYY-MM-01, YYYY-MM-DD]` calendar bounds for a `YYYY-MM` key (leap-year safe).
+ */
+export function monthDateBounds(yearMonth: string): { start: IsoDate; end: IsoDate } | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(yearMonth);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (!Number.isInteger(year) || month < 1 || month > 12) return null;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    start: `${m[1]}-${m[2]}-01`,
+    end: `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+/**
+ * Intersects a global `RegisterFilter` with a single `YYYY-MM` calendar month window.
+ */
+export function clampFilterToMonth(filter: RegisterFilter, yearMonth: string): RegisterFilter {
+  const bounds = monthDateBounds(yearMonth);
+  if (!bounds) return filter;
+  const dateFrom =
+    filter.dateFrom && filter.dateFrom > bounds.start ? filter.dateFrom : bounds.start;
+  const dateTo = filter.dateTo && filter.dateTo < bounds.end ? filter.dateTo : bounds.end;
+  return {
+    ...filter,
+    dateFrom,
+    dateTo,
+  };
+}
 
 export function resolveDayColumnWidth(density: DayColumnDensity): number {
   switch (density) {
@@ -74,6 +160,33 @@ export type HorizontalLedgerItem =
       date: IsoDate;
     };
 
+export type BookshelfLedgerItem =
+  | HorizontalLedgerItem
+  | {
+      kind: 'closed-spine';
+      key: string;
+      yearMonth: string;
+      bucket: RegisterMonthBucketDto;
+      isDraftVolume?: boolean;
+    }
+  | {
+      kind: 'opened-book-cover';
+      key: string;
+      yearMonth: string;
+      bucket: RegisterMonthBucketDto;
+    }
+  | {
+      kind: 'opened-book-error';
+      key: string;
+      yearMonth: string;
+      message: string;
+    }
+  | {
+      kind: 'opened-book-endcap';
+      key: string;
+      yearMonth: string;
+    };
+
 export interface DraftDayBounds {
   minDate?: IsoDate | null;
   maxDate?: IsoDate | null;
@@ -82,9 +195,28 @@ export interface DraftDayBounds {
   hasUnloadedNewerRows?: boolean;
 }
 
+const DEFAULT_MAX_SKELETON_BLOCKS = 32;
+
+/**
+ * Counts distinct calendar dates present in the loaded rows of `[rangeStart, rangeEnd)`.
+ */
+export function countLoadedDistinctDates(
+  rows: ReadonlyMap<number, RegisterRowDto>,
+  rangeStart = 0,
+  rangeEnd = Infinity,
+): number {
+  const dates = new Set<string>();
+  for (const [idx, row] of rows) {
+    if (idx < rangeStart || idx >= rangeEnd) continue;
+    dates.add(getRowDate(row) ?? 'unknown');
+  }
+  return dates.size;
+}
+
 /**
  * Groups consecutive loaded register rows by calendar date into virtualizable day blocks,
- * while collapsing unloaded row index spans into `chunkCols`-sized skeleton placeholder blocks.
+ * while collapsing unloaded row index spans into bounded skeleton placeholder blocks
+ * (preventing runaway horizontal track bloat on busy single days or huge months).
  * Preserves exact canonical `rowIndex` order across transactions and balance assertions.
  */
 export function buildRegisterDayBlocks(
@@ -93,31 +225,41 @@ export function buildRegisterDayBlocks(
   chunkCols = 4,
   rangeStart = 0,
   rangeEnd = totalCount,
+  maxSkeletonBlocks: number = DEFAULT_MAX_SKELETON_BLOCKS,
 ): RegisterVisualBlock[] {
   if (totalCount <= 0) return [];
   const start = Math.max(0, Math.min(rangeStart, totalCount));
   const end = Math.max(start, Math.min(rangeEnd, totalCount));
   if (start >= end) return [];
   const chunkSize = Math.max(1, chunkCols);
+  const skeletonBudget = Math.max(0, Math.floor(maxSkeletonBlocks));
   const blocks: RegisterVisualBlock[] = [];
 
   let i = start;
   while (i < end) {
     const row = rows.get(i);
     if (!row) {
-      const startIndex = i;
-      let count = 0;
-      while (i < end && count < chunkSize && !rows.has(i)) {
+      const gapStart = i;
+      while (i < end && !rows.has(i)) {
         i++;
-        count++;
       }
-      blocks.push({
-        kind: 'skeleton',
-        key: `skel:${startIndex}`,
-        startIndex,
-        endIndex: i - 1,
-        count,
-      });
+      const gapEnd = i - 1;
+      const gapLen = gapEnd - gapStart + 1;
+      if (skeletonBudget === 0) {
+        continue;
+      }
+      const rawCount = Math.ceil(gapLen / chunkSize);
+      const step = rawCount <= skeletonBudget ? chunkSize : Math.ceil(gapLen / skeletonBudget);
+      for (let cursor = gapStart; cursor <= gapEnd; cursor += step) {
+        const bEnd = Math.min(gapEnd, cursor + step - 1);
+        blocks.push({
+          kind: 'skeleton',
+          key: `skel:${cursor}`,
+          startIndex: cursor,
+          endIndex: bEnd,
+          count: bEnd - cursor + 1,
+        });
+      }
       continue;
     }
 
@@ -266,14 +408,170 @@ export function buildHorizontalLedgerItems(
   return output;
 }
 
+/**
+ * Builds the unified horizontal shelf item list for Bookshelf mode:
+ * - Closed monthly ledger spines (`closed-spine`) for every collapsed month in the active year.
+ * - Inline expansion for the single currently opened month (`opened-book-cover` + day columns + `opened-book-endcap`).
+ * - Optional temporary dashed draft spine when the open POS printer targets an empty month in the active year.
+ */
+export function buildBookshelfLedgerItems(params: {
+  yearMonths: readonly RegisterMonthBucketDto[];
+  openMonth: string | null;
+  openMonthDayBlocks: readonly RegisterVisualBlock[];
+  openMonthLoading: boolean;
+  openMonthError?: string | null;
+  draftDate: IsoDate | null;
+  sortDirection: 'desc' | 'asc';
+  activeYear: number | null;
+  openMonthBounds?: DraftDayBounds;
+  allowDraftVolume?: boolean;
+}): BookshelfLedgerItem[] {
+  const {
+    yearMonths,
+    openMonth,
+    openMonthDayBlocks,
+    openMonthLoading,
+    openMonthError = null,
+    draftDate,
+    sortDirection,
+    activeYear,
+    openMonthBounds,
+    allowDraftVolume = true,
+  } = params;
+
+  const validDraft = draftDate !== null && /^\d{4}-\d{2}-\d{2}$/.test(draftDate) ? draftDate : null;
+  const draftYear = validDraft ? Number(validDraft.slice(0, 4)) : null;
+  const draftYm = validDraft ? validDraft.slice(0, 7) : null;
+  const hasDraftMonthBucket =
+    draftYm !== null && yearMonths.some((bucket) => bucket.yearMonth === draftYm);
+
+  const shouldInsertDraftSpine =
+    allowDraftVolume &&
+    validDraft !== null &&
+    draftYm !== null &&
+    draftYear !== null &&
+    !hasDraftMonthBucket &&
+    (activeYear === null || draftYear === activeYear);
+
+  const draftBucket: RegisterMonthBucketDto | null =
+    shouldInsertDraftSpine && draftYm !== null && draftYear !== null
+      ? {
+          year: draftYear,
+          month: Number(draftYm.slice(5, 7)),
+          yearMonth: draftYm,
+          txCount: 0,
+          balanceCount: 0,
+          dayCount: 0,
+          pendingCount: 0,
+          failedAssertionCount: 0,
+        }
+      : null;
+
+  const output: BookshelfLedgerItem[] = [];
+  let draftSpineInserted = false;
+
+  const pushDraftSpine = () => {
+    if (!draftBucket || draftSpineInserted) return;
+    output.push({
+      kind: 'closed-spine',
+      key: `draft-spine:${draftBucket.yearMonth}`,
+      yearMonth: draftBucket.yearMonth,
+      bucket: draftBucket,
+      isDraftVolume: true,
+    });
+    draftSpineInserted = true;
+  };
+
+  for (const bucket of yearMonths) {
+    if (
+      draftBucket &&
+      !draftSpineInserted &&
+      (sortDirection === 'desc'
+        ? draftBucket.yearMonth > bucket.yearMonth
+        : draftBucket.yearMonth < bucket.yearMonth)
+    ) {
+      pushDraftSpine();
+    }
+
+    if (bucket.yearMonth === openMonth) {
+      output.push({
+        kind: 'opened-book-cover',
+        key: `book-cover:${bucket.yearMonth}`,
+        yearMonth: bucket.yearMonth,
+        bucket,
+      });
+
+      if (openMonthLoading && openMonthDayBlocks.length === 0) {
+        const skelCount = Math.min(3, Math.max(1, bucket.dayCount || 1));
+        for (let k = 0; k < skelCount; k++) {
+          output.push({
+            kind: 'skeleton',
+            key: `book-skel:${bucket.yearMonth}:${k}`,
+            startIndex: 0,
+            endIndex: 0,
+            count: 1,
+          });
+        }
+      } else if (openMonthError && openMonthDayBlocks.length === 0) {
+        output.push({
+          kind: 'opened-book-error',
+          key: `book-err:${bucket.yearMonth}`,
+          yearMonth: bucket.yearMonth,
+          message: openMonthError,
+        });
+      } else {
+        const monthDraft = validDraft && draftYm === bucket.yearMonth ? validDraft : null;
+        const monthItems = buildHorizontalLedgerItems(
+          openMonthDayBlocks,
+          monthDraft,
+          sortDirection,
+          openMonthBounds,
+        );
+        for (const mi of monthItems) {
+          if (mi.kind !== 'month-divider') {
+            output.push(mi);
+          }
+        }
+      }
+
+      output.push({
+        kind: 'opened-book-endcap',
+        key: `book-endcap:${bucket.yearMonth}`,
+        yearMonth: bucket.yearMonth,
+      });
+    } else {
+      output.push({
+        kind: 'closed-spine',
+        key: `spine:${bucket.yearMonth}`,
+        yearMonth: bucket.yearMonth,
+        bucket,
+      });
+    }
+  }
+
+  pushDraftSpine();
+  return output;
+}
+
 export function estimateHorizontalItemStride(
-  item: HorizontalLedgerItem | undefined,
+  item: BookshelfLedgerItem | undefined,
   density: DayColumnDensity,
 ): number {
-  if (item?.kind === 'month-divider') {
-    return MONTH_DIVIDER_WIDTH_PX + DAY_COLUMN_GAP_PX;
+  if (!item) return resolveDayColumnWidth(density) + DAY_COLUMN_GAP_PX;
+  switch (item.kind) {
+    case 'month-divider':
+      return MONTH_DIVIDER_WIDTH_PX + DAY_COLUMN_GAP_PX;
+    case 'closed-spine':
+      return (
+        resolveBookSpineWidth(item.bucket.txCount + item.bucket.balanceCount) + DAY_COLUMN_GAP_PX
+      );
+    case 'opened-book-cover':
+      return OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX;
+    case 'opened-book-endcap':
+      return OPENED_BOOK_ENDCAP_WIDTH_PX + DAY_COLUMN_GAP_PX;
+    default:
+      return resolveDayColumnWidth(density) + DAY_COLUMN_GAP_PX;
   }
-  return resolveDayColumnWidth(density) + DAY_COLUMN_GAP_PX;
 }
 
 /**
@@ -303,7 +601,7 @@ export function findBlockIndexForRow(
  * Finds the horizontal item index (`day` or `skeleton`) containing `rowIndex`.
  */
 export function findHorizontalItemIndexForRow(
-  items: readonly HorizontalLedgerItem[],
+  items: readonly BookshelfLedgerItem[],
   rowIndex: number,
 ): number {
   for (let i = 0; i < items.length; i++) {
@@ -321,7 +619,7 @@ export function findHorizontalItemIndexForRow(
  * Finds the horizontal item index (`day` or `draft-day`) matching `date`.
  */
 export function findBlockIndexForDate(
-  items: readonly HorizontalLedgerItem[],
+  items: readonly BookshelfLedgerItem[],
   date: IsoDate,
 ): number {
   for (let i = 0; i < items.length; i++) {
@@ -331,6 +629,75 @@ export function findBlockIndexForDate(
     }
   }
   return -1;
+}
+
+/**
+ * Finds the horizontal item index (`closed-spine` or `opened-book-cover`) matching `yearMonth`.
+ */
+export function findBookshelfItemIndexForMonth(
+  items: readonly BookshelfLedgerItem[],
+  yearMonth: string,
+): number {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (
+      (item.kind === 'closed-spine' || item.kind === 'opened-book-cover') &&
+      item.yearMonth === yearMonth
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export interface OpenedBookStickySpan {
+  yearMonth: string;
+  bucket: RegisterMonthBucketDto;
+  startPx: number;
+  widthPx: number;
+}
+
+/**
+ * Computes the horizontal pixel span (`startPx`, `widthPx`) for the single opened month book
+ * so its spine cover can use native CSS `position: sticky; left: 0` across all day columns of
+ * that month, staying pinned while scrolling rightward and gliding off smoothly as later books enter.
+ */
+export function computeOpenedBookStickySpan(
+  items: readonly BookshelfLedgerItem[],
+  density: DayColumnDensity,
+  leadingSlackPx = 0,
+): OpenedBookStickySpan | null {
+  let cursorPx = leadingSlackPx;
+  let coverStartPx: number | null = null;
+  let coverYearMonth: string | null = null;
+  let coverBucket: RegisterMonthBucketDto | null = null;
+  let endPx: number | null = null;
+
+  for (const item of items) {
+    const stride = estimateHorizontalItemStride(item, density);
+    if (item.kind === 'opened-book-cover') {
+      coverStartPx = cursorPx;
+      coverYearMonth = item.yearMonth;
+      coverBucket = item.bucket;
+    } else if (item.kind === 'opened-book-endcap' && coverStartPx !== null) {
+      endPx = Math.max(coverStartPx + OPENED_BOOK_COVER_WIDTH_PX, cursorPx - DAY_COLUMN_GAP_PX);
+      break;
+    }
+    cursorPx += stride;
+  }
+
+  if (coverStartPx === null || coverYearMonth === null || coverBucket === null) {
+    return null;
+  }
+
+  const resolvedEndPx =
+    endPx ?? Math.max(coverStartPx + OPENED_BOOK_COVER_WIDTH_PX, cursorPx - DAY_COLUMN_GAP_PX);
+  return {
+    yearMonth: coverYearMonth,
+    bucket: coverBucket,
+    startPx: coverStartPx,
+    widthPx: Math.max(OPENED_BOOK_COVER_WIDTH_PX, resolvedEndPx - coverStartPx),
+  };
 }
 
 export interface DayColumnScrollMetrics {

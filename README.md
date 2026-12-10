@@ -55,6 +55,12 @@ Setting `YAP_WORKSPACE` explicitly overrides the remembered folder for that laun
 
 On macOS, run `cargo tauri build` and open `target/release/bundle/macos/YAP.app` in Finder. Use `cargo tauri build --bundles app` to build just the `.app`.
 
+
+## Screenshots
+
+![transaction-list](assets/screenshot-create.png)
+![transaction-dashboard](assets/screenshot-dashboard.png)
+
 ## Roadmap
 
 - Additional charts for spending, account balances, and projects

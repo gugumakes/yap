@@ -18,14 +18,16 @@ use tauri_plugin_dialog::DialogExt;
 use crate::dto::{
     validate_safe_int, AccountTreeNodeDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto,
     AutocompleteCatalogDto, BatchMutationResultDto, CreateTransactionsBatchInputDto, EntityIdDto,
-    IsoDate, MutationResultDto, OverviewDto, RawBalanceAssertion, RawTransaction, RegisterFilter,
+    IsoDate, MutationResultDto, OverviewDto, RawBalanceAssertion, RawTransaction,
+    RegisterArchiveIndexDto, RegisterArchiveIndexRequestDto, RegisterFilter,
     RegisterFilterOptionsDto, RegisterPageRequestDto, RegisterPageResponseDto,
     SyncFxRatesResultDto, UndoRedoResultDto, WorkspaceSummaryDto,
 };
 use crate::fx_sync::{collect_workspace_fx_currencies, fetch_latest_fx_rates, FetchedFxBatch};
 use crate::mapper::{
     build_autocomplete_catalog, build_overview_with_aggregation, compute_dashboard_aggregation,
-    format_iso_date, parse_iso_date, query_register_page, DashboardAggregation,
+    format_iso_date, parse_iso_date, query_register_archive_index, query_register_page,
+    DashboardAggregation,
 };
 use crate::desktop_workspace::{preference_path, DesktopWorkspaces};
 
@@ -376,6 +378,15 @@ pub fn register_page(
     })
 }
 
+pub fn register_archive_index(
+    manager: &WorkspaceManager,
+    request: &RegisterArchiveIndexRequestDto,
+) -> Result<RegisterArchiveIndexDto, String> {
+    with_readable_ledger(manager, |version, ledger, _| {
+        Ok(query_register_archive_index(ledger, version, request))
+    })
+}
+
 pub fn autocomplete_catalog(manager: &WorkspaceManager) -> Result<AutocompleteCatalogDto, String> {
     with_readable_ledger(manager, |_, ledger, cfg| {
         Ok(build_autocomplete_catalog(ledger, &cfg.display_currency))
@@ -660,6 +671,15 @@ pub fn query_register(
     request: RegisterPageRequestDto,
 ) -> Result<RegisterPageResponseDto, String> {
     register_page(&state.current()?.manager, &request)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_register_archive_index(
+    state: State<'_, DesktopWorkspaces>,
+    request: RegisterArchiveIndexRequestDto,
+) -> Result<RegisterArchiveIndexDto, String> {
+    register_archive_index(&state.current()?.manager, &request)
 }
 
 #[tauri::command]

@@ -36,6 +36,10 @@
   --color-surface-selected: var(--bg-surface-selected);
   --color-bezel: var(--bg-bezel);
   --color-bezel-edge: var(--border-bezel);
+  --color-book-cloth: var(--book-cloth);
+  --color-book-cloth-hover: var(--book-cloth-hover);
+  --color-book-open-cover: var(--book-open-cover);
+  --color-book-open-ink: var(--book-open-ink);
   --color-border: var(--border-default);
   --color-border-strong: var(--border-strong);
   --color-ink: var(--text-primary);
@@ -76,6 +80,10 @@
   --bg-surface-selected: #e6eff9;
   --bg-bezel: #1d1c1a;
   --border-bezel: #35322e;
+  --book-cloth: #ebe4d5;
+  --book-cloth-hover: #f1ebdd;
+  --book-open-cover: #282522;
+  --book-open-ink: #fcfaf3;
   --border-default: #d5cdbd;
   --border-strong: #b8ae9b;
   --paper-ruled: rgba(38, 32, 24, 0.08);
@@ -108,6 +116,10 @@
   --bg-surface-selected: #192432;
   --bg-bezel: #0b0a09;
   --border-bezel: #2c2925;
+  --book-cloth: #24211e;
+  --book-cloth-hover: #2c2824;
+  --book-open-cover: #efe9dc;
+  --book-open-ink: #181715;
   --border-default: #302c27;
   --border-strong: #474139;
   --paper-ruled: rgba(238, 232, 220, 0.06);
@@ -237,6 +249,86 @@ textarea:focus-visible {
   background-repeat: repeat-x;
 }
 
+.serrated-edge-top {
+  display: block;
+  width: 100%;
+  height: 6px;
+  flex-shrink: 0;
+  background-image:
+    linear-gradient(45deg, var(--bg-slip) 36%, transparent 37%),
+    linear-gradient(315deg, var(--bg-slip) 36%, transparent 37%);
+  background-position: 0 0;
+  background-size: 8px 6px;
+  background-repeat: repeat-x;
+}
+
+.book-spine-surface {
+  background-color: var(--book-cloth);
+  box-shadow:
+    inset 5px 0 6px -4px rgba(0, 0, 0, 0.14),
+    inset -4px 0 0 0 var(--bg-paper),
+    inset -5px 0 0 0 var(--border-default),
+    2px 4px 10px rgba(24, 19, 12, 0.1);
+}
+
+.book-spine-btn {
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease,
+    box-shadow 160ms ease,
+    border-color 140ms ease;
+}
+
+.book-spine-btn:hover {
+  transform: translate3d(0, -6px, 0);
+}
+
+.book-spine-btn:hover .book-spine-surface {
+  background-color: var(--book-cloth-hover);
+  box-shadow:
+    inset 5px 0 6px -4px rgba(0, 0, 0, 0.14),
+    inset -4px 0 0 0 var(--bg-paper),
+    inset -5px 0 0 0 var(--border-default),
+    3px 10px 18px rgba(24, 19, 12, 0.16);
+}
+
+.book-spine-target {
+  box-shadow:
+    0 0 0 1.5px var(--accent-primary),
+    inset -4px 0 0 0 var(--bg-paper),
+    inset -5px 0 0 0 var(--accent-primary),
+    3px 8px 16px rgba(29, 78, 133, 0.18);
+}
+
+.book-spine-band {
+  height: 5px;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  opacity: 0.7;
+}
+
+.book-open-cover {
+  background-color: var(--book-open-cover);
+  color: var(--book-open-ink);
+  box-shadow:
+    inset -3px 0 0 rgba(255, 255, 255, 0.08),
+    6px 0 16px rgba(28, 25, 22, 0.22);
+}
+
+.book-open-endcap {
+  background-color: var(--book-cloth);
+  box-shadow: inset 4px 0 0 0 var(--bg-paper);
+}
+
+.paper-chute {
+  overflow: clip;
+  padding: 6px 8px 0;
+}
+
+.rising-receipt {
+  background: transparent;
+}
+
 .day-col-scroll {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -319,6 +411,150 @@ textarea:focus-visible {
 
 .animate-slip-land {
   animation: slipLand 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes posBaseRise {
+  0% {
+    opacity: 0.7;
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes posBaseRetract {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0.5;
+    transform: translate3d(0, 108%, 0);
+  }
+}
+
+@keyframes posPaperRiseA {
+  0% {
+    transform: translate3d(0, 102%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes posPaperRiseB {
+  0% {
+    transform: translate3d(0, 102%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bookSpreadIn {
+  0% {
+    opacity: 0.45;
+    transform: translate3d(-10px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes spineLandPulse {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  38% {
+    transform: translate3d(0, -6px, 0) scale(1.02);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes stampPopFade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.86);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.04);
+  }
+  75% {
+    opacity: 1;
+    transform: translate3d(0, -8px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.96);
+  }
+}
+
+@keyframes posLedFlashA {
+  0% {
+    transform: scale(1.55);
+    box-shadow: 0 0 12px rgba(78, 196, 147, 1);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 5px rgba(78, 196, 147, 0.65);
+  }
+}
+
+@keyframes posLedFlashB {
+  0% {
+    transform: scale(1.55);
+    box-shadow: 0 0 12px rgba(78, 196, 147, 1);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 5px rgba(78, 196, 147, 0.65);
+  }
+}
+
+.animate-pos-base-rise {
+  animation: posBaseRise 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-pos-base-retract {
+  animation: posBaseRetract 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.animate-paper-rise-initial {
+  animation: posPaperRiseA 280ms cubic-bezier(0.22, 1, 0.36, 1) 45ms both;
+}
+
+.animate-paper-rise-a {
+  animation: posPaperRiseA 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-paper-rise-b {
+  animation: posPaperRiseB 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-book-spread {
+  animation: bookSpreadIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-spine-pulse {
+  animation: spineLandPulse 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-stamp-pop {
+  animation: stampPopFade 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-led-flash-a {
+  animation: posLedFlashA 320ms ease-out;
+}
+
+.animate-led-flash-b {
+  animation: posLedFlashB 320ms ease-out;
 }
 
 /* Subtle ledger paper scrollbars */

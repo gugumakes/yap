@@ -110,6 +110,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_overview,
             commands::get_account_tree,
             commands::query_register,
+            commands::get_register_archive_index,
             commands::get_register_filter_options,
             commands::get_autocomplete_catalog,
             commands::upsert_transaction,
@@ -356,6 +357,7 @@ mod tests {
             "get_overview",
             "get_account_tree",
             "query_register",
+            "get_register_archive_index",
             "get_register_filter_options",
             "get_autocomplete_catalog",
             "upsert_transaction",
@@ -2140,5 +2142,121 @@ mod tests {
         assert_eq!(overview.as_of_date, earliest.to_string());
         assert_eq!(overview.monthly_series.len(), 1);
         assert_eq!(overview.monthly_series[0].month, overview.month);
+    }
+
+    #[test]
+    fn register_archive_index_groups_by_year_and_month_with_counts_and_sort_order() {
+        let (_dir, state) = sample_disk_state();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2025, 11, 20),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Pending,
+                seq: None,
+                project: Some("Legacy".into()),
+                tags: vec![],
+                memo: "Prior year pending".into(),
+                postings: vec![
+                    posting("Assets:Bank:CMB", "-120", "CNY", None, &[]),
+                    posting("Expenses:Food:Groceries", "120", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 4, 10),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "April groceries".into(),
+                postings: vec![
+                    posting("Assets:Bank:CMB", "-80", "CNY", None, &[]),
+                    posting("Expenses:Food:Groceries", "80", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "May groceries".into(),
+                postings: vec![
+                    posting("Assets:Bank:CMB", "-95", "CNY", None, &[]),
+                    posting("Expenses:Food:Groceries", "95", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        commands::add_balance_assertion(
+            &state.manager,
+            RawBalanceAssertion {
+                id: EntityId::UNASSIGNED,
+                date: d(2025, 11, 25),
+                account: "Assets:Bank:CMB".into(),
+                amount: dec("999999"),
+                currency: "CNY".into(),
+            },
+        )
+        .unwrap();
+
+        let desc_idx = commands::register_archive_index(
+            &state.manager,
+            &crate::dto::RegisterArchiveIndexRequestDto {
+                filter: RegisterFilter::default(),
+                sort_direction: crate::dto::SortDirectionDto::Desc,
+            },
+        )
+        .unwrap();
+        assert_eq!(desc_idx.years, vec![2026, 2025]);
+        assert_eq!(desc_idx.total_count, 4);
+        assert_eq!(
+            desc_idx
+                .months
+                .iter()
+                .map(|m| m.year_month.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2026-05", "2026-04", "2025-11"]
+        );
+        let nov_2025 = desc_idx
+            .months
+            .iter()
+            .find(|b| b.year_month == "2025-11")
+            .unwrap();
+        assert_eq!(nov_2025.tx_count, 1);
+        assert_eq!(nov_2025.balance_count, 1);
+        assert_eq!(nov_2025.day_count, 2);
+        assert_eq!(nov_2025.pending_count, 1);
+        assert_eq!(nov_2025.failed_assertion_count, 1);
+
+        let asc_idx = commands::register_archive_index(
+            &state.manager,
+            &crate::dto::RegisterArchiveIndexRequestDto {
+                filter: RegisterFilter {
+                    project: Some("Legacy".into()),
+                    ..Default::default()
+                },
+                sort_direction: crate::dto::SortDirectionDto::Asc,
+            },
+        )
+        .unwrap();
+        assert_eq!(asc_idx.years, vec![2025]);
+        assert_eq!(asc_idx.total_count, 1);
+        assert_eq!(asc_idx.months.len(), 1);
+        assert_eq!(asc_idx.months[0].balance_count, 0);
+        assert_eq!(asc_idx.months[0].tx_count, 1);
     }
 }

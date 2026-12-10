@@ -1,16 +1,29 @@
 import { describe, expect, test } from 'bun:test';
-import type { RegisterRowDto } from '../../api/types';
 import {
+  EMPTY_REGISTER_FILTER,
+  type RegisterMonthBucketDto,
+  type RegisterRowDto,
+} from '../../api/types';
+import {
+  buildBookshelfLedgerItems,
   buildHorizontalLedgerItems,
   buildRegisterDayBlocks,
+  clampFilterToMonth,
+  computeOpenedBookStickySpan,
   createWheelArbitrationState,
+  DAY_COLUMN_GAP_PX,
   detectKnownOwners,
   estimateHorizontalItemStride,
   findBlockIndexForDate,
   findBlockIndexForRow,
+  findBookshelfItemIndexForMonth,
   findHorizontalItemIndexForRow,
   formatHeroAmount,
+  monthDateBounds,
+  OPENED_BOOK_COVER_WIDTH_PX,
+  OPENED_BOOK_ENDCAP_WIDTH_PX,
   parsePostingAccountDisplay,
+  resolveBookSpineWidth,
   resolveDayColumnWidth,
   resolveHorizontalWheelAction,
   resolveHorizontalWheelGesture,
@@ -456,5 +469,168 @@ describe('registerLayout helpers', () => {
       expect(dec.action).toBe('absorb-boundary');
       expect(dec.stretchPx).toBeLessThan(0);
     }
+  });
+
+  test('bookshelf layout helpers: spine widths, leap-year month bounds, filter clamping, and inline single-month book expansion', () => {
+    expect(resolveBookSpineWidth(5)).toBe(68);
+    expect(resolveBookSpineWidth(24)).toBe(68);
+    expect(resolveBookSpineWidth(25)).toBe(78);
+    expect(resolveBookSpineWidth(59)).toBe(78);
+    expect(resolveBookSpineWidth(60)).toBe(88);
+
+    expect(monthDateBounds('2024-02')).toEqual({ start: '2024-02-01', end: '2024-02-29' });
+    expect(monthDateBounds('2026-02')).toEqual({ start: '2026-02-01', end: '2026-02-28' });
+    expect(monthDateBounds('invalid')).toBeNull();
+
+    expect(
+      clampFilterToMonth(
+        { ...EMPTY_REGISTER_FILTER, dateFrom: '2026-10-10', dateTo: '2026-11-15' },
+        '2026-10',
+      ),
+    ).toMatchObject({ dateFrom: '2026-10-10', dateTo: '2026-10-31' });
+    expect(
+      clampFilterToMonth(
+        { ...EMPTY_REGISTER_FILTER, dateFrom: '2026-10-10', dateTo: '2026-11-15' },
+        '2026-11',
+      ),
+    ).toMatchObject({ dateFrom: '2026-11-01', dateTo: '2026-11-15' });
+
+    const buckets: RegisterMonthBucketDto[] = [
+      {
+        year: 2026,
+        month: 11,
+        yearMonth: '2026-11',
+        txCount: 10,
+        balanceCount: 2,
+        dayCount: 6,
+        pendingCount: 1,
+        failedAssertionCount: 0,
+      },
+      {
+        year: 2026,
+        month: 10,
+        yearMonth: '2026-10',
+        txCount: 30,
+        balanceCount: 0,
+        dayCount: 12,
+        pendingCount: 0,
+        failedAssertionCount: 0,
+      },
+    ];
+
+    const closedShelf = buildBookshelfLedgerItems({
+      yearMonths: buckets,
+      openMonth: null,
+      openMonthDayBlocks: [],
+      openMonthLoading: false,
+      draftDate: '2026-12-05',
+      sortDirection: 'desc',
+      activeYear: 2026,
+    });
+    expect(closedShelf.map((i) => `${i.kind}:${'yearMonth' in i ? i.yearMonth : ''}`)).toEqual([
+      'closed-spine:2026-12',
+      'closed-spine:2026-11',
+      'closed-spine:2026-10',
+    ]);
+    expect(closedShelf[0]?.kind === 'closed-spine' && closedShelf[0].isDraftVolume).toBe(true);
+    expect(estimateHorizontalItemStride(closedShelf[1], 'standard')).toBe(68 + DAY_COLUMN_GAP_PX);
+    expect(estimateHorizontalItemStride(closedShelf[2], 'standard')).toBe(78 + DAY_COLUMN_GAP_PX);
+
+    const openRows = new Map<number, RegisterRowDto>([
+      [0, txRow(1, '2026-11-28')],
+      [1, txRow(2, '2026-11-12')],
+    ]);
+    const openBlocks = buildRegisterDayBlocks(2, openRows, 4);
+    const expandedShelf = buildBookshelfLedgerItems({
+      yearMonths: buckets,
+      openMonth: '2026-11',
+      openMonthDayBlocks: openBlocks,
+      openMonthLoading: false,
+      draftDate: '2026-11-20',
+      sortDirection: 'desc',
+      activeYear: 2026,
+      openMonthBounds: { minDate: '2026-11-01', maxDate: '2026-11-30' },
+    });
+    expect(
+      expandedShelf.map((i) =>
+        i.kind === 'day' || i.kind === 'draft-day'
+          ? `${i.kind}:${i.date}`
+          : `${i.kind}:${'yearMonth' in i ? i.yearMonth : ''}`,
+      ),
+    ).toEqual([
+      'opened-book-cover:2026-11',
+      'day:2026-11-28',
+      'draft-day:2026-11-20',
+      'day:2026-11-12',
+      'opened-book-endcap:2026-11',
+      'closed-spine:2026-10',
+    ]);
+    expect(estimateHorizontalItemStride(expandedShelf[0], 'standard')).toBe(
+      OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    );
+    expect(estimateHorizontalItemStride(expandedShelf[4], 'standard')).toBe(
+      OPENED_BOOK_ENDCAP_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    );
+    expect(findBookshelfItemIndexForMonth(expandedShelf, '2026-11')).toBe(0);
+    expect(findBookshelfItemIndexForMonth(expandedShelf, '2026-10')).toBe(5);
+
+    const stickySpan = computeOpenedBookStickySpan(expandedShelf, 'standard', 0);
+    expect(stickySpan).not.toBeNull();
+    expect(stickySpan?.yearMonth).toBe('2026-11');
+    expect(stickySpan?.startPx).toBe(0);
+    expect(stickySpan?.widthPx).toBe(
+      OPENED_BOOK_COVER_WIDTH_PX +
+        DAY_COLUMN_GAP_PX +
+        3 * (resolveDayColumnWidth('standard') + DAY_COLUMN_GAP_PX) -
+        DAY_COLUMN_GAP_PX,
+    );
+    expect(computeOpenedBookStickySpan(closedShelf, 'standard', 0)).toBeNull();
+
+    // Opened book error state renders opened-book-error between cover and endcap
+    const errShelf = buildBookshelfLedgerItems({
+      yearMonths: buckets,
+      openMonth: '2026-11',
+      openMonthDayBlocks: [],
+      openMonthLoading: false,
+      openMonthError: 'Disk read failed',
+      draftDate: null,
+      sortDirection: 'desc',
+      activeYear: 2026,
+    });
+    expect(errShelf.map((i) => i.kind)).toEqual([
+      'opened-book-cover',
+      'opened-book-error',
+      'opened-book-endcap',
+      'closed-spine',
+    ]);
+  });
+
+  test('P1 #1: buildRegisterDayBlocks bounds horizontal skeletons for busy single days and 100k-row months', () => {
+    // 1. 1,200 rows all on one day with 200 rows loaded and maxSkeletonBlocks=0 emits 1 day block & 0 skeletons
+    const singleDayRows = new Map<number, RegisterRowDto>();
+    for (let i = 0; i < 200; i++) {
+      singleDayRows.set(i, txRow(i + 1, '2026-11-15'));
+    }
+    const singleDayBlocks = buildRegisterDayBlocks(1200, singleDayRows, 4, 0, 1200, 0);
+    expect(singleDayBlocks).toHaveLength(1);
+    expect(singleDayBlocks[0]?.kind).toBe('day');
+
+    // 2. 100,000-row month across 28 days with 201 rows loaded across 2 days emits <= 28 blocks (NOT 24,954!)
+    const hugeMonthRows = new Map<number, RegisterRowDto>();
+    for (let i = 0; i < 200; i++) {
+      hugeMonthRows.set(i, txRow(i + 1, '2026-02-28'));
+    }
+    hugeMonthRows.set(200, txRow(201, '2026-02-27'));
+    const hugeBlocks = buildRegisterDayBlocks(100_000, hugeMonthRows, 4, 0, 100_000, 26);
+    expect(hugeBlocks.length).toBeLessThanOrEqual(28);
+    expect(hugeBlocks.filter((b) => b.kind === 'day')).toHaveLength(2);
+    const skeletons = hugeBlocks.filter((b) => b.kind === 'skeleton');
+    expect(skeletons.length).toBeLessThanOrEqual(26);
+    expect(skeletons[0]?.startIndex).toBe(201);
+    expect(skeletons.at(-1)?.endIndex).toBe(99_999);
+
+    // 3. Default budget caps even an unbounded 100,000-row flat gap to <= 32 skeletons
+    const defaultCapped = buildRegisterDayBlocks(100_000, hugeMonthRows, 4);
+    expect(defaultCapped.filter((b) => b.kind === 'skeleton').length).toBeLessThanOrEqual(32);
   });
 });

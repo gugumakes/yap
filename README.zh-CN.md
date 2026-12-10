@@ -55,6 +55,11 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 
 在 macOS 上运行 `cargo tauri build`，然后在 Finder 中打开 `target/release/bundle/macos/YAP.app`。只需生成 `.app` 时，可运行 `cargo tauri build --bundles app`。
 
+## 屏幕截图
+
+![transaction-list](assets/screenshot-create.png)
+![transaction-dashboard](assets/screenshot-dashboard.png)
+
 ## 路线图
 
 - 更多展示收支、账户余额和项目支出的图表

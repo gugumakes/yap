@@ -56,8 +56,11 @@ import type {
   OverviewDto,
   PostingDto,
   ProjectDto,
+  RegisterArchiveIndexDto,
+  RegisterArchiveIndexRequest,
   RegisterFilter,
   RegisterFilterOptions,
+  RegisterMonthBucketDto,
   RegisterPageRequest,
   RegisterPageResponse,
   RegisterRowDto,
@@ -1296,30 +1299,9 @@ export class DemoLedgerBackend implements LedgerApi {
       });
     }
 
-    const includeBalances =
-      !filter.project &&
-      !filter.tag &&
-      !filter.payee &&
-      !filter.link &&
-      !filter.status &&
-      !filter.kind;
-    if (includeBalances) {
+    if (this.shouldIncludeBalances(filter)) {
       for (const bal of assertionStatuses) {
-        if (filter.dateFrom && bal.date < filter.dateFrom) continue;
-        if (filter.dateTo && bal.date > filter.dateTo) continue;
-        if (
-          filter.accountPrefix &&
-          bal.account !== filter.accountPrefix &&
-          !bal.account.startsWith(`${filter.accountPrefix}:`)
-        ) {
-          continue;
-        }
-        if (filter.search) {
-          const q = filter.search.toLowerCase();
-          const hay =
-            `balance assertion ${bal.account} ${bal.currency} ${bal.expected}`.toLowerCase();
-          if (!hay.includes(q)) continue;
-        }
+        if (!this.matchesBalanceFilter(bal, filter)) continue;
         combined.push({
           date: bal.date,
           kindOrder: 2,
@@ -1346,6 +1328,124 @@ export class DemoLedgerBackend implements LedgerApi {
       offset,
       rows: slice,
       finalBalance: account ? amounts(totals.keys()) : undefined,
+    };
+  }
+
+  private shouldIncludeBalances(filter: RegisterFilter): boolean {
+    return (
+      !filter.project &&
+      !filter.tag &&
+      !filter.payee &&
+      !filter.link &&
+      !filter.status &&
+      !filter.kind
+    );
+  }
+
+  private matchesBalanceFilter(bal: BalanceAssertionStatusDto, filter: RegisterFilter): boolean {
+    if (filter.dateFrom && bal.date < filter.dateFrom) return false;
+    if (filter.dateTo && bal.date > filter.dateTo) return false;
+    if (
+      filter.accountPrefix &&
+      bal.account !== filter.accountPrefix &&
+      !bal.account.startsWith(`${filter.accountPrefix}:`)
+    ) {
+      return false;
+    }
+    if (filter.search && filter.search.trim()) {
+      const q = filter.search.trim().toLowerCase();
+      const hay =
+        `balance assertion ${bal.date} ${bal.account} ${bal.currency} ${bal.expected}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  async getRegisterArchiveIndex(
+    request: RegisterArchiveIndexRequest,
+  ): Promise<RegisterArchiveIndexDto> {
+    const { filter, sortDirection } = request;
+    const assertionStatuses = this.evaluateAllBalanceAssertions();
+
+    interface MonthAcc {
+      year: number;
+      month: number;
+      yearMonth: string;
+      txCount: number;
+      balanceCount: number;
+      pendingCount: number;
+      failedAssertionCount: number;
+      days: Set<IsoDate>;
+    }
+
+    const buckets = new Map<string, MonthAcc>();
+    const years = new Set<number>();
+    let totalCount = 0;
+
+    const touchBucket = (date: IsoDate): MonthAcc => {
+      const year = Number(date.slice(0, 4));
+      const month = Number(date.slice(5, 7));
+      const yearMonth = date.slice(0, 7);
+      years.add(year);
+      let acc = buckets.get(yearMonth);
+      if (!acc) {
+        acc = {
+          year,
+          month,
+          yearMonth,
+          txCount: 0,
+          balanceCount: 0,
+          pendingCount: 0,
+          failedAssertionCount: 0,
+          days: new Set([date]),
+        };
+        buckets.set(yearMonth, acc);
+      } else {
+        acc.days.add(date);
+      }
+      return acc;
+    };
+
+    for (const tx of this.transactions) {
+      if (!this.matchesTxFilter(tx, filter)) continue;
+      const acc = touchBucket(tx.date);
+      acc.txCount += 1;
+      if (tx.status === 'pending') acc.pendingCount += 1;
+      totalCount += 1;
+    }
+
+    if (this.shouldIncludeBalances(filter)) {
+      for (const bal of assertionStatuses) {
+        if (!this.matchesBalanceFilter(bal, filter)) continue;
+        const acc = touchBucket(bal.date);
+        acc.balanceCount += 1;
+        if (!bal.passed) acc.failedAssertionCount += 1;
+        totalCount += 1;
+      }
+    }
+
+    const sortedYears = [...years].sort((a, b) => (sortDirection === 'asc' ? a - b : b - a));
+    const sortedMonths: RegisterMonthBucketDto[] = [...buckets.values()]
+      .sort((a, b) => {
+        const cmp = a.yearMonth.localeCompare(b.yearMonth);
+        return sortDirection === 'asc' ? cmp : -cmp;
+      })
+      .map((acc) => ({
+        year: acc.year,
+        month: acc.month,
+        yearMonth: acc.yearMonth,
+        txCount: acc.txCount,
+        balanceCount: acc.balanceCount,
+        dayCount: acc.days.size,
+        pendingCount: acc.pendingCount,
+        failedAssertionCount: acc.failedAssertionCount,
+      }));
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      totalCount,
+      years: sortedYears,
+      months: sortedMonths,
     };
   }
 

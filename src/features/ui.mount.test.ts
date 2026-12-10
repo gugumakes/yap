@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { EMPTY_REGISTER_FILTER, type RegisterRowDto } from '../api/types';
 import App from '../App.svelte';
 import DateInput from '../lib/components/DateInput.svelte';
 import TagTokenInput from '../lib/components/TagTokenInput.svelte';
@@ -14,8 +15,16 @@ import VirtualRegister from './register/VirtualRegister.svelte';
 
 const mountedApps: Record<string, unknown>[] = [];
 
-function firstRegisterTransaction() {
-  const row = [...ledger.registerRows.values()].find((r) => r.kind === 'transaction');
+async function firstRegisterTransaction() {
+  const cached = [...ledger.registerRows.values()].find((r) => r.kind === 'transaction');
+  if (cached?.transaction) return cached.transaction;
+  const page = await ledger.api.queryRegister({
+    filter: { ...EMPTY_REGISTER_FILTER },
+    offset: 0,
+    limit: 20,
+    sortDirection: 'desc',
+  });
+  const row = page.rows.find((r) => r.kind === 'transaction');
   if (!row?.transaction) throw new Error('Expected a transaction in the demo register');
   return row.transaction;
 }
@@ -45,6 +54,8 @@ afterEach(async () => {
   ledger.closeCommandPalette(false);
   ledger.closeShortcutsHelp(false);
   ledger.closeModal();
+  ledger.closeArchiveMonth();
+  ledger.setRegisterViewPref('books');
   ledger.activePage = 'dashboard';
   ledger.accountsOwnerTab = '__all__';
   document.body.innerHTML = '';
@@ -108,6 +119,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
   test('day-grouped card register groups by day, omits running/final balance clutter, places tags bottom-left & project bottom-right, keeps payee on posting, and renders per-posting owner emojis', async () => {
     await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.navigate('transactions');
     await ledger.resetFilter();
     await ledger.setFilter({
       accountPrefix: 'Assets:Cash',
@@ -272,7 +285,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(createTarget.textContent).toContain('Save Transaction');
 
     // Edit mode
-    const firstTx = firstRegisterTransaction();
+    const firstTx = await firstRegisterTransaction();
     const editTarget = mountTarget();
     const editInst = mount(TransactionFormModal, {
       target: editTarget,
@@ -339,6 +352,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const inst = mount(App, { target });
     mountedApps.push(inst);
     await ledger.init();
+    ledger.setRegisterViewPref('days');
     await ledger.navigate('transactions');
     await tick();
     flushSync();
@@ -430,7 +444,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     await tick();
     flushSync();
 
-    const firstTx = firstRegisterTransaction();
+    const firstTx = await firstRegisterTransaction();
     const beforeCount = ledger.summary!.txCount;
 
     // 1. Open Edit modal on an existing transaction
@@ -581,6 +595,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
   test('register filter choices follow the cutoff and the other active filters across FilterBar and AccountsPage', async () => {
     await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.navigate('transactions');
     await ledger.resetFilter();
     const target = mountTarget();
     mountedApps.push(mount(FilterBar, { target }), mount(AccountsPage, { target }));
@@ -649,6 +665,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
   test('Issue #2: FilterBar native date inputs default Date from to empty and Date to to todayIso(), update immediately on input, guard partial years & badInput, and suppress duplicate change updates', async () => {
     await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.navigate('transactions');
     await ledger.resetFilter();
 
     const unfilteredCount = ledger.registerTotalCount;
@@ -1070,7 +1088,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
   test('Issue #5: SplitDateInput supports split Y/M/D, numeric-only guard, weekday display, date shortcuts, no -1/+1 buttons, and hints moved below', async () => {
     await ledger.init();
-    const existingTx = firstRegisterTransaction();
+    const existingTx = await firstRegisterTransaction();
     const seededTx = { ...existingTx, date: '2026-01-31' };
 
     const target = mountTarget();
@@ -1588,6 +1606,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const inst = mount(App, { target });
     mountedApps.push(inst);
     await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.navigate('transactions');
     await tick();
     flushSync();
 
@@ -1875,6 +1895,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const inst = mount(App, { target });
     mountedApps.push(inst);
     await ledger.init();
+    ledger.setRegisterViewPref('days');
     await ledger.navigate('transactions');
     await tick();
     flushSync();
@@ -2727,7 +2748,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     flushSync();
 
     try {
-      // 1. Open New Transaction on Dashboard -> opens as context-preserving drawer with "Open in Journal"
+      // 1. Open New Transaction on Dashboard -> unified bottom-right corner NO.80 PRESS with "Open in Journal"
       expect(ledger.activePage).toBe('dashboard');
       expect(target.querySelector('[data-testid="pos-printer-dock"]')).toBeNull();
 
@@ -2736,21 +2757,23 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       flushSync();
       const dockOnDash = target.querySelector<HTMLElement>('[data-testid="pos-printer-dock"]')!;
       expect(dockOnDash).toBeTruthy();
-      expect(dockOnDash.dataset.dockMode).toBe('drawer');
+      expect(dockOnDash.dataset.dockMode).toBe('corner');
+      expect(target.querySelector('[data-testid="pos-rising-receipt"]')).toBeTruthy();
+      expect(target.querySelector('[data-testid="pos-printer-base"]')).toBeTruthy();
 
       const memoEl = target.querySelector<HTMLInputElement>('#tx-memo')!;
       memoEl.value = 'Carry draft into journal split';
       memoEl.dispatchEvent(new Event('input', { bubbles: true }));
       flushSync();
 
-      // Clicking "Open in Journal" switches to split workbench on Transactions WITHOUT losing draft
+      // Clicking "Open in Journal" switches to Transactions keeping the SAME unified bottom-right printer WITHOUT losing draft
       target.querySelector<HTMLButtonElement>('[data-testid="open-in-journal-btn"]')!.click();
       await tick();
       flushSync();
       expect(ledger.activePage).toBe('transactions');
       expect(
         target.querySelector<HTMLElement>('[data-testid="pos-printer-dock"]')?.dataset.dockMode,
-      ).toBe('split');
+      ).toBe('corner');
       expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
         'Carry draft into journal split',
       );
@@ -2758,6 +2781,12 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       await tick();
       flushSync();
       expect(target.querySelector('[data-testid="pos-printer-dock"]')).toBeNull();
+      expect(target.querySelector('[data-testid="pos-printer-retract"]')).toBeTruthy();
+
+      // Switch to flat Days view to verify continuous horizontal day-column wheel arbitration & 3-state date sync
+      ledger.setRegisterViewPref('days');
+      await tick();
+      flushSync();
 
       // 2. Wheel arbitration on horizontal scroller + ArrowRight / ArrowLeft day-column jumping
       const scroller = target.querySelector<HTMLDivElement>(
@@ -2867,7 +2896,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       expect(ledger.getSelectedRowDate()).toBe(date0);
 
       // 3. Edit existing transaction -> State A detached slot, then State B empty draft-day, then State C out-of-filter preview
-      const existingTx = firstRegisterTransaction();
+      const existingTx = await firstRegisterTransaction();
       ledger.openEditTransaction(existingTx);
       await tick();
       flushSync();
@@ -3125,6 +3154,354 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       if (width) Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', width);
       else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientWidth');
       ledger.closeModal();
+      await ledger.resetFilter();
+      await ledger.navigate('dashboard');
+    }
+  });
+
+  test('Monthly Ledger Bookshelf: closed spines by default, single-month accordion lazy load, yearly pagination, smart auto-flatten, and unified rising NO.80 PRESS save/save-and-new animations', async () => {
+    const height = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientHeight');
+    const width = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 640,
+    });
+    Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 1360,
+    });
+
+    const target = mountTarget();
+    const inst = mount(App, { target });
+    mountedApps.push(inst);
+    await ledger.init();
+    await ledger.resetFilter();
+    ledger.setRegisterViewPref('books');
+    ledger.navigate('transactions');
+    await tick();
+    flushSync();
+
+    try {
+      // 1. Default Transactions opens as closed monthly ledger books with yearly pager and 0 loaded open-month rows
+      expect(target.querySelector('[data-testid="register-year-pager"]')).toBeTruthy();
+      expect(target.querySelector('[data-archive-year="2026"]')).toBeTruthy();
+      expect(target.querySelector('[data-month-spine="2026-11"]')).toBeTruthy();
+      expect(target.querySelector('[data-month-spine="2026-10"]')).toBeTruthy();
+      expect(target.querySelector('[data-month-spine="2026-09"]')).toBeTruthy();
+      expect(target.querySelector('[data-opened-book]')).toBeNull();
+      expect(ledger.archiveMonthRows.size).toBe(0);
+
+      // 2. Clicking 2026-10 spine opens ONLY October inline while November remains visible & closed on the left,
+      //    and mounts the sticky opened-book track spanning all October day columns
+      target.querySelector<HTMLButtonElement>('[data-month-spine="2026-10"]')!.click();
+      await new Promise((r) => setTimeout(r, 20));
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-sticky-book-track="2026-10"]')).toBeTruthy();
+      expect(target.querySelector('[data-opened-book="2026-10"]')).toBeTruthy();
+      expect(target.querySelector('[data-day-group^="2026-10"]')).toBeTruthy();
+      expect(target.querySelector('[data-month-spine="2026-11"]')).toBeTruthy();
+      expect(ledger.archiveMonthRows.size).toBeGreaterThan(0);
+
+      // Clicking 2026-11 spine folds 2026-10 and opens ONLY 2026-11 (single open month accordion)
+      target.querySelector<HTMLButtonElement>('[data-month-spine="2026-11"]')!.click();
+      await new Promise((r) => setTimeout(r, 20));
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-opened-book="2026-11"]')).toBeTruthy();
+      expect(target.querySelector('[data-opened-book="2026-10"]')).toBeNull();
+      expect(target.querySelector('[data-day-group^="2026-11"]')).toBeTruthy();
+
+      // Clicking the open book cover folds it closed and releases loaded month rows
+      target.querySelector<HTMLButtonElement>('[data-testid="close-opened-book"]')!.click();
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-opened-book]')).toBeNull();
+      expect(target.querySelector('[data-month-spine="2026-11"]')).toBeTruthy();
+      expect(target.querySelector('[data-month-spine="2026-10"]')).toBeTruthy();
+      expect(ledger.archiveMonthRows.size).toBe(0);
+
+      // 3. Filtering a specific Project auto-flattens into Day Columns with quiet override pill
+      await ledger.setFilter({ project: 'Tokyo Autumn Trip' });
+      await tick();
+      flushSync();
+      const autoPill = target.querySelector<HTMLButtonElement>('[data-testid="auto-flatten-pill"]');
+      expect(autoPill).toBeTruthy();
+      expect(target.querySelector('[data-month-spine]')).toBeNull();
+      expect(target.querySelector('[data-day-group]')).toBeTruthy();
+
+      // Clicking "View books" overrides back into Bookshelf mode for the filtered result
+      autoPill!.click();
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-testid="auto-flatten-pill"]')).toBeNull();
+      expect(target.querySelector('[data-month-spine="2026-10"]')).toBeTruthy();
+
+      // Clear filter back to full Bookshelf
+      await ledger.resetFilter();
+      await tick();
+      flushSync();
+
+      // 4. Unified bottom-right rising NO.80 PRESS: targets closed book spine, Save & New feeds next slip, Save retracts printer
+      ledger.openNewTransaction('2026-10-15');
+      await tick();
+      flushSync();
+      const receiptBefore = target.querySelector<HTMLElement>(
+        '[data-testid="pos-rising-receipt"]',
+      )!;
+      expect(receiptBefore.dataset.feedSeq).toBe('0');
+      expect(
+        target.querySelector('[data-month-spine="2026-10"][data-spine-target="true"]'),
+      ).toBeTruthy();
+
+      const memoEl = target.querySelector<HTMLInputElement>('#tx-memo')!;
+      const acc1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 account"]')!;
+      const acc2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 account"]')!;
+      const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
+      const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
+
+      memoEl.value = 'Bookshelf Save & New slip';
+      memoEl.dispatchEvent(new Event('input', { bubbles: true }));
+      acc1.value = 'Assets:Bank:CMB';
+      acc1.dispatchEvent(new Event('input', { bubbles: true }));
+      amt1.value = '-42.00';
+      amt1.dispatchEvent(new Event('input', { bubbles: true }));
+      acc2.value = 'Expenses:Food:Groceries';
+      acc2.dispatchEvent(new Event('input', { bubbles: true }));
+      amt2.value = '42.00';
+      amt2.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      const saveAndNewBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+        b.textContent?.includes('Save & New'),
+      )!;
+      saveAndNewBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+      await tick();
+      flushSync();
+
+      expect(ledger.activeModal.kind).toBe('transaction');
+      expect(
+        target.querySelector<HTMLElement>('[data-testid="pos-rising-receipt"]')?.dataset.feedSeq,
+      ).toBe('1');
+      expect(target.querySelector('[data-testid="torn-slip-ghost"]')).toBeTruthy();
+      expect(
+        target.querySelector('[data-month-spine="2026-10"][data-spine-landed="true"]'),
+      ).toBeTruthy();
+      expect(target.querySelector('[data-testid="spine-landed-badge"]')).toBeTruthy();
+
+      // Now normal Save tears off, closes printer immediately, and shows retracting bezel ghost
+      const memoEl2 = target.querySelector<HTMLInputElement>('#tx-memo')!;
+      const acc1b = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 1 account"]',
+      )!;
+      const acc2b = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 2 account"]',
+      )!;
+      const amt1b = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
+      const amt2b = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
+
+      memoEl2.value = 'Bookshelf normal Save slip';
+      memoEl2.dispatchEvent(new Event('input', { bubbles: true }));
+      acc1b.value = 'Assets:Bank:CMB';
+      acc1b.dispatchEvent(new Event('input', { bubbles: true }));
+      amt1b.value = '-19.00';
+      amt1b.dispatchEvent(new Event('input', { bubbles: true }));
+      acc2b.value = 'Expenses:Food:Groceries';
+      acc2b.dispatchEvent(new Event('input', { bubbles: true }));
+      amt2b.value = '19.00';
+      amt2b.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      const saveBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+        b.textContent?.includes('Save Transaction'),
+      )!;
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+      await tick();
+      flushSync();
+
+      expect(ledger.activeModal.kind).toBe('none');
+      expect(target.querySelector('[data-testid="pos-printer-dock"]')).toBeNull();
+      expect(target.querySelector('[data-testid="pos-printer-retract"]')).toBeTruthy();
+      expect(target.querySelector('[data-testid="torn-slip-ghost"]')).toBeTruthy();
+
+      await ledger.undo();
+      await ledger.undo();
+    } finally {
+      if (height) Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', height);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientHeight');
+      if (width) Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', width);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientWidth');
+      ledger.closeModal();
+      ledger.closeArchiveMonth();
+      await ledger.resetFilter();
+      await ledger.navigate('dashboard');
+    }
+  });
+
+  test('Review regressions (P1 #1, P2 #7, P2 #8, P2 #9, edit landing badge): 1,200-entry busy day stays at 1 request & 60 mounted cards before scroll, printer clears pinned preview, open error retries, and Books button overrides auto-flatten', async () => {
+    await ledger.init();
+    const sampleTx = await firstRegisterTransaction();
+
+    // Generate 1,200 entries all on a single busy date (2026-11-15)
+    const busyRows: RegisterRowDto[] = Array.from({ length: 1200 }, (_, i) => ({
+      kind: 'transaction',
+      transaction: {
+        ...sampleTx,
+        id: 880000 + i,
+        date: '2026-11-15',
+        memo: `Busy-${i}`,
+      },
+      balanceAssertion: null,
+    }));
+
+    const origQueryRegister = ledger.api.queryRegister.bind(ledger.api);
+    const origArchiveIndex = ledger.api.getRegisterArchiveIndex?.bind(ledger.api);
+    let busyMode = true;
+    let failFirstMonthRead = false;
+    let monthQueryCalls = 0;
+
+    ledger.api.getRegisterArchiveIndex = async (req) => {
+      if (!busyMode && origArchiveIndex) return origArchiveIndex(req);
+      return {
+        snapshotVersion: 1,
+        totalCount: busyRows.length,
+        years: [2026],
+        months: [
+          {
+            year: 2026,
+            month: 11,
+            yearMonth: '2026-11',
+            txCount: busyRows.length,
+            balanceCount: 0,
+            dayCount: 1,
+            pendingCount: 0,
+            failedAssertionCount: 0,
+          },
+        ],
+      };
+    };
+    ledger.api.queryRegister = async (req) => {
+      if (!busyMode) return origQueryRegister(req);
+      monthQueryCalls++;
+      if (failFirstMonthRead) {
+        throw new Error('Synthetic month read error');
+      }
+      return {
+        snapshotVersion: 1,
+        totalCount: busyRows.length,
+        offset: req.offset,
+        rows: busyRows.slice(req.offset, req.offset + req.limit),
+      };
+    };
+
+    const height = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientHeight');
+    const width = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 680,
+    });
+    Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 1280,
+    });
+
+    try {
+      await ledger.setRegisterViewPref('books');
+      await ledger.navigate('transactions');
+      await ledger.refreshArchiveState(false);
+
+      const target = mountTarget();
+      mountedApps.push(mount(VirtualRegister, { target }));
+      flushSync();
+      await tick();
+
+      // P2 #8: Failed first month open renders error card with Retry & Fold buttons
+      failFirstMonthRead = true;
+      monthQueryCalls = 0;
+      target.querySelector<HTMLButtonElement>('[data-month-spine="2026-11"]')!.click();
+      await new Promise((r) => setTimeout(r, 20));
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-testid="opened-book-error"]')).toBeTruthy();
+      expect(target.querySelector('[data-testid="opened-book-error"]')?.textContent).toContain(
+        'Synthetic month read error',
+      );
+
+      // P1 #1: Retry succeeds on 1,200-entry single day -> EXACTLY 1 request & <= 60 mounted cards before scroll!
+      failFirstMonthRead = false;
+      monthQueryCalls = 0;
+      target.querySelector<HTMLButtonElement>('[data-testid="opened-book-retry"]')!.click();
+      await new Promise((r) => setTimeout(r, 30));
+      await tick();
+      flushSync();
+
+      expect(monthQueryCalls).toBe(1);
+      const mountedCardsBeforeScroll = target.querySelectorAll('[data-tx-card]').length;
+      expect(mountedCardsBeforeScroll).toBe(60);
+
+      // Clicking day-col-load-more reveals next 60 cached cards without firing another backend request
+      const loadMoreBtn = target.querySelector<HTMLButtonElement>(
+        '[data-testid="day-col-load-more"]',
+      )!;
+      expect(loadMoreBtn).toBeTruthy();
+      loadMoreBtn.click();
+      await tick();
+      flushSync();
+      expect(target.querySelectorAll('[data-tx-card]').length).toBe(120);
+      expect(monthQueryCalls).toBe(1);
+
+      // Fold book closed and test update landing badge ('✓' instead of '+1')
+      target.querySelector<HTMLButtonElement>('[data-testid="close-opened-book"]')!.click();
+      await tick();
+      flushSync();
+      ledger.markJustPasted('2026-11-15', 'Edited memo', sampleTx.id, { mutationKind: 'update' });
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-testid="spine-landed-badge"]')?.textContent?.trim()).toBe(
+        '✓',
+      );
+
+      // P2 #7: Pinned out-of-filter preview reserves right clearance lane while NO.80 PRESS is open
+      ledger.openNewTransaction('2028-04-01');
+      ledger.setDraftSync(
+        '2028-04-01',
+        null,
+        ledger.activeModal.kind === 'transaction' ? ledger.activeModal.seq : undefined,
+        true,
+      );
+      await tick();
+      flushSync();
+      const previewLane = target.querySelector<HTMLElement>(
+        '[data-testid="out-of-filter-folio-preview-lane"]',
+      );
+      expect(previewLane).toBeTruthy();
+      expect(previewLane?.className).toContain('mr-[416px]');
+      ledger.closeModal();
+
+      // P2 #9: Switch back to real demo backend; under narrow auto-flattened filter, clicking Books button directly restores Bookshelf!
+      busyMode = false;
+      await ledger.setFilter({ project: 'Tokyo Autumn Trip' });
+      await tick();
+      flushSync();
+      expect(ledger.isArchiveAutoFlattened).toBe(true);
+      expect(ledger.effectiveRegisterViewMode).toBe('days');
+      target.querySelector<HTMLButtonElement>('[data-view-mode="books"]')!.click();
+      await new Promise((r) => setTimeout(r, 20));
+      await tick();
+      flushSync();
+      expect(ledger.effectiveRegisterViewMode).toBe('books');
+      expect(target.querySelector('[data-month-spine="2026-10"]')).toBeTruthy();
+    } finally {
+      ledger.api.queryRegister = origQueryRegister;
+      if (origArchiveIndex) ledger.api.getRegisterArchiveIndex = origArchiveIndex;
+      if (height) Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', height);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientHeight');
+      if (width) Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', width);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientWidth');
+      ledger.closeModal();
+      ledger.closeArchiveMonth();
       await ledger.resetFilter();
       await ledger.navigate('dashboard');
     }

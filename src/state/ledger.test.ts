@@ -128,6 +128,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(controlledApi);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     await store.init();
 
     // Open modal #1, save while background refresh hangs -> saveTransaction resolves IMMEDIATELY!
@@ -313,6 +315,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(controlledApi);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
 
     // Fire two filter queries back-to-back (global filter triggers both queryRegister AND getOverview)
     const pFilter1 = store.setFilter({ search: 'Costco' });
@@ -421,6 +425,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const storeBefore = new LedgerStore(spyBeforeApi);
+    storeBefore.registerViewPref = 'days';
+    storeBefore.activePage = 'transactions';
     await storeBefore.init();
     overviewCalls = 0;
     registerCalls = 0;
@@ -479,6 +485,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const storeAfter = new LedgerStore(spyAfterApi);
+    storeAfter.registerViewPref = 'days';
+    storeAfter.activePage = 'transactions';
     await storeAfter.init();
     afterOverviewCalls = 0;
 
@@ -539,6 +547,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(controlledApi);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     await store.init();
     const baseVersion = store.summary!.snapshotVersion;
     overviewCalls = 0;
@@ -643,6 +653,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
 
   test('Issue #1: selectionNavSeq increments on moveSelection and filter/sort resets, but NOT on deletes or refreshAll', async () => {
     const store = new LedgerStore(new DemoLedgerBackend());
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     await store.init();
     expect(store.selectionNavSeq).toBe(0);
 
@@ -761,6 +773,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(pagedApi);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     await store.init();
     expect(store.registerTotalCount).toBe(250);
 
@@ -855,6 +869,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(api);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     await store.init();
     const baseSummary = await inner.getWorkspaceSummary();
     const lockedHealth: WorkspaceHealthDto = {
@@ -971,6 +987,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(api);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     await store.init();
     expect(store.health?.syncConflictFiles).toEqual(['journals/2026-11 (conflicted copy).toml']);
 
@@ -1105,6 +1123,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const storeA = new LedgerStore(apiA);
+    storeA.registerViewPref = 'days';
+    storeA.activePage = 'transactions';
     await storeA.init();
     await storeA.ensureRangeLoaded(205, 235);
     storeA.selectedRowIndex = 0; // Require both page 0 and page 1
@@ -1159,6 +1179,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const storeB = new LedgerStore(apiB);
+    storeB.registerViewPref = 'days';
+    storeB.activePage = 'transactions';
     await storeB.init();
     await storeB.ensureRangeLoaded(205, 235);
     storeB.selectedRowIndex = 220;
@@ -1282,6 +1304,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(api);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     await store.init();
     await store.ensureRangeLoaded(410, 440);
     store.selectedRowIndex = 421;
@@ -1418,6 +1442,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const reloadStore = new LedgerStore(reloadApi);
+    reloadStore.registerViewPref = 'days';
+    reloadStore.activePage = 'transactions';
     await reloadStore.init();
     const healthyV2 = { ...(await inner.getWorkspaceSummary()), snapshotVersion: 2 };
 
@@ -1608,6 +1634,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const store = new LedgerStore(stableScrollApi);
+    store.registerViewPref = 'days';
+    store.activePage = 'transactions';
     storeRef = store;
     await store.init();
     await store.ensureRangeLoaded(205, 235);
@@ -1662,6 +1690,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const churnStore = new LedgerStore(churnApi);
+    churnStore.registerViewPref = 'days';
+    churnStore.activePage = 'transactions';
     await churnStore.init();
     await churnStore.ensureRangeLoaded(205, 235);
     churnStore.selectedRowIndex = 0; // Require both page 0 and page 1
@@ -1752,6 +1782,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     };
 
     const storeC = new LedgerStore(failFallbackApi);
+    storeC.registerViewPref = 'days';
+    storeC.activePage = 'transactions';
     storeCRef = storeC;
     await storeC.init();
     await storeC.ensureRangeLoaded(205, 235);
@@ -1819,7 +1851,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
 
     const store = new LedgerStore(api);
     await store.init();
-    store.navigate('transactions');
+    await store.setRegisterViewPref('days');
+    await store.navigate('transactions');
 
     // Seed synthetic rows across 3 distinct days: Day A (2 rows), Day B (1 row), Day C (2 rows)
     const sample = store.getRowAt(0)!;
@@ -1994,7 +2027,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
 
     const store = new LedgerStore(api);
     await store.init();
-    store.navigate('transactions');
+    await store.setRegisterViewPref('days');
+    await store.navigate('transactions');
     expect(store.registerTotalCount).toBe(1400);
     expect(store.registerRows.has(250)).toBe(false);
 
@@ -2085,7 +2119,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
 
     const store = new LedgerStore(api);
     await store.init();
-    store.navigate('transactions');
+    await store.setRegisterViewPref('days');
+    await store.navigate('transactions');
     await store.setFilter({ status: 'cleared' });
     expect(store.registerRows.has(250)).toBe(false);
 
@@ -2117,6 +2152,365 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     expect(store.registerRows.has(460)).toBe(true);
     expect(store.isDraftDateOutOfRegisterSpan('2026-09-15')).toBe(false);
     expect(store.draftDatePreview).toBeNull();
+
+    store.destroy();
+  });
+
+  test('Bookshelf mode: single open month accordion evicts prior rows, yearly pagination switches cleanly, smart auto-flatten activates on narrow filters, and draft date flips books', async () => {
+    const inner = new DemoLedgerBackend();
+    const monthQueries: RegisterPageRequest[] = [];
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: (req) => {
+        monthQueries.push(req);
+        return inner.queryRegister(req);
+      },
+      getRegisterArchiveIndex: (req) => inner.getRegisterArchiveIndex(req),
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      createTransactionsBatch: (i) => inner.createTransactionsBatch(i),
+      autoBalancePostings: (r) => inner.autoBalancePostings(r),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      syncLatestFxRates: () => inner.syncLatestFxRates(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(api);
+    await store.setRegisterViewPref('books');
+    await store.init();
+    await store.navigate('transactions');
+
+    // Default unfiltered Bookshelf: closed monthly spines, zero open-month rows loaded in memory
+    expect(store.effectiveRegisterViewMode).toBe('books');
+    expect(store.isBookshelfActive).toBe(true);
+    expect(store.activeArchiveYear).toBe(2026);
+    expect(store.activeArchiveYearMonths.map((m) => m.yearMonth)).toEqual([
+      '2026-11',
+      '2026-10',
+      '2026-09',
+    ]);
+    expect(store.openArchiveMonth).toBeNull();
+    expect(store.archiveMonthRows.size).toBe(0);
+    expect(store.getSelectedRow()).toBeNull();
+
+    // Opening 2026-11 lazily queries ONLY 2026-11-01..2026-11-30
+    monthQueries.length = 0;
+    await store.toggleArchiveMonth('2026-11');
+    expect(store.openArchiveMonth).toBe('2026-11');
+    expect(store.archiveMonthRows.size).toBeGreaterThan(0);
+    expect(monthQueries).toHaveLength(1);
+    expect(monthQueries[0]!.filter.dateFrom).toBe('2026-11-01');
+    expect(monthQueries[0]!.filter.dateTo).toBe('2026-11-30');
+    for (const r of store.archiveMonthRows.values()) {
+      const d = r.kind === 'transaction' ? r.transaction!.date : r.balanceAssertion!.date;
+      expect(d.startsWith('2026-11')).toBe(true);
+    }
+
+    // Opening 2026-10 closes 2026-11 (single-month accordion) and replaces archiveMonthRows with ONLY 2026-10
+    await store.toggleArchiveMonth('2026-10');
+    expect(store.openArchiveMonth).toBe('2026-10');
+    expect(store.archiveMonthRows.size).toBeGreaterThan(0);
+    for (const r of store.archiveMonthRows.values()) {
+      const d = r.kind === 'transaction' ? r.transaction!.date : r.balanceAssertion!.date;
+      expect(d.startsWith('2026-10')).toBe(true);
+    }
+
+    // Draft date changing to another existing month while a book is open auto-flips the open book!
+    store.setDraftSync('2026-09-01', null, 1, true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.openArchiveMonth).toBe('2026-09');
+    store.clearDraftSync(1);
+
+    // Folding closed immediately frees all archiveMonthRows
+    store.closeArchiveMonth();
+    expect(store.openArchiveMonth).toBeNull();
+    expect(store.archiveMonthRows.size).toBe(0);
+
+    // Smart Auto-Flatten: filtering a specific Project narrows to <=30 rows -> auto-flattens to Days
+    await store.setFilter({ project: 'Tokyo Autumn Trip' });
+    expect(store.isArchiveAutoFlattened).toBe(true);
+    expect(store.effectiveRegisterViewMode).toBe('days');
+
+    // Manual override returns to Bookshelf mode while filter stays active
+    store.overrideAutoFlattenToBooks();
+    expect(store.isArchiveAutoFlattened).toBe(false);
+    expect(store.effectiveRegisterViewMode).toBe('books');
+
+    // Changing filter resets manualBooksOverride
+    await store.setFilter({ project: 'Home Renovation 2026' });
+    expect(store.isArchiveAutoFlattened).toBe(true);
+    expect(store.effectiveRegisterViewMode).toBe('days');
+
+    // Resetting filter restores unfiltered Bookshelf mode
+    await store.resetFilter();
+    expect(store.isArchiveAutoFlattened).toBe(false);
+    expect(store.effectiveRegisterViewMode).toBe('books');
+
+    store.destroy();
+  });
+
+  test('Review P1 #2: consumer-driven reads skip flat rows on Dashboard/closed Books and release hidden book in Days', async () => {
+    const inner = new DemoLedgerBackend();
+    let queryCalls = 0;
+    let archiveCalls = 0;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: (r) => {
+        queryCalls++;
+        return inner.queryRegister(r);
+      },
+      getRegisterArchiveIndex: (r) => {
+        archiveCalls++;
+        return inner.getRegisterArchiveIndex(r);
+      },
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      syncLatestFxRates: () => inner.syncLatestFxRates(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(api);
+    store.registerViewPref = 'books';
+
+    // 1. Cold startup on Dashboard issues 0 queryRegister & 0 getRegisterArchiveIndex calls and retains 0 rows
+    await store.init();
+    expect(queryCalls).toBe(0);
+    expect(archiveCalls).toBe(0);
+    expect(store.registerRows.size).toBe(0);
+
+    // 2. Navigating to Transactions in closed Bookshelf mode fetches ONLY the archive index (0 detail row queries)
+    await store.navigate('transactions');
+    expect(archiveCalls).toBe(1);
+    expect(queryCalls).toBe(0);
+    expect(store.registerRows.size).toBe(0);
+
+    // 3. Opening a month fetches ONLY that month; switching to Days closes the hidden book & loads flat rows
+    await store.toggleArchiveMonth('2026-11');
+    expect(store.openArchiveMonth).toBe('2026-11');
+    expect(queryCalls).toBe(1);
+
+    queryCalls = 0;
+    archiveCalls = 0;
+    await store.setRegisterViewPref('days');
+    expect(store.openArchiveMonth).toBeNull();
+    expect(store.archiveMonthRows.size).toBe(0);
+    expect(queryCalls).toBe(1);
+    expect(store.registerRows.size).toBeGreaterThan(0);
+
+    // 4. Subsequent refresh in Days mode refreshes ONLY flat rows (never reloads archive index or closed book)
+    queryCalls = 0;
+    archiveCalls = 0;
+    await store.refreshAll();
+    expect(queryCalls).toBe(1);
+    expect(archiveCalls).toBe(0);
+
+    // 5. Switching back to Books clears flat registerRows and loads archive index only
+    queryCalls = 0;
+    archiveCalls = 0;
+    await store.setRegisterViewPref('books');
+    expect(store.registerRows.size).toBe(0);
+    expect(archiveCalls).toBe(1);
+    expect(queryCalls).toBe(0);
+
+    store.destroy();
+  });
+
+  test('Review P2 #3, #4, #5: archive converges index+month snapshotVersion, preserves selected chunk on refresh, and steps across chunk boundary on first keystroke', async () => {
+    const inner = new DemoLedgerBackend();
+    const basePage = await inner.queryRegister({
+      filter: EMPTY_REGISTER_FILTER,
+      offset: 0,
+      limit: 5,
+      sortDirection: 'desc',
+    });
+    const sample = basePage.rows.find((r) => r.kind === 'transaction')!;
+
+    // 320 rows in 2026-11: rows 0..199 on 2026-11-20, rows 200..319 on 2026-11-18
+    const monthRows: RegisterRowDto[] = Array.from({ length: 320 }, (_, i) => ({
+      kind: 'transaction',
+      transaction: {
+        ...sample.transaction!,
+        id: 70000 + i,
+        date: i < 200 ? '2026-11-20' : '2026-11-18',
+        memo: `Nov-${i}`,
+      },
+      balanceAssertion: null,
+    }));
+
+    let indexVersion = 1;
+    let monthVersion = 1;
+    let skewOnce = false;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: async () => ({
+        ...(await inner.getWorkspaceSummary()),
+        snapshotVersion: monthVersion,
+      }),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterArchiveIndex: async () => {
+        const ver = indexVersion;
+        if (skewOnce && ver === 1) {
+          indexVersion = 2;
+        }
+        return {
+          snapshotVersion: ver,
+          totalCount: monthRows.length,
+          years: [2026],
+          months: [
+            {
+              year: 2026,
+              month: 11,
+              yearMonth: '2026-11',
+              txCount: monthRows.length,
+              balanceCount: 0,
+              dayCount: 2,
+              pendingCount: 0,
+              failedAssertionCount: 0,
+            },
+          ],
+        };
+      },
+      queryRegister: async (req) => ({
+        snapshotVersion: monthVersion,
+        totalCount: monthRows.length,
+        offset: req.offset,
+        rows: monthRows.slice(req.offset, req.offset + req.limit),
+      }),
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      syncLatestFxRates: () => inner.syncLatestFxRates(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(api);
+    store.registerViewPref = 'books';
+    await store.init();
+    await store.navigate('transactions');
+    await store.toggleArchiveMonth('2026-11');
+
+    // P2 #5: row 0 is on 2026-11-20 (rows 0..199); first Right arrow loads row 200 (2026-11-18) AND moves selection immediately
+    store.archiveMonthSelectedIndex = 0;
+    expect(store.archiveMonthRows.has(200)).toBe(false);
+    store.moveSelectionByDay(1);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(store.archiveMonthSelectedIndex).toBe(200);
+    expect(store.getSelectedRow()?.transaction?.memo).toBe('Nov-200');
+
+    // P2 #4 + P2 #3: select row 299, skew index v1 vs month v2 on refresh -> converges BOTH to v2 AND preserves page 1 (200..319)!
+    store.archiveMonthSelectedIndex = 299;
+    skewOnce = true;
+    indexVersion = 1;
+    monthVersion = 2;
+    await store.refreshArchiveState(true);
+    expect(store.archiveIndexLoadedVersion).toBe(2);
+    expect(store.archiveMonthLoadedVersion).toBe(2);
+    expect(store.archiveIndex?.snapshotVersion).toBe(2);
+    expect(store.archiveMonthSelectedIndex).toBe(299);
+    expect(store.getSelectedRow()?.transaction?.memo).toBe('Nov-299');
+
+    store.destroy();
+  });
+
+  test('Review P2 #6, #8, #9: draft temporary year & filtered closed book membership, first-page open error, and explicit Books toggle override', async () => {
+    const inner = new DemoLedgerBackend();
+    let failMonthRead = false;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterArchiveIndex: (r) => inner.getRegisterArchiveIndex(r),
+      queryRegister: (r) => {
+        if (failMonthRead) return Promise.reject(new Error('Month shard unreadable'));
+        return inner.queryRegister(r);
+      },
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      syncLatestFxRates: () => inner.syncLatestFxRates(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(api);
+    store.registerViewPref = 'books';
+    await store.init();
+    await store.navigate('transactions');
+
+    // P2 #6 (Case 1): On 2026 shelf, in-range draft dated 2025-03-15 creates temporary draft year 2025
+    store.setDraftSync('2025-03-15', null, 1, true);
+    expect(store.isDraftDateOutOfRegisterSpan('2025-03-15')).toBe(false);
+    expect(store.activeArchiveYear).toBe(2025);
+    expect(store.archiveYearsForPager).toContain(2025);
+    store.clearDraftSync(1);
+    expect(store.activeArchiveYear).toBe(2026);
+    expect(store.archiveYearsForPager).not.toContain(2025);
+
+    // P2 #8: Failed first month read sets archiveMonthError & refreshError without unhandled rejection
+    failMonthRead = true;
+    await store.toggleArchiveMonth('2026-11');
+    expect(store.openArchiveMonth).toBe('2026-11');
+    expect(store.archiveMonthError).toContain('Month shard unreadable');
+    expect(store.refreshError).toContain('Month shard unreadable');
+
+    // Retry succeeds cleanly once backend recovers
+    failMonthRead = false;
+    await store.reloadOpenArchiveMonth();
+    expect(store.archiveMonthError).toBeNull();
+    expect(store.archiveMonthRows.size).toBeGreaterThan(0);
+    store.closeArchiveMonth();
+
+    // P2 #9: Clicking Books button directly (setRegisterViewPref('books')) while auto-flattened overrides back to Books
+    await store.setFilter({ project: 'Tokyo Autumn Trip' });
+    expect(store.isArchiveAutoFlattened).toBe(true);
+    expect(store.effectiveRegisterViewMode).toBe('days');
+    await store.setRegisterViewPref('books');
+    expect(store.effectiveRegisterViewMode).toBe('books');
+    expect(store.isArchiveAutoFlattened).toBe(false);
+
+    // P2 #6 (Case 2): Under project filter with closed Books manually selected, matching month 2026-10 is NOT classified out-of-filter
+    expect(store.isDraftDateOutOfRegisterSpan('2026-10-12')).toBe(false);
+    expect(store.isDraftDateOutOfRegisterSpan('2026-01-05')).toBe(true);
 
     store.destroy();
   });

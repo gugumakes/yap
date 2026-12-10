@@ -11,8 +11,10 @@ import {
   type IsoDate,
   type LedgerApi,
   type OverviewDto,
+  type RegisterArchiveIndexDto,
   type RegisterFilter,
   type RegisterFilterOptions,
+  type RegisterMonthBucketDto,
   type RegisterPageResponse,
   type RegisterRowDto,
   type SyncFxRatesResultDto,
@@ -21,6 +23,7 @@ import {
   type WorkspaceHealthDto,
   type WorkspaceSummaryDto,
 } from '../api/types';
+import { clampFilterToMonth } from '../features/register/registerLayout';
 import { currentMonthIso, isValidIsoDate, todayIso } from '../lib/date';
 import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from '../lib/ledger/account';
 import { buildRefundDraft } from '../lib/ledger/links';
@@ -58,17 +61,32 @@ export interface DraftDatePreviewState {
   error: string | null;
 }
 
+export interface SlipFlightRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export interface PastedSlipFeedback {
   id: EntityId | null;
   date: IsoDate;
   memo: string;
+  mutationKind?: 'create' | 'update';
+  summaryLine?: string | null;
+  startRect?: SlipFlightRect | null;
+  targetRect?: SlipFlightRect | null;
   seq: number;
 }
+
+export type RegisterViewMode = 'books' | 'days';
 
 const PAGE_SIZE = 200;
 const EMPTY_OWNER_EMOJIS: Readonly<Record<string, string>> = {};
 const EMPTY_OWNERS: ReadonlySet<string> = new Set();
 export const REGISTER_VIEW_PAGE_SIZE = 1000;
+export const ARCHIVE_AUTO_FLATTEN_MAX_ROWS = 30;
+export const REGISTER_VIEW_STORAGE_KEY = 'ledger-register-view-mode';
 
 export class LedgerStore {
   readonly api: LedgerApi;
@@ -185,6 +203,25 @@ export class LedgerStore {
   /** Incremented on explicit keyboard navigation and filter/sort resets so VirtualRegister never yanks scroll on count changes */
   selectionNavSeq = $state<number>(0);
 
+  /** Monthly Ledger Bookshelf Mode: yearly pagination, single open month accordion & lazy on-demand month window */
+  registerViewPref = $state<RegisterViewMode>('books');
+  archiveIndex = $state.raw<RegisterArchiveIndexDto | null>(null);
+  archiveIndexLoadedVersion = $state<number>(0);
+  activeArchiveYear = $state<number | null>(null);
+  openArchiveMonth = $state<string | null>(null);
+  manualBooksOverride = $state<boolean>(false);
+  archiveMonthRows = $state.raw<Map<number, RegisterRowDto>>(new Map());
+  archiveMonthTotalCount = $state<number>(0);
+  archiveMonthLoadedVersion = $state<number>(0);
+  archiveMonthLoading = $state<boolean>(false);
+  archiveMonthError = $state<string | null>(null);
+  archiveMonthSelectedIndex = $state<number>(0);
+  archiveMonthOpenSeq = $state<number>(0);
+
+  /** Lightweight retracting bezel ghost shown for 200ms after closing/saving NO.80 PRESS */
+  exitingPrinterVisible = $state<boolean>(false);
+  exitingPrinterSeq = $state<number>(0);
+
   /** Form modals stay mounted even while Command Palette or Shortcuts Help is toggled on top (P1.7) */
   activeModal = $state<ActiveModal>({ kind: 'none' });
   commandPaletteOpen = $state<boolean>(false);
@@ -224,7 +261,9 @@ export class LedgerStore {
   private failedDraftChunkPageKey = $state<string | null>(null);
   private tornGhostTimer: ReturnType<typeof setTimeout> | null = null;
   private pastedHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+  private exitingPrinterTimer: ReturnType<typeof setTimeout> | null = null;
   private inflightPages = new Map<string, Promise<RegisterPageResponse>>();
+  private archiveMonthInflight = new Map<string, Promise<RegisterPageResponse>>();
   private unsubEvents: (() => void) | null = null;
   private focusBeforePalette: HTMLElement | null = null;
   private focusBeforeShortcutsHelp: HTMLElement | null = null;
@@ -236,8 +275,13 @@ export class LedgerStore {
   private suppressedSnapshotVersion = 0;
   /** Last visible register row window reported by VirtualRegister / ensureRangeLoaded */
   private visibleRange: { start: number; end: number } | null = null;
+  /** Last visible open-month row window reported by VirtualRegister / ensureArchiveMonthRangeLoaded */
+  private archiveMonthVisibleRange: { start: number; end: number } | null = null;
   /** Durable scroll-to-row-0 request set by filter/sort resets so background refreshes never swallow it */
   private pendingScrollReset = false;
+  /** Tracks whether inactive register representations need fetching when the user transitions into them */
+  private flatRegisterStale = true;
+  private archiveIndexStale = true;
 
   // Monotonic async request & validity generation counters (P1.5, P2)
   private summaryGen = 0;
@@ -247,6 +291,8 @@ export class LedgerStore {
   private treeGen = 0;
   private catalogGen = 0;
   private registerGen = 0;
+  private archiveIndexGen = 0;
+  private archiveMonthGen = 0;
   private refreshErrGen = 0;
 
   readonly health = $derived<WorkspaceHealthDto | null>(
@@ -271,6 +317,70 @@ export class LedgerStore {
   );
   readonly hasActiveFilter = $derived(this.hasFilterBarFilter);
 
+  readonly isArchiveAutoFlattened = $derived.by(() => {
+    if (this.registerViewPref !== 'books' || this.manualBooksOverride) return false;
+    if (!this.hasActiveFilter) return false;
+    const idx = this.archiveIndex;
+    if (!idx || idx.totalCount === 0) return false;
+    return idx.totalCount <= ARCHIVE_AUTO_FLATTEN_MAX_ROWS || idx.months.length <= 1;
+  });
+
+  readonly effectiveRegisterViewMode = $derived<RegisterViewMode>(
+    this.registerViewPref === 'days' || this.isArchiveAutoFlattened ? 'days' : 'books',
+  );
+
+  readonly isBookshelfActive = $derived(
+    this.activePage === 'transactions' && this.effectiveRegisterViewMode === 'books',
+  );
+
+  readonly needsArchiveIndex = $derived(
+    this.activePage === 'transactions' && this.registerViewPref === 'books',
+  );
+
+  readonly needsOpenArchiveMonth = $derived(
+    this.isBookshelfActive && this.openArchiveMonth !== null,
+  );
+
+  readonly needsFlatRegister = $derived(
+    (this.activePage === 'transactions' && this.effectiveRegisterViewMode === 'days') ||
+      (this.activePage === 'accounts' && this.filter.accountPrefix !== null),
+  );
+
+  readonly activeArchiveYearMonths = $derived.by<RegisterMonthBucketDto[]>(() => {
+    if (!this.archiveIndex || this.activeArchiveYear === null) return [];
+    return this.archiveIndex.months.filter((m) => m.year === this.activeArchiveYear);
+  });
+
+  readonly archiveYearsForPager = $derived.by<number[]>(() => {
+    const base = this.archiveIndex?.years ?? [];
+    if (
+      this.isBookshelfActive &&
+      this.activeDraftDate &&
+      !this.hasSliceFilter &&
+      !this.isDraftDateOutOfRegisterSpan(this.activeDraftDate)
+    ) {
+      const draftYear = Number(this.activeDraftDate.slice(0, 4));
+      if (Number.isInteger(draftYear) && !base.includes(draftYear)) {
+        const merged = [...base, draftYear];
+        merged.sort((a, b) => (this.sortDirection === 'asc' ? a - b : b - a));
+        return merged;
+      }
+    }
+    return base;
+  });
+
+  readonly hasUnloadedOlderRowsInOpenMonth = $derived.by(() => {
+    if (!this.openArchiveMonth || this.archiveMonthTotalCount <= 0) return false;
+    const edge = this.sortDirection === 'desc' ? this.archiveMonthTotalCount - 1 : 0;
+    return !this.archiveMonthRows.has(edge);
+  });
+
+  readonly hasUnloadedNewerRowsInOpenMonth = $derived.by(() => {
+    if (!this.openArchiveMonth || this.archiveMonthTotalCount <= 0) return false;
+    const edge = this.sortDirection === 'desc' ? 0 : this.archiveMonthTotalCount - 1;
+    return !this.archiveMonthRows.has(edge);
+  });
+
   constructor(apiOverride?: LedgerApi) {
     this.api = apiOverride ?? getLedgerClient();
 
@@ -282,6 +392,11 @@ export class LedgerStore {
         this.theme = 'dark';
       }
       this.applyTheme();
+
+      const savedView = window.localStorage?.getItem(REGISTER_VIEW_STORAGE_KEY);
+      if (savedView === 'books' || savedView === 'days') {
+        this.registerViewPref = savedView;
+      }
     }
   }
 
@@ -379,6 +494,10 @@ export class LedgerStore {
       clearTimeout(this.pastedHighlightTimer);
       this.pastedHighlightTimer = null;
     }
+    if (this.exitingPrinterTimer !== null) {
+      clearTimeout(this.exitingPrinterTimer);
+      this.exitingPrinterTimer = null;
+    }
   }
 
   private cancelDraftPreviewTimer(): void {
@@ -466,6 +585,30 @@ export class LedgerStore {
    * Never misclassifies unloaded chunks of the current page using partial 200-row bounds.
    */
   isDraftDateOutOfRegisterSpan(date: IsoDate): boolean {
+    if (this.isBookshelfActive) {
+      const minFilter = this.filter.dateFrom;
+      const maxFilter = this.filter.dateTo ?? this.registerCutoff;
+      if (minFilter && date < minFilter) return true;
+      if (maxFilter && date > maxFilter) return true;
+      if (this.hasSliceFilter) {
+        const draftYm = date.slice(0, 7);
+        const monthInIndex =
+          this.archiveIndex?.months.some((m) => m.yearMonth === draftYm) ?? false;
+        if (!monthInIndex) return true;
+        if (this.openArchiveMonth === draftYm) {
+          for (const r of this.archiveMonthRows.values()) {
+            if (getRowDate(r) === date) return false;
+          }
+          if (this.archiveMonthRows.size < this.archiveMonthTotalCount) {
+            return false;
+          }
+          return true;
+        }
+        return false;
+      }
+      return false;
+    }
+
     for (let i = this.registerPageStart; i < this.registerPageEnd; i++) {
       const r = this.registerRows.get(i);
       if (r && getRowDate(r) === date) {
@@ -591,7 +734,8 @@ export class LedgerStore {
 
   private syncDraftPreviewForCurrentState(date: IsoDate): void {
     const onTransactions = this.activePage === 'transactions';
-    const canLiveInUnloadedGap = onTransactions && this.canDateExistInUnloadedCurrentPage(date);
+    const onFlatTransactions = onTransactions && !this.isBookshelfActive;
+    const canLiveInUnloadedGap = onFlatTransactions && this.canDateExistInUnloadedCurrentPage(date);
 
     if (canLiveInUnloadedGap) {
       let exactLoaded = false;
@@ -662,6 +806,23 @@ export class LedgerStore {
       return;
     }
     this.activeDraftDate = date;
+    if (this.isBookshelfActive && this.archiveIndex) {
+      const draftYear = Number(date.slice(0, 4));
+      const draftYm = date.slice(0, 7);
+      const outOfSpan = this.isDraftDateOutOfRegisterSpan(date);
+      if (!outOfSpan && Number.isInteger(draftYear) && this.activeArchiveYear !== draftYear) {
+        if (this.archiveIndex.years.includes(draftYear) || !this.hasSliceFilter) {
+          this.activeArchiveYear = draftYear;
+        }
+      }
+      if (this.openArchiveMonth !== null && this.openArchiveMonth !== draftYm) {
+        if (this.archiveIndex.months.some((m) => m.yearMonth === draftYm)) {
+          void this.openArchiveMonthBook(draftYm);
+        } else {
+          this.closeArchiveMonth();
+        }
+      }
+    }
     this.syncDraftPreviewForCurrentState(date);
   }
 
@@ -743,13 +904,34 @@ export class LedgerStore {
     this.cancelDraftPreviewTimer();
     this.previewGen++;
     this.draftDatePreview = null;
+    if (
+      this.archiveIndex &&
+      this.activeArchiveYear !== null &&
+      !this.archiveIndex.years.includes(this.activeArchiveYear)
+    ) {
+      this.activeArchiveYear = this.archiveIndex.years[0] ?? null;
+    }
   }
 
-  markJustPasted(date: IsoDate, memo: string, id: EntityId | null = null): void {
+  markJustPasted(
+    date: IsoDate,
+    memo: string,
+    id: EntityId | null = null,
+    opts?: {
+      mutationKind?: 'create' | 'update';
+      summaryLine?: string | null;
+      startRect?: SlipFlightRect | null;
+      targetRect?: SlipFlightRect | null;
+    },
+  ): void {
     const feedback: PastedSlipFeedback = {
       id,
       date,
       memo,
+      mutationKind: opts?.mutationKind ?? 'create',
+      summaryLine: opts?.summaryLine ?? null,
+      startRect: opts?.startRect ?? null,
+      targetRect: opts?.targetRect ?? null,
       seq: this.nextPasteSeq++,
     };
     this.lastPastedTx = feedback;
@@ -761,7 +943,7 @@ export class LedgerStore {
       if (this.tornSlipGhost?.seq === feedback.seq) {
         this.tornSlipGhost = null;
       }
-    }, 250);
+    }, 380);
 
     if (this.pastedHighlightTimer !== null) clearTimeout(this.pastedHighlightTimer);
     this.pastedHighlightTimer = setTimeout(() => {
@@ -769,7 +951,25 @@ export class LedgerStore {
       if (this.lastPastedTx?.seq === feedback.seq) {
         this.lastPastedTx = null;
       }
-    }, 600);
+    }, 760);
+  }
+
+  private triggerExitingPrinterRetract(): void {
+    this.exitingPrinterSeq++;
+    this.exitingPrinterVisible = true;
+    if (this.exitingPrinterTimer !== null) clearTimeout(this.exitingPrinterTimer);
+    this.exitingPrinterTimer = setTimeout(() => {
+      this.exitingPrinterTimer = null;
+      this.exitingPrinterVisible = false;
+    }, 210);
+  }
+
+  private cancelExitingPrinterRetract(): void {
+    if (this.exitingPrinterTimer !== null) {
+      clearTimeout(this.exitingPrinterTimer);
+      this.exitingPrinterTimer = null;
+    }
+    this.exitingPrinterVisible = false;
   }
 
   private maxInFlightRefreshVersion(): number {
@@ -838,24 +1038,32 @@ export class LedgerStore {
       this.appliedRefreshVersion,
       this.summary?.snapshotVersion ?? 0,
       this.registerLoadedVersion,
+      this.archiveIndexLoadedVersion,
     );
 
     const targetAsOf = this.effectiveAsOfDate;
     const targetMonth = currentMonthIso(targetAsOf);
     const globalFilter = this.globalQueryFilter;
+    const wantArchive = this.needsArchiveIndex;
 
     try {
-      const [summaryRes, overviewRes, treeRes, catalogRes, optionsRes] = await Promise.allSettled([
-        this.api.getWorkspaceSummary(),
-        this.api.getOverview({ asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }),
-        this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
-        this.api.getAutocompleteCatalog(),
-        this.refreshFilterOptions(),
-      ]);
+      const [summaryRes, overviewRes, treeRes, catalogRes, optionsRes, archiveRes] =
+        await Promise.allSettled([
+          this.api.getWorkspaceSummary(),
+          this.api.getOverview({ asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }),
+          this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
+          this.api.getAutocompleteCatalog(),
+          this.refreshFilterOptions(),
+          wantArchive ? this.refreshArchiveState(true) : Promise.resolve(false),
+        ]);
 
       const errors: unknown[] = [];
 
       if (optionsRes.status === 'rejected') errors.push(optionsRes.reason);
+      if (archiveRes.status === 'rejected') errors.push(archiveRes.reason);
+      if (!wantArchive) {
+        this.archiveIndexStale = true;
+      }
 
       let fetchedSummaryVersion: number | null = null;
       if (summaryRes.status === 'fulfilled') {
@@ -903,12 +1111,17 @@ export class LedgerStore {
         errors.push(catalogRes.reason);
       }
 
-      let registerApplied = false;
+      const wantFlat = this.needsFlatRegister;
+      let flatApplied = false;
       if (sumGen === this.summaryGen) {
-        try {
-          registerApplied = await this.reloadRegisterPreservingWindow();
-        } catch (err) {
-          errors.push(err);
+        if (wantFlat) {
+          try {
+            flatApplied = await this.reloadRegisterPreservingWindow();
+          } catch (err) {
+            errors.push(err);
+          }
+        } else {
+          this.markFlatRegisterStaleAndRelease();
         }
       }
 
@@ -916,13 +1129,40 @@ export class LedgerStore {
         throw errors[0];
       }
 
+      const archiveApplied = archiveRes.status === 'fulfilled' && archiveRes.value;
+
       if (
         ovGen === this.overviewGen &&
         trGen === this.treeGen &&
         catGen === this.catalogGen &&
         sumGen === this.summaryGen
       ) {
-        if (registerApplied && fetchedSummaryVersion !== null) {
+        const displayedVersions: number[] = [];
+        let activeRegisterConsistent = true;
+        if (fetchedSummaryVersion !== null) {
+          displayedVersions.push(fetchedSummaryVersion);
+        } else {
+          activeRegisterConsistent = false;
+        }
+        if (wantArchive) {
+          if (archiveApplied && this.archiveIndexLoadedVersion > 0) {
+            displayedVersions.push(this.archiveIndexLoadedVersion);
+            if (this.needsOpenArchiveMonth && this.archiveMonthLoadedVersion > 0) {
+              displayedVersions.push(this.archiveMonthLoadedVersion);
+            }
+          } else if (typeof this.api.getRegisterArchiveIndex === 'function') {
+            activeRegisterConsistent = false;
+          }
+        }
+        if (wantFlat) {
+          if (flatApplied) {
+            displayedVersions.push(this.registerLoadedVersion);
+          } else {
+            activeRegisterConsistent = false;
+          }
+        }
+
+        if (activeRegisterConsistent && displayedVersions.length > 0) {
           // Never advance appliedRefreshVersion past what ALL reads are guaranteed to reflect:
           // targeted refreshes prove unversioned reads saw >= targetVersion; untargeted refreshes
           // (e.g. Retry) only prove they saw >= preRefreshVersion.
@@ -930,11 +1170,7 @@ export class LedgerStore {
             typeof targetVersion === 'number' && targetVersion > 0
               ? targetVersion
               : preRefreshVersion;
-          const consistentVersion = Math.min(
-            upperBound,
-            fetchedSummaryVersion,
-            this.registerLoadedVersion,
-          );
+          const consistentVersion = Math.min(upperBound, ...displayedVersions);
           if (consistentVersion > this.appliedRefreshVersion) {
             this.appliedRefreshVersion = consistentVersion;
           }
@@ -946,35 +1182,90 @@ export class LedgerStore {
     }
   }
 
+  private markFlatRegisterStaleAndRelease(): void {
+    this.flatRegisterStale = true;
+    this.registerGen++;
+    this.inflightPages.clear();
+    this.visibleRange = null;
+    if (this.registerRows.size > 0) {
+      this.registerRows = new Map();
+    }
+  }
+
   private async refreshFilteredViews(errorPrefix: string): Promise<void> {
     this.selectedRowIndex = 0;
+    this.archiveMonthSelectedIndex = 0;
+    this.manualBooksOverride = false;
     const errGen = ++this.refreshErrGen;
     const ovGen = ++this.overviewGen;
     const trGen = ++this.treeGen;
     const targetAsOf = this.effectiveAsOfDate;
     const targetMonth = currentMonthIso(targetAsOf);
     const globalFilter = this.globalQueryFilter;
+    const wantArchive = this.needsArchiveIndex;
+    const initiallyWantFlat = this.needsFlatRegister && !wantArchive;
 
     try {
-      const [applied, overview, tree] = await Promise.all([
-        this.reloadRegisterFromStart(),
+      const [overview, tree, , archiveApplied, flatInitialApplied] = await Promise.all([
         this.api.getOverview({ asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }),
         this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
         this.refreshFilterOptions(),
+        wantArchive ? this.refreshArchiveState(false) : Promise.resolve(false),
+        initiallyWantFlat ? this.reloadRegisterFromStart() : Promise.resolve(false),
       ]);
+
+      if (!wantArchive) {
+        this.archiveIndexStale = true;
+      }
+
+      let flatApplied = flatInitialApplied;
+      if (this.needsFlatRegister && !initiallyWantFlat) {
+        flatApplied = await this.reloadRegisterFromStart();
+      } else if (!this.needsFlatRegister) {
+        this.markFlatRegisterStaleAndRelease();
+      }
+
       if (ovGen === this.overviewGen) {
         this.overview = overview;
       }
       if (trGen === this.treeGen) {
         this.accountTree = tree;
       }
-      if (applied && ovGen === this.overviewGen && trGen === this.treeGen) {
+      const viewApplied =
+        (!this.needsFlatRegister || flatApplied) &&
+        (!wantArchive || archiveApplied || typeof this.api.getRegisterArchiveIndex !== 'function');
+      if (viewApplied && ovGen === this.overviewGen && trGen === this.treeGen) {
         this.clearRefreshErrorGuarded(errGen);
       }
     } catch (err) {
       if (ovGen === this.overviewGen || trGen === this.treeGen) {
         this.setRefreshErrorGuarded(errGen, `${errorPrefix}: ${this.errMsg(err)}`);
       }
+    }
+  }
+
+  async syncRegisterForActiveView(): Promise<void> {
+    const errGen = ++this.refreshErrGen;
+    try {
+      if (this.needsArchiveIndex && (this.archiveIndexStale || !this.archiveIndex)) {
+        await this.refreshArchiveState(true);
+      }
+      if (this.needsFlatRegister) {
+        if (
+          this.flatRegisterStale ||
+          (this.registerTotalCount > 0 && this.registerRows.size === 0)
+        ) {
+          await this.reloadRegisterFromStart(false);
+        }
+      } else {
+        this.markFlatRegisterStaleAndRelease();
+      }
+      if (!this.isBookshelfActive && this.openArchiveMonth !== null) {
+        this.closeArchiveMonth();
+      }
+      this.clearRefreshErrorGuarded(errGen);
+    } catch (err) {
+      this.setRefreshErrorGuarded(errGen, `Failed to load register view: ${this.errMsg(err)}`);
     }
   }
 
@@ -1003,8 +1294,12 @@ export class LedgerStore {
     await this.refreshFilteredViews('Failed to apply global filter');
   }
 
-  navigate(page: AppPage): void {
+  async navigate(page: AppPage): Promise<void> {
+    const changed = this.activePage !== page;
     this.activePage = page;
+    if (changed || (page === 'transactions' && this.needsArchiveIndex && this.archiveIndexStale)) {
+      await this.syncRegisterForActiveView();
+    }
   }
 
   async drillToTransactions(patch: Partial<RegisterFilter>): Promise<void> {
@@ -1013,9 +1308,12 @@ export class LedgerStore {
   }
 
   async openAccountView(accountName: string): Promise<void> {
+    const prevPage = this.activePage;
     this.activePage = 'accounts';
     if (this.filter.accountPrefix !== accountName) {
       await this.setFilter({ accountPrefix: accountName });
+    } else if (prevPage !== 'accounts') {
+      await this.syncRegisterForActiveView();
     }
   }
 
@@ -1044,13 +1342,427 @@ export class LedgerStore {
   async toggleSortDirection(): Promise<void> {
     this.sortDirection = this.sortDirection === 'desc' ? 'asc' : 'desc';
     this.selectedRowIndex = 0;
+    this.archiveMonthSelectedIndex = 0;
+    this.archiveMonthVisibleRange = null;
     this.pendingScrollReset = true;
     const errGen = ++this.refreshErrGen;
     try {
-      const applied = await this.reloadRegisterFromStart();
+      let applied = true;
+      if (this.needsArchiveIndex) {
+        applied = await this.refreshArchiveState(false);
+      } else {
+        this.archiveIndexStale = true;
+      }
+      if (this.needsFlatRegister) {
+        applied = (await this.reloadRegisterFromStart()) && applied;
+      } else {
+        this.markFlatRegisterStaleAndRelease();
+      }
       if (applied) this.clearRefreshErrorGuarded(errGen);
     } catch (err) {
       this.setRefreshErrorGuarded(errGen, `Failed to sort register: ${this.errMsg(err)}`);
+    }
+  }
+
+  setRegisterViewPref(mode: RegisterViewMode): Promise<void> {
+    const wasAutoFlattened = this.isArchiveAutoFlattened;
+    this.registerViewPref = mode;
+    this.manualBooksOverride = mode === 'books' && wasAutoFlattened;
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(REGISTER_VIEW_STORAGE_KEY, mode);
+    }
+    if (mode === 'days') {
+      this.closeArchiveMonth();
+    }
+    return this.syncRegisterForActiveView();
+  }
+
+  overrideAutoFlattenToBooks(): Promise<void> {
+    this.registerViewPref = 'books';
+    this.manualBooksOverride = true;
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(REGISTER_VIEW_STORAGE_KEY, 'books');
+    }
+    return this.syncRegisterForActiveView();
+  }
+
+  setArchiveYear(year: number): void {
+    if (this.activeArchiveYear === year) return;
+    this.activeArchiveYear = year;
+    this.closeArchiveMonth();
+  }
+
+  closeArchiveMonth(): void {
+    this.archiveMonthGen++;
+    this.archiveMonthInflight.clear();
+    this.archiveMonthVisibleRange = null;
+    this.openArchiveMonth = null;
+    this.archiveMonthRows = new Map();
+    this.archiveMonthTotalCount = 0;
+    this.archiveMonthLoadedVersion = 0;
+    this.archiveMonthLoading = false;
+    this.archiveMonthError = null;
+    this.archiveMonthSelectedIndex = 0;
+  }
+
+  async openArchiveMonthBook(yearMonth: string): Promise<void> {
+    const year = Number(yearMonth.slice(0, 4));
+    if (Number.isInteger(year)) {
+      this.activeArchiveYear = year;
+    }
+    this.archiveMonthGen++;
+    this.archiveMonthInflight.clear();
+    this.archiveMonthVisibleRange = null;
+    this.openArchiveMonth = yearMonth;
+    this.archiveMonthRows = new Map();
+    this.archiveMonthTotalCount = 0;
+    this.archiveMonthLoadedVersion = 0;
+    this.archiveMonthError = null;
+    this.archiveMonthSelectedIndex = 0;
+    this.archiveMonthOpenSeq++;
+    await this.reloadOpenArchiveMonth();
+  }
+
+  async toggleArchiveMonth(yearMonth: string): Promise<void> {
+    if (this.openArchiveMonth === yearMonth) {
+      this.closeArchiveMonth();
+      return;
+    }
+    await this.openArchiveMonthBook(yearMonth);
+  }
+
+  private willIndexAutoFlatten(idx: RegisterArchiveIndexDto): boolean {
+    if (this.registerViewPref !== 'books' || this.manualBooksOverride) return false;
+    if (!this.hasActiveFilter) return false;
+    if (idx.totalCount === 0) return false;
+    return idx.totalCount <= ARCHIVE_AUTO_FLATTEN_MAX_ROWS || idx.months.length <= 1;
+  }
+
+  private computeOpenMonthRequiredPages(totalCount: number, preserveWindow: boolean): number[] {
+    if (!preserveWindow || totalCount <= 0) {
+      return [0];
+    }
+    const maxIdx = totalCount - 1;
+    const clamp = (idx: number) => Math.max(0, Math.min(idx, maxIdx));
+    const pages = new Set<number>();
+    if (this.archiveMonthVisibleRange) {
+      const s = clamp(this.archiveMonthVisibleRange.start);
+      const e = clamp(this.archiveMonthVisibleRange.end);
+      const startPage = Math.floor(s / PAGE_SIZE);
+      const endPage = Math.max(startPage, Math.floor(e / PAGE_SIZE));
+      for (let p = startPage; p <= endPage; p++) {
+        pages.add(p);
+      }
+    } else {
+      pages.add(0);
+    }
+    pages.add(Math.floor(clamp(this.archiveMonthSelectedIndex) / PAGE_SIZE));
+    return [...pages].sort((a, b) => a - b);
+  }
+
+  /**
+   * Refreshes the monthly archive index and, when a month book is actively open in Bookshelf mode,
+   * preserves its visible + selected 200-row pages and converges BOTH index and month rows to one
+   * consistent `snapshotVersion` before publishing.
+   */
+  async refreshArchiveState(preserveWindow = true): Promise<boolean> {
+    if (typeof this.api.getRegisterArchiveIndex !== 'function') {
+      this.archiveIndexStale = false;
+      return false;
+    }
+    const idxGen = ++this.archiveIndexGen;
+    const monthGen = ++this.archiveMonthGen;
+    this.archiveMonthInflight.clear();
+    const filterSnapshot = this.globalQueryFilter;
+    const sortSnapshot = this.sortDirection;
+    const MAX_CONVERGENCE_PASSES = 6;
+
+    for (let pass = 0; pass < MAX_CONVERGENCE_PASSES; pass++) {
+      const indexRes = await this.api.getRegisterArchiveIndex({
+        filter: filterSnapshot,
+        sortDirection: sortSnapshot,
+      });
+      if (idxGen !== this.archiveIndexGen) {
+        return false;
+      }
+
+      const willFlatten = this.willIndexAutoFlatten(indexRes);
+      const openYm =
+        this.activePage === 'transactions' && !willFlatten ? this.openArchiveMonth : null;
+      const openBucket = openYm
+        ? (indexRes.months.find((m) => m.yearMonth === openYm) ?? null)
+        : null;
+
+      if (!openYm || !openBucket) {
+        this.archiveIndex = indexRes;
+        this.archiveIndexLoadedVersion = indexRes.snapshotVersion;
+        this.archiveIndexStale = false;
+        this.syncArchiveYearSelection(indexRes);
+        if (this.openArchiveMonth !== null) {
+          this.closeArchiveMonth();
+        }
+        return true;
+      }
+
+      const monthFilter = clampFilterToMonth(filterSnapshot, openYm);
+      const bucketCount = openBucket.txCount + openBucket.balanceCount;
+      const requiredPages = this.computeOpenMonthRequiredPages(bucketCount, preserveWindow);
+      const results = await Promise.all(
+        requiredPages.map((p) =>
+          this.api.queryRegister({
+            filter: monthFilter,
+            offset: p * PAGE_SIZE,
+            limit: PAGE_SIZE,
+            sortDirection: sortSnapshot,
+          }),
+        ),
+      );
+      if (idxGen !== this.archiveIndexGen || monthGen !== this.archiveMonthGen) {
+        return false;
+      }
+
+      const allMatchIndexVersion = results.every(
+        (res) => res.snapshotVersion === indexRes.snapshotVersion,
+      );
+      if (!allMatchIndexVersion) {
+        continue;
+      }
+
+      const nextRows = new Map<number, RegisterRowDto>();
+      let monthTotal = bucketCount;
+      for (const res of results) {
+        monthTotal = res.totalCount;
+        res.rows.forEach((row, idx) => nextRows.set(res.offset + idx, row));
+      }
+
+      this.archiveIndex = indexRes;
+      this.archiveIndexLoadedVersion = indexRes.snapshotVersion;
+      this.archiveIndexStale = false;
+      this.syncArchiveYearSelection(indexRes);
+      this.archiveMonthRows = nextRows;
+      this.archiveMonthTotalCount = monthTotal;
+      this.archiveMonthLoadedVersion = indexRes.snapshotVersion;
+      this.archiveMonthLoading = false;
+      this.archiveMonthError = null;
+      if (monthTotal === 0) {
+        this.archiveMonthSelectedIndex = 0;
+        this.archiveMonthVisibleRange = null;
+      } else {
+        if (this.archiveMonthSelectedIndex >= monthTotal) {
+          this.archiveMonthSelectedIndex = monthTotal - 1;
+        }
+        if (this.archiveMonthVisibleRange) {
+          const maxIndex = monthTotal - 1;
+          this.archiveMonthVisibleRange = {
+            start: Math.min(this.archiveMonthVisibleRange.start, maxIndex),
+            end: Math.min(this.archiveMonthVisibleRange.end, maxIndex),
+          };
+        }
+      }
+      return true;
+    }
+
+    throw new Error('Archive snapshot kept changing during refresh; please retry');
+  }
+
+  private syncArchiveYearSelection(res: RegisterArchiveIndexDto): void {
+    if (res.years.length === 0) {
+      if (
+        !this.activeDraftDate ||
+        this.hasSliceFilter ||
+        this.isDraftDateOutOfRegisterSpan(this.activeDraftDate)
+      ) {
+        this.activeArchiveYear = null;
+      }
+      return;
+    }
+    const keepTemporaryDraftYear =
+      this.activeDraftDate !== null &&
+      !this.hasSliceFilter &&
+      !this.isDraftDateOutOfRegisterSpan(this.activeDraftDate) &&
+      this.activeArchiveYear === Number(this.activeDraftDate.slice(0, 4));
+    if (
+      !keepTemporaryDraftYear &&
+      (this.activeArchiveYear === null || !res.years.includes(this.activeArchiveYear))
+    ) {
+      this.activeArchiveYear = res.years[0] ?? null;
+    }
+  }
+
+  async refreshArchiveIndex(): Promise<void> {
+    await this.refreshArchiveState(true);
+  }
+
+  async reloadOpenArchiveMonth(): Promise<void> {
+    const ym = this.openArchiveMonth;
+    if (!ym) {
+      this.archiveMonthRows = new Map();
+      this.archiveMonthTotalCount = 0;
+      this.archiveMonthLoading = false;
+      this.archiveMonthError = null;
+      return;
+    }
+    const gen = ++this.archiveMonthGen;
+    const errGen = this.refreshErrGen;
+    this.archiveMonthInflight.clear();
+    this.archiveMonthLoading = true;
+    this.archiveMonthError = null;
+    const monthFilter = clampFilterToMonth(this.globalQueryFilter, ym);
+    const sortSnapshot = this.sortDirection;
+
+    try {
+      const res = await this.api.queryRegister({
+        filter: monthFilter,
+        offset: 0,
+        limit: PAGE_SIZE,
+        sortDirection: sortSnapshot,
+      });
+      if (gen !== this.archiveMonthGen || this.openArchiveMonth !== ym) {
+        return;
+      }
+      if (
+        this.archiveIndexLoadedVersion > 0 &&
+        res.snapshotVersion !== this.archiveIndexLoadedVersion
+      ) {
+        // Snapshot moved since archive index loaded; converge index + month atomically.
+        await this.refreshArchiveState(false);
+        return;
+      }
+      const next = new Map<number, RegisterRowDto>();
+      res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
+      this.archiveMonthRows = next;
+      this.archiveMonthTotalCount = res.totalCount;
+      this.archiveMonthLoadedVersion = res.snapshotVersion;
+      this.archiveMonthError = null;
+      if (res.totalCount === 0) {
+        this.archiveMonthSelectedIndex = 0;
+      } else if (this.archiveMonthSelectedIndex >= res.totalCount) {
+        this.archiveMonthSelectedIndex = Math.max(0, res.totalCount - 1);
+      }
+    } catch (err) {
+      if (gen === this.archiveMonthGen && this.openArchiveMonth === ym) {
+        const msg = this.errMsg(err);
+        this.archiveMonthError = msg;
+        this.setRefreshErrorGuarded(errGen, `Failed to load ${ym} ledger: ${msg}`);
+      }
+    } finally {
+      if (gen === this.archiveMonthGen) {
+        this.archiveMonthLoading = false;
+      }
+    }
+  }
+
+  private async loadArchiveMonthChunksQuietly(
+    startIndex: number,
+    endIndex: number,
+  ): Promise<boolean> {
+    const ym = this.openArchiveMonth;
+    if (!ym || this.archiveMonthTotalCount === 0 || endIndex < startIndex) return true;
+    const gen = this.archiveMonthGen;
+    const monthFilter = clampFilterToMonth(this.globalQueryFilter, ym);
+    const sortSnapshot = this.sortDirection;
+
+    const startPage = Math.max(0, Math.floor(startIndex / PAGE_SIZE));
+    const endPage = Math.min(
+      Math.floor(Math.max(0, this.archiveMonthTotalCount - 1) / PAGE_SIZE),
+      Math.floor(endIndex / PAGE_SIZE),
+    );
+
+    for (let page = startPage; page <= endPage; page++) {
+      const offset = page * PAGE_SIZE;
+      if (this.archiveMonthRows.has(offset)) continue;
+      const inflightKey = `${gen}:${page}`;
+      let reqPromise = this.archiveMonthInflight.get(inflightKey);
+      if (!reqPromise) {
+        reqPromise = this.api.queryRegister({
+          filter: monthFilter,
+          offset,
+          limit: PAGE_SIZE,
+          sortDirection: sortSnapshot,
+        });
+        this.archiveMonthInflight.set(inflightKey, reqPromise);
+        void reqPromise
+          .finally(() => {
+            if (this.archiveMonthInflight.get(inflightKey) === reqPromise) {
+              this.archiveMonthInflight.delete(inflightKey);
+            }
+          })
+          .catch(() => {});
+      }
+      try {
+        const res = await reqPromise;
+        if (
+          gen === this.archiveMonthGen &&
+          this.openArchiveMonth === ym &&
+          res.snapshotVersion === this.archiveMonthLoadedVersion
+        ) {
+          const next = new Map(this.archiveMonthRows);
+          res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
+          this.archiveMonthRows = next;
+          this.archiveMonthTotalCount = res.totalCount;
+        }
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async ensureArchiveMonthRangeLoaded(startIndex: number, endIndex: number): Promise<void> {
+    const ym = this.openArchiveMonth;
+    if (!ym || this.archiveMonthTotalCount === 0) return;
+    const safeStart = Math.max(0, startIndex);
+    const safeEnd = Math.max(safeStart, endIndex);
+    this.archiveMonthVisibleRange = { start: safeStart, end: safeEnd };
+    const gen = this.archiveMonthGen;
+    const errGen = this.refreshErrGen;
+    const monthFilter = clampFilterToMonth(this.globalQueryFilter, ym);
+    const sortSnapshot = this.sortDirection;
+
+    const startPage = Math.max(0, Math.floor(safeStart / PAGE_SIZE));
+    const endPage = Math.min(
+      Math.floor(Math.max(0, this.archiveMonthTotalCount - 1) / PAGE_SIZE),
+      Math.floor(safeEnd / PAGE_SIZE),
+    );
+
+    for (let page = startPage; page <= endPage; page++) {
+      const offset = page * PAGE_SIZE;
+      if (this.archiveMonthRows.has(offset)) continue;
+      const inflightKey = `${gen}:${page}`;
+      let reqPromise = this.archiveMonthInflight.get(inflightKey);
+      if (!reqPromise) {
+        reqPromise = this.api.queryRegister({
+          filter: monthFilter,
+          offset,
+          limit: PAGE_SIZE,
+          sortDirection: sortSnapshot,
+        });
+        this.archiveMonthInflight.set(inflightKey, reqPromise);
+        void reqPromise
+          .finally(() => {
+            if (this.archiveMonthInflight.get(inflightKey) === reqPromise) {
+              this.archiveMonthInflight.delete(inflightKey);
+            }
+          })
+          .catch(() => {});
+      }
+      try {
+        const res = await reqPromise;
+        if (
+          gen === this.archiveMonthGen &&
+          this.openArchiveMonth === ym &&
+          res.snapshotVersion === this.archiveMonthLoadedVersion
+        ) {
+          const next = new Map(this.archiveMonthRows);
+          res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
+          this.archiveMonthRows = next;
+          this.archiveMonthTotalCount = res.totalCount;
+        }
+      } catch (err) {
+        if (gen === this.archiveMonthGen) {
+          this.setRefreshErrorGuarded(errGen, `Failed to load month page: ${this.errMsg(err)}`);
+        }
+      }
     }
   }
 
@@ -1120,6 +1832,7 @@ export class LedgerStore {
     this.registerPage = targetPage;
     this.registerFinalBalance = res.finalBalance;
     this.registerLoadedVersion = res.snapshotVersion;
+    this.flatRegisterStale = false;
     const pageStart = targetPage * REGISTER_VIEW_PAGE_SIZE;
     const pageEnd = Math.min(res.totalCount, pageStart + REGISTER_VIEW_PAGE_SIZE);
     if (res.totalCount === 0) {
@@ -1249,6 +1962,7 @@ export class LedgerStore {
     }
     this.registerFinalBalance = finalBalance;
     this.registerLoadedVersion = targetVersion;
+    this.flatRegisterStale = false;
     if (this.selectedRowIndex >= finalTotalCount) {
       this.selectedRowIndex = Math.max(0, finalTotalCount - 1);
     }
@@ -1374,6 +2088,10 @@ export class LedgerStore {
   }
 
   getSelectedRow(): RegisterRowDto | null {
+    if (this.isBookshelfActive) {
+      if (!this.openArchiveMonth) return null;
+      return this.archiveMonthRows.get(this.archiveMonthSelectedIndex) ?? null;
+    }
     return this.getRowAt(this.selectedRowIndex);
   }
 
@@ -1383,6 +2101,16 @@ export class LedgerStore {
   }
 
   moveSelection(delta: number): void {
+    if (this.isBookshelfActive) {
+      if (!this.openArchiveMonth || this.archiveMonthTotalCount === 0) return;
+      const next = Math.max(
+        0,
+        Math.min(this.archiveMonthTotalCount - 1, this.archiveMonthSelectedIndex + delta),
+      );
+      this.archiveMonthSelectedIndex = next;
+      this.selectionNavSeq++;
+      return;
+    }
     if (this.registerTotalCount === 0) return;
     const minIdx = this.registerPageStart;
     const maxIdx = Math.max(minIdx, this.registerPageEnd - 1);
@@ -1392,21 +2120,58 @@ export class LedgerStore {
     this.selectionNavSeq++;
   }
 
+  private getActiveDayStepWindow(): {
+    rows: ReadonlyMap<number, RegisterRowDto>;
+    minIdx: number;
+    maxIdx: number;
+    selectedIdx: number;
+    setSelectedIdx: (next: number) => void;
+    loadChunk: (start: number, end: number) => Promise<boolean>;
+  } | null {
+    if (this.isBookshelfActive) {
+      if (!this.openArchiveMonth || this.archiveMonthTotalCount === 0) return null;
+      return {
+        rows: this.archiveMonthRows,
+        minIdx: 0,
+        maxIdx: this.archiveMonthTotalCount,
+        selectedIdx: this.archiveMonthSelectedIndex,
+        setSelectedIdx: (next) => {
+          this.archiveMonthSelectedIndex = next;
+          this.selectionNavSeq++;
+        },
+        loadChunk: (s, e) => this.loadArchiveMonthChunksQuietly(s, e),
+      };
+    }
+    if (this.registerTotalCount === 0) return null;
+    return {
+      rows: this.registerRows,
+      minIdx: this.registerPageStart,
+      maxIdx: Math.max(this.registerPageStart, this.registerPageEnd),
+      selectedIdx: this.selectedRowIndex,
+      setSelectedIdx: (next) => {
+        this.selectedRowIndex = next;
+        this.pendingScrollReset = false;
+        this.selectionNavSeq++;
+      },
+      loadChunk: (s, e) => this.loadPageChunksQuietly(s, e),
+    };
+  }
+
   private tryStepByDay(
     dayDelta: -1 | 1,
   ): { kind: 'moved' | 'at-edge' } | { kind: 'needs-load'; missingIdx: number } {
-    const minIdx = this.registerPageStart;
-    const maxIdx = Math.max(minIdx, this.registerPageEnd);
-    if (maxIdx <= minIdx) return { kind: 'at-edge' };
-    const clampedCur = Math.max(minIdx, Math.min(maxIdx - 1, this.selectedRowIndex));
-    const curRow = this.registerRows.get(clampedCur);
+    const win = this.getActiveDayStepWindow();
+    if (!win || win.maxIdx <= win.minIdx) return { kind: 'at-edge' };
+    const { rows, minIdx, maxIdx } = win;
+    const clampedCur = Math.max(minIdx, Math.min(maxIdx - 1, win.selectedIdx));
+    const curRow = rows.get(clampedCur);
     if (!curRow) return { kind: 'needs-load', missingIdx: clampedCur };
     const curDate = getRowDate(curRow) ?? 'unknown';
 
     // Always locate curStart (left boundary of current day) to preserve within-day ordinal
     let curStart = clampedCur;
     while (curStart > minIdx) {
-      const prev = this.registerRows.get(curStart - 1);
+      const prev = rows.get(curStart - 1);
       if (!prev) return { kind: 'needs-load', missingIdx: curStart - 1 };
       if ((getRowDate(prev) ?? 'unknown') !== curDate) break;
       curStart--;
@@ -1417,27 +2182,25 @@ export class LedgerStore {
       // Stepping left does NOT require curEnd (right boundary of current day), avoiding wasted rightward chunk loads
       const targetEnd = curStart - 1;
       if (targetEnd < minIdx) return { kind: 'at-edge' };
-      const targetEndRow = this.registerRows.get(targetEnd);
+      const targetEndRow = rows.get(targetEnd);
       if (!targetEndRow) return { kind: 'needs-load', missingIdx: targetEnd };
       const targetDate = getRowDate(targetEndRow) ?? 'unknown';
 
       let targetStart = targetEnd;
       while (targetStart > minIdx) {
-        const prev = this.registerRows.get(targetStart - 1);
+        const prev = rows.get(targetStart - 1);
         if (!prev) return { kind: 'needs-load', missingIdx: targetStart - 1 };
         if ((getRowDate(prev) ?? 'unknown') !== targetDate) break;
         targetStart--;
       }
-      this.selectedRowIndex = Math.min(targetEnd, targetStart + ordinal);
-      this.pendingScrollReset = false;
-      this.selectionNavSeq++;
+      win.setSelectedIdx(Math.min(targetEnd, targetStart + ordinal));
       return { kind: 'moved' };
     }
 
     // Stepping right: scan right to curEnd, then into the next day up to `ordinal`
     let curEnd = clampedCur;
     while (curEnd + 1 < maxIdx) {
-      const next = this.registerRows.get(curEnd + 1);
+      const next = rows.get(curEnd + 1);
       if (!next) return { kind: 'needs-load', missingIdx: curEnd + 1 };
       if ((getRowDate(next) ?? 'unknown') !== curDate) break;
       curEnd++;
@@ -1445,20 +2208,18 @@ export class LedgerStore {
 
     const targetStart = curEnd + 1;
     if (targetStart >= maxIdx) return { kind: 'at-edge' };
-    const targetStartRow = this.registerRows.get(targetStart);
+    const targetStartRow = rows.get(targetStart);
     if (!targetStartRow) return { kind: 'needs-load', missingIdx: targetStart };
     const targetDate = getRowDate(targetStartRow) ?? 'unknown';
 
     let targetEnd = targetStart;
     while (targetEnd < targetStart + ordinal && targetEnd + 1 < maxIdx) {
-      const next = this.registerRows.get(targetEnd + 1);
+      const next = rows.get(targetEnd + 1);
       if (!next) return { kind: 'needs-load', missingIdx: targetEnd + 1 };
       if ((getRowDate(next) ?? 'unknown') !== targetDate) break;
       targetEnd++;
     }
-    this.selectedRowIndex = targetEnd;
-    this.pendingScrollReset = false;
-    this.selectionNavSeq++;
+    win.setSelectedIdx(targetEnd);
     return { kind: 'moved' };
   }
 
@@ -1466,12 +2227,15 @@ export class LedgerStore {
     if (this.dayNavInFlight) return;
     this.dayNavInFlight = true;
     try {
-      const maxAttempts = Math.ceil(REGISTER_VIEW_PAGE_SIZE / PAGE_SIZE) + 2;
+      const win = this.getActiveDayStepWindow();
+      const maxSpan = win ? Math.max(1, win.maxIdx - win.minIdx) : REGISTER_VIEW_PAGE_SIZE;
+      const maxAttempts = Math.min(24, Math.ceil(maxSpan / PAGE_SIZE) + 2);
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const res = this.tryStepByDay(dayDelta);
         if (res.kind !== 'needs-load') return;
-
-        const ok = await this.loadPageChunksQuietly(res.missingIdx, res.missingIdx);
+        const activeWin = this.getActiveDayStepWindow();
+        if (!activeWin) return;
+        const ok = await activeWin.loadChunk(res.missingIdx, res.missingIdx);
         if (!ok) return;
       }
     } finally {
@@ -1480,7 +2244,6 @@ export class LedgerStore {
   }
 
   moveSelectionByDay(dayDelta: -1 | 1): void {
-    if (this.registerTotalCount === 0) return;
     const res = this.tryStepByDay(dayDelta);
     if (res.kind === 'needs-load') {
       void this.loadAndMoveSelectionByDay(dayDelta);
@@ -1512,7 +2275,11 @@ export class LedgerStore {
     this.isDraftDirty = false;
     this.commandPaletteOpen = false;
     this.shortcutsHelpOpen = false;
-    this.activeModal = buildModal(this.nextModalSeq++);
+    const nextModal = buildModal(this.nextModalSeq++);
+    if (nextModal.kind === 'transaction') {
+      this.cancelExitingPrinterRetract();
+    }
+    this.activeModal = nextModal;
     return true;
   }
 
@@ -1692,6 +2459,7 @@ export class LedgerStore {
     }
     if (this.activeModal.kind === 'transaction') {
       this.clearDraftSync(this.activeModal.seq);
+      this.triggerExitingPrinterRetract();
     }
     this.isDraftDirty = false;
     this.discardConfirmOpen = false;

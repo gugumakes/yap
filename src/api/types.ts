@@ -191,6 +191,29 @@ export interface RegisterPageResponse {
   finalBalance?: CurrencyAmount[];
 }
 
+export interface RegisterArchiveIndexRequest {
+  filter: RegisterFilter;
+  sortDirection: 'desc' | 'asc';
+}
+
+export interface RegisterMonthBucketDto {
+  year: number;
+  month: number;
+  yearMonth: string;
+  txCount: number;
+  balanceCount: number;
+  dayCount: number;
+  pendingCount: number;
+  failedAssertionCount: number;
+}
+
+export interface RegisterArchiveIndexDto {
+  snapshotVersion: number;
+  totalCount: number;
+  years: number[];
+  months: RegisterMonthBucketDto[];
+}
+
 export interface ValuedTotalDto {
   displayCurrency: string;
   amount: WireDecimal | null;
@@ -380,6 +403,7 @@ export interface LedgerApi {
     filter?: RegisterFilter | null;
   }): Promise<AccountTreeNodeDto[]>;
   queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse>;
+  getRegisterArchiveIndex(request: RegisterArchiveIndexRequest): Promise<RegisterArchiveIndexDto>;
   getRegisterFilterOptions(
     filter: RegisterFilter,
     asOfDate: IsoDate | null,

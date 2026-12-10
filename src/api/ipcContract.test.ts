@@ -32,6 +32,7 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'get_account_tree',
       'get_autocomplete_catalog',
       'get_overview',
+      'get_register_archive_index',
       'get_register_filter_options',
       'get_workspace_summary',
       'query_register',
@@ -79,6 +80,11 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       sortDirection: 'desc' as const,
     };
     await client.queryRegister(req);
+    const archiveReq = {
+      filter: EMPTY_REGISTER_FILTER,
+      sortDirection: 'desc' as const,
+    };
+    await client.getRegisterArchiveIndex(archiveReq);
     await client.getRegisterFilterOptions(req.filter, null);
     await client.getAutocompleteCatalog();
     const txInput = {
@@ -150,6 +156,7 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       { cmd: 'get_overview', args: { asOfDate: '2026-11-29', month: '2026-11', filter: null } },
       { cmd: 'get_account_tree', args: { asOfDate: '2026-11-29', filter: null } },
       { cmd: 'query_register', args: { request: req } },
+      { cmd: 'get_register_archive_index', args: { request: archiveReq } },
       { cmd: 'get_register_filter_options', args: { filter: req.filter, asOfDate: null } },
       { cmd: 'get_autocomplete_catalog', args: undefined },
       { cmd: 'upsert_transaction', args: { input: txInput } },
@@ -186,6 +193,14 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
         }),
       ),
     );
+    const archiveIndex = JSON.parse(
+      JSON.stringify(
+        await api.getRegisterArchiveIndex({
+          filter: EMPTY_REGISTER_FILTER,
+          sortDirection: 'desc',
+        }),
+      ),
+    );
     const catalog = JSON.parse(JSON.stringify(await api.getAutocompleteCatalog()));
     const abRes = JSON.parse(
       JSON.stringify(
@@ -206,6 +221,7 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     assertCamelCaseKeys(overview);
     assertCamelCaseKeys(tree);
     assertCamelCaseKeys(register);
+    assertCamelCaseKeys(archiveIndex);
     assertCamelCaseKeys(catalog);
     assertCamelCaseKeys(abRes);
     assertCamelCaseKeys(fxSyncRes);
@@ -218,6 +234,14 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     expect(Number.isSafeInteger(summary.snapshotVersion)).toBe(true);
     expect(summary.ownerMode).toBe(false);
     expect(Number.isSafeInteger(register.snapshotVersion)).toBe(true);
+    expect(Number.isSafeInteger(archiveIndex.snapshotVersion)).toBe(true);
+    expect(archiveIndex.totalCount).toBe(register.totalCount);
+    expect(archiveIndex.years).toEqual([2026]);
+    expect(archiveIndex.months.map((m: { yearMonth: string }) => m.yearMonth)).toEqual([
+      '2026-11',
+      '2026-10',
+      '2026-09',
+    ]);
 
     expect(typeof overview.assets.amount).toBe('string');
     expect(typeof overview.liabilities.amount).toBe('string');

@@ -51,7 +51,7 @@
     sourceTxUpdate = null,
     refundLink = null,
   }: {
-    presentation?: 'split' | 'drawer' | 'standalone';
+    presentation?: 'corner' | 'standalone';
     modalSeq?: number;
     mode: 'create' | 'edit' | 'duplicate' | 'refund';
     initial: TransactionDto | null;
@@ -129,12 +129,14 @@
   const mod = modKeyLabel();
 
   let modalEl = $state<HTMLDivElement | null>(null);
+  let receiptEl = $state<HTMLDivElement | null>(null);
   let splitDateRef = $state<SplitDateInput | null>(null);
   let metaStripRef = $state<TxMetaStrip | null>(null);
   let memoInputEl = $state<HTMLInputElement | null>(null);
   let projectInputEl = $state<HTMLInputElement | null | undefined>(undefined);
   let txTagInputEl = $state<HTMLInputElement | null | undefined>(undefined);
   let rowFieldEls = $state<Record<string, HTMLInputElement | null | undefined>>({});
+  let feedSeq = $state<number>(0);
   let lastModalEscapeAt = 0;
 
   $effect(() => {
@@ -174,7 +176,7 @@
     });
   });
 
-  // Sync live draft date & editingId to LedgerStore (tracks rows/filter/page/version so live filter edits never stall preview)
+  // Sync live draft date & editingId to LedgerStore (tracks rows/filter/archive/page/version so live edits never stall preview)
   $effect(() => {
     const curDate = date;
     const curEditId = editingId;
@@ -187,6 +189,11 @@
     const _regVer = ledger.registerLoadedVersion;
     const _rows = ledger.registerRows;
     const _sort = ledger.sortDirection;
+    const _viewMode = ledger.effectiveRegisterViewMode;
+    const _archIdx = ledger.archiveIndex;
+    const _openMonth = ledger.openArchiveMonth;
+    const _archMonthVer = ledger.archiveMonthLoadedVersion;
+    const _archMonthRows = ledger.archiveMonthRows;
     void _page;
     void _filter;
     void _cutoff;
@@ -195,6 +202,11 @@
     void _regVer;
     void _rows;
     void _sort;
+    void _viewMode;
+    void _archIdx;
+    void _openMonth;
+    void _archMonthVer;
+    void _archMonthRows;
     untrack(() => {
       ledger.setDraftSync(
         isValidIsoDate(curDate) ? curDate : null,
@@ -248,28 +260,46 @@
     return { bars, totalW: Math.max(10, x) };
   });
 
+  const showJournalContextStrip = $derived(
+    presentation !== 'standalone' && ledger.activePage !== 'transactions',
+  );
+
   const drawerPreview = $derived.by(() => {
-    if (presentation !== 'drawer' || !isValidIsoDate(date)) return null;
+    if (!showJournalContextStrip || !isValidIsoDate(date)) return null;
     if (ledger.draftDatePreview?.date === date && !ledger.draftDatePreview.loading) {
       return ledger.draftDatePreview;
     }
     return null;
   });
 
+  const receiptRiseClass = $derived(
+    presentation === 'standalone'
+      ? ''
+      : feedSeq === 0
+        ? 'animate-paper-rise-initial'
+        : feedSeq % 2 === 1
+          ? 'animate-paper-rise-a'
+          : 'animate-paper-rise-b',
+  );
+
+  const ledPulseClass = $derived(
+    feedSeq === 0 ? '' : feedSeq % 2 === 1 ? 'animate-led-flash-a' : 'animate-led-flash-b',
+  );
+
   onMount(() => {
     const firstUid = postings[0]?.uid;
     if (seed.mode === 'refund' && firstUid && rowFieldEls[fieldRefKey(firstUid, 'amount')]) {
       const input = rowFieldEls[fieldRefKey(firstUid, 'amount')];
-      input?.focus();
+      input?.focus({ preventScroll: true });
       input?.select();
     } else if (
       seed.mode === 'create' &&
       firstUid &&
       rowFieldEls[fieldRefKey(firstUid, 'account')]
     ) {
-      focusTextInput(rowFieldEls[fieldRefKey(firstUid, 'account')], 'end');
+      focusTextInput(rowFieldEls[fieldRefKey(firstUid, 'account')], 'end', true);
     } else {
-      focusDateField('year');
+      focusDateField('year', true);
     }
   });
 
@@ -292,9 +322,10 @@
   function focusTextInput(
     el: HTMLInputElement | null | undefined,
     caret: 'start' | 'end' = 'end',
+    preventScroll = false,
   ): boolean {
     if (!el) return false;
-    el.focus();
+    el.focus({ preventScroll });
     const pos = caret === 'start' ? 0 : el.value.length;
     try {
       el.setSelectionRange(pos, pos);
@@ -304,15 +335,15 @@
     return true;
   }
 
-  function focusDateField(part: SplitDatePart = 'year'): boolean {
+  function focusDateField(part: SplitDatePart = 'year', preventScroll = false): boolean {
     if (!splitDateRef) return false;
-    splitDateRef.focus(part);
+    splitDateRef.focus(part, preventScroll);
     return true;
   }
 
-  function focusAccountRow(uid: number | undefined) {
+  function focusAccountRow(uid: number | undefined, preventScroll = false) {
     if (uid === undefined) return;
-    focusTextInput(rowFieldEls[fieldRefKey(uid, 'account')], 'end');
+    focusTextInput(rowFieldEls[fieldRefKey(uid, 'account')], 'end', preventScroll);
   }
 
   function focusPostingField(
@@ -473,10 +504,36 @@
           : await ledger.saveTransaction(txPayload);
       if (!ok) return;
 
-      ledger.markJustPasted(date, txPayload.memo, submitId ?? ledger.lastSavedEntityId);
+      const rect = receiptEl?.getBoundingClientRect();
+      const startRect =
+        rect && rect.width > 0 && rect.height > 0
+          ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+          : null;
+      const targetEl =
+        typeof document !== 'undefined'
+          ? (document.querySelector<HTMLElement>(`[data-day-group="${date}"]`) ??
+            document.querySelector<HTMLElement>(`[data-month-spine="${date.slice(0, 7)}"]`) ??
+            document.querySelector<HTMLElement>(`[data-opened-book="${date.slice(0, 7)}"]`))
+          : null;
+      const tRect = targetEl?.getBoundingClientRect();
+      const targetRect =
+        tRect && tRect.width > 0 && tRect.height > 0
+          ? { left: tRect.left, top: tRect.top, width: tRect.width, height: tRect.height }
+          : null;
+      const firstLeg = built.postings[0];
+      const summaryLine = firstLeg
+        ? `${firstLeg.account.split(':').slice(-1)[0]} ${firstLeg.amount} ${firstLeg.currency}`
+        : null;
+      ledger.markJustPasted(date, txPayload.memo, submitId ?? ledger.lastSavedEntityId, {
+        mutationKind: submitId !== null ? 'update' : 'create',
+        startRect,
+        targetRect,
+        summaryLine,
+      });
 
       if (allowKeepOpen) {
-        // Continuous ticket feed (⇧⌘↵): 0ms immediate reset & focus first account without waiting for tear animation
+        // Continuous ticket feed (⇧⌘↵): tear off completed slip, pulse LED, extrude fresh slip upward & focus at 0ms
+        feedSeq += 1;
         activeMode = 'create';
         editingId = null;
         kind = 'standard';
@@ -494,7 +551,7 @@
         baselineSignature = serializeDraftSnapshot();
         ledger.setDraftDirty(false, modalSeq);
         await tick();
-        focusAccountRow(uid1);
+        focusAccountRow(uid1, true);
       } else {
         ledger.closeModal(mySeq);
       }
@@ -723,7 +780,9 @@
 <div
   bind:this={modalEl}
   role="dialog"
-  aria-modal={presentation === 'split' ? undefined : 'true'}
+  aria-modal={presentation === 'standalone' || ledger.activePage !== 'transactions'
+    ? 'true'
+    : undefined}
   aria-label="Transaction Form"
   tabindex="-1"
   onkeydown={handleModalKeyDown}
@@ -732,25 +791,395 @@
       lastModalEscapeAt = 0;
     }
   }}
-  class="flex h-full min-h-0 w-full flex-col overflow-hidden overscroll-contain outline-none {presentation ===
+  class="flex min-h-0 w-full flex-col justify-end overflow-visible overscroll-contain outline-none {presentation ===
   'standalone'
     ? 'mx-auto max-h-[90vh] max-w-[440px]'
     : ''}"
 >
-  <!-- L3 Industrial Matte Metal Bezel: NO.80 PRESS -->
+  <!-- Paper Chute: Thermal Receipt Extrudes UPWARD out of the Bottom NO.80 PRESS Slot -->
+  <div class="paper-chute">
+    <div
+      bind:this={receiptEl}
+      data-testid="pos-rising-receipt"
+      data-feed-seq={feedSeq}
+      class="rising-receipt flex flex-col {receiptRiseClass}"
+    >
+      <!-- Top Leading Upward-Facing Serrated Tear-Off Edge -->
+      <div class="serrated-edge-top" aria-hidden="true"></div>
+
+      <!-- L2 Thermal Carbon-Copy Slip Body -->
+      <div
+        class="flex max-h-[calc(100vh-192px)] min-h-0 flex-col overflow-hidden border-x border-border-strong bg-slip shadow-[0_-4px_18px_rgba(28,25,22,0.14)]"
+      >
+        <!-- Status & Mode Control Strip -->
+        <div
+          class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-dashed border-border bg-paper px-3 py-1.5"
+        >
+          <div class="flex items-center gap-1.5">
+            <span
+              class="num shrink-0 rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.08em] {activeMode ===
+              'refund'
+                ? 'border-exchange/55 bg-exchange-soft text-exchange'
+                : activeMode === 'edit'
+                  ? 'border-accent/55 bg-accent-soft text-accent'
+                  : 'border-ink/45 bg-surface-subtle text-ink'}"
+            >
+              {activeMode === 'edit'
+                ? 'EDIT'
+                : activeMode === 'duplicate'
+                  ? 'DUP'
+                  : activeMode === 'refund'
+                    ? 'REFUND'
+                    : 'NEW'}
+            </span>
+            {#if activeMode === 'refund' && seed.refundLink}
+              <LinkBadge link={seed.refundLink} size="sm" />
+            {/if}
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <div
+              class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+            >
+              <button
+                type="button"
+                onclick={() => (kind = 'standard')}
+                class="border-r border-border px-2 py-0.5 font-bold {kind === 'standard'
+                  ? 'bg-ink text-slip'
+                  : 'text-ink-muted hover:text-ink'}"
+              >
+                Standard
+              </button>
+              <button
+                type="button"
+                onclick={() => (kind = 'exchange')}
+                class="inline-flex items-center gap-1 px-2 py-0.5 font-bold {kind === 'exchange'
+                  ? 'bg-exchange-soft text-exchange'
+                  : 'text-ink-muted hover:text-ink'}"
+              >
+                <Icon name="arrows-exchange" size={10} />
+                Exchange
+              </button>
+            </div>
+
+            <TxStatusToggle bind:status compact={true} title="Toggle Cleared / Pending ({mod}.)" />
+          </div>
+        </div>
+
+        {#if ledger.discardConfirmOpen}
+          <div
+            data-testid="unsaved-draft-guard"
+            role="alert"
+            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-dashed border-negative/65 bg-negative-soft px-3 py-1.5 text-[11px] text-negative"
+          >
+            <span class="font-bold">Discard unsaved edits on this ticket?</span>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="keep-editing-draft"
+                onclick={() => ledger.cancelDiscardDraft()}
+                class="rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-[10px] font-bold text-ink hover:bg-surface-hover"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-discard-draft"
+                onclick={() => ledger.confirmDiscardDraft()}
+                class="rounded-[1.5px] border border-negative bg-negative px-2 py-0.5 text-[10px] font-bold text-slip hover:opacity-90"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        {/if}
+
+        <!-- Non-Register Context Strip: Target Date Entry Summary + Open in Journal -->
+        {#if showJournalContextStrip}
+          <div
+            data-testid="drawer-date-summary"
+            class="flex shrink-0 items-center justify-between gap-2 border-b border-dashed border-border bg-accent-soft/45 px-3 py-1 text-[10.5px]"
+          >
+            <span class="num truncate text-ink-secondary">
+              Folio <strong class="text-ink">{date}</strong>
+              {#if drawerPreview}
+                {#if drawerPreview.error}
+                  · <span class="text-negative">preview unavailable</span>
+                {:else}
+                  · {drawerPreview.totalCount}
+                  {drawerPreview.totalCount === 1 ? 'entry' : 'entries'} on date
+                {/if}
+              {/if}
+            </span>
+            <button
+              type="button"
+              data-testid="open-in-journal-btn"
+              onclick={() => ledger.navigate('transactions')}
+              class="shrink-0 rounded-[1.5px] border border-accent/55 bg-slip px-1.5 py-[1px] text-[10px] font-bold text-accent hover:border-accent"
+            >
+              Open in Journal →
+            </button>
+          </div>
+        {/if}
+
+        <!-- Large Ink Memo Field -->
+        <div class="shrink-0 border-b border-dashed border-border px-3 py-1.5">
+          <input
+            bind:this={memoInputEl}
+            id="tx-memo"
+            type="text"
+            bind:value={memo}
+            onkeydown={handleMemoKeyDown}
+            aria-label="Transaction memo"
+            placeholder={memoPlaceholder}
+            class="ink-display-input w-full rounded-[1.5px] border border-transparent bg-transparent px-1 py-0.5 text-[14px] leading-[1.35] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-paper/45 focus:outline-none"
+          />
+        </div>
+
+        <!-- Date (YYYY-MM-DD) + Dashed Project & Tx Tags Strip -->
+        <TxMetaStrip
+          bind:this={metaStripRef}
+          bind:date
+          bind:project
+          bind:tags={txTags}
+          bind:tagDraft={txTagDraft}
+          bind:splitDateRef
+          bind:projectInputEl
+          bind:tagInputEl={txTagInputEl}
+          projectItems={catalogItems.projects}
+          tagItems={catalogItems.tags}
+          dateTitle="Transaction date"
+          projectTitle="Project (Tx-level)"
+          projectPlaceholder="Optional project name..."
+          projectAriaLabel="Transaction project"
+          tagsTitle="Transaction tags"
+          tagPlaceholder="+ add tx tag..."
+          tagAriaLabel="Add transaction tag"
+          stopEscapePropagation={false}
+          onDateNavigateUp={() => void focusTextInput(memoInputEl, 'end')}
+          onDateNavigateDown={() => void focusPostingField(0, 'account', 'end')}
+          onProjectKeyDown={handleMetaFieldKeyDown}
+          onTagKeyDown={handleMetaFieldKeyDown}
+        />
+
+        <!-- Scrollable Postings & Exchange Trading Zone -->
+        <div class="min-h-0 flex-1 overflow-y-auto bg-slip">
+          <div class="divide-y divide-dashed divide-border/85">
+            {#each postings as row, idx (row.uid)}
+              <PostingRowEditor
+                bind:row={postings[idx]!}
+                {idx}
+                isActive={activeRowIdx === idx}
+                canRemove={postings.length > 2}
+                {hasOwnerColumn}
+                {knownOwners}
+                {ownerEmojis}
+                {defaultCcy}
+                {mod}
+                expressionPreview={balanceAnalysis.expressionPreviews.get(row.uid)}
+                accountItems={catalogItems.accounts}
+                payeeItems={catalogItems.payees}
+                tagItems={catalogItems.tags}
+                currencyItems={catalogItems.currencies}
+                bind:rowFieldEls
+                {fieldRefKey}
+                onFocusIn={() => (activeRowIdx = idx)}
+                onRowKeyDown={(e) => handlePostingRowKeyDown(idx, e)}
+                onAccountSelected={(val) => autofillCurrencyForAccount(idx, val, true)}
+                onAccountInput={(val) => autofillCurrencyForAccount(idx, val, false)}
+                onAmountKeyDown={(e) => handleAmountKeyDown(idx, e)}
+                onAutoBalance={() => void autoBalanceRow(idx)}
+                onDuplicate={() => void duplicateRow(idx)}
+                onRemove={() => void removeRow(idx, false)}
+              />
+            {/each}
+          </div>
+
+          <!-- Dashed Add-Row Strip -->
+          <button
+            type="button"
+            onclick={() => void addPostingRow()}
+            title="Add posting row"
+            class="flex w-full items-center justify-center gap-1 border-y border-dashed border-border bg-paper/55 py-1.5 text-[11px] font-bold text-ink-muted hover:bg-surface-hover hover:text-ink"
+          >
+            <Icon name="plus" size={11.5} />
+            Add Row
+          </button>
+
+          <!-- Carbon-Copy Blue Dashed Exchange Trading Legs Box -->
+          {#if kind === 'exchange' && balanceAnalysis.tradingLegs.length > 0 && showTradingPreview}
+            <div
+              class="m-2.5 rounded-[2px] border border-dashed border-exchange/60 bg-exchange-soft/55 px-3 py-2 text-[11px] text-exchange"
+            >
+              <div
+                class="mb-1 flex items-center justify-between border-b border-dashed border-exchange/35 pb-1 text-[9.5px] font-bold uppercase tracking-[0.06em]"
+              >
+                <span>AUTO TRADING LEGS</span>
+                {#if balanceAnalysis.referenceRatio}
+                  <span class="num">{balanceAnalysis.referenceRatio}</span>
+                {/if}
+              </div>
+              <div class="space-y-1">
+                {#each balanceAnalysis.tradingLegs as leg (leg.account)}
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="num truncate font-bold">{leg.account}</span>
+                    <span class="num shrink-0 font-bold">
+                      {formatAmountDisplay(leg.amount, { showPlus: true })}
+                      {leg.currency}
+                    </span>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          {#if validationError}
+            <div
+              class="m-2.5 flex items-start gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-2 text-[11px] text-negative"
+              role="alert"
+            >
+              <Icon name="alert-octagon" size={13} class="mt-0.5 shrink-0" />
+              <span>{validationError}</span>
+            </div>
+          {/if}
+        </div>
+
+        <!-- Double-Ruled Checksum & Ticket Barcode Foot -->
+        <div class="accounting-double-rule-top shrink-0 bg-paper px-3 py-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+              {#if balanceAnalysis.overflowMessage}
+                <span
+                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-[10.5px] font-bold text-negative"
+                >
+                  <Icon name="alert-octagon" size={11.5} />
+                  <span class="truncate">{balanceAnalysis.overflowMessage}</span>
+                </span>
+              {:else if balanceAnalysis.invalidRows.length > 0}
+                <span
+                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-[10.5px] font-bold text-negative"
+                >
+                  <Icon name="alert-octagon" size={11.5} />
+                  <span class="truncate">
+                    Row #{balanceAnalysis.invalidRows[0]!.row}: {balanceAnalysis.invalidRows[0]!
+                      .message}
+                  </span>
+                </span>
+              {:else if kind === 'standard'}
+                {#if balanceAnalysis.isBalancedStandard}
+                  <span
+                    data-testid="tx-balance-status"
+                    class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-[10.5px] font-bold text-positive"
+                    title="Balanced · Every currency sums strictly to 0"
+                  >
+                    <Icon name="check-circle" size={11.5} />
+                    <span>Balanced</span>
+                  </span>
+                {:else if balanceAnalysis.nonZero.length > 0}
+                  <span
+                    data-testid="tx-balance-status"
+                    class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-2 py-0.5 text-[10.5px] font-bold text-warning"
+                  >
+                    <Icon name="alert-triangle" size={11.5} />
+                    <span class="num">
+                      Δ {balanceAnalysis.nonZero
+                        .map(
+                          ([c, v]) =>
+                            `${formatAmountDisplay(formatExactDecimal(v), { showPlus: true })} ${c}`,
+                        )
+                        .join(' · ')}
+                    </span>
+                  </span>
+                {:else}
+                  <span
+                    data-testid="tx-balance-status"
+                    class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-2 py-0.5 text-[10px] text-ink-muted"
+                  >
+                    Enter amounts
+                  </span>
+                {/if}
+              {:else}
+                <div
+                  data-testid="tx-balance-status"
+                  class="inline-flex flex-wrap items-center gap-1 rounded-[1.5px] border border-dashed px-2 py-0.5 text-[10.5px] font-bold {balanceAnalysis.isValidExchange
+                    ? 'border-exchange/55 bg-exchange-soft text-exchange'
+                    : 'border-warning/60 bg-warning-soft text-warning'}"
+                >
+                  <Icon name="arrows-exchange" size={11.5} />
+                  {#if balanceAnalysis.isValidExchange}
+                    <span>Exchange Mode</span>
+                    {#if balanceAnalysis.referenceRatio}
+                      <span class="num opacity-90" title="Read-only reference ratio">
+                        · {balanceAnalysis.referenceRatio}
+                      </span>
+                    {/if}
+                    {#if balanceAnalysis.tradingLegs.length > 0}
+                      <button
+                        type="button"
+                        onclick={() => (showTradingPreview = !showTradingPreview)}
+                        class="inline-flex items-center gap-0.5 rounded-[1.5px] border border-exchange/40 bg-slip px-1 text-[9.5px] font-bold text-exchange"
+                      >
+                        {balanceAnalysis.tradingLegs.length} trading
+                        <Icon
+                          name={showTradingPreview ? 'chevron-down' : 'chevron-right'}
+                          size={9.5}
+                        />
+                      </button>
+                    {/if}
+                  {:else}
+                    <span>Exchange needs +/- currencies</span>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+
+            <!-- Decorative Ticket Barcode + Optional Entity ID -->
+            <div class="ml-auto flex shrink-0 items-center gap-2">
+              {#if editingId}
+                <span class="num text-[10px] text-ink-muted">
+                  id {editingId}
+                </span>
+              {/if}
+              <svg
+                width="52"
+                height="14"
+                viewBox="0 0 {barcodeBars.totalW} 14"
+                class="text-ink/55"
+                aria-hidden="true"
+              >
+                {#each barcodeBars.bars as b, bIdx (bIdx)}
+                  <rect x={b.x} y="1" width={b.w} height="12" fill="currentColor" />
+                {/each}
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- L3 Stationary Bottom Industrial Matte Metal Base: NO.80 PRESS -->
   <div
-    class="shrink-0 rounded-t-[7px] rounded-b-[3px] border border-bezel-edge bg-bezel px-3 pt-2 pb-1.5 text-[#efe9dc] shadow-md select-none"
+    data-testid="pos-printer-base"
+    class="relative z-10 shrink-0 rounded-t-[8px] border border-b-0 border-bezel-edge bg-bezel px-3 pt-1.5 pb-2.5 text-[#efe9dc] shadow-[0_-6px_24px_rgba(0,0,0,0.28)] select-none"
   >
-    <div class="flex items-center justify-between gap-2">
+    <!-- Top Recessed Paper Feed Slot -->
+    <div
+      class="mb-2 h-[6px] rounded-[2px] border border-bezel-edge bg-black/80 shadow-inner"
+      aria-hidden="true"
+    ></div>
+
+    <!-- Printer Identification Row -->
+    <div class="mb-2 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2">
         <span
-          class="h-[5px] w-[5px] rounded-[1px] bg-[#4ec493] shadow-[0_0_5px_rgba(78,196,147,0.65)]"
+          class="h-[6px] w-[6px] rounded-[1px] bg-[#4ec493] shadow-[0_0_5px_rgba(78,196,147,0.65)] {ledPulseClass}"
           aria-hidden="true"
         ></span>
         <span class="num text-[10px] font-bold uppercase tracking-[0.14em] text-[#efe9dc]">
           NO.80 PRESS
         </span>
-        <span class="num text-[9.5px] uppercase tracking-[0.06em] text-[#837b6f]">
+        <span class="num text-[9.5px] uppercase tracking-[0.06em] text-[#8f8679]">
           · DOUBLE-ENTRY TICKET
         </span>
       </div>
@@ -766,402 +1195,47 @@
       </button>
     </div>
 
-    <!-- Recessed Paper Feed Slot -->
-    <div class="mt-1.5 h-[5px] rounded-[1.5px] border border-bezel-edge bg-black/65"></div>
-  </div>
-
-  <!-- L2 Thermal Carbon-Copy Slip Body -->
-  <div
-    class="mx-1 flex min-h-0 flex-1 flex-col overflow-hidden border-x border-border-strong bg-slip shadow-[0_2px_6px_rgba(28,25,22,0.12)]"
-  >
-    <!-- Status & Mode Control Strip -->
-    <div
-      class="flex flex-wrap items-center justify-between gap-1.5 border-b border-dashed border-border bg-paper px-3 py-1.5"
-    >
-      <div class="flex items-center gap-1.5">
-        <span
-          class="num shrink-0 rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.08em] {activeMode ===
-          'refund'
-            ? 'border-exchange/55 bg-exchange-soft text-exchange'
-            : activeMode === 'edit'
-              ? 'border-accent/55 bg-accent-soft text-accent'
-              : 'border-ink/45 bg-surface-subtle text-ink'}"
-        >
-          {activeMode === 'edit'
-            ? 'EDIT'
-            : activeMode === 'duplicate'
-              ? 'DUP'
-              : activeMode === 'refund'
-                ? 'REFUND'
-                : 'NEW'}
-        </span>
-        {#if activeMode === 'refund' && seed.refundLink}
-          <LinkBadge link={seed.refundLink} size="sm" />
-        {/if}
-      </div>
-
-      <div class="flex items-center gap-1.5">
-        <div
-          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
-        >
-          <button
-            type="button"
-            onclick={() => (kind = 'standard')}
-            class="border-r border-border px-2 py-0.5 font-bold {kind === 'standard'
-              ? 'bg-ink text-slip'
-              : 'text-ink-muted hover:text-ink'}"
-          >
-            Standard
-          </button>
-          <button
-            type="button"
-            onclick={() => (kind = 'exchange')}
-            class="inline-flex items-center gap-1 px-2 py-0.5 font-bold {kind === 'exchange'
-              ? 'bg-exchange-soft text-exchange'
-              : 'text-ink-muted hover:text-ink'}"
-          >
-            <Icon name="arrows-exchange" size={10} />
-            Exchange
-          </button>
-        </div>
-
-        <TxStatusToggle bind:status compact={true} title="Toggle Cleared / Pending ({mod}.)" />
-      </div>
-    </div>
-
-    {#if ledger.discardConfirmOpen}
-      <div
-        data-testid="unsaved-draft-guard"
-        role="alert"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-negative/65 bg-negative-soft px-3 py-1.5 text-[11px] text-negative"
-      >
-        <span class="font-bold">Discard unsaved edits on this ticket?</span>
-        <div class="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="keep-editing-draft"
-            onclick={() => ledger.cancelDiscardDraft()}
-            class="rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-[10px] font-bold text-ink hover:bg-surface-hover"
-          >
-            Keep Editing
-          </button>
-          <button
-            type="button"
-            data-testid="confirm-discard-draft"
-            onclick={() => ledger.confirmDiscardDraft()}
-            class="rounded-[1.5px] border border-negative bg-negative px-2 py-0.5 text-[10px] font-bold text-slip hover:opacity-90"
-          >
-            Discard
-          </button>
-        </div>
-      </div>
-    {/if}
-
-    <!-- Non-Register Drawer Context Strip: Target Date Entry Summary + Open in Journal -->
-    {#if presentation === 'drawer'}
-      <div
-        data-testid="drawer-date-summary"
-        class="flex items-center justify-between gap-2 border-b border-dashed border-border bg-accent-soft/45 px-3 py-1 text-[10.5px]"
-      >
-        <span class="num truncate text-ink-secondary">
-          Folio <strong class="text-ink">{date}</strong>
-          {#if drawerPreview}
-            {#if drawerPreview.error}
-              · <span class="text-negative">preview unavailable</span>
-            {:else}
-              · {drawerPreview.totalCount}
-              {drawerPreview.totalCount === 1 ? 'entry' : 'entries'} on date
-            {/if}
-          {/if}
-        </span>
-        <button
-          type="button"
-          data-testid="open-in-journal-btn"
-          onclick={() => ledger.navigate('transactions')}
-          class="shrink-0 rounded-[1.5px] border border-accent/55 bg-slip px-1.5 py-[1px] text-[10px] font-bold text-accent hover:border-accent"
-        >
-          Open in Journal →
-        </button>
-      </div>
-    {/if}
-
-    <!-- Large Ink Memo Field -->
-    <div class="border-b border-dashed border-border px-3 py-1.5">
-      <input
-        bind:this={memoInputEl}
-        id="tx-memo"
-        type="text"
-        bind:value={memo}
-        onkeydown={handleMemoKeyDown}
-        aria-label="Transaction memo"
-        placeholder={memoPlaceholder}
-        class="ink-display-input w-full rounded-[1.5px] border border-transparent bg-transparent px-1 py-0.5 text-[14px] leading-[1.35] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-paper/45 focus:outline-none"
-      />
-    </div>
-
-    <!-- Date (YYYY-MM-DD) + Dashed Project & Tx Tags Strip -->
-    <TxMetaStrip
-      bind:this={metaStripRef}
-      bind:date
-      bind:project
-      bind:tags={txTags}
-      bind:tagDraft={txTagDraft}
-      bind:splitDateRef
-      bind:projectInputEl
-      bind:tagInputEl={txTagInputEl}
-      projectItems={catalogItems.projects}
-      tagItems={catalogItems.tags}
-      dateTitle="Transaction date"
-      projectTitle="Project (Tx-level)"
-      projectPlaceholder="Optional project name..."
-      projectAriaLabel="Transaction project"
-      tagsTitle="Transaction tags"
-      tagPlaceholder="+ add tx tag..."
-      tagAriaLabel="Add transaction tag"
-      stopEscapePropagation={false}
-      onDateNavigateUp={() => void focusTextInput(memoInputEl, 'end')}
-      onDateNavigateDown={() => void focusPostingField(0, 'account', 'end')}
-      onProjectKeyDown={handleMetaFieldKeyDown}
-      onTagKeyDown={handleMetaFieldKeyDown}
-    />
-
-    <!-- Scrollable Postings & Exchange Trading Zone -->
-    <div class="min-h-0 flex-1 overflow-y-auto bg-slip">
-      <div class="divide-y divide-dashed divide-border/85">
-        {#each postings as row, idx (row.uid)}
-          <PostingRowEditor
-            bind:row={postings[idx]!}
-            {idx}
-            isActive={activeRowIdx === idx}
-            canRemove={postings.length > 2}
-            {hasOwnerColumn}
-            {knownOwners}
-            {ownerEmojis}
-            {defaultCcy}
-            {mod}
-            expressionPreview={balanceAnalysis.expressionPreviews.get(row.uid)}
-            accountItems={catalogItems.accounts}
-            payeeItems={catalogItems.payees}
-            tagItems={catalogItems.tags}
-            currencyItems={catalogItems.currencies}
-            bind:rowFieldEls
-            {fieldRefKey}
-            onFocusIn={() => (activeRowIdx = idx)}
-            onRowKeyDown={(e) => handlePostingRowKeyDown(idx, e)}
-            onAccountSelected={(val) => autofillCurrencyForAccount(idx, val, true)}
-            onAccountInput={(val) => autofillCurrencyForAccount(idx, val, false)}
-            onAmountKeyDown={(e) => handleAmountKeyDown(idx, e)}
-            onAutoBalance={() => void autoBalanceRow(idx)}
-            onDuplicate={() => void duplicateRow(idx)}
-            onRemove={() => void removeRow(idx, false)}
-          />
-        {/each}
-      </div>
-
-      <!-- Dashed Add-Row Strip -->
+    <!-- Tactile Mechanical Submit Keys (zero .kbd classes to honor main workbench contract) -->
+    <div class="flex flex-wrap items-center justify-between gap-1.5">
       <button
         type="button"
-        onclick={() => void addPostingRow()}
-        title="Add posting row"
-        class="flex w-full items-center justify-center gap-1 border-y border-dashed border-border bg-paper/55 py-1.5 text-[11px] font-bold text-ink-muted hover:bg-surface-hover hover:text-ink"
+        onclick={() => ledger.closeModal(modalSeq)}
+        class="rounded-[2px] border border-bezel-edge bg-[#292724] px-2.5 py-1 text-[11px] font-bold text-[#cfc7b8] hover:border-[#524c44] hover:text-[#efe9dc]"
       >
-        <Icon name="plus" size={11.5} />
-        Add Row
+        Cancel
       </button>
 
-      <!-- Carbon-Copy Blue Dashed Exchange Trading Legs Box -->
-      {#if kind === 'exchange' && balanceAnalysis.tradingLegs.length > 0 && showTradingPreview}
-        <div
-          class="m-2.5 rounded-[2px] border border-dashed border-exchange/60 bg-exchange-soft/55 px-3 py-2 text-[11px] text-exchange"
-        >
-          <div
-            class="mb-1 flex items-center justify-between border-b border-dashed border-exchange/35 pb-1 text-[9.5px] font-bold uppercase tracking-[0.06em]"
-          >
-            <span>AUTO TRADING LEGS</span>
-            {#if balanceAnalysis.referenceRatio}
-              <span class="num">{balanceAnalysis.referenceRatio}</span>
-            {/if}
-          </div>
-          <div class="space-y-1">
-            {#each balanceAnalysis.tradingLegs as leg (leg.account)}
-              <div class="flex items-center justify-between gap-2">
-                <span class="num truncate font-bold">{leg.account}</span>
-                <span class="num shrink-0 font-bold">
-                  {formatAmountDisplay(leg.amount, { showPlus: true })}
-                  {leg.currency}
-                </span>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-
-      {#if validationError}
-        <div
-          class="m-2.5 flex items-start gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-2 text-[11px] text-negative"
-          role="alert"
-        >
-          <Icon name="alert-octagon" size={13} class="mt-0.5 shrink-0" />
-          <span>{validationError}</span>
-        </div>
-      {/if}
-    </div>
-
-    <!-- Double-Ruled Checksum, Barcode & Tear-Off Submit Controls -->
-    <div class="accounting-double-rule-top shrink-0 bg-paper px-3 py-2">
-      <!-- Checksum & Barcode Row -->
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
-          {#if balanceAnalysis.overflowMessage}
-            <span
-              class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-[10.5px] font-bold text-negative"
-            >
-              <Icon name="alert-octagon" size={11.5} />
-              <span class="truncate">{balanceAnalysis.overflowMessage}</span>
-            </span>
-          {:else if balanceAnalysis.invalidRows.length > 0}
-            <span
-              class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-[10.5px] font-bold text-negative"
-            >
-              <Icon name="alert-octagon" size={11.5} />
-              <span class="truncate">
-                Row #{balanceAnalysis.invalidRows[0]!.row}: {balanceAnalysis.invalidRows[0]!
-                  .message}
-              </span>
-            </span>
-          {:else if kind === 'standard'}
-            {#if balanceAnalysis.isBalancedStandard}
-              <span
-                data-testid="tx-balance-status"
-                class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-[10.5px] font-bold text-positive"
-                title="Balanced · Every currency sums strictly to 0"
-              >
-                <Icon name="check-circle" size={11.5} />
-                <span>Balanced</span>
-              </span>
-            {:else if balanceAnalysis.nonZero.length > 0}
-              <span
-                data-testid="tx-balance-status"
-                class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-2 py-0.5 text-[10.5px] font-bold text-warning"
-              >
-                <Icon name="alert-triangle" size={11.5} />
-                <span class="num">
-                  Δ {balanceAnalysis.nonZero
-                    .map(
-                      ([c, v]) =>
-                        `${formatAmountDisplay(formatExactDecimal(v), { showPlus: true })} ${c}`,
-                    )
-                    .join(' · ')}
-                </span>
-              </span>
-            {:else}
-              <span
-                data-testid="tx-balance-status"
-                class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-2 py-0.5 text-[10px] text-ink-muted"
-              >
-                Enter amounts
-              </span>
-            {/if}
-          {:else}
-            <div
-              data-testid="tx-balance-status"
-              class="inline-flex flex-wrap items-center gap-1 rounded-[1.5px] border border-dashed px-2 py-0.5 text-[10.5px] font-bold {balanceAnalysis.isValidExchange
-                ? 'border-exchange/55 bg-exchange-soft text-exchange'
-                : 'border-warning/60 bg-warning-soft text-warning'}"
-            >
-              <Icon name="arrows-exchange" size={11.5} />
-              {#if balanceAnalysis.isValidExchange}
-                <span>Exchange Mode</span>
-                {#if balanceAnalysis.referenceRatio}
-                  <span class="num opacity-90" title="Read-only reference ratio">
-                    · {balanceAnalysis.referenceRatio}
-                  </span>
-                {/if}
-                {#if balanceAnalysis.tradingLegs.length > 0}
-                  <button
-                    type="button"
-                    onclick={() => (showTradingPreview = !showTradingPreview)}
-                    class="inline-flex items-center gap-0.5 rounded-[1.5px] border border-exchange/40 bg-slip px-1 text-[9.5px] font-bold text-exchange"
-                  >
-                    {balanceAnalysis.tradingLegs.length} trading
-                    <Icon name={showTradingPreview ? 'chevron-down' : 'chevron-right'} size={9.5} />
-                  </button>
-                {/if}
-              {:else}
-                <span>Exchange needs +/- currencies</span>
-              {/if}
-            </div>
-          {/if}
-        </div>
-
-        <!-- Decorative Ticket Barcode + Optional Entity ID -->
-        <div class="ml-auto flex shrink-0 items-center gap-2">
-          {#if editingId}
-            <span class="num text-[10px] text-ink-muted">
-              id {editingId}
-            </span>
-          {/if}
-          <svg
-            width="52"
-            height="14"
-            viewBox="0 0 {barcodeBars.totalW} 14"
-            class="text-ink/55"
-            aria-hidden="true"
-          >
-            {#each barcodeBars.bars as b, bIdx (bIdx)}
-              <rect x={b.x} y="1" width={b.w} height="12" fill="currentColor" />
-            {/each}
-          </svg>
-        </div>
-      </div>
-
-      <!-- Submit Action Row (zero .kbd classes to honor main workbench contract) -->
-      <div class="flex flex-wrap items-center justify-between gap-1.5">
-        <button
-          type="button"
-          onclick={() => ledger.closeModal(modalSeq)}
-          class="rounded-[1.5px] border border-border bg-slip px-2.5 py-1 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
-        >
-          Cancel
-        </button>
-
-        <div class="ml-auto flex items-center gap-1.5">
-          {#if activeMode !== 'refund'}
-            <button
-              type="button"
-              disabled={saving}
-              onclick={() => void submitForm(true)}
-              class="inline-flex items-center gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2.5 py-1 text-[11px] font-bold text-ink hover:bg-surface-hover disabled:opacity-50"
-              title="Save and feed next blank slip immediately (⇧{mod}↵)"
-            >
-              <span>Save &amp; New</span>
-            </button>
-          {/if}
+      <div class="ml-auto flex items-center gap-1.5">
+        {#if activeMode !== 'refund'}
           <button
             type="button"
             disabled={saving}
-            onclick={() => void submitForm(false)}
-            class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3 py-1 text-[11px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
-            title="Tear off and paste into day folio ({mod}↵)"
+            onclick={() => void submitForm(true)}
+            class="inline-flex items-center gap-1 rounded-[2px] border border-[#595249] bg-[#312e29] px-2.5 py-1 text-[11px] font-bold text-[#f4efe4] hover:border-[#787064] hover:bg-[#3b3731] disabled:opacity-50"
+            title="Tear off, paste into ledger, and feed next blank slip immediately (⇧{mod}↵)"
           >
-            <Icon name="scissors" size={11.5} />
-            <span>
-              {saving
-                ? 'Saving...'
-                : activeMode === 'edit'
-                  ? 'Save Changes'
-                  : activeMode === 'refund'
-                    ? 'Save Refund'
-                    : 'Save Transaction'}
-            </span>
+            <span>Save &amp; New</span>
           </button>
-        </div>
+        {/if}
+        <button
+          type="button"
+          disabled={saving}
+          onclick={() => void submitForm(false)}
+          class="inline-flex items-center gap-1.5 rounded-[3px] border border-slip bg-slip px-3 py-1 text-[11px] font-bold text-ink hover:bg-paper disabled:opacity-50"
+          title="Tear off, paste into ledger, and retract printer ({mod}↵)"
+        >
+          <Icon name="scissors" size={11.5} />
+          <span>
+            {saving
+              ? 'Saving...'
+              : activeMode === 'edit'
+                ? 'Save Changes'
+                : activeMode === 'refund'
+                  ? 'Save Refund'
+                  : 'Save Transaction'}
+          </span>
+        </button>
       </div>
     </div>
-  </div>
-
-  <!-- Bottom Serrated Tear-Off Edge -->
-  <div class="mx-1">
-    <div class="serrated-edge" aria-hidden="true"></div>
   </div>
 </div>

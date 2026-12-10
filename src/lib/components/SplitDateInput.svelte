@@ -95,10 +95,10 @@
     return partEls[part];
   }
 
-  export function focus(part: SplitDatePart = 'year') {
+  export function focus(part: SplitDatePart = 'year', preventScroll = false) {
     const el = getPartEl(part);
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll });
     el.select();
   }
 
