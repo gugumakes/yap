@@ -2514,4 +2514,251 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
 
     store.destroy();
   });
+
+  test('Analytics lazy loading, stale async discard, dashboard range window, and future/single-date drills', async () => {
+    const inner = new DemoLedgerBackend();
+    const calls = {
+      cashflow: 0,
+      breakdown: 0,
+      networth: 0,
+      activity: 0,
+      overviewRanges: [] as Array<number | undefined>,
+    };
+
+    let holdFirstCashflow = false;
+    let releaseHeldCashflow: (() => void) | null = null;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => {
+        calls.overviewRanges.push(p?.rangeMonths);
+        return inner.getOverview(p);
+      },
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterArchiveIndex: (r) => inner.getRegisterArchiveIndex(r),
+      queryRegister: (r) => inner.queryRegister(r),
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      getCashflowAnalytics: async (p) => {
+        calls.cashflow++;
+        if (holdFirstCashflow) {
+          holdFirstCashflow = false;
+          await new Promise<void>((resolve) => {
+            releaseHeldCashflow = resolve;
+          });
+        }
+        return inner.getCashflowAnalytics(p);
+      },
+      getHierarchyBreakdown: (p) => {
+        calls.breakdown++;
+        return inner.getHierarchyBreakdown(p);
+      },
+      getNetWorthAnalytics: (p) => {
+        calls.networth++;
+        return inner.getNetWorthAnalytics(p);
+      },
+      getActivityAnalytics: (p) => {
+        calls.activity++;
+        return inner.getActivityAnalytics(p);
+      },
+      getFxHistory: (p) => inner.getFxHistory(p),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      syncLatestFxRates: () => inner.syncLatestFxRates(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+
+    // 1. Cold start on Dashboard issues ZERO analytics calls
+    expect(calls).toMatchObject({ cashflow: 0, breakdown: 0, networth: 0, activity: 0 });
+
+    // 2. Dashboard range selector passes rangeMonths when 12 or 60
+    calls.overviewRanges.length = 0;
+    await store.setDashboardRangeMonths(12);
+    expect(store.dashboardRangeMonths).toBe(12);
+    expect(calls.overviewRanges).toEqual([12]);
+    expect(store.overview?.monthlySeries).toHaveLength(12);
+
+    // 3. Navigating to Analytics lazily loads ONLY the active sub-tab (cashflow)
+    await store.navigate('analytics');
+    expect(calls).toMatchObject({ cashflow: 1, breakdown: 0, networth: 0, activity: 0 });
+    expect(store.cashflowAnalytics).not.toBeNull();
+
+    // 4. Switching sub-tabs lazily loads ONLY the newly selected tab
+    await store.setAnalyticsTab('breakdown');
+    expect(calls).toMatchObject({ cashflow: 1, breakdown: 1, networth: 0, activity: 0 });
+    expect(store.hierarchyBreakdown?.root.account).toBe('Expenses');
+
+    await store.setAnalyticsTab('networth');
+    expect(calls).toMatchObject({ cashflow: 1, breakdown: 1, networth: 1, activity: 0 });
+    expect(store.netWorthAnalytics).not.toBeNull();
+
+    await store.setAnalyticsTab('activity');
+    expect(calls).toMatchObject({ cashflow: 1, breakdown: 1, networth: 1, activity: 1 });
+    expect(store.activityAnalytics).not.toBeNull();
+
+    // 5. Stale async response protection via analyticsGen
+    await store.setAnalyticsTab('cashflow');
+    holdFirstCashflow = true;
+    const stalePromise = store.setAnalyticsCashflowMonths(6);
+    const freshPromise = store.setAnalyticsCashflowMonths(36);
+    await freshPromise;
+    expect(store.cashflowAnalytics?.monthlySeries).toHaveLength(36);
+    releaseHeldCashflow?.();
+    await stalePromise;
+    expect(store.cashflowAnalytics?.monthlySeries).toHaveLength(36);
+
+    holdFirstCashflow = true;
+    const abandoned = store.setAnalyticsCashflowMonths(6);
+    await store.navigate('dashboard');
+    await store.setFilter({ project: 'Tokyo Autumn Trip' });
+    releaseHeldCashflow?.();
+    await abandoned;
+    expect(store.cashflowAnalytics?.monthlySeries).toHaveLength(36);
+    expect(store.analyticsLoading).toBe(false);
+
+    // 6. Future month and single-date drill helpers navigate to transactions with exact bounds
+    await store.drillToFutureMonth('2027-02');
+    expect(store.activePage).toBe('transactions');
+    expect(store.filter.dateFrom).toBe('2027-02-01');
+    expect(store.filter.dateTo).toBe('2027-02-28');
+
+    await store.drillToSingleDate('2026-11-15');
+    expect(store.activePage).toBe('transactions');
+    expect(store.filter.dateFrom).toBe('2026-11-15');
+    expect(store.filter.dateTo).toBe('2026-11-15');
+
+    store.destroy();
+  });
+
+  test('Analytics tab caching, openAccountView cancellation, drillToFutureMonth filterResetSeq, activity year clamping & ownerMode refreshAll', async () => {
+    const inner = new DemoLedgerBackend();
+    const calls = {
+      cashflow: 0,
+      breakdown: 0,
+      networth: 0,
+      activity: 0,
+    };
+    const requestedYears: Array<number | null | undefined> = [];
+    const requestedGroupBys: Array<string | undefined> = [];
+    let holdCashflow = false;
+    let releaseCashflow: (() => void) | null = null;
+    let flipOwnerModeOnNextSummary = false;
+
+    const wrapDemoBackend = (base: DemoLedgerBackend): LedgerApi => ({
+      mode: 'demo',
+      getWorkspaceSummary: async () => {
+        if (flipOwnerModeOnNextSummary) {
+          Object.assign(base, { ownerMode: true });
+        }
+        return base.getWorkspaceSummary();
+      },
+      getOverview: (p) => base.getOverview(p),
+      getAccountTree: (p) => base.getAccountTree(p),
+      getRegisterArchiveIndex: (r) => base.getRegisterArchiveIndex(r),
+      queryRegister: (r) => base.queryRegister(r),
+      getRegisterFilterOptions: (f, d) => base.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => base.getAutocompleteCatalog(),
+      autoBalancePostings: (req) => base.autoBalancePostings(req),
+      getCashflowAnalytics: async (p) => {
+        calls.cashflow++;
+        if (holdCashflow) {
+          holdCashflow = false;
+          await new Promise<void>((resolve) => {
+            releaseCashflow = resolve;
+          });
+        }
+        return base.getCashflowAnalytics(p);
+      },
+      getHierarchyBreakdown: (p) => {
+        calls.breakdown++;
+        return base.getHierarchyBreakdown(p);
+      },
+      getNetWorthAnalytics: (p) => {
+        calls.networth++;
+        requestedGroupBys.push(p?.groupBy);
+        return base.getNetWorthAnalytics(p);
+      },
+      getActivityAnalytics: (p) => {
+        calls.activity++;
+        requestedYears.push(p?.year);
+        return base.getActivityAnalytics(p);
+      },
+      getFxHistory: (p) => base.getFxHistory(p),
+      upsertTransaction: (i) => base.upsertTransaction(i),
+      createTransactionsBatch: (i) => base.createTransactionsBatch(i),
+      deleteTransaction: (id) => base.deleteTransaction(id),
+      createBalanceAssertion: (i) => base.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => base.deleteBalanceAssertion(id),
+      undoLastAction: () => base.undoLastAction(),
+      redoLastAction: () => base.redoLastAction(),
+      reloadWorkspace: () => base.reloadWorkspace(),
+      syncLatestFxRates: () => base.syncLatestFxRates(),
+      subscribeEvents: (h) => base.subscribeEvents(h),
+    });
+
+    const store = new LedgerStore(wrapDemoBackend(inner));
+    await store.init();
+
+    // 1. setAnalyticsTab caches clean loaded tabs without re-fetching
+    await store.navigate('analytics');
+    expect(calls.cashflow).toBe(1);
+    await store.setAnalyticsTab('breakdown');
+    expect(calls.breakdown).toBe(1);
+    await store.setAnalyticsTab('cashflow');
+    expect(calls.cashflow).toBe(1);
+
+    // 2. openAccountView cancels in-flight analytics request even when accountPrefix is unchanged
+    await store.setFilter({ accountPrefix: 'Assets:Bank:CMB' });
+    await store.navigate('analytics');
+    const baselineCashflow = store.cashflowAnalytics;
+    holdCashflow = true;
+    const inflightAnalytics = store.setAnalyticsCashflowMonths(36);
+    expect(store.analyticsLoading).toBe(true);
+    await store.openAccountView('Assets:Bank:CMB');
+    expect(store.activePage).toBe('accounts');
+    expect(store.analyticsLoading).toBe(false);
+    releaseCashflow?.();
+    await inflightAnalytics;
+    expect(store.cashflowAnalytics).toBe(baselineCashflow);
+
+    // 3. drillToFutureMonth bumps filterResetSeq
+    const seqBefore = store.filterResetSeq;
+    await store.drillToFutureMonth('2027-02');
+    expect(store.filterResetSeq).toBe(seqBefore + 1);
+    expect(store.activePage).toBe('transactions');
+    expect(store.filter.dateFrom).toBe('2027-02-01');
+    expect(store.filter.dateTo).toBe('2027-02-28');
+
+    // 4. analyticsActivityYear is clamped when asOfDate moves to an earlier year
+    await store.navigate('analytics');
+    await store.setAnalyticsTab('activity');
+    await store.setAnalyticsActivityYear(2026);
+    expect(store.analyticsActivityYear).toBe(2026);
+    await store.setAsOfDate('2025-06-15');
+    expect(store.analyticsActivityYear).toBe(2025);
+    expect(requestedYears[requestedYears.length - 1]).toBe(2025);
+
+    // 5. refreshAll refreshes networth with updated ownerMode when ownerMode flips
+    await store.setAsOfDate('2026-11-29');
+    await store.setAnalyticsTab('networth');
+    await store.setAnalyticsNetWorthGroupBy('owner');
+    requestedGroupBys.length = 0;
+    flipOwnerModeOnNextSummary = true;
+    await store.refreshAll();
+    expect(store.ownerMode).toBe(true);
+    expect(requestedGroupBys[requestedGroupBys.length - 1]).toBe('owner');
+    expect(store.netWorthAnalytics?.ownerModeEnabled).toBe(true);
+
+    store.destroy();
+  });
 });

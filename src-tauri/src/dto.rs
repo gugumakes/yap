@@ -199,6 +199,247 @@ pub struct OverviewDto {
     pub failed_assertions: Vec<BalanceAssertionResult>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum SankeyColumnDto {
+    Income,
+    Hub,
+    Expense,
+    Savings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CashflowMonthPointDto {
+    pub month: String,
+    pub income: ValuedTotalDto,
+    pub expenses: ValuedTotalDto,
+    pub net_savings: ValuedTotalDto,
+    pub savings_rate_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SankeyNodeDto {
+    pub id: String,
+    pub label: String,
+    pub account_prefix: Option<String>,
+    pub column: SankeyColumnDto,
+    pub depth: u32,
+    pub total: ValuedTotalDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SankeyLinkDto {
+    pub source: String,
+    pub target: String,
+    pub value: WireDecimal,
+    pub total: ValuedTotalDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CashflowAnalyticsDto {
+    pub as_of_date: IsoDate,
+    pub period_from: Option<IsoDate>,
+    pub period_to: IsoDate,
+    pub display_currency: String,
+    pub is_filtered: bool,
+    pub matched_tx_count: u32,
+    pub total_income: ValuedTotalDto,
+    pub total_expenses: ValuedTotalDto,
+    pub net_savings: ValuedTotalDto,
+    pub savings_rate_pct: Option<f64>,
+    pub monthly_series: Vec<CashflowMonthPointDto>,
+    pub sankey_nodes: Vec<SankeyNodeDto>,
+    pub sankey_links: Vec<SankeyLinkDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyBreakdownNodeDto {
+    pub account: String,
+    pub segment: String,
+    pub label: String,
+    pub depth: u32,
+    pub is_leaf: bool,
+    pub total: ValuedTotalDto,
+    pub share_pct: Option<f64>,
+    pub children: Vec<HierarchyBreakdownNodeDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrencyExposureItemDto {
+    pub currency: String,
+    pub native_amount: WireDecimal,
+    pub valued_total: ValuedTotalDto,
+    pub share_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyBreakdownDto {
+    pub as_of_date: IsoDate,
+    pub period_from: Option<IsoDate>,
+    pub period_to: IsoDate,
+    pub display_currency: String,
+    pub root_type: AccountRootTypeDto,
+    pub is_filtered: bool,
+    pub root: HierarchyBreakdownNodeDto,
+    pub currency_exposure: Vec<CurrencyExposureItemDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum NetWorthGroupByDto {
+    Category,
+    Currency,
+    Owner,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesKeyDto {
+    pub key: String,
+    pub label: String,
+    pub account_prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesSliceDto {
+    pub key: String,
+    pub total: ValuedTotalDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NetWorthSeriesPointDto {
+    pub month: String,
+    pub date: IsoDate,
+    pub assets_total: ValuedTotalDto,
+    pub liabilities_total: ValuedTotalDto,
+    pub net_worth: ValuedTotalDto,
+    pub asset_slices: Vec<SeriesSliceDto>,
+    pub liability_slices: Vec<SeriesSliceDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NetWorthAnalyticsDto {
+    pub as_of_date: IsoDate,
+    pub display_currency: String,
+    pub group_by: NetWorthGroupByDto,
+    pub owner_mode_enabled: bool,
+    pub is_filtered: bool,
+    pub asset_series_keys: Vec<SeriesKeyDto>,
+    pub liability_series_keys: Vec<SeriesKeyDto>,
+    pub points: Vec<NetWorthSeriesPointDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ActivityDimensionDto {
+    Project,
+    Tag,
+    Payee,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyActivityCellDto {
+    pub date: IsoDate,
+    pub tx_count: u32,
+    pub expenses: ValuedTotalDto,
+    pub income: ValuedTotalDto,
+    pub net: ValuedTotalDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DimensionBreakdownItemDto {
+    pub key: String,
+    pub label: String,
+    pub tx_count: u32,
+    pub gross_expenses: ValuedTotalDto,
+    pub net_expenses: ValuedTotalDto,
+    pub income: ValuedTotalDto,
+    pub status: Option<ProjectStatusDto>,
+    pub start_date: Option<IsoDate>,
+    pub end_date: Option<IsoDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectDayPointDto {
+    pub date: IsoDate,
+    pub daily_expenses: ValuedTotalDto,
+    pub cumulative_expenses: ValuedTotalDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectDetailSeriesDto {
+    pub project: String,
+    pub status: Option<ProjectStatusDto>,
+    pub start_date: Option<IsoDate>,
+    pub end_date: Option<IsoDate>,
+    pub tx_count: u32,
+    pub gross_expenses: ValuedTotalDto,
+    pub net_expenses: ValuedTotalDto,
+    pub cumulative_series: Vec<ProjectDayPointDto>,
+    pub category_breakdown: Vec<DashboardCategoryItemDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpcomingCommitmentMonthDto {
+    pub month: String,
+    pub installment: ValuedTotalDto,
+    pub recurring: ValuedTotalDto,
+    pub other: ValuedTotalDto,
+    pub total: ValuedTotalDto,
+    pub tx_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityAnalyticsDto {
+    pub as_of_date: IsoDate,
+    pub display_currency: String,
+    pub year: i32,
+    pub available_years: Vec<i32>,
+    pub dimension: ActivityDimensionDto,
+    pub daily_calendar: Vec<DailyActivityCellDto>,
+    pub dimension_items: Vec<DimensionBreakdownItemDto>,
+    pub project_detail: Option<ProjectDetailSeriesDto>,
+    pub upcoming_commitments: Vec<UpcomingCommitmentMonthDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FxHistoryPointDto {
+    pub date: IsoDate,
+    pub rate: WireDecimal,
+    pub is_stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FxHistoryDto {
+    pub base_currency: String,
+    pub display_currency: String,
+    pub as_of_date: IsoDate,
+    pub points: Vec<FxHistoryPointDto>,
+    pub latest_rate: Option<WireDecimal>,
+    pub latest_date: Option<IsoDate>,
+    pub min_rate: Option<WireDecimal>,
+    pub max_rate: Option<WireDecimal>,
+    pub change_pct: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AutocompleteAccountItemDto {

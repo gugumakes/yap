@@ -271,6 +271,195 @@ export interface OverviewDto {
   failedAssertions: BalanceAssertionStatusDto[];
 }
 
+export type SankeyColumn = 'income' | 'hub' | 'expense' | 'savings';
+
+export interface CashflowMonthPointDto {
+  month: string; // YYYY-MM
+  income: ValuedTotalDto;
+  expenses: ValuedTotalDto;
+  netSavings: ValuedTotalDto;
+  /** null when income <= 0 or unvalued */
+  savingsRatePct: number | null;
+}
+
+export interface SankeyNodeDto {
+  id: string;
+  label: string;
+  accountPrefix: string | null;
+  column: SankeyColumn;
+  depth: number;
+  total: ValuedTotalDto;
+}
+
+export interface SankeyLinkDto {
+  source: string;
+  target: string;
+  /** Positive display-currency numeric string used for ribbon thickness */
+  value: WireDecimal;
+  total: ValuedTotalDto;
+}
+
+export interface CashflowAnalyticsDto {
+  asOfDate: IsoDate;
+  periodFrom: IsoDate | null;
+  periodTo: IsoDate;
+  displayCurrency: string;
+  isFiltered: boolean;
+  matchedTxCount: number;
+  totalIncome: ValuedTotalDto;
+  totalExpenses: ValuedTotalDto;
+  netSavings: ValuedTotalDto;
+  savingsRatePct: number | null;
+  monthlySeries: CashflowMonthPointDto[];
+  sankeyNodes: SankeyNodeDto[];
+  sankeyLinks: SankeyLinkDto[];
+}
+
+export interface HierarchyBreakdownNodeDto {
+  account: string;
+  segment: string;
+  label: string;
+  depth: number;
+  isLeaf: boolean;
+  total: ValuedTotalDto;
+  /** Percentage of root positive total (0..100, 1 decimal), null if unvalued or root <= 0 */
+  sharePct: number | null;
+  children: HierarchyBreakdownNodeDto[];
+}
+
+export interface CurrencyExposureItemDto {
+  currency: string;
+  nativeAmount: WireDecimal;
+  valuedTotal: ValuedTotalDto;
+  sharePct: number | null;
+}
+
+export interface HierarchyBreakdownDto {
+  asOfDate: IsoDate;
+  periodFrom: IsoDate | null;
+  periodTo: IsoDate;
+  displayCurrency: string;
+  rootType: AccountRootType;
+  isFiltered: boolean;
+  root: HierarchyBreakdownNodeDto;
+  currencyExposure: CurrencyExposureItemDto[];
+}
+
+export type NetWorthGroupBy = 'category' | 'currency' | 'owner';
+
+export interface SeriesKeyDto {
+  key: string;
+  label: string;
+  accountPrefix: string | null;
+}
+
+export interface SeriesSliceDto {
+  key: string;
+  total: ValuedTotalDto;
+}
+
+export interface NetWorthSeriesPointDto {
+  month: string; // YYYY-MM
+  date: IsoDate; // effective month-end date clamped to asOfDate
+  assetsTotal: ValuedTotalDto;
+  liabilitiesTotal: ValuedTotalDto;
+  netWorth: ValuedTotalDto;
+  assetSlices: SeriesSliceDto[];
+  liabilitySlices: SeriesSliceDto[];
+}
+
+export interface NetWorthAnalyticsDto {
+  asOfDate: IsoDate;
+  displayCurrency: string;
+  groupBy: NetWorthGroupBy;
+  ownerModeEnabled: boolean;
+  isFiltered: boolean;
+  assetSeriesKeys: SeriesKeyDto[];
+  liabilitySeriesKeys: SeriesKeyDto[];
+  points: NetWorthSeriesPointDto[];
+}
+
+export type ActivityDimension = 'project' | 'tag' | 'payee';
+
+export interface DailyActivityCellDto {
+  date: IsoDate;
+  txCount: number;
+  expenses: ValuedTotalDto;
+  income: ValuedTotalDto;
+  net: ValuedTotalDto;
+}
+
+export interface DimensionBreakdownItemDto {
+  key: string;
+  label: string;
+  txCount: number;
+  /** Gross positive expenses (excluding negative refund postings) */
+  grossExpenses: ValuedTotalDto;
+  /** Net expenses (after negative/refund postings) */
+  netExpenses: ValuedTotalDto;
+  income: ValuedTotalDto;
+  status: ProjectStatus | null;
+  startDate: IsoDate | null;
+  endDate: IsoDate | null;
+}
+
+export interface ProjectDayPointDto {
+  date: IsoDate;
+  dailyExpenses: ValuedTotalDto;
+  cumulativeExpenses: ValuedTotalDto;
+}
+
+export interface ProjectDetailSeriesDto {
+  project: string;
+  status: ProjectStatus | null;
+  startDate: IsoDate | null;
+  endDate: IsoDate | null;
+  txCount: number;
+  grossExpenses: ValuedTotalDto;
+  netExpenses: ValuedTotalDto;
+  cumulativeSeries: ProjectDayPointDto[];
+  categoryBreakdown: DashboardCategoryItemDto[];
+}
+
+export interface UpcomingCommitmentMonthDto {
+  month: string; // YYYY-MM
+  installment: ValuedTotalDto;
+  recurring: ValuedTotalDto;
+  other: ValuedTotalDto;
+  total: ValuedTotalDto;
+  txCount: number;
+}
+
+export interface ActivityAnalyticsDto {
+  asOfDate: IsoDate;
+  displayCurrency: string;
+  year: number;
+  availableYears: number[];
+  dimension: ActivityDimension;
+  dailyCalendar: DailyActivityCellDto[];
+  dimensionItems: DimensionBreakdownItemDto[];
+  projectDetail: ProjectDetailSeriesDto | null;
+  upcomingCommitments: UpcomingCommitmentMonthDto[];
+}
+
+export interface FxHistoryPointDto {
+  date: IsoDate;
+  rate: WireDecimal;
+  isStale: boolean;
+}
+
+export interface FxHistoryDto {
+  baseCurrency: string;
+  displayCurrency: string;
+  asOfDate: IsoDate;
+  points: FxHistoryPointDto[];
+  latestRate: WireDecimal | null;
+  latestDate: IsoDate | null;
+  minRate: WireDecimal | null;
+  maxRate: WireDecimal | null;
+  changePct: number | null;
+}
+
 export interface DiagnosticDto {
   code: string;
   severity: DiagnosticSeverity;
@@ -397,11 +586,42 @@ export interface LedgerApi {
     asOfDate?: IsoDate;
     month?: string;
     filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
   }): Promise<OverviewDto>;
   getAccountTree(params?: {
     asOfDate?: IsoDate;
     filter?: RegisterFilter | null;
   }): Promise<AccountTreeNodeDto[]>;
+  getCashflowAnalytics(params?: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    sankeyDepth?: number | null;
+  }): Promise<CashflowAnalyticsDto>;
+  getHierarchyBreakdown(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rootType: AccountRootType;
+  }): Promise<HierarchyBreakdownDto>;
+  getNetWorthAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    groupBy: NetWorthGroupBy;
+  }): Promise<NetWorthAnalyticsDto>;
+  getActivityAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    year?: number | null;
+    dimension: ActivityDimension;
+    selectedProject?: string | null;
+    upcomingMonths?: number | null;
+  }): Promise<ActivityAnalyticsDto>;
+  getFxHistory(params: {
+    currency: string;
+    asOfDate?: IsoDate;
+    rangeMonths?: number | null;
+  }): Promise<FxHistoryDto>;
   queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse>;
   getRegisterArchiveIndex(request: RegisterArchiveIndexRequest): Promise<RegisterArchiveIndexDto>;
   getRegisterFilterOptions(

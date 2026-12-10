@@ -156,6 +156,8 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+svg [role='button']:focus-visible,
+svg [tabindex='0']:focus-visible,
 button:focus-visible,
 a:focus-visible,
 select:focus-visible,

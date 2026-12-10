@@ -3,13 +3,19 @@ import type { DemoHealthMode } from '../api/mockBackend';
 import {
   EMPTY_REGISTER_FILTER,
   type AccountTreeNodeDto,
+  type ActivityAnalyticsDto,
+  type ActivityDimension,
   type AutocompleteCatalogDto,
+  type CashflowAnalyticsDto,
   type CreateBalanceAssertionInput,
   type CreateTransactionsBatchInput,
   type CurrencyAmount,
   type EntityId,
+  type HierarchyBreakdownDto,
   type IsoDate,
   type LedgerApi,
+  type NetWorthAnalyticsDto,
+  type NetWorthGroupBy,
   type OverviewDto,
   type RegisterArchiveIndexDto,
   type RegisterFilter,
@@ -24,7 +30,7 @@ import {
   type WorkspaceSummaryDto,
 } from '../api/types';
 import { clampFilterToMonth } from '../features/register/registerLayout';
-import { currentMonthIso, isValidIsoDate, todayIso } from '../lib/date';
+import { currentMonthIso, isValidIsoDate, monthDateRange, todayIso } from '../lib/date';
 import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from '../lib/ledger/account';
 import { buildRefundDraft } from '../lib/ledger/links';
 
@@ -45,7 +51,8 @@ export type ActiveModal =
   | { kind: 'installment'; seq: number; transaction: TransactionDto; postingIndex: number }
   | { kind: 'repeat'; seq: number; transaction: TransactionDto; postingIndex: number };
 
-export type AppPage = 'dashboard' | 'transactions' | 'accounts';
+export type AppPage = 'dashboard' | 'transactions' | 'accounts' | 'analytics';
+export type AnalyticsTab = 'cashflow' | 'breakdown' | 'networth' | 'activity';
 
 export interface ToastNotice {
   id: number;
@@ -104,6 +111,23 @@ export class LedgerStore {
 
   activePage = $state<AppPage>('dashboard');
   accountsOwnerTab = $state<string>(OWNER_TAB_ALL);
+  analyticsTab = $state<AnalyticsTab>('cashflow');
+  dashboardRangeMonths = $state<6 | 12 | 60>(6);
+  analyticsLoading = $state<boolean>(false);
+  analyticsError = $state<string | null>(null);
+  cashflowAnalytics = $state.raw<CashflowAnalyticsDto | null>(null);
+  hierarchyBreakdown = $state.raw<HierarchyBreakdownDto | null>(null);
+  netWorthAnalytics = $state.raw<NetWorthAnalyticsDto | null>(null);
+  activityAnalytics = $state.raw<ActivityAnalyticsDto | null>(null);
+  analyticsCashflowMonths = $state<6 | 12 | 36 | 60>(12);
+  analyticsSankeyDepth = $state<1 | 2 | 3>(2);
+  analyticsBreakdownRoot = $state<'expenses' | 'assets' | 'liabilities' | 'income'>('expenses');
+  analyticsNetWorthMonths = $state<6 | 12 | 36 | 60>(12);
+  analyticsNetWorthGroupBy = $state<NetWorthGroupBy>('category');
+  analyticsActivityYear = $state<number | null>(null);
+  analyticsActivityDimension = $state<ActivityDimension>('project');
+  analyticsSelectedProject = $state<string | null>(null);
+  analyticsUpcomingMonths = $state<6 | 12>(6);
   readonly ownerMode = $derived(this.summary?.ownerMode ?? false);
   readonly ownerEmojis = $derived(
     (this.ownerMode ? this.summary?.ownerEmojis : undefined) ?? EMPTY_OWNER_EMOJIS,
@@ -294,6 +318,13 @@ export class LedgerStore {
   private archiveIndexGen = 0;
   private archiveMonthGen = 0;
   private refreshErrGen = 0;
+  private analyticsGen = 0;
+  private analyticsStaleTabs = new Set<AnalyticsTab>([
+    'cashflow',
+    'breakdown',
+    'networth',
+    'activity',
+  ]);
 
   readonly health = $derived<WorkspaceHealthDto | null>(
     this.summary?.health ?? this.pendingHealthEvent?.health ?? null,
@@ -483,6 +514,7 @@ export class LedgerStore {
   }
 
   destroy(): void {
+    this.markAllAnalyticsStale();
     this.unsubEvents?.();
     this.unsubEvents = null;
     this.cancelDraftPreviewTimer();
@@ -1045,16 +1077,28 @@ export class LedgerStore {
     const targetMonth = currentMonthIso(targetAsOf);
     const globalFilter = this.globalQueryFilter;
     const wantArchive = this.needsArchiveIndex;
+    const prevOwnerMode = this.ownerMode;
+    this.markAllAnalyticsStale();
+    const overviewParams =
+      this.dashboardRangeMonths === 6
+        ? { asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }
+        : {
+            asOfDate: targetAsOf,
+            month: targetMonth,
+            filter: globalFilter,
+            rangeMonths: this.dashboardRangeMonths,
+          };
 
     try {
       const [summaryRes, overviewRes, treeRes, catalogRes, optionsRes, archiveRes] =
         await Promise.allSettled([
           this.api.getWorkspaceSummary(),
-          this.api.getOverview({ asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }),
+          this.api.getOverview(overviewParams),
           this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
           this.api.getAutocompleteCatalog(),
           this.refreshFilterOptions(),
           wantArchive ? this.refreshArchiveState(true) : Promise.resolve(false),
+          this.activePage === 'analytics' ? this.refreshActiveAnalytics() : Promise.resolve(),
         ]);
 
       const errors: unknown[] = [];
@@ -1085,6 +1129,13 @@ export class LedgerStore {
         }
       } else {
         errors.push(summaryRes.reason);
+      }
+
+      if (this.ownerMode !== prevOwnerMode && this.activePage === 'analytics') {
+        this.analyticsStaleTabs.add('networth');
+        if (this.analyticsTab === 'networth' && sumGen === this.summaryGen) {
+          await this.refreshActiveAnalytics();
+        }
       }
 
       if (overviewRes.status === 'fulfilled') {
@@ -1204,14 +1255,25 @@ export class LedgerStore {
     const globalFilter = this.globalQueryFilter;
     const wantArchive = this.needsArchiveIndex;
     const initiallyWantFlat = this.needsFlatRegister && !wantArchive;
+    this.markAllAnalyticsStale();
+    const overviewParams =
+      this.dashboardRangeMonths === 6
+        ? { asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }
+        : {
+            asOfDate: targetAsOf,
+            month: targetMonth,
+            filter: globalFilter,
+            rangeMonths: this.dashboardRangeMonths,
+          };
 
     try {
       const [overview, tree, , archiveApplied, flatInitialApplied] = await Promise.all([
-        this.api.getOverview({ asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }),
+        this.api.getOverview(overviewParams),
         this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
         this.refreshFilterOptions(),
         wantArchive ? this.refreshArchiveState(false) : Promise.resolve(false),
         initiallyWantFlat ? this.reloadRegisterFromStart() : Promise.resolve(false),
+        this.activePage === 'analytics' ? this.refreshActiveAnalytics() : Promise.resolve(),
       ]);
 
       if (!wantArchive) {
@@ -1276,7 +1338,19 @@ export class LedgerStore {
     this.filter = this.boundedFilter(
       wasDefaultDateTo ? { ...this.filter, dateTo: this.defaultDateTo } : this.filter,
     );
+    this.clampAnalyticsActivityYear();
     await this.refreshFilteredViews(`Failed to load workspace as of ${this.effectiveAsOfDate}`);
+  }
+
+  private clampAnalyticsActivityYear(): void {
+    const maxYear = Number(this.effectiveAsOfDate.slice(0, 4));
+    if (
+      this.analyticsActivityYear !== null &&
+      Number.isInteger(maxYear) &&
+      this.analyticsActivityYear > maxYear
+    ) {
+      this.analyticsActivityYear = maxYear;
+    }
   }
 
   private boundedFilter(filter: RegisterFilter): RegisterFilter {
@@ -1291,12 +1365,274 @@ export class LedgerStore {
 
   async setFilter(patch: Partial<RegisterFilter>): Promise<void> {
     this.filter = this.boundedFilter({ ...this.filter, ...patch });
+    this.clampAnalyticsActivityYear();
     await this.refreshFilteredViews('Failed to apply global filter');
+  }
+
+  private markAllAnalyticsStale(): void {
+    this.analyticsGen++;
+    this.analyticsLoading = false;
+    this.analyticsStaleTabs = new Set(['cashflow', 'breakdown', 'networth', 'activity']);
+  }
+
+  private isTabLoaded(tab: AnalyticsTab): boolean {
+    switch (tab) {
+      case 'cashflow':
+        return this.cashflowAnalytics !== null;
+      case 'breakdown':
+        return this.hierarchyBreakdown !== null;
+      case 'networth':
+        return this.netWorthAnalytics !== null;
+      case 'activity':
+        return this.activityAnalytics !== null;
+    }
+  }
+
+  async refreshActiveAnalytics(): Promise<void> {
+    if (this.activePage !== 'analytics') return;
+    const tab = this.analyticsTab;
+    const gen = ++this.analyticsGen;
+    this.analyticsLoading = true;
+    this.analyticsError = null;
+    const targetAsOf = this.effectiveAsOfDate;
+    const globalFilter = this.globalQueryFilter;
+
+    try {
+      if (tab === 'cashflow') {
+        if (typeof this.api.getCashflowAnalytics === 'function') {
+          const res = await this.api.getCashflowAnalytics({
+            asOfDate: targetAsOf,
+            filter: globalFilter,
+            rangeMonths: this.analyticsCashflowMonths,
+            sankeyDepth: this.analyticsSankeyDepth,
+          });
+          if (gen === this.analyticsGen) {
+            this.cashflowAnalytics = res;
+            this.analyticsStaleTabs.delete('cashflow');
+          }
+        }
+      } else if (tab === 'breakdown') {
+        if (typeof this.api.getHierarchyBreakdown === 'function') {
+          const res = await this.api.getHierarchyBreakdown({
+            asOfDate: targetAsOf,
+            filter: globalFilter,
+            rootType: this.analyticsBreakdownRoot,
+          });
+          if (gen === this.analyticsGen) {
+            this.hierarchyBreakdown = res;
+            this.analyticsStaleTabs.delete('breakdown');
+          }
+        }
+      } else if (tab === 'networth') {
+        if (typeof this.api.getNetWorthAnalytics === 'function') {
+          const effectiveGroupBy: NetWorthGroupBy =
+            !this.ownerMode && this.analyticsNetWorthGroupBy === 'owner'
+              ? 'category'
+              : this.analyticsNetWorthGroupBy;
+          const res = await this.api.getNetWorthAnalytics({
+            asOfDate: targetAsOf,
+            filter: globalFilter,
+            rangeMonths: this.analyticsNetWorthMonths,
+            groupBy: effectiveGroupBy,
+          });
+          if (gen === this.analyticsGen) {
+            this.netWorthAnalytics = res;
+            this.analyticsStaleTabs.delete('networth');
+          }
+        }
+      } else if (typeof this.api.getActivityAnalytics === 'function') {
+        this.clampAnalyticsActivityYear();
+        const defaultYear = Number(targetAsOf.slice(0, 4));
+        const res = await this.api.getActivityAnalytics({
+          asOfDate: targetAsOf,
+          filter: globalFilter,
+          year: this.analyticsActivityYear ?? (Number.isInteger(defaultYear) ? defaultYear : null),
+          dimension: this.analyticsActivityDimension,
+          selectedProject: this.analyticsSelectedProject,
+          upcomingMonths: this.analyticsUpcomingMonths,
+        });
+        if (gen === this.analyticsGen) {
+          this.activityAnalytics = res;
+          this.analyticsStaleTabs.delete('activity');
+        }
+      }
+    } catch (err) {
+      if (gen === this.analyticsGen) {
+        this.analyticsError = this.errMsg(err);
+      }
+    } finally {
+      if (gen === this.analyticsGen) {
+        this.analyticsLoading = false;
+      }
+    }
+  }
+
+  async setDashboardRangeMonths(months: 6 | 12 | 60): Promise<void> {
+    if (this.dashboardRangeMonths === months) return;
+    this.dashboardRangeMonths = months;
+    const errGen = ++this.refreshErrGen;
+    const ovGen = ++this.overviewGen;
+    const targetAsOf = this.effectiveAsOfDate;
+    const targetMonth = currentMonthIso(targetAsOf);
+    const globalFilter = this.globalQueryFilter;
+    const overviewParams =
+      months === 6
+        ? { asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }
+        : {
+            asOfDate: targetAsOf,
+            month: targetMonth,
+            filter: globalFilter,
+            rangeMonths: months,
+          };
+    try {
+      const overview = await this.api.getOverview(overviewParams);
+      if (ovGen === this.overviewGen) {
+        this.overview = overview;
+        this.clearRefreshErrorGuarded(errGen);
+      }
+    } catch (err) {
+      if (ovGen === this.overviewGen) {
+        this.setRefreshErrorGuarded(errGen, `Failed to load overview window: ${this.errMsg(err)}`);
+      }
+    }
+  }
+
+  async setAnalyticsTab(tab: AnalyticsTab): Promise<void> {
+    this.analyticsTab = tab;
+    if (
+      this.activePage === 'analytics' &&
+      (this.analyticsStaleTabs.has(tab) || !this.isTabLoaded(tab))
+    ) {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async openAnalytics(tab?: AnalyticsTab): Promise<void> {
+    if (tab) {
+      this.analyticsTab = tab;
+    }
+    await this.navigate('analytics');
+  }
+
+  async setAnalyticsCashflowMonths(months: 6 | 12 | 36 | 60): Promise<void> {
+    if (this.analyticsCashflowMonths === months) return;
+    this.analyticsCashflowMonths = months;
+    this.analyticsStaleTabs.add('cashflow');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'cashflow') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsSankeyDepth(depth: 1 | 2 | 3): Promise<void> {
+    if (this.analyticsSankeyDepth === depth) return;
+    this.analyticsSankeyDepth = depth;
+    this.analyticsStaleTabs.add('cashflow');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'cashflow') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsBreakdownRoot(
+    root: 'expenses' | 'assets' | 'liabilities' | 'income',
+  ): Promise<void> {
+    if (this.analyticsBreakdownRoot === root) return;
+    this.analyticsBreakdownRoot = root;
+    this.analyticsStaleTabs.add('breakdown');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'breakdown') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsNetWorthMonths(months: 6 | 12 | 36 | 60): Promise<void> {
+    if (this.analyticsNetWorthMonths === months) return;
+    this.analyticsNetWorthMonths = months;
+    this.analyticsStaleTabs.add('networth');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'networth') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsNetWorthGroupBy(groupBy: NetWorthGroupBy): Promise<void> {
+    if (this.analyticsNetWorthGroupBy === groupBy) return;
+    this.analyticsNetWorthGroupBy = groupBy;
+    this.analyticsStaleTabs.add('networth');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'networth') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsActivityYear(year: number): Promise<void> {
+    if (this.analyticsActivityYear === year) return;
+    this.analyticsActivityYear = year;
+    this.analyticsStaleTabs.add('activity');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsActivityDimension(dim: ActivityDimension): Promise<void> {
+    if (this.analyticsActivityDimension === dim) return;
+    this.analyticsActivityDimension = dim;
+    this.analyticsStaleTabs.add('activity');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsSelectedProject(project: string | null): Promise<void> {
+    if (this.analyticsSelectedProject === project) return;
+    this.analyticsSelectedProject = project;
+    this.analyticsStaleTabs.add('activity');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async setAnalyticsUpcomingMonths(months: 6 | 12): Promise<void> {
+    if (this.analyticsUpcomingMonths === months) return;
+    this.analyticsUpcomingMonths = months;
+    this.analyticsStaleTabs.add('activity');
+    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
+      await this.refreshActiveAnalytics();
+    }
+  }
+
+  async drillToFutureMonth(ym: string): Promise<void> {
+    const { from, to } = monthDateRange(ym);
+    if (this.registerCutoff && to > this.registerCutoff) {
+      this.asOfDate = todayIso();
+      this.overviewMonth = currentMonthIso(this.asOfDate);
+    }
+    this.activePage = 'transactions';
+    this.filterResetSeq++;
+    await this.setFilter({ ...EMPTY_REGISTER_FILTER, dateFrom: from, dateTo: to });
+  }
+
+  async drillToSingleDate(date: IsoDate): Promise<void> {
+    this.activePage = 'transactions';
+    await this.setFilter({ dateFrom: date, dateTo: date });
   }
 
   async navigate(page: AppPage): Promise<void> {
     const changed = this.activePage !== page;
+    if (changed && this.activePage === 'analytics') {
+      this.analyticsGen++;
+      this.analyticsLoading = false;
+    }
     this.activePage = page;
+    if (page === 'analytics') {
+      if (changed) {
+        await this.syncRegisterForActiveView();
+      }
+      if (
+        changed ||
+        this.analyticsStaleTabs.has(this.analyticsTab) ||
+        !this.isTabLoaded(this.analyticsTab)
+      ) {
+        await this.refreshActiveAnalytics();
+      }
+      return;
+    }
     if (changed || (page === 'transactions' && this.needsArchiveIndex && this.archiveIndexStale)) {
       await this.syncRegisterForActiveView();
     }
@@ -1309,6 +1645,10 @@ export class LedgerStore {
 
   async openAccountView(accountName: string): Promise<void> {
     const prevPage = this.activePage;
+    if (prevPage === 'analytics') {
+      this.analyticsGen++;
+      this.analyticsLoading = false;
+    }
     this.activePage = 'accounts';
     if (this.filter.accountPrefix !== accountName) {
       await this.setFilter({ accountPrefix: accountName });

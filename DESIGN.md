@@ -8,12 +8,12 @@ YAP 前端采用纸墨账簿与油墨色带打票机视觉体系。界面模拟�
 
 界面只允许出现四层物理材质，不用玻璃拟态、渐变文字、发光阴影或通用圆角白色卡片。
 
-| 层级 | 材质定义 | 适用范围 | 区分方式 |
-| --- | --- | --- | --- |
-| L0 台面（Desk） | 低饱和暖石台面，深色下为暖炭黑 | 顶栏底色、分栏间隙、Dashboard 外部底衬 | 最低亮度底板，承载上方纸张投影 |
-| L1 棉纸（Paper） | 暖米棉纸，配 24px 水平淡格线、左侧 14px 装订折痕与朱砂红边线 | 日记账本列、Dashboard 主报表、分类账目录、单账户对账单 | 浅色比台面抬高约 6% 亮度，深色抬高一级暖灰 |
-| L2 凭条（Slip） | 更清亮的凭条白纸，顶边 2px 碳黑印线，按需配 6px 锯齿边 | 已贴入的交易凭条、POS 打票纸、FX 汇率长带、弹窗卡片 | 浅色靠 1px 纸边与轻阴影浮于棉纸之上，深色靠亮度步进区分 |
-| L3 机身（Bezel） | 哑光炭黑金属机身、顶部内凹出纸槽与绿色电源指示灯 | 右下角自下而上出纸的交易打票机 `NO.80 PRESS` | 全站唯一工业机具锚点，不复用到其他容器 |
+| 层级             | 材质定义                                                     | 适用范围                                               | 区分方式                                                |
+| ---------------- | ------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------- |
+| L0 台面（Desk）  | 低饱和暖石台面，深色下为暖炭黑                               | 顶栏底色、分栏间隙、Dashboard 外部底衬                 | 最低亮度底板，承载上方纸张投影                          |
+| L1 棉纸（Paper） | 暖米棉纸，配 24px 水平淡格线、左侧 14px 装订折痕与朱砂红边线 | 日记账本列、Dashboard 主报表、分类账目录、单账户对账单 | 浅色比台面抬高约 6% 亮度，深色抬高一级暖灰              |
+| L2 凭条（Slip）  | 更清亮的凭条白纸，顶边 2px 碳黑印线，按需配 6px 锯齿边       | 已贴入的交易凭条、POS 打票纸、FX 汇率长带、弹窗卡片    | 浅色靠 1px 纸边与轻阴影浮于棉纸之上，深色靠亮度步进区分 |
+| L3 机身（Bezel） | 哑光炭黑金属机身、顶部内凹出纸槽与绿色电源指示灯             | 右下角自下而上出纸的交易打票机 `NO.80 PRESS`           | 全站唯一工业机具锚点，不复用到其他容器                  |
 
 ## 色彩 Token 与 Tailwind v4 约定
 
@@ -21,38 +21,38 @@ YAP 前端采用纸墨账簿与油墨色带打票机视觉体系。界面模拟�
 
 ### 浅色（棉纸）与深色（暗房碳纸）Token 表
 
-| CSS 变量 | Tailwind `@theme` Token | Light（棉纸） | Dark（暗房碳纸） | 职责 |
-| --- | --- | --- | --- | --- |
-| `--bg-desk` / `--bg-canvas` | `--color-desk`, `--color-canvas` | `#e2dcd0` | `#11100f` | 台面底板、顶栏、页面外衬 |
-| `--bg-paper` / `--bg-surface` | `--color-paper`, `--color-surface` | `#f6f2e7` | `#181715` | 棉纸账簿、报表底面、表格页 |
-| `--bg-slip` | `--color-slip` | `#fcfaf3` | `#211f1c` | 交易凭条、POS 纸、FX 汇率带、弹窗 |
-| `--bg-surface-subtle` | `--color-surface-subtle` | `#ede8dc` | `#1e1c19` | 微凹输入框、标签底、次级按钮底 |
-| `--bg-surface-hover` | `--color-surface-hover` | `#e6e0d2` | `#272420` | 指针悬停底色 |
-| `--bg-surface-selected` | `--color-surface-selected` | `#e6eff9` | `#192432` | 选中行与聚焦高亮底色 |
-| `--bg-bezel` | `--color-bezel` | `#1d1c1a` | `#0b0a09` | 打票机金属底座 |
-| `--border-bezel` | `--color-bezel-edge` | `#35322e` | `#2c2925` | 打票机描边与出纸槽线 |
-| `--book-cloth` | `--color-book-cloth` | `#ebe4d5` | `#24211e` | 合上月度账簿暖米布面主色 |
-| `--book-cloth-hover` | `--color-book-cloth-hover` | `#f1ebdd` | `#2c2824` | 合上月度账簿悬停提亮色 |
-| `--book-open-cover` | `--color-book-open-cover` | `#282522` | `#efe9dc` | 唯一已展开月份的深色/高对比固定书脊 |
-| `--book-open-ink` | `--color-book-open-ink` | `#fcfaf3` | `#181715` | 已展开月份书脊上的反色油墨字 |
-| `--border-default` | `--color-border` | `#d5cdbd` | `#302c27` | 纸边、虚线分隔线、表头底线 |
-| `--border-strong` | `--color-border-strong` | `#b8ae9b` | `#474139` | 聚焦描边、双下划线、弹窗外框 |
-| `--paper-ruled` | 纯 CSS 变量 | `rgba(38, 32, 24, 0.08)` | `rgba(238, 232, 220, 0.06)` | 账本 24px 横格线 |
-| `--paper-margin` | 纯 CSS 变量 | `rgba(182, 48, 36, 0.25)` | `rgba(232, 104, 92, 0.26)` | 账本左侧装订红边线 |
-| `--text-primary` | `--color-ink` | `#1c1916` | `#efe9dc` | 主碳墨黑，不用纯 `#000` 或纯 `#fff` |
-| `--text-secondary` | `--color-ink-secondary` | `#514a41` | `#b8b0a1` | 次级石墨字（交易对手、辅助路径） |
-| `--text-muted` | `--color-ink-muted` | `#665e52` | `#948b7e` | 铅笔灰（币种、刻度、提示文本，保证棉纸与凭条 >= 4.5:1 对比度） |
-| `--accent-primary` | `--color-accent` | `#1d4e85` | `#6aa8eb` | 复写蓝（链接、焦点态、待贴槽位） |
-| `--accent-soft` | `--color-accent-soft` | `#e6eff9` | `rgba(106, 168, 235, 0.14)` | 复写蓝浅底 |
-| `--semantic-positive` | `--color-positive` | `#186246` | `#4ec493` | 账簿松绿（收入、正向、配平、EOD PASS） |
-| `--semantic-positive-soft` | `--color-positive-soft` | `#e6f2ec` | `rgba(78, 196, 147, 0.13)` | 松绿印章底 |
-| `--semantic-negative` | `--color-negative` | `#b63024` | `#eb6d60` | 朱砂红（负向、负债、EOD MISMATCH、报错） |
-| `--semantic-negative-soft` | `--color-negative-soft` | `#fae8e5` | `rgba(235, 109, 96, 0.14)` | 朱砂印章底 |
-| `--semantic-warning` | `--color-warning` | `#9e5614` | `#e2a050` | 赭石印色（Pending、逾期汇率、公式预览） |
-| `--semantic-warning-soft` | `--color-warning-soft` | `#f9efe0` | `rgba(226, 160, 80, 0.13)` | 赭石浅底 |
-| `--semantic-exchange` | `--color-exchange` | `#1d4e85` | `#6aa8eb` | 复写蓝（FX 兑换、自动 Trading、退款链接） |
-| `--semantic-exchange-soft` | `--color-exchange-soft` | `#e6eff9` | `rgba(106, 168, 235, 0.13)` | 复写副本区块底 |
-| `--ink-bleed` | 纯 CSS 变量 | `0 0 0.55px rgba(28, 25, 22, 0.34)` | `0 0 0.45px rgba(239, 233, 220, 0.16)` | 模拟油墨渗入纸纤维的微光晕 |
+| CSS 变量                      | Tailwind `@theme` Token            | Light（棉纸）                       | Dark（暗房碳纸）                       | 职责                                                           |
+| ----------------------------- | ---------------------------------- | ----------------------------------- | -------------------------------------- | -------------------------------------------------------------- |
+| `--bg-desk` / `--bg-canvas`   | `--color-desk`, `--color-canvas`   | `#e2dcd0`                           | `#11100f`                              | 台面底板、顶栏、页面外衬                                       |
+| `--bg-paper` / `--bg-surface` | `--color-paper`, `--color-surface` | `#f6f2e7`                           | `#181715`                              | 棉纸账簿、报表底面、表格页                                     |
+| `--bg-slip`                   | `--color-slip`                     | `#fcfaf3`                           | `#211f1c`                              | 交易凭条、POS 纸、FX 汇率带、弹窗                              |
+| `--bg-surface-subtle`         | `--color-surface-subtle`           | `#ede8dc`                           | `#1e1c19`                              | 微凹输入框、标签底、次级按钮底                                 |
+| `--bg-surface-hover`          | `--color-surface-hover`            | `#e6e0d2`                           | `#272420`                              | 指针悬停底色                                                   |
+| `--bg-surface-selected`       | `--color-surface-selected`         | `#e6eff9`                           | `#192432`                              | 选中行与聚焦高亮底色                                           |
+| `--bg-bezel`                  | `--color-bezel`                    | `#1d1c1a`                           | `#0b0a09`                              | 打票机金属底座                                                 |
+| `--border-bezel`              | `--color-bezel-edge`               | `#35322e`                           | `#2c2925`                              | 打票机描边与出纸槽线                                           |
+| `--book-cloth`                | `--color-book-cloth`               | `#ebe4d5`                           | `#24211e`                              | 合上月度账簿暖米布面主色                                       |
+| `--book-cloth-hover`          | `--color-book-cloth-hover`         | `#f1ebdd`                           | `#2c2824`                              | 合上月度账簿悬停提亮色                                         |
+| `--book-open-cover`           | `--color-book-open-cover`          | `#282522`                           | `#efe9dc`                              | 唯一已展开月份的深色/高对比固定书脊                            |
+| `--book-open-ink`             | `--color-book-open-ink`            | `#fcfaf3`                           | `#181715`                              | 已展开月份书脊上的反色油墨字                                   |
+| `--border-default`            | `--color-border`                   | `#d5cdbd`                           | `#302c27`                              | 纸边、虚线分隔线、表头底线                                     |
+| `--border-strong`             | `--color-border-strong`            | `#b8ae9b`                           | `#474139`                              | 聚焦描边、双下划线、弹窗外框                                   |
+| `--paper-ruled`               | 纯 CSS 变量                        | `rgba(38, 32, 24, 0.08)`            | `rgba(238, 232, 220, 0.06)`            | 账本 24px 横格线                                               |
+| `--paper-margin`              | 纯 CSS 变量                        | `rgba(182, 48, 36, 0.25)`           | `rgba(232, 104, 92, 0.26)`             | 账本左侧装订红边线                                             |
+| `--text-primary`              | `--color-ink`                      | `#1c1916`                           | `#efe9dc`                              | 主碳墨黑，不用纯 `#000` 或纯 `#fff`                            |
+| `--text-secondary`            | `--color-ink-secondary`            | `#514a41`                           | `#b8b0a1`                              | 次级石墨字（交易对手、辅助路径）                               |
+| `--text-muted`                | `--color-ink-muted`                | `#665e52`                           | `#948b7e`                              | 铅笔灰（币种、刻度、提示文本，保证棉纸与凭条 >= 4.5:1 对比度） |
+| `--accent-primary`            | `--color-accent`                   | `#1d4e85`                           | `#6aa8eb`                              | 复写蓝（链接、焦点态、待贴槽位）                               |
+| `--accent-soft`               | `--color-accent-soft`              | `#e6eff9`                           | `rgba(106, 168, 235, 0.14)`            | 复写蓝浅底                                                     |
+| `--semantic-positive`         | `--color-positive`                 | `#186246`                           | `#4ec493`                              | 账簿松绿（收入、正向、配平、EOD PASS）                         |
+| `--semantic-positive-soft`    | `--color-positive-soft`            | `#e6f2ec`                           | `rgba(78, 196, 147, 0.13)`             | 松绿印章底                                                     |
+| `--semantic-negative`         | `--color-negative`                 | `#b63024`                           | `#eb6d60`                              | 朱砂红（负向、负债、EOD MISMATCH、报错）                       |
+| `--semantic-negative-soft`    | `--color-negative-soft`            | `#fae8e5`                           | `rgba(235, 109, 96, 0.14)`             | 朱砂印章底                                                     |
+| `--semantic-warning`          | `--color-warning`                  | `#9e5614`                           | `#e2a050`                              | 赭石印色（Pending、逾期汇率、公式预览）                        |
+| `--semantic-warning-soft`     | `--color-warning-soft`             | `#f9efe0`                           | `rgba(226, 160, 80, 0.13)`             | 赭石浅底                                                       |
+| `--semantic-exchange`         | `--color-exchange`                 | `#1d4e85`                           | `#6aa8eb`                              | 复写蓝（FX 兑换、自动 Trading、退款链接）                      |
+| `--semantic-exchange-soft`    | `--color-exchange-soft`            | `#e6eff9`                           | `rgba(106, 168, 235, 0.13)`            | 复写副本区块底                                                 |
+| `--ink-bleed`                 | 纯 CSS 变量                        | `0 0 0.55px rgba(28, 25, 22, 0.34)` | `0 0 0.45px rgba(239, 233, 220, 0.16)` | 模拟油墨渗入纸纤维的微光晕                                     |
 
 ### 账户根类别墨点规范
 
@@ -86,15 +86,15 @@ macOS 原生自带 `STFangsong`，Windows 原生自带 `FangSong` 与 `FangSong_
 
 ### 排版等级表
 
-| 等级 | 适用场景 | 字体栈 | 字号 | 字重 | 行高 | 字距 | 允许 `--ink-bleed` |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| T1 结总大数字 | Dashboard 净资产主金额 | `--font-ink-display` | `30px`（小数 `19px`） | `400` | `1.05` | `0.01em`（仅数字） | 允许 |
-| T2 页眉日期与页题 | 日活页日期、单账户页 `h1` | `--font-ink-display` | `18px~19px` | `400` | `1.15` | `0.01em` | 允许 |
-| T3 凭条标题 | 凭条摘要、POS 抬头备注 | `--font-ink-display` | `13.5px~14.5px` | 中文 `600`，拉丁 `400` | `1.35` | `0` | 允许 |
-| T4 分录金额 | 凭条金额、POS 金额框、汇率值 | `--font-ink-display` | `13px~16px` | `400` | `1.1` | `0` | 仅展示态允许 |
-| T5 账簿正文 | 账户路径、表格行、输入框、页签 | `--font-ink-mono` | `12px~12.5px` | `400` 或激活 `700` | `1.45`（中文 `1.55`） | `0` | 禁止 |
-| T6 附注元信息 | `@payee`、`#tag`、分录备注、公式预览 | `--font-ink-mono` | `10.5px~11px` | `400` | `1.4` | `0` | 禁止 |
-| T7 印章与坐标刻度 | `FX`/`NEW`/`EOD PASS`、坐标轴、`№ 0134` | `--font-ink-mono` | `9.5px~10px` | 印章 `700`，刻度 `400` | `1.2` | 纯拉丁大写 `0.06em` | 禁止 |
+| 等级              | 适用场景                                | 字体栈               | 字号                  | 字重                   | 行高                  | 字距                | 允许 `--ink-bleed` |
+| ----------------- | --------------------------------------- | -------------------- | --------------------- | ---------------------- | --------------------- | ------------------- | ------------------ |
+| T1 结总大数字     | Dashboard 净资产主金额                  | `--font-ink-display` | `30px`（小数 `19px`） | `400`                  | `1.05`                | `0.01em`（仅数字）  | 允许               |
+| T2 页眉日期与页题 | 日活页日期、单账户页 `h1`               | `--font-ink-display` | `18px~19px`           | `400`                  | `1.15`                | `0.01em`            | 允许               |
+| T3 凭条标题       | 凭条摘要、POS 抬头备注                  | `--font-ink-display` | `13.5px~14.5px`       | 中文 `600`，拉丁 `400` | `1.35`                | `0`                 | 允许               |
+| T4 分录金额       | 凭条金额、POS 金额框、汇率值            | `--font-ink-display` | `13px~16px`           | `400`                  | `1.1`                 | `0`                 | 仅展示态允许       |
+| T5 账簿正文       | 账户路径、表格行、输入框、页签          | `--font-ink-mono`    | `12px~12.5px`         | `400` 或激活 `700`     | `1.45`（中文 `1.55`） | `0`                 | 禁止               |
+| T6 附注元信息     | `@payee`、`#tag`、分录备注、公式预览    | `--font-ink-mono`    | `10.5px~11px`         | `400`                  | `1.4`                 | `0`                 | 禁止               |
+| T7 印章与坐标刻度 | `FX`/`NEW`/`EOD PASS`、坐标轴、`№ 0134` | `--font-ink-mono`    | `9.5px~10px`          | 印章 `700`，刻度 `400` | `1.2`                 | 纯拉丁大写 `0.06em` | 禁止               |
 
 ### 排版约束
 
@@ -138,8 +138,8 @@ macOS 原生自带 `STFangsong`，Windows 原生自带 `FangSong` 与 `FangSong_
 
 ### 全局顶栏与筛选栏
 
-- **顶栏（TopNav）**：高 `42px`，底色 `bg-desk`。左侧为双框 `YAP` 印章标和工作区菜单；主导航 `Dashboard`、`Transactions`、`Accounts` 做成文件夹索引耳标，当前页耳标底色 `bg-paper` 向下连通内容区并去掉底边线；右侧保留异常才出现的 `DiagnosticsBanner`、撤销/重做、`Command` 与 `New`。
-- **筛选栏（FilterBar）**：单行紧凑纸面条（`bg-paper border-b border-border`），搜索框、日期区间与下拉选择器统一为 `rounded-[1.5px] bg-slip border-border`，激活的关联链接标签和 `Clear` 按钮采用方角印章样式。
+- **顶栏（TopNav）**：高 `42px`，底色 `bg-desk`。左侧为双框 `YAP` 印章标和工作区菜单；主导航 `Dashboard`、`Transactions`、`Accounts`、`Analytics`（快捷键 `G D` / `G T` / `G A` / `G R`）做成文件夹索引耳标，当前页耳标底色 `bg-paper` 向下连通内容区并去掉底边线；右侧保留异常才出现的 `DiagnosticsBanner`、撤销/重做、`Command` 与 `New`。
+- **筛选栏（FilterBar）**：单行紧凑纸面条（`bg-paper border-b border-border`），搜索框、日期区间与下拉选择器统一为 `rounded-[1.5px] bg-slip border-border`，激活的关联链接标签和 `Clear` 按钮采用方角印章样式。全局筛选同时作用于 Dashboard、Transactions、Accounts 与 Analytics 四个页面。
 
 ### 流水页：月度账簿与横向按日分列双模式
 
@@ -189,13 +189,60 @@ Dashboard 为两栏纸面布局（`lg:grid-cols-[minmax(0,1.55fr)_300px]`），�
 - **结总区（Zone 1）**：底边 `3px double`。左列以 `Special Elite` `30px` 显示净资产（过滤态显示过滤净影响）与 Assets/Liabilities 拆解；右列以竖向虚线分隔，展示当期 Income、Expenses、单线结总的 Net Savings 及储蓄率。
 - **绘图仪图表（Zone 2，固定高度 `166px`）**：
   - 水平参考线用 `stroke-dasharray="2 3"`，坐标轴刻度用 `Courier Prime` `10px`。
-  - 月度收支柱图：收入柱采用实心松绿直角柱（`rx="0"`）；支出柱采用 SVG `<pattern id="ink-hatch">` 45° 碳墨斜线纹配 `1px` 碳墨描边，在色盲与灰度阅读下同样清晰可辨。
+  - 月度收支柱图：收入柱采用实心松绿直角柱（`rx="0"`）；支出柱采用 SVG `<pattern>` 45° 碳墨斜线纹配 `1px` 碳墨描边，在色盲与灰度阅读下同样清晰可辨。未手动限定起始日期时，标题栏提供 `6M | 1Y | ALL` 窗口切换与可选储蓄率折线叠加（`+ Rate`）。
   - 净资产曲线：`1.75px` 碳墨折线配 `6×6` 方形棉纸空心节点。
-  - 悬停月份在图表右上角即时打印明细数值，点击钻取该月筛选。
-- **分类支出与资产分布（Zone 3）**：采用 20 格热敏刻度块（每格 5%，默认碳墨填格，悬停行改用赭石填格），左侧分类名保证完整不截断，右侧金额与占比等宽右对齐。
+  - 悬停月份在图表右上角即时打印明细数值（或显示凭条式 Tooltip），点击钻取该月筛选；标题栏右侧附轻量 `Analytics →` 链接直达对应分析子页。
+- **分类支出与资产分布（Zone 3）**：采用 20 格热敏刻度块（每格 5%，默认碳墨填格，悬停行改用赭石填格），左侧分类名保证完整不截断，右侧金额与占比等宽右对齐，标题栏右侧附轻量 `Treemap →` 链接直达对应层级分解分析子页。
 - **右侧 FX Quote Tape 与 Audit Stamps**：
-  - `FX QUOTE TAPE` 采用 `bg-slip border-t-2 border-t-ink` 加底部 `.serrated-edge`，汇率表三列定宽右对齐，逾期报价盖赭石 `STALE` 印，顶部附 `Sync rates` 按钮。
+  - `FX QUOTE TAPE` 采用 `bg-slip border-t-2 border-t-ink` 加底部 `.serrated-edge`，汇率表三列定宽右对齐，逾期报价盖赭石 `STALE` 印，顶部附 `Sync rates` 按钮。点击表格中任意币种行，可在凭条内原地展开该币种的本地历史汇率绘图仪迷你折线（数据来自 `prices/YYYY.toml`，零网络请求）。
   - `Audit Stamps` 用赭石浅底展示待入账条目、用朱砂浅底展示失败 EOD 断言，均支持一键钻取。
+
+### 绘图仪与数据可视化规范（Charts & Analytics）
+
+全站所有图表统一采用 **无头 D3 几何计算（`d3-scale` / `d3-shape` / `d3-hierarchy` / `d3-sankey` / `d3-array`）+ Svelte 5 原生 SVG 渲染**，遵循「纸墨绘图仪报表」美学：高对比印刷线条、零圆角几何块、色盲友好的油墨纹理与精准等宽数字。禁止引入紫色/彩虹调色板、3D 立体阴影、渐变填充文字或悬浮毛玻璃提示框。
+
+#### 油墨序列色与印刷纹理词典
+
+所有多系列图表必须仅从现有 5 个会计印泥语义色衍生，并通过 SVG `<pattern>` 纹理叠加区分同色系或相邻系列（每个 SVG 组件内的 `<pattern id="...">` 必须带实例前缀，避免同页多个图表 ID 冲突）：
+
+| 语义角色            | 填充色 / 描边色 Token                                       | 默认纹理                                               | 典型用途                                         |
+| ------------------- | ----------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------ |
+| 收入 / 正向 / 储蓄  | `--semantic-positive`（松绿）                               | 实心或淡松绿底（`--semantic-positive-soft`）           | 收入柱、桑基收入侧与净储蓄节点、正向面积         |
+| 支出 / 消费热度     | `--text-primary`（碳墨）配 `--semantic-warning`（赭石）强调 | 45° 碳墨斜线纹（`hatch-45`）配 `1px` 碳墨描边          | 支出柱、桑基支出节点、热力日历、Treemap 支出块   |
+| 资产 / 下钻焦点     | `--accent-primary`（复写蓝）                                | 实心细框或 `-45°` 复写蓝斜线纹（`hatch-neg45-accent`） | 资产堆叠面积、Treemap 资产块、汇率曲线、悬停高亮 |
+| 负债 / 赤字 / 缺口  | `--semantic-negative`（朱砂红）                             | 稀疏交叉网纹（`crosshatch-negative`）配 `1px` 朱砂描边 | 负向负债堆叠、桑基储蓄动用（赤字）、未定价警示   |
+| 辅助分类 / 次级维度 | `--text-secondary` / `--text-muted`（石墨/铅笔灰）          | 水平细纹（`lines-h`）或点阵纹（`dots`）                | 堆叠面积第 3+ 分类、未来“其他”排期、参考基线     |
+
+#### 通用绘图仪语法
+
+- **画布容器（`ChartFrame`）**：放在棉纸主报表内（`bg-paper`），区块之间用 `border-b border-dashed border-border` 分隔；标题行左侧用 `10px` 大写粗体 `Courier Prime`（`tracking-[0.06em]`），右侧放方角 `1.5px` 分段控制器或印刷图例。
+- **坐标轴与网格**：水平辅助线用 `1px`、`var(--border-default)`、`stroke-dasharray="2 3"`；零基线用 `1px` 实线 `var(--border-strong)`；刻度标签统一 `Courier Prime` `9.5px~10px` `.num`（禁止在 `< 12px` 刻度上使用 `Special Elite`）。
+- **几何与标记**：所有柱体、Treemap 矩形、热力日历格子、桑基节点均用直角 `rx="0"`；折线主线宽 `1.75px`，数据点用 `5×5` 或 `6×6` 直角棉纸空心方框（`fill="var(--bg-paper)"` + `stroke-width="1.5"`），仅悬停或断言点实心高亮。
+- **热敏凭条检查器（`ChartTooltip`）**：统一使用 L2 凭条材质（`bg-slip border border-border-strong border-t-2 border-t-ink rounded-[3px] shadow-md`），经 `@floating-ui/dom` 定位并自动防裁切。内容自上而下为：标题与日期/周期、`Special Elite` 折算金额、以 `.slip-dots` 对齐的原生多币种明细列表、以及条件显示的估值审计印章。
+- **估值降级视觉语言**：所有金额图元必须忠实反映 `ValuationStatus`：
+  - `stale`：图形保持绘制，描边切虚线（`stroke-dasharray="3 2"`），Tooltip 与标题区盖赭石 `STALE` 方角虚线印。
+  - `partial`：绘制已折算部分，Tooltip 明确列出 `EXCLUDING: <CCY>` 并盖赭石 `PARTIAL` 印，不隐瞒未定价币种。
+  - `unvalued`：严禁强行画成 `0`；以空槽/淡边框留白呈现，并在 Tooltip 与图例中盖朱砂 `UNVALUED` 印。
+- **动效与键盘无障碍**：悬停高亮、Tab 切换、Treemap 下钻、点击筛选钻取一律 `0ms` 即时响应；所有可交互图元必须支持 `tabindex="0"`、`role="button"`、`aria-label` 与 `Enter`/`Space` 激活，遵守 `prefers-reduced-motion`。
+
+#### Analytics 分析报表页（`G R`）
+
+Analytics 为第 4 个顶层页面，位于 `bg-desk` 台面之上，主体为最大宽 `1260px` 的棉纸账簿报告（`.ledger-spine bg-paper border border-border rounded-[3px]`），与全局 `FilterBar` 实时联动。页首提供 4 枚文件夹索引式子页签，切换子页签时按需懒加载对应后端聚合，不影响其他页面性能：
+
+1. **Cashflow（资金流向与收支）**：
+   - 上半区为 **资金流向桑基图（Sankey）**：左列 `Income` 源账户 → 中枢汇总柱（赤字时自动补充朱砂色 `Savings Drawdown` 输入；存在退款冲正或组合舍入差额时自动补充 `adjustment:cashflow` 平衡节点）→ 右列 `Expenses` 分类与松绿色 `Net Savings` 沉淀；支持 `Depth: 1 | 2 | 3` 切换，流带默认透明度 `0.24`，悬停某节点或流带时高亮关联链路（`opacity: 0.62`）并暗化无关流带（`opacity: 0.1`），点击分类节点直接钻取对应流水。
+   - 下半区为 **长周期月度收支与储蓄率组合图**：保留实心松绿收入柱 + 45° 碳墨斜线支出柱，右轴叠加复写蓝/赭石储蓄率折线（`Savings Rate %`），支持 `6M | 1Y | 3Y | ALL` 窗口，点击月份柱筛选该月。
+2. **Breakdown（层级结构与币种敞口）**：
+   - 顶部提供 `Expenses | Assets | Liabilities | Income` 四类切换器。
+   - 左侧为主区 **可下钻层级矩形树图（Interactive Treemap）**：`d3-hierarchy` squarified 布局，`1.5px` 棉纸缝隙分隔直角块，顶部带路径面包屑（如 `Expenses / Food / Dining`）；面积足够时块内直接印刷分类名、折算额与占比，狭小块自动隐藏文字交由凭条 Tooltip 展示；点击父分类原地缩放下钻，点击叶子节点钻取流水或单账户对账单。
+   - 右侧附 **多币种敞口印带与明细表（Currency Exposure）**：100% 堆叠直角色带 + 按原币和展示币种双列对齐的占比明细，直接反映多币种账本的货币集中度。
+3. **Net Worth（资产负债演进）**：
+   - 顶部支持 `6M | 1Y | 3Y | ALL` 时间跨度与 `Category | Currency | Owner` 分组切换（`Owner` 仅在工作区开启 `owner_mode` 时出现）；图表上方配紧凑的期初/期末对比结总条（双下划线结总，展示区间净变化与涨跌幅）。
+   - 主图为 **资产负债双向堆叠面积 + 净资产折线图**：零基线以上按分组堆叠正资产（复写蓝、松绿、碳墨及对应斜线/点阵纹理），零基线以下堆叠负负债（朱砂交叉网纹），顶层绘制 `2px` 碳墨 `Net Worth` 主折线配空心方节点。
+4. **Activity & Projects（活动热力、专题与未来排期）**：
+   - **年度消费热力日历（Calendar Heatmap）**：年份切换器 + 53 周 × 7 天直角碳墨/赭石 5 档浓度方格，顶部对齐月份标，点击单日直接筛到当日流水。
+   - **维度专题拆解（Projects / Tags / Payees）**：切换三维度排行；Project 视图同时标出毛支出与扣除 `rf-` 退款后的净支出，点选单个项目展开其内部支出分类与累计支出曲线。
+   - **未来已排期现金流（Upcoming Commitments）**：汇总 `date > effectiveAsOfDate` 的未来 6/12 个月已录入支出，按分期（`inst-`，复写蓝）、重复交易（`rep-`，碳墨斜线）与其他未来交易（铅笔灰点阵）堆叠展示，点击未来月份可临时放开默认 `dateTo = today` 上限跳转查看该月排期流水。
 
 ### 分类账目录与单账户对账单
 

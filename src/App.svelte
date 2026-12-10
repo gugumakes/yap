@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import AccountsPage from './features/accounts/AccountsPage.svelte';
+  import AnalyticsPage from './features/analytics/AnalyticsPage.svelte';
   import CommandPaletteModal from './features/command-palette/CommandPaletteModal.svelte';
   import BalanceAssertionModal from './features/entry-form/BalanceAssertionModal.svelte';
   import InstallmentPlanModal from './features/entry-form/InstallmentPlanModal.svelte';
@@ -268,7 +269,7 @@
         return;
       }
 
-      // Two-key Go-to navigation chords: g d / g t / g a
+      // Two-key Go-to navigation chords: g d / g t / g a / g r
       const now = Date.now();
       if (lastGoKeyAt > 0 && now - lastGoKeyAt <= GO_CHORD_WINDOW_MS) {
         lastGoKeyAt = 0;
@@ -285,6 +286,11 @@
         if (key === 'a') {
           e.preventDefault();
           void ledger.navigate('accounts');
+          return;
+        }
+        if (key === 'r') {
+          e.preventDefault();
+          void ledger.navigate('analytics');
           return;
         }
       }
@@ -389,6 +395,8 @@
         <DashboardPage />
       {:else if ledger.activePage === 'transactions'}
         <VirtualRegister />
+      {:else if ledger.activePage === 'analytics'}
+        <AnalyticsPage />
       {:else}
         <AccountsPage />
       {/if}

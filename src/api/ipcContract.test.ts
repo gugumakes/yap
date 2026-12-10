@@ -30,7 +30,12 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'delete_balance_assertion',
       'delete_transaction',
       'get_account_tree',
+      'get_activity_analytics',
       'get_autocomplete_catalog',
+      'get_cashflow_analytics',
+      'get_fx_history',
+      'get_hierarchy_breakdown',
+      'get_net_worth_analytics',
       'get_overview',
       'get_register_archive_index',
       'get_register_filter_options',
@@ -144,6 +149,32 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     };
     await client.autoBalancePostings(abReq);
     await client.syncLatestFxRates();
+    await client.getCashflowAnalytics({
+      asOfDate: '2026-11-29',
+      rangeMonths: 12,
+      sankeyDepth: 2,
+    });
+    await client.getHierarchyBreakdown({
+      asOfDate: '2026-11-29',
+      rootType: 'expenses',
+    });
+    await client.getNetWorthAnalytics({
+      asOfDate: '2026-11-29',
+      rangeMonths: 12,
+      groupBy: 'category',
+    });
+    await client.getActivityAnalytics({
+      asOfDate: '2026-11-29',
+      year: 2026,
+      dimension: 'project',
+      selectedProject: 'Tokyo Autumn Trip',
+      upcomingMonths: 6,
+    });
+    await client.getFxHistory({
+      currency: 'USD',
+      asOfDate: '2026-11-29',
+      rangeMonths: 12,
+    });
 
     const unsub = await client.subscribeEvents({
       onSnapshotPublished: () => {},
@@ -153,7 +184,10 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
 
     expect(invokeCalls).toEqual([
       { cmd: 'get_workspace_summary', args: undefined },
-      { cmd: 'get_overview', args: { asOfDate: '2026-11-29', month: '2026-11', filter: null } },
+      {
+        cmd: 'get_overview',
+        args: { asOfDate: '2026-11-29', month: '2026-11', filter: null, rangeMonths: null },
+      },
       { cmd: 'get_account_tree', args: { asOfDate: '2026-11-29', filter: null } },
       { cmd: 'query_register', args: { request: req } },
       { cmd: 'get_register_archive_index', args: { request: archiveReq } },
@@ -170,6 +204,51 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       { cmd: 'switch_workspace', args: undefined },
       { cmd: 'auto_balance_postings', args: { request: abReq } },
       { cmd: 'sync_latest_fx_rates', args: undefined },
+      {
+        cmd: 'get_cashflow_analytics',
+        args: {
+          asOfDate: '2026-11-29',
+          filter: null,
+          rangeMonths: 12,
+          sankeyDepth: 2,
+        },
+      },
+      {
+        cmd: 'get_hierarchy_breakdown',
+        args: {
+          asOfDate: '2026-11-29',
+          filter: null,
+          rootType: 'expenses',
+        },
+      },
+      {
+        cmd: 'get_net_worth_analytics',
+        args: {
+          asOfDate: '2026-11-29',
+          filter: null,
+          rangeMonths: 12,
+          groupBy: 'category',
+        },
+      },
+      {
+        cmd: 'get_activity_analytics',
+        args: {
+          asOfDate: '2026-11-29',
+          filter: null,
+          year: 2026,
+          dimension: 'project',
+          selectedProject: 'Tokyo Autumn Trip',
+          upcomingMonths: 6,
+        },
+      },
+      {
+        cmd: 'get_fx_history',
+        args: {
+          currency: 'USD',
+          asOfDate: '2026-11-29',
+          rangeMonths: 12,
+        },
+      },
     ]);
 
     expect(listenCalls).toEqual(['ledger:snapshot-published', 'ledger:validity-changed']);
@@ -216,6 +295,52 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     );
 
     const fxSyncRes = JSON.parse(JSON.stringify(await api.syncLatestFxRates()));
+    const cashflowAnalytics = JSON.parse(
+      JSON.stringify(
+        await api.getCashflowAnalytics({
+          asOfDate: '2026-11-29',
+          rangeMonths: 12,
+          sankeyDepth: 2,
+        }),
+      ),
+    );
+    const hierarchyBreakdown = JSON.parse(
+      JSON.stringify(
+        await api.getHierarchyBreakdown({
+          asOfDate: '2026-11-29',
+          rootType: 'expenses',
+        }),
+      ),
+    );
+    const netWorthAnalytics = JSON.parse(
+      JSON.stringify(
+        await api.getNetWorthAnalytics({
+          asOfDate: '2026-11-29',
+          rangeMonths: 12,
+          groupBy: 'category',
+        }),
+      ),
+    );
+    const activityAnalytics = JSON.parse(
+      JSON.stringify(
+        await api.getActivityAnalytics({
+          asOfDate: '2026-11-29',
+          year: 2026,
+          dimension: 'project',
+          selectedProject: 'Tokyo Autumn Trip',
+          upcomingMonths: 6,
+        }),
+      ),
+    );
+    const fxHistory = JSON.parse(
+      JSON.stringify(
+        await api.getFxHistory({
+          currency: 'USD',
+          asOfDate: '2026-11-29',
+          rangeMonths: 12,
+        }),
+      ),
+    );
 
     assertCamelCaseKeys(summary);
     assertCamelCaseKeys(overview);
@@ -225,6 +350,27 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     assertCamelCaseKeys(catalog);
     assertCamelCaseKeys(abRes);
     assertCamelCaseKeys(fxSyncRes);
+    assertCamelCaseKeys(cashflowAnalytics);
+    assertCamelCaseKeys(hierarchyBreakdown);
+    assertCamelCaseKeys(netWorthAnalytics);
+    assertCamelCaseKeys(activityAnalytics);
+    assertCamelCaseKeys(fxHistory);
+
+    expect(typeof cashflowAnalytics.totalIncome.amount).toBe('string');
+    expect(typeof cashflowAnalytics.totalExpenses.amount).toBe('string');
+    expect(Array.isArray(cashflowAnalytics.sankeyNodes)).toBe(true);
+    expect(Array.isArray(cashflowAnalytics.sankeyLinks)).toBe(true);
+    expect(typeof hierarchyBreakdown.root.total.amount).toBe('string');
+    expect(Array.isArray(hierarchyBreakdown.currencyExposure)).toBe(true);
+    expect(Array.isArray(netWorthAnalytics.assetSeriesKeys)).toBe(true);
+    expect(Array.isArray(netWorthAnalytics.points)).toBe(true);
+    expect(Array.isArray(netWorthAnalytics.points[0]?.assetSlices)).toBe(true);
+    expect(Array.isArray(activityAnalytics.dailyCalendar)).toBe(true);
+    expect(Array.isArray(activityAnalytics.dimensionItems)).toBe(true);
+    expect(activityAnalytics.projectDetail?.project).toBe('Tokyo Autumn Trip');
+    expect(fxHistory.baseCurrency).toBe('USD');
+    expect(Array.isArray(fxHistory.points)).toBe(true);
+    expect(typeof fxHistory.points[0]?.rate).toBe('string');
     expect(Array.isArray(overview.fxQuotes)).toBe(true);
     expect(fxSyncRes.syncedCount).toBeGreaterThan(0);
     expect(fxSyncRes.priceFile).toMatch(/^prices\/\d{4}\.toml$/);

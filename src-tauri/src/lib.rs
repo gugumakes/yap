@@ -40,6 +40,7 @@ pub struct AppState {
     /// Dropped BEFORE `manager` so subscriber closures drop any captured clones before `app.lock` teardown.
     subscriptions: Mutex<Vec<SubscriptionGuard>>,
     dashboard_cache: commands::DashboardCache,
+    analytics_cache: commands::AnalyticsCache,
     pub manager: WorkspaceManager,
 }
 
@@ -77,6 +78,7 @@ impl AppState {
             watcher: Mutex::new(None),
             subscriptions: Mutex::new(Vec::new()),
             dashboard_cache: commands::DashboardCache::default(),
+            analytics_cache: commands::AnalyticsCache::default(),
             manager,
         }
     }
@@ -109,6 +111,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_workspace_summary,
             commands::get_overview,
             commands::get_account_tree,
+            commands::get_cashflow_analytics,
+            commands::get_hierarchy_breakdown,
+            commands::get_net_worth_analytics,
+            commands::get_activity_analytics,
+            commands::get_fx_history,
             commands::query_register,
             commands::get_register_archive_index,
             commands::get_register_filter_options,
@@ -356,11 +363,17 @@ mod tests {
             "get_workspace_summary",
             "get_overview",
             "get_account_tree",
+            "get_cashflow_analytics",
+            "get_hierarchy_breakdown",
+            "get_net_worth_analytics",
+            "get_activity_analytics",
+            "get_fx_history",
             "query_register",
             "get_register_archive_index",
             "get_register_filter_options",
             "get_autocomplete_catalog",
             "upsert_transaction",
+            "create_transactions_batch",
             "delete_transaction",
             "create_balance_assertion",
             "delete_balance_assertion",
@@ -2258,5 +2271,879 @@ mod tests {
         assert_eq!(asc_idx.months.len(), 1);
         assert_eq!(asc_idx.months[0].balance_count, 0);
         assert_eq!(asc_idx.months[0].tx_count, 1);
+    }
+
+    fn assert_no_underscore_keys(value: &serde_json::Value, path: &str) {
+        match value {
+            serde_json::Value::Array(items) => {
+                for (idx, item) in items.iter().enumerate() {
+                    assert_no_underscore_keys(item, &format!("{path}[{idx}]"));
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (k, v) in map {
+                    assert!(!k.contains('_'), "snake_case key '{k}' found at {path}.{k}");
+                    assert_no_underscore_keys(v, &format!("{path}.{k}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn verify_sankey_dag_conservation(dto: &crate::dto::CashflowAnalyticsDto) {
+        use std::collections::{HashMap, HashSet};
+
+        let node_ids: HashSet<&str> = dto.sankey_nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(
+            node_ids.len(),
+            dto.sankey_nodes.len(),
+            "Sankey node IDs must be unique"
+        );
+
+        let mut incoming: HashMap<&str, ExactDecimal> = HashMap::new();
+        let mut outgoing: HashMap<&str, ExactDecimal> = HashMap::new();
+        let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
+
+        for link in &dto.sankey_links {
+            assert!(
+                node_ids.contains(link.source.as_str()),
+                "missing source node {}",
+                link.source
+            );
+            assert!(
+                node_ids.contains(link.target.as_str()),
+                "missing target node {}",
+                link.target
+            );
+            assert_ne!(link.source, link.target, "self-loop forbidden");
+            let val = link.value.to_exact().expect("valid link decimal");
+            assert!(val.is_positive(), "Sankey link value must be > 0");
+            *outgoing
+                .entry(link.source.as_str())
+                .or_insert(ExactDecimal::ZERO) = outgoing
+                .get(link.source.as_str())
+                .copied()
+                .unwrap_or(ExactDecimal::ZERO)
+                .checked_add(val)
+                .unwrap();
+            *incoming
+                .entry(link.target.as_str())
+                .or_insert(ExactDecimal::ZERO) = incoming
+                .get(link.target.as_str())
+                .copied()
+                .unwrap_or(ExactDecimal::ZERO)
+                .checked_add(val)
+                .unwrap();
+            adj.entry(link.source.as_str())
+                .or_default()
+                .push(link.target.as_str());
+        }
+
+        // Acyclicity via DFS coloring (0 = unvisited, 1 = visiting, 2 = visited)
+        fn dfs<'a>(
+            u: &'a str,
+            adj: &HashMap<&'a str, Vec<&'a str>>,
+            state: &mut HashMap<&'a str, u8>,
+        ) {
+            state.insert(u, 1);
+            if let Some(neighbors) = adj.get(u) {
+                for &v in neighbors {
+                    let st = state.get(v).copied().unwrap_or(0);
+                    assert_ne!(st, 1, "cycle detected in Sankey graph at {v}");
+                    if st == 0 {
+                        dfs(v, adj, state);
+                    }
+                }
+            }
+            state.insert(u, 2);
+        }
+
+        let mut visit_state = HashMap::new();
+        for &id in &node_ids {
+            if visit_state.get(id).copied().unwrap_or(0) == 0 {
+                dfs(id, &adj, &mut visit_state);
+            }
+            let in_sum = incoming.get(id).copied().unwrap_or(ExactDecimal::ZERO);
+            let out_sum = outgoing.get(id).copied().unwrap_or(ExactDecimal::ZERO);
+            // Every internal node (both incoming > 0 and outgoing > 0, including hub) must conserve flow!
+            if in_sum.is_positive() && out_sum.is_positive() {
+                assert_eq!(
+                    in_sum, out_sum,
+                    "flow conservation violated at node {id}: in={in_sum}, out={out_sum}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cashflow_analytics_balances_sankey_surplus_and_deficit() {
+        let (_dir, state) = sample_disk_state();
+        let open_date = d(2025, 1, 1);
+        for name in [
+            "Expenses:Food:Dining:Cafe",
+            "Expenses:Housing:Rent",
+            "Income:Consulting",
+        ] {
+            state
+                .manager
+                .upsert_account(RawAccount {
+                    name: name.into(),
+                    root_type: AccountType::from_account_name(name).unwrap(),
+                    open_date,
+                    close_date: None,
+                    allowed_currencies: None,
+                })
+                .unwrap();
+        }
+
+        // April 2026: Surplus (Income 10,000 CNY, Expenses 3,200 CNY + 50 USD @ 7.20 = 360 CNY -> Net +6,440 CNY)
+        state
+            .manager
+            .upsert_price(RawFxRate {
+                date: d(2026, 4, 1),
+                base: "USD".into(),
+                quote: "CNY".into(),
+                rate: dec("7.20"),
+                source: None,
+            })
+            .unwrap();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 4, 10),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "April salary".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "10000.00", "CNY", None, &[]),
+                    posting("Income:Salary", "-10000.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 4, 15),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Rent and food".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "-3200.00", "CNY", None, &[]),
+                    posting("Expenses:Housing:Rent", "3000.00", "CNY", None, &[]),
+                    posting("Expenses:Food:Dining:Cafe", "200.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 4, 20),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "USD groceries".into(),
+                postings: vec![
+                    posting("Liabilities:Card:Chase", "-50.00", "USD", None, &[]),
+                    posting("Expenses:Food:Groceries", "50.00", "USD", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        for depth in [1_u8, 2, 3] {
+            let surplus = commands::cashflow_analytics_with_cache(
+                &state.manager,
+                Some("2026-04-30".into()),
+                None,
+                Some(1),
+                Some(depth),
+                Some(&state.analytics_cache),
+            )
+            .unwrap();
+            assert_no_underscore_keys(&serde_json::to_value(&surplus).unwrap(), "$");
+            verify_sankey_dag_conservation(&surplus);
+            assert!(
+                surplus.sankey_nodes.iter().any(|n| n.id == "savings:net"),
+                "surplus period must include Net Savings node"
+            );
+            assert!(
+                !surplus
+                    .sankey_nodes
+                    .iter()
+                    .any(|n| n.id == "income:drawdown"),
+                "surplus period must not include Savings Drawdown"
+            );
+            if depth == 3 {
+                assert!(surplus
+                    .sankey_nodes
+                    .iter()
+                    .any(|n| n.account_prefix.as_deref() == Some("Expenses:Food:Dining:Cafe")));
+            }
+        }
+
+        // May includes a refund in a separate expense category.
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 12),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "May consulting & big expense".into(),
+                postings: vec![
+                    posting("Expenses:Food:Groceries", "-125.00", "CNY", None, &[]),
+                    posting("Assets:Bank:CNY", "-1375.00", "CNY", None, &[]),
+                    posting("Income:Consulting", "-500.00", "CNY", None, &[]),
+                    posting("Expenses:Housing:Rent", "2000.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        let deficit = commands::cashflow_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            Some(&RegisterFilter {
+                date_from: Some(d(2026, 5, 1)),
+                date_to: Some(d(2026, 5, 31)),
+                ..Default::default()
+            }),
+            Some(1),
+            Some(2),
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        verify_sankey_dag_conservation(&deficit);
+        let drawdown = deficit
+            .sankey_nodes
+            .iter()
+            .find(|n| n.id == "income:drawdown")
+            .expect("deficit period must include Savings Drawdown node");
+        assert_eq!(drawdown.total.amount.as_ref().unwrap().0, "1375.00");
+        assert!(!deficit.sankey_nodes.iter().any(|n| n.id == "savings:net"));
+    }
+
+    #[test]
+    fn hierarchy_breakdown_handles_direct_plus_child_postings_and_unvalued_fx() {
+        let (_dir, state) = sample_disk_state();
+        let open_date = d(2025, 1, 1);
+        for name in ["Expenses:Food", "Assets:Foreign:GBP"] {
+            state
+                .manager
+                .upsert_account(RawAccount {
+                    name: name.into(),
+                    root_type: AccountType::from_account_name(name).unwrap(),
+                    open_date,
+                    close_date: None,
+                    allowed_currencies: None,
+                })
+                .unwrap();
+        }
+
+        // Direct posting on parent `Expenses:Food` (100 CNY) + child `Expenses:Food:Groceries` (300 CNY)
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Parent + child food".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "-400.00", "CNY", None, &[]),
+                    posting("Expenses:Food", "100.00", "CNY", None, &[]),
+                    posting("Expenses:Food:Groceries", "300.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        let exp_bd = commands::hierarchy_breakdown_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            AccountType::Expenses,
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_no_underscore_keys(&serde_json::to_value(&exp_bd).unwrap(), "$");
+        assert_eq!(exp_bd.root.total.amount.as_ref().unwrap().0, "400.00");
+        let food = exp_bd
+            .root
+            .children
+            .iter()
+            .find(|c| c.account == "Expenses:Food")
+            .expect("Expenses:Food branch");
+        assert!(!food.is_leaf);
+        assert_eq!(food.total.amount.as_ref().unwrap().0, "400.00");
+        let direct_child = food
+            .children
+            .iter()
+            .find(|c| c.segment == "(Direct)")
+            .expect("synthetic (Direct) child must exist");
+        assert!(direct_child.is_leaf);
+        assert_eq!(direct_child.account, "Expenses:Food");
+        assert_eq!(direct_child.label, "(Direct)");
+        assert_eq!(direct_child.total.amount.as_ref().unwrap().0, "100.00");
+        assert_eq!(direct_child.share_pct, Some(25.0));
+
+        // Add unpriced GBP asset + priced CNY asset -> Assets root is Partial, GBP leaf is Unvalued (amount == None, NOT "0")
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 15),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "GBP opening".into(),
+                postings: vec![
+                    posting("Assets:Foreign:GBP", "250.00", "GBP", None, &[]),
+                    posting("Income:Salary", "-250.00", "GBP", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 15),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "CNY deposit".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "1000.00", "CNY", None, &[]),
+                    posting("Income:Salary", "-1000.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        let assets_bd = commands::hierarchy_breakdown_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            AccountType::Assets,
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_eq!(assets_bd.root.total.status, ValuationStatusDto::Partial);
+        assert_eq!(assets_bd.root.total.missing_currencies, vec!["GBP"]);
+        let foreign = assets_bd
+            .root
+            .children
+            .iter()
+            .find(|c| c.account == "Assets:Foreign")
+            .expect("unvalued GBP subtree must not be dropped");
+        assert_eq!(foreign.total.status, ValuationStatusDto::Unvalued);
+        assert!(
+            foreign.total.amount.is_none(),
+            "Unvalued amount must NEVER be coerced to 0"
+        );
+        assert!(foreign.share_pct.is_none());
+        let gbp_exp = assets_bd
+            .currency_exposure
+            .iter()
+            .find(|e| e.currency == "GBP")
+            .expect("GBP currency exposure item");
+        assert_eq!(gbp_exp.valued_total.status, ValuationStatusDto::Unvalued);
+        assert!(gbp_exp.valued_total.amount.is_none());
+    }
+
+    #[test]
+    fn net_worth_analytics_respects_owner_mode_and_grouping() {
+        let (dir, state) = sample_disk_state();
+        let open_date = d(2025, 1, 1);
+        for name in [
+            "Assets:Bohan:Checking",
+            "Expenses:Bohan:Coffee",
+            "Assets:Shared:Savings",
+        ] {
+            state
+                .manager
+                .upsert_account(RawAccount {
+                    name: name.into(),
+                    root_type: AccountType::from_account_name(name).unwrap(),
+                    open_date,
+                    close_date: None,
+                    allowed_currencies: None,
+                })
+                .unwrap();
+        }
+
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 14),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Owner assets".into(),
+                postings: vec![
+                    posting("Assets:Bohan:Checking", "5000.00", "CNY", None, &[]),
+                    posting("Assets:Bank:USD", "100.00", "USD", None, &[]),
+                    posting("Liabilities:Card:Chase", "-100.00", "USD", None, &[]),
+                    posting("Income:Salary", "-5000.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // 1. owner_mode == false -> Owner falls back to Category and ownerModeEnabled == false
+        let fallback = commands::net_worth_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            Some(6),
+            crate::dto::NetWorthGroupByDto::Owner,
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_no_underscore_keys(&serde_json::to_value(&fallback).unwrap(), "$");
+        assert!(!fallback.owner_mode_enabled);
+        assert_eq!(fallback.group_by, crate::dto::NetWorthGroupByDto::Category);
+        assert!(fallback.asset_series_keys.iter().any(|k| k.key == "Bank"));
+
+        // 2. Currency grouping
+        let by_ccy = commands::net_worth_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            Some(6),
+            crate::dto::NetWorthGroupByDto::Currency,
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_eq!(by_ccy.group_by, crate::dto::NetWorthGroupByDto::Currency);
+        assert!(by_ccy.asset_series_keys.iter().any(|k| k.key == "CNY"));
+        assert!(by_ccy.asset_series_keys.iter().any(|k| k.key == "USD"));
+        assert!(by_ccy.liability_series_keys.iter().any(|k| k.key == "USD"));
+
+        let mut legs = vec![posting("Income:Salary", "-24006", "CNY", None, &[])];
+        for (name, value) in [
+            ("Other", "24000"),
+            ("One", "1"),
+            ("Two", "2"),
+            ("Three", "3"),
+        ] {
+            legs.push(posting(
+                &format!("Assets:{name}:Checking"),
+                value,
+                "CNY",
+                None,
+                &[],
+            ));
+        }
+        legs.push(posting(
+            "Assets:Overdraft:Checking",
+            "-10000",
+            "CNY",
+            None,
+            &[],
+        ));
+        legs.push(posting("Assets:Wallet:Checking", "10000", "CNY", None, &[]));
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 15),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Named Other and an overdrawn account".into(),
+                postings: legs,
+            },
+        )
+        .unwrap();
+        let grouped = commands::net_worth_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            Some(6),
+            crate::dto::NetWorthGroupByDto::Category,
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        let keys: std::collections::HashSet<_> = grouped
+            .asset_series_keys
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(keys.len(), 6);
+        assert!(keys.contains("Other") && keys.contains("Overdraft"));
+        let point = grouped.points.last().unwrap();
+        let sum = point
+            .asset_slices
+            .iter()
+            .fold(ExactDecimal::ZERO, |sum, slice| {
+                sum.checked_add(slice.total.amount.as_ref().unwrap().to_exact().unwrap())
+                    .unwrap()
+            });
+        assert_eq!(
+            sum,
+            point
+                .assets_total
+                .amount
+                .as_ref()
+                .unwrap()
+                .to_exact()
+                .unwrap()
+        );
+
+        // 3. Enable owner_mode in workspace.toml -> Owner grouping active (`Bohan` + `Shared`)
+        let config_path = dir.path().join("workspace.toml");
+        std::fs::write(
+            &config_path,
+            "schema_version = 1\ndisplay_currency = \"CNY\"\ndisplay_precision = 2\nfx_stale_days = 7\nowner_mode = true\n\n[owner_emojis]\nBohan = \"🧑‍💻\"\n",
+        )
+        .unwrap();
+        commands::reload(&state.manager).unwrap();
+
+        let by_owner = commands::net_worth_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            Some(6),
+            crate::dto::NetWorthGroupByDto::Owner,
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert!(by_owner.owner_mode_enabled);
+        assert_eq!(by_owner.group_by, crate::dto::NetWorthGroupByDto::Owner);
+        assert!(by_owner.asset_series_keys.iter().any(|k| k.key == "Bohan"));
+        assert!(by_owner.asset_series_keys.iter().any(|k| k.key == "Shared"));
+    }
+
+    #[test]
+    fn activity_analytics_calendar_project_refund_and_upcoming_commitments() {
+        let (_dir, state) = sample_disk_state();
+        state
+            .manager
+            .upsert_project(ledger_core::RawProject {
+                name: "Kitchen Remodel".into(),
+                status: ledger_core::ProjectStatus::Active,
+                start_date: Some(d(2026, 5, 1)),
+                end_date: None,
+                description: None,
+            })
+            .unwrap();
+
+        let mut p_buy = posting(
+            "Expenses:Food:Groceries",
+            "1000.00",
+            "CNY",
+            Some("IKEA"),
+            &["home"],
+        );
+        p_buy.links = vec!["rf-order1".into()];
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 10),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: Some("Kitchen Remodel".into()),
+                tags: vec![],
+                memo: "Initial purchase".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "-1000.00", "CNY", Some("IKEA"), &[]),
+                    p_buy,
+                ],
+            },
+        )
+        .unwrap();
+
+        let mut p_refund = posting(
+            "Expenses:Food:Groceries",
+            "-250.00",
+            "CNY",
+            Some("IKEA"),
+            &["home"],
+        );
+        p_refund.links = vec!["rf-order1".into()];
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 12),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: Some("Kitchen Remodel".into()),
+                tags: vec![],
+                memo: "Partial refund".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "250.00", "CNY", Some("IKEA"), &[]),
+                    p_refund,
+                ],
+            },
+        )
+        .unwrap();
+
+        // Future transactions beyond asOfDate (2026-05-31): inst-, rep-, and other in 2026-06 & 2026-07
+        let mut p_inst = posting(
+            "Expenses:Food:Groceries",
+            "300.00",
+            "CNY",
+            Some("Apple"),
+            &[],
+        );
+        p_inst.links = vec!["inst-mac".into()];
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 6, 15),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Installment 2/3".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "-300.00", "CNY", None, &[]),
+                    p_inst,
+                ],
+            },
+        )
+        .unwrap();
+
+        let mut p_rep = posting("Expenses:Food:Groceries", "120.00", "CNY", Some("Gym"), &[]);
+        p_rep.links = vec!["rep-gym".into()];
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 6, 20),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Monthly gym".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "-120.00", "CNY", None, &[]),
+                    p_rep,
+                ],
+            },
+        )
+        .unwrap();
+
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 7, 5),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Pending,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Scheduled flight".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "-800.00", "CNY", None, &[]),
+                    posting("Expenses:Food:Groceries", "800.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        let act = commands::activity_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            Some(2026),
+            crate::dto::ActivityDimensionDto::Project,
+            Some("Kitchen Remodel".into()),
+            Some(6),
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_no_underscore_keys(&serde_json::to_value(&act).unwrap(), "$");
+        assert_eq!(act.daily_calendar.len(), 2);
+        assert_eq!(act.daily_calendar[0].date, "2026-05-10");
+        assert_eq!(
+            act.daily_calendar[0].expenses.amount.as_ref().unwrap().0,
+            "1000.00"
+        );
+        assert_eq!(act.daily_calendar[1].date, "2026-05-12");
+        assert_eq!(
+            act.daily_calendar[1].expenses.amount.as_ref().unwrap().0,
+            "-250.00"
+        );
+
+        let sliced = commands::activity_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            Some(&RegisterFilter {
+                payee: Some("Gym".into()),
+                date_to: Some(d(2026, 5, 31)),
+                ..Default::default()
+            }),
+            None,
+            crate::dto::ActivityDimensionDto::Payee,
+            None,
+            Some(6),
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_eq!(sliced.upcoming_commitments.len(), 1);
+        assert_eq!(sliced.upcoming_commitments[0].tx_count, 1);
+        assert_eq!(
+            sliced.upcoming_commitments[0]
+                .recurring
+                .amount
+                .as_ref()
+                .unwrap()
+                .0,
+            "120.00"
+        );
+
+        let proj = act
+            .dimension_items
+            .iter()
+            .find(|i| i.key == "Kitchen Remodel")
+            .expect("Kitchen Remodel breakdown item");
+        assert_eq!(proj.gross_expenses.amount.as_ref().unwrap().0, "1000.00");
+        assert_eq!(proj.net_expenses.amount.as_ref().unwrap().0, "750.00");
+
+        let detail = act.project_detail.as_ref().expect("project detail series");
+        assert_eq!(detail.gross_expenses.amount.as_ref().unwrap().0, "1000.00");
+        assert_eq!(detail.net_expenses.amount.as_ref().unwrap().0, "750.00");
+        assert_eq!(detail.cumulative_series.len(), 2);
+        assert_eq!(
+            detail.cumulative_series[1]
+                .cumulative_expenses
+                .amount
+                .as_ref()
+                .unwrap()
+                .0,
+            "750.00"
+        );
+
+        assert_eq!(act.upcoming_commitments.len(), 2);
+        let jun = &act.upcoming_commitments[0];
+        assert_eq!(jun.month, "2026-06");
+        assert_eq!(jun.installment.amount.as_ref().unwrap().0, "300.00");
+        assert_eq!(jun.recurring.amount.as_ref().unwrap().0, "120.00");
+        assert_eq!(jun.other.amount.as_ref().unwrap().0, "0.00");
+        assert_eq!(jun.total.amount.as_ref().unwrap().0, "420.00");
+        assert_eq!(jun.tx_count, 2);
+
+        let jul = &act.upcoming_commitments[1];
+        assert_eq!(jul.month, "2026-07");
+        assert_eq!(jul.other.amount.as_ref().unwrap().0, "800.00");
+        assert_eq!(jul.total.amount.as_ref().unwrap().0, "800.00");
+    }
+
+    #[test]
+    fn fx_history_handles_direct_and_inverse_quotes_without_lookahead() {
+        let (_dir, state) = sample_disk_state();
+        // Direct USD->CNY already has 2026-05-10 @ 7.20 in sample_disk_state.
+        // Add inverse CNY->EUR (0.125 -> 1 EUR = 8.000000 CNY) on 2026-04-01 and direct EUR->CNY on 2026-05-01 (7.80),
+        // plus a future EUR->CNY quote on 2026-06-15 (8.50) that MUST NOT leak as of 2026-05-20!
+        for price in [
+            RawFxRate {
+                date: d(2026, 4, 1),
+                base: "CNY".into(),
+                quote: "EUR".into(),
+                rate: dec("0.125"),
+                source: None,
+            },
+            RawFxRate {
+                date: d(2026, 5, 1),
+                base: "EUR".into(),
+                quote: "CNY".into(),
+                rate: dec("7.80"),
+                source: None,
+            },
+            RawFxRate {
+                date: d(2026, 6, 15),
+                base: "EUR".into(),
+                quote: "CNY".into(),
+                rate: dec("8.50"),
+                source: None,
+            },
+        ] {
+            state.manager.upsert_price(price).unwrap();
+        }
+
+        let hist = commands::fx_history_with_cache(
+            &state.manager,
+            "EUR".into(),
+            Some("2026-05-20".into()),
+            Some(12),
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_no_underscore_keys(&serde_json::to_value(&hist).unwrap(), "$");
+        assert_eq!(hist.base_currency, "EUR");
+        assert_eq!(hist.display_currency, "CNY");
+        assert_eq!(hist.points.len(), 2);
+        assert_eq!(hist.points[0].date, "2026-04-01");
+        assert_eq!(hist.points[0].rate.0, "8.000000");
+        assert!(!hist.points[0].is_stale);
+        assert_eq!(hist.points[1].date, "2026-05-01");
+        assert_eq!(hist.points[1].rate.0, "7.80");
+        assert!(hist.points[1].is_stale, "19 days > 7 stale_after_days");
+        assert_eq!(hist.latest_rate.as_ref().unwrap().0, "7.80");
+        assert_eq!(hist.min_rate.as_ref().unwrap().0, "7.80");
+        assert_eq!(hist.max_rate.as_ref().unwrap().0, "8.000000");
+        assert_eq!(hist.change_pct, Some(-2.5));
+
+        // Verify overview range_months parameter preserves default (6) and honors custom (12)
+        let ov_default = commands::overview_with_cache(
+            &state.manager,
+            Some("2026-05-20".into()),
+            None,
+            None,
+            None,
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_eq!(ov_default.monthly_series.len(), 6);
+
+        let ov_12 = commands::overview_with_cache(
+            &state.manager,
+            Some("2026-05-20".into()),
+            None,
+            None,
+            Some(12),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_eq!(ov_12.monthly_series.len(), 12);
     }
 }

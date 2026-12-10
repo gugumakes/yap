@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { AccountRootType } from '../../api/types';
   import { formatAxisTick } from '../../lib/chart';
+  import ChartTooltip, { type TooltipMetricRow } from '../../lib/charts/ChartTooltip.svelte';
+  import { getInkPatterns, nextChartUid } from '../../lib/charts/patterns';
   import type { AccountPeriodMetrics } from './accountAnalysis';
 
   let {
@@ -15,10 +17,75 @@
     onHide: () => void;
   } = $props();
 
+  const patterns = getInkPatterns(nextChartUid('account-band'));
+
+  type HoveredBandTip =
+    | {
+        kind: 'flow';
+        x: number;
+        y: number;
+        anchorEl: Element | null;
+        month: string;
+        formatted: string;
+      }
+    | {
+        kind: 'step';
+        x: number;
+        y: number;
+        anchorEl: Element | null;
+        date: string;
+        formatted: string;
+        assertion: 'pass' | 'fail' | null;
+      };
+
+  let hoveredTip = $state<HoveredBandTip | null>(null);
+  let chartWrapEl = $state<HTMLDivElement | null>(null);
+  let chartWidth = $state(680);
+
+  $effect(() => {
+    const el = chartWrapEl;
+    if (!el) return;
+    const syncWidth = () => {
+      const measured = el.clientWidth;
+      chartWidth = measured > 0 ? measured : 680;
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      syncWidth();
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  });
+
+  const tooltipRows = $derived.by<TooltipMetricRow[]>(() => {
+    if (!hoveredTip) return [];
+    if (hoveredTip.kind === 'flow') {
+      return [
+        {
+          label: 'Period avg',
+          value: `${metrics.monthlyAvgFormatted} ${metrics.primaryCurrency}/mo`,
+          tone: 'warning',
+        },
+      ];
+    }
+    if (!hoveredTip.assertion) return [];
+    return [
+      {
+        label: 'EOD Assertion',
+        value: hoveredTip.assertion === 'pass' ? 'VERIFIED PASS' : 'MISMATCH',
+        tone: hoveredTip.assertion === 'pass' ? 'positive' : 'negative',
+        dotClass: hoveredTip.assertion === 'pass' ? 'bg-positive' : 'bg-negative',
+      },
+    ];
+  });
+
   const stepChartGeom = $derived.by(() => {
     const pts = metrics.stepPoints;
     if (pts.length < 2) return null;
-    const W = 680;
+    const W = Math.max(320, chartWidth);
     const H = 104;
     const padL = 52;
     const padR = 16;
@@ -66,7 +133,7 @@
   const flowChartGeom = $derived.by(() => {
     const bars = metrics.monthlyBars;
     if (bars.length === 0) return null;
-    const W = 680;
+    const W = Math.max(320, chartWidth);
     const H = 104;
     const padL = 52;
     const padR = 16;
@@ -82,12 +149,13 @@
     const rects = bars.map((b, idx) => {
       const cx = padL + slotW * idx + slotW / 2;
       const y = yAt(b.value);
-      const h = Math.max(2, H - padB - y);
+      const h = b.value > 0 ? Math.max(2, H - padB - y) : 0;
+      const clampedY = b.value > 0 ? Math.min(y, H - padB - h) : H - padB;
       return {
         ...b,
         x: cx - barW / 2,
         cx,
-        y,
+        y: clampedY,
         w: barW,
         h,
         isLatest: idx === bars.length - 1,
@@ -102,6 +170,7 @@
       padT,
       padB,
       rects,
+      showAvg: metrics.monthlyAvg > 0,
       avgY: yAt(metrics.monthlyAvg),
       avgLabel: formatAxisTick(metrics.monthlyAvg),
       topLabel: formatAxisTick(maxV),
@@ -146,191 +215,314 @@
       </div>
     </div>
 
-    {#if isFlow && flowChartGeom}
-      <svg
-        viewBox="0 0 {flowChartGeom.W} {flowChartGeom.H}"
-        class="h-[104px] w-full"
-        role="img"
-        aria-label="Monthly flow bar chart"
-      >
-        <defs>
-          <pattern
-            id="account-ink-hatch"
-            width="5"
-            height="5"
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(45)"
-          >
-            <rect width="5" height="5" fill="var(--bg-paper)" />
-            <line x1="0" y1="0" x2="0" y2="5" stroke="var(--text-primary)" stroke-width="1.35" />
-          </pattern>
-        </defs>
+    <div bind:this={chartWrapEl} class="w-full" data-testid="account-chart-band">
+      {#if isFlow && flowChartGeom}
+        <svg
+          viewBox="0 0 {flowChartGeom.W} {flowChartGeom.H}"
+          class="h-[104px] w-full"
+          role="img"
+          aria-label="Monthly flow bar chart"
+          onmouseleave={() => (hoveredTip = null)}
+        >
+          <defs>
+            <pattern
+              id={patterns.hatch45.id}
+              width="5"
+              height="5"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(45)"
+            >
+              <rect width="5" height="5" fill="var(--bg-paper)" />
+              <line x1="0" y1="0" x2="0" y2="5" stroke="var(--text-primary)" stroke-width="1.35" />
+            </pattern>
+          </defs>
 
-        <line
-          x1={flowChartGeom.padL}
-          y1={flowChartGeom.padT}
-          x2={flowChartGeom.W - flowChartGeom.padR}
-          y2={flowChartGeom.padT}
-          stroke="var(--border-default)"
-          stroke-width="1"
-          stroke-dasharray="2 3"
-        />
-        <line
-          x1={flowChartGeom.padL}
-          y1={flowChartGeom.avgY}
-          x2={flowChartGeom.W - flowChartGeom.padR}
-          y2={flowChartGeom.avgY}
-          stroke="var(--semantic-warning)"
-          stroke-width="1"
-          stroke-dasharray="4 3"
-        />
-        <line
-          x1={flowChartGeom.padL}
-          y1={flowChartGeom.H - flowChartGeom.padB}
-          x2={flowChartGeom.W - flowChartGeom.padR}
-          y2={flowChartGeom.H - flowChartGeom.padB}
-          stroke="var(--border-strong)"
-          stroke-width="1"
-        />
-        <text
-          x={flowChartGeom.padL - 6}
-          y={flowChartGeom.padT + 3}
-          text-anchor="end"
-          fill="var(--text-muted)"
-          class="num"
-          font-size="10"
-        >
-          {flowChartGeom.topLabel}
-        </text>
-        <text
-          x={flowChartGeom.padL - 6}
-          y={flowChartGeom.avgY + 3}
-          text-anchor="end"
-          fill="var(--semantic-warning)"
-          class="num"
-          font-size="10"
-        >
-          {flowChartGeom.avgLabel}
-        </text>
-        <text
-          x={flowChartGeom.padL - 6}
-          y={flowChartGeom.H - flowChartGeom.padB + 3}
-          text-anchor="end"
-          fill="var(--text-muted)"
-          class="num"
-          font-size="10"
-        >
-          0
-        </text>
-
-        {#each flowChartGeom.rects as bar (bar.month)}
-          <rect
-            x={bar.x}
-            y={bar.y}
-            width={bar.w}
-            height={bar.h}
-            rx="0"
-            fill={bar.isLatest ? 'var(--text-primary)' : 'url(#account-ink-hatch)'}
-            stroke="var(--text-primary)"
-            stroke-width="1"
-          >
-            <title>{bar.month}: {bar.formatted} {metrics.primaryCurrency}</title>
-          </rect>
-          <text
-            x={bar.cx}
-            y={Math.max(11, bar.y - 4)}
-            text-anchor="middle"
-            fill="var(--text-secondary)"
-            class="num"
-            font-size="9.5"
-          >
-            {bar.formatted}
-          </text>
-          <text
-            x={bar.cx}
-            y={flowChartGeom.H - 5}
-            text-anchor="middle"
-            fill="var(--text-muted)"
-            class="num"
-            font-size="10"
-          >
-            {bar.month}
-          </text>
-        {/each}
-      </svg>
-    {:else if !isFlow && stepChartGeom}
-      <svg
-        viewBox="0 0 {stepChartGeom.W} {stepChartGeom.H}"
-        class="h-[104px] w-full"
-        role="img"
-        aria-label="Account step balance chart"
-      >
-        {#each stepChartGeom.gridLines as gl (gl.y)}
           <line
-            x1={stepChartGeom.padL}
-            y1={gl.y}
-            x2={stepChartGeom.W - stepChartGeom.padR}
-            y2={gl.y}
+            x1={flowChartGeom.padL}
+            y1={flowChartGeom.padT}
+            x2={flowChartGeom.W - flowChartGeom.padR}
+            y2={flowChartGeom.padT}
             stroke="var(--border-default)"
             stroke-width="1"
             stroke-dasharray="2 3"
           />
+          {#if flowChartGeom.showAvg}
+            <line
+              x1={flowChartGeom.padL}
+              y1={flowChartGeom.avgY}
+              x2={flowChartGeom.W - flowChartGeom.padR}
+              y2={flowChartGeom.avgY}
+              stroke="var(--semantic-warning)"
+              stroke-width="1"
+              stroke-dasharray="4 3"
+            />
+          {/if}
+          <line
+            x1={flowChartGeom.padL}
+            y1={flowChartGeom.H - flowChartGeom.padB}
+            x2={flowChartGeom.W - flowChartGeom.padR}
+            y2={flowChartGeom.H - flowChartGeom.padB}
+            stroke="var(--border-strong)"
+            stroke-width="1"
+          />
           <text
-            x={stepChartGeom.padL - 6}
-            y={gl.y + 3}
+            x={flowChartGeom.padL - 6}
+            y={flowChartGeom.padT + 3}
             text-anchor="end"
             fill="var(--text-muted)"
             class="num"
             font-size="10"
           >
-            {gl.label}
+            {flowChartGeom.topLabel}
           </text>
-        {/each}
-
-        <path d={stepChartGeom.areaPath} fill="var(--text-primary)" fill-opacity="0.04" />
-        <path
-          d={stepChartGeom.stepPath}
-          fill="none"
-          stroke="var(--text-primary)"
-          stroke-width="1.75"
-        />
-
-        {#each stepChartGeom.coords as pt (pt.date)}
-          {@const sz = pt.assertion ? 6 : 5}
-          <rect
-            x={pt.x - sz / 2}
-            y={pt.y - sz / 2}
-            width={sz}
-            height={sz}
-            rx="0"
-            fill={pt.assertion === 'pass'
-              ? 'var(--semantic-positive)'
-              : pt.assertion === 'fail'
-                ? 'var(--semantic-negative)'
-                : 'var(--bg-paper)'}
-            stroke={pt.assertion === 'pass'
-              ? 'var(--semantic-positive)'
-              : pt.assertion === 'fail'
-                ? 'var(--semantic-negative)'
-                : 'var(--text-primary)'}
-            stroke-width="1.5"
-          >
-            <title>{pt.date}: {pt.formatted} {metrics.primaryCurrency}</title>
-          </rect>
-          {#if pt.showLabel}
+          {#if flowChartGeom.showAvg}
             <text
-              x={pt.x}
-              y={stepChartGeom.H - 5}
-              text-anchor="middle"
+              x={flowChartGeom.padL - 6}
+              y={flowChartGeom.avgY + 3}
+              text-anchor="end"
+              fill="var(--semantic-warning)"
+              class="num"
+              font-size="10"
+            >
+              {flowChartGeom.avgLabel}
+            </text>
+          {/if}
+          <text
+            x={flowChartGeom.padL - 6}
+            y={flowChartGeom.H - flowChartGeom.padB + 3}
+            text-anchor="end"
+            fill="var(--text-muted)"
+            class="num"
+            font-size="10"
+          >
+            0
+          </text>
+
+          {#each flowChartGeom.rects as bar (bar.month)}
+            <!-- Keyboard focus opens the same monthly flow inspector as pointer hover. -->
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <g
+              role="group"
+              tabindex="0"
+              aria-label="{bar.month}: {bar.formatted} {metrics.primaryCurrency}"
+              data-account-flow-bar={bar.month}
+              onfocus={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                hoveredTip = {
+                  kind: 'flow',
+                  x: rect.left + rect.width / 2,
+                  y: rect.top,
+                  anchorEl: e.currentTarget,
+                  month: bar.month,
+                  formatted: bar.formatted,
+                };
+              }}
+              onblur={() => {
+                hoveredTip = null;
+              }}
+              onmouseenter={(e) => {
+                hoveredTip = {
+                  kind: 'flow',
+                  x: e.clientX,
+                  y: e.clientY,
+                  anchorEl: null,
+                  month: bar.month,
+                  formatted: bar.formatted,
+                };
+              }}
+              onmousemove={(e) => {
+                hoveredTip = {
+                  kind: 'flow',
+                  x: e.clientX,
+                  y: e.clientY,
+                  anchorEl: null,
+                  month: bar.month,
+                  formatted: bar.formatted,
+                };
+              }}
+            >
+              <rect
+                x={bar.x}
+                y={flowChartGeom.padT}
+                width={bar.w}
+                height={flowChartGeom.H - flowChartGeom.padT - flowChartGeom.padB}
+                fill="transparent"
+              />
+              <rect
+                x={bar.x}
+                y={bar.y}
+                width={bar.w}
+                height={bar.h}
+                rx="0"
+                fill={bar.isLatest ? 'var(--text-primary)' : `url(#${patterns.hatch45.id})`}
+                stroke="var(--text-primary)"
+                stroke-width={bar.h > 0 ? '1' : '0'}
+              />
+              <text
+                x={bar.cx}
+                y={Math.max(11, bar.y - 4)}
+                text-anchor="middle"
+                fill="var(--text-secondary)"
+                class="num"
+                font-size="9.5"
+              >
+                {bar.formatted}
+              </text>
+              <text
+                x={bar.cx}
+                y={flowChartGeom.H - 5}
+                text-anchor="middle"
+                fill="var(--text-muted)"
+                class="num"
+                font-size="10"
+              >
+                {bar.month}
+              </text>
+            </g>
+          {/each}
+        </svg>
+      {:else if !isFlow && stepChartGeom}
+        <svg
+          viewBox="0 0 {stepChartGeom.W} {stepChartGeom.H}"
+          class="h-[104px] w-full"
+          role="img"
+          aria-label="Account step balance chart"
+          onmouseleave={() => (hoveredTip = null)}
+        >
+          {#each stepChartGeom.gridLines as gl (gl.y)}
+            <line
+              x1={stepChartGeom.padL}
+              y1={gl.y}
+              x2={stepChartGeom.W - stepChartGeom.padR}
+              y2={gl.y}
+              stroke="var(--border-default)"
+              stroke-width="1"
+              stroke-dasharray="2 3"
+            />
+            <text
+              x={stepChartGeom.padL - 6}
+              y={gl.y + 3}
+              text-anchor="end"
               fill="var(--text-muted)"
               class="num"
               font-size="10"
             >
-              {pt.date.slice(5)}
+              {gl.label}
             </text>
-          {/if}
-        {/each}
-      </svg>
-    {/if}
+          {/each}
+
+          <path d={stepChartGeom.areaPath} fill="var(--text-primary)" fill-opacity="0.04" />
+          <path
+            d={stepChartGeom.stepPath}
+            fill="none"
+            stroke="var(--text-primary)"
+            stroke-width="1.75"
+          />
+
+          {#each stepChartGeom.coords as pt (pt.date)}
+            {@const sz = pt.assertion ? 6 : 5}
+            <!-- Keyboard focus opens the same balance point inspector as pointer hover. -->
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <g
+              role="group"
+              tabindex="0"
+              aria-label="{pt.date}: {pt.formatted} {metrics.primaryCurrency}{pt.assertion
+                ? ` (EOD ${pt.assertion})`
+                : ''}"
+              data-account-step-point={pt.date}
+              onfocus={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                hoveredTip = {
+                  kind: 'step',
+                  x: rect.left + rect.width / 2,
+                  y: rect.top,
+                  anchorEl: e.currentTarget,
+                  date: pt.date,
+                  formatted: pt.formatted,
+                  assertion: pt.assertion ?? null,
+                };
+              }}
+              onblur={() => {
+                hoveredTip = null;
+              }}
+              onmouseenter={(e) => {
+                hoveredTip = {
+                  kind: 'step',
+                  x: e.clientX,
+                  y: e.clientY,
+                  anchorEl: null,
+                  date: pt.date,
+                  formatted: pt.formatted,
+                  assertion: pt.assertion ?? null,
+                };
+              }}
+              onmousemove={(e) => {
+                hoveredTip = {
+                  kind: 'step',
+                  x: e.clientX,
+                  y: e.clientY,
+                  anchorEl: null,
+                  date: pt.date,
+                  formatted: pt.formatted,
+                  assertion: pt.assertion ?? null,
+                };
+              }}
+            >
+              <circle cx={pt.x} cy={pt.y} r="9" fill="transparent" />
+              <rect
+                x={pt.x - sz / 2}
+                y={pt.y - sz / 2}
+                width={sz}
+                height={sz}
+                rx="0"
+                fill={pt.assertion === 'pass'
+                  ? 'var(--semantic-positive)'
+                  : pt.assertion === 'fail'
+                    ? 'var(--semantic-negative)'
+                    : 'var(--bg-paper)'}
+                stroke={pt.assertion === 'pass'
+                  ? 'var(--semantic-positive)'
+                  : pt.assertion === 'fail'
+                    ? 'var(--semantic-negative)'
+                    : 'var(--text-primary)'}
+                stroke-width="1.5"
+              />
+            </g>
+            {#if pt.showLabel}
+              <text
+                x={pt.x}
+                y={stepChartGeom.H - 5}
+                text-anchor="middle"
+                fill="var(--text-muted)"
+                class="num"
+                font-size="10"
+              >
+                {pt.date.slice(5)}
+              </text>
+            {/if}
+          {/each}
+        </svg>
+      {/if}
+    </div>
+
+    <ChartTooltip
+      open={hoveredTip !== null}
+      x={hoveredTip?.x ?? 0}
+      y={hoveredTip?.y ?? 0}
+      anchorEl={hoveredTip?.anchorEl ?? null}
+      title={hoveredTip ? (hoveredTip.kind === 'flow' ? hoveredTip.month : hoveredTip.date) : ''}
+      subtitle={hoveredTip?.kind === 'flow'
+        ? rootType === 'expenses'
+          ? 'MONTHLY SPEND'
+          : 'MONTHLY INCOME'
+        : 'RUNNING BALANCE'}
+      primaryText={hoveredTip ? `${hoveredTip.formatted} ${metrics.primaryCurrency}` : null}
+      primaryTone={hoveredTip?.kind === 'step' && hoveredTip.assertion === 'fail'
+        ? 'negative'
+        : hoveredTip?.kind === 'step' && hoveredTip.assertion === 'pass'
+          ? 'positive'
+          : 'default'}
+      rows={tooltipRows}
+    />
   </div>
 {/if}

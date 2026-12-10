@@ -64,6 +64,19 @@
         },
       },
       {
+        id: 'nav:analytics',
+        value: 'Go to Analytics',
+        sublabel: 'Plotter Sankey, treemap, net worth & activity reports',
+        category: 'Page',
+        icon: 'chevron-right',
+        shortcut: 'G R',
+        usageCount: 32,
+        run: () => {
+          ledger.closeCommandPalette();
+          void ledger.navigate('analytics');
+        },
+      },
+      {
         id: 'act:new-tx',
         value: 'New Transaction',
         sublabel: 'Record a transaction',

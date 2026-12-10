@@ -15,21 +15,24 @@ use ledger_workspace::{
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::desktop_workspace::{preference_path, DesktopWorkspaces};
 use crate::dto::{
-    validate_safe_int, AccountTreeNodeDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto,
-    AutocompleteCatalogDto, BatchMutationResultDto, CreateTransactionsBatchInputDto, EntityIdDto,
-    IsoDate, MutationResultDto, OverviewDto, RawBalanceAssertion, RawTransaction,
-    RegisterArchiveIndexDto, RegisterArchiveIndexRequestDto, RegisterFilter,
-    RegisterFilterOptionsDto, RegisterPageRequestDto, RegisterPageResponseDto,
-    SyncFxRatesResultDto, UndoRedoResultDto, WorkspaceSummaryDto,
+    validate_safe_int, AccountRootTypeDto, AccountTreeNodeDto, ActivityAnalyticsDto,
+    ActivityDimensionDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto, AutocompleteCatalogDto,
+    BatchMutationResultDto, CashflowAnalyticsDto, CreateTransactionsBatchInputDto, EntityIdDto,
+    FxHistoryDto, HierarchyBreakdownDto, IsoDate, MutationResultDto, NetWorthAnalyticsDto,
+    NetWorthGroupByDto, OverviewDto, RawBalanceAssertion, RawTransaction, RegisterArchiveIndexDto,
+    RegisterArchiveIndexRequestDto, RegisterFilter, RegisterFilterOptionsDto,
+    RegisterPageRequestDto, RegisterPageResponseDto, SyncFxRatesResultDto, UndoRedoResultDto,
+    WorkspaceSummaryDto,
 };
 use crate::fx_sync::{collect_workspace_fx_currencies, fetch_latest_fx_rates, FetchedFxBatch};
 use crate::mapper::{
-    build_autocomplete_catalog, build_overview_with_aggregation, compute_dashboard_aggregation,
-    format_iso_date, parse_iso_date, query_register_archive_index, query_register_page,
-    DashboardAggregation,
+    build_activity_analytics, build_autocomplete_catalog, build_cashflow_analytics,
+    build_fx_history, build_hierarchy_breakdown, build_net_worth_analytics,
+    build_overview_with_aggregation, compute_dashboard_aggregation, format_iso_date,
+    parse_iso_date, query_register_archive_index, query_register_page, DashboardAggregation,
 };
-use crate::desktop_workspace::{preference_path, DesktopWorkspaces};
 
 pub const EVENT_SNAPSHOT_PUBLISHED: &str = "ledger:snapshot-published";
 pub const EVENT_VALIDITY_CHANGED: &str = "ledger:validity-changed";
@@ -43,13 +46,14 @@ fn default_as_of_date() -> NaiveDate {
 #[derive(Default)]
 pub(crate) struct DashboardCache {
     aggregation: Mutex<Option<Arc<CachedDashboardAggregation>>>,
-    currencies: Mutex<Option<CachedFxCurrencies>>,
+    currencies: Mutex<Option<Arc<CachedFxCurrencies>>>,
 }
 
 struct CachedDashboardAggregation {
     version: u64,
     as_of: NaiveDate,
     filter: RegisterFilter,
+    range_months: Option<u32>,
     summary: OnceLock<Result<DashboardAggregation, String>>,
 }
 
@@ -65,7 +69,7 @@ impl CachedDashboardAggregation {
 struct CachedFxCurrencies {
     version: u64,
     display_currency: String,
-    codes: Arc<[String]>,
+    codes: OnceLock<Arc<[String]>>,
 }
 
 impl DashboardCache {
@@ -75,6 +79,8 @@ impl DashboardCache {
         ledger: &Ledger,
         as_of: NaiveDate,
         filter: Option<&RegisterFilter>,
+        range_months: Option<u32>,
+        match_range_months: bool,
     ) -> Result<Option<Arc<CachedDashboardAggregation>>, String> {
         let Some(filter) = filter.filter(|filter| {
             filter.has_slice_predicates()
@@ -83,14 +89,21 @@ impl DashboardCache {
             return Ok(None);
         };
         let cached = {
-            let mut entry = self.aggregation.lock().expect("dashboard cache poisoned");
+            let mut entry = self
+                .aggregation
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
             if !entry.as_ref().is_some_and(|cached| {
-                cached.version == version && cached.as_of == as_of && cached.filter == *filter
+                cached.version == version
+                    && cached.as_of == as_of
+                    && cached.filter == *filter
+                    && (!match_range_months || cached.range_months == range_months)
             }) {
                 *entry = Some(Arc::new(CachedDashboardAggregation {
                     version,
                     as_of,
                     filter: filter.clone(),
+                    range_months,
                     summary: OnceLock::new(),
                 }));
             }
@@ -99,7 +112,9 @@ impl DashboardCache {
         // Only callers of this same aggregation wait on the computation.
         cached
             .summary
-            .get_or_init(|| compute_dashboard_aggregation(ledger, filter, as_of))
+            .get_or_init(|| {
+                compute_dashboard_aggregation(ledger, filter, as_of, cached.range_months)
+            })
             .as_ref()
             .map_err(Clone::clone)?;
         Ok(Some(cached))
@@ -111,19 +126,27 @@ impl DashboardCache {
         ledger: &Ledger,
         display_currency: &str,
     ) -> Arc<[String]> {
-        let mut entry = self.currencies.lock().expect("FX currency cache poisoned");
-        if let Some(cached) = entry.as_ref().filter(|cached| {
-            cached.version == version && cached.display_currency == display_currency
-        }) {
-            return Arc::clone(&cached.codes);
-        }
-        let codes = Arc::from(collect_workspace_fx_currencies(ledger, display_currency));
-        *entry = Some(CachedFxCurrencies {
-            version,
-            display_currency: display_currency.to_owned(),
-            codes: Arc::clone(&codes),
-        });
-        codes
+        let cached = {
+            let mut entry = self
+                .currencies
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            if !entry.as_ref().is_some_and(|item| {
+                item.version == version && item.display_currency == display_currency
+            }) {
+                *entry = Some(Arc::new(CachedFxCurrencies {
+                    version,
+                    display_currency: display_currency.to_owned(),
+                    codes: OnceLock::new(),
+                }));
+            }
+            Arc::clone(entry.as_ref().expect("initialized currency cache"))
+        };
+        Arc::clone(
+            cached.codes.get_or_init(|| {
+                Arc::from(collect_workspace_fx_currencies(ledger, display_currency))
+            }),
+        )
     }
 }
 
@@ -139,7 +162,7 @@ fn dashboard_slice_cache_reuses_only_matching_queries() {
     let cache = DashboardCache::default();
     let read = |version, date, filter: &RegisterFilter| {
         cache
-            .get(version, &ledger, date, Some(filter))
+            .get(version, &ledger, date, Some(filter), None, true)
             .unwrap()
             .unwrap()
     };
@@ -172,9 +195,133 @@ fn dashboard_slice_cache_reuses_only_matching_queries() {
         ..bounded
     };
     assert!(cache
-        .get(2, &ledger, date, Some(&open_ended))
+        .get(2, &ledger, date, Some(&open_ended), None, true)
         .unwrap()
         .is_none());
+}
+
+const MAX_ANALYTICS_CACHE_ENTRIES: usize = 16;
+
+type CachedCell<V> = Arc<OnceLock<Result<V, String>>>;
+
+struct BoundedSlotList<K, V> {
+    entries: Vec<(K, CachedCell<V>)>,
+}
+
+impl<K, V> Default for BoundedSlotList<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<K: PartialEq + Eq, V> BoundedSlotList<K, V> {
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn cell_for(&mut self, key: K) -> CachedCell<V> {
+        if let Some((_, cell)) = self.entries.iter().find(|(k, _)| *k == key) {
+            return Arc::clone(cell);
+        }
+        if self.entries.len() >= MAX_ANALYTICS_CACHE_ENTRIES {
+            self.entries.remove(0);
+        }
+        let cell = Arc::new(OnceLock::new());
+        self.entries.push((key, Arc::clone(&cell)));
+        cell
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct CashflowCacheKey {
+    as_of: NaiveDate,
+    filter: Option<RegisterFilter>,
+    range_months: Option<u32>,
+    sankey_depth: Option<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct HierarchyCacheKey {
+    as_of: NaiveDate,
+    filter: Option<RegisterFilter>,
+    root_type: AccountRootTypeDto,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct NetWorthCacheKey {
+    as_of: NaiveDate,
+    filter: Option<RegisterFilter>,
+    range_months: Option<u32>,
+    group_by: NetWorthGroupByDto,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ActivityCacheKey {
+    as_of: NaiveDate,
+    filter: Option<RegisterFilter>,
+    year: Option<i32>,
+    dimension: ActivityDimensionDto,
+    selected_project: Option<String>,
+    upcoming_months: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FxHistoryCacheKey {
+    currency: String,
+    as_of: NaiveDate,
+    range_months: Option<u32>,
+}
+
+#[derive(Default)]
+struct AnalyticsCacheStore {
+    version: u64,
+    cashflow: BoundedSlotList<CashflowCacheKey, CashflowAnalyticsDto>,
+    hierarchy: BoundedSlotList<HierarchyCacheKey, HierarchyBreakdownDto>,
+    net_worth: BoundedSlotList<NetWorthCacheKey, NetWorthAnalyticsDto>,
+    activity: BoundedSlotList<ActivityCacheKey, ActivityAnalyticsDto>,
+    fx_history: BoundedSlotList<FxHistoryCacheKey, FxHistoryDto>,
+}
+
+impl AnalyticsCacheStore {
+    fn sync_version(&mut self, version: u64) {
+        if self.version != version {
+            self.version = version;
+            self.cashflow.clear();
+            self.hierarchy.clear();
+            self.net_worth.clear();
+            self.activity.clear();
+            self.fx_history.clear();
+        }
+    }
+}
+
+/// Snapshot-versioned read cache for the Analytics sub-tabs and FX history drawer.
+#[derive(Default)]
+pub(crate) struct AnalyticsCache {
+    store: Mutex<AnalyticsCacheStore>,
+}
+
+impl AnalyticsCache {
+    fn get_or_compute<K, V>(
+        &self,
+        version: u64,
+        key: K,
+        slot: impl FnOnce(&mut AnalyticsCacheStore) -> &mut BoundedSlotList<K, V>,
+        compute: impl FnOnce() -> Result<V, String>,
+    ) -> Result<V, String>
+    where
+        K: PartialEq + Eq,
+        V: Clone,
+    {
+        let cell = {
+            let mut guard = self.store.lock().unwrap_or_else(|err| err.into_inner());
+            guard.sync_version(version);
+            slot(&mut guard).cell_for(key)
+        };
+        cell.get_or_init(compute).clone()
+    }
 }
 
 #[cfg(test)]
@@ -281,14 +428,15 @@ pub fn overview_filtered(
     month: Option<String>,
     filter: Option<&RegisterFilter>,
 ) -> Result<OverviewDto, String> {
-    overview_with_cache(manager, as_of_date, month, filter, None)
+    overview_with_cache(manager, as_of_date, month, filter, None, None)
 }
 
-fn overview_with_cache(
+pub(crate) fn overview_with_cache(
     manager: &WorkspaceManager,
     as_of_date: Option<IsoDate>,
     month: Option<String>,
     filter: Option<&RegisterFilter>,
+    range_months: Option<u32>,
     cache: Option<&DashboardCache>,
 ) -> Result<OverviewDto, String> {
     with_readable_ledger(manager, |version, ledger, cfg| {
@@ -299,7 +447,7 @@ fn overview_with_cache(
         let as_of = filter.and_then(|filter| filter.date_to).unwrap_or(date);
         let (aggregation, currencies) = match cache {
             Some(cache) => (
-                cache.get(version, ledger, as_of, filter)?,
+                cache.get(version, ledger, as_of, filter, range_months, true)?,
                 Some(cache.fx_currencies(version, ledger, &cfg.display_currency)),
             ),
             None => (None, None),
@@ -311,6 +459,7 @@ fn overview_with_cache(
             date,
             month,
             filter,
+            range_months,
             &valuation,
             aggregation
                 .as_deref()
@@ -347,24 +496,24 @@ fn account_tree_with_cache(
             _ => default_as_of_date(),
         };
         let effective_as_of = filter.and_then(|f| f.date_to).unwrap_or(fallback);
-        let tree = if let (Some(cache), Some(filter)) = (cache, filter) {
-            if let Some(aggregation) = cache.get(version, ledger, effective_as_of, Some(filter))? {
-                match aggregation.summary() {
-                    DashboardAggregation::Filtered(slice) => ledger.build_account_tree_for_slice(
-                        effective_as_of,
-                        filter,
-                        &slice.balances,
-                    ),
-                    DashboardAggregation::Period(activity) => {
-                        ledger.build_account_tree_for_period(effective_as_of, &activity.period)
+        let tree =
+            if let (Some(cache), Some(filter)) = (cache, filter) {
+                if let Some(aggregation) =
+                    cache.get(version, ledger, effective_as_of, Some(filter), None, false)?
+                {
+                    match aggregation.summary() {
+                        DashboardAggregation::Filtered(slice) => ledger
+                            .build_account_tree_for_slice(effective_as_of, filter, &slice.balances),
+                        DashboardAggregation::Period(activity) => {
+                            ledger.build_account_tree_for_period(effective_as_of, &activity.period)
+                        }
                     }
+                } else {
+                    ledger.build_account_tree_filtered(effective_as_of, Some(filter))
                 }
             } else {
-                ledger.build_account_tree_filtered(effective_as_of, Some(filter))
-            }
-        } else {
-            ledger.build_account_tree_filtered(effective_as_of, filter)
-        };
+                ledger.build_account_tree_filtered(effective_as_of, filter)
+            };
         tree.map_err(|e| format!("failed to build account tree at {effective_as_of}: {e}"))
     })
 }
@@ -390,6 +539,178 @@ pub fn register_archive_index(
 pub fn autocomplete_catalog(manager: &WorkspaceManager) -> Result<AutocompleteCatalogDto, String> {
     with_readable_ledger(manager, |_, ledger, cfg| {
         Ok(build_autocomplete_catalog(ledger, &cfg.display_currency))
+    })
+}
+
+fn valuation_config_from_workspace(cfg: &WorkspaceConfig) -> ValuationConfig {
+    let mut valuation = ValuationConfig::new(&cfg.display_currency, cfg.display_precision);
+    valuation.stale_after_days = cfg.fx_stale_days.unwrap_or(7);
+    valuation
+}
+
+fn resolve_as_of_date(as_of_date: Option<&str>) -> Result<NaiveDate, String> {
+    match as_of_date.map(str::trim) {
+        Some(s) if !s.is_empty() => parse_iso_date(s, "asOfDate"),
+        _ => Ok(default_as_of_date()),
+    }
+}
+
+pub(crate) fn cashflow_analytics_with_cache(
+    manager: &WorkspaceManager,
+    as_of_date: Option<IsoDate>,
+    filter: Option<&RegisterFilter>,
+    range_months: Option<u32>,
+    sankey_depth: Option<u8>,
+    cache: Option<&AnalyticsCache>,
+) -> Result<CashflowAnalyticsDto, String> {
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        let valuation = valuation_config_from_workspace(cfg);
+        let compute = || {
+            build_cashflow_analytics(ledger, date, filter, range_months, sankey_depth, &valuation)
+        };
+        if let Some(cache) = cache {
+            let key = CashflowCacheKey {
+                as_of: date,
+                filter: filter.cloned(),
+                range_months,
+                sankey_depth,
+            };
+            cache.get_or_compute(version, key, |s| &mut s.cashflow, compute)
+        } else {
+            compute()
+        }
+    })
+}
+
+pub(crate) fn hierarchy_breakdown_with_cache(
+    manager: &WorkspaceManager,
+    as_of_date: Option<IsoDate>,
+    filter: Option<&RegisterFilter>,
+    root_type: AccountRootTypeDto,
+    cache: Option<&AnalyticsCache>,
+) -> Result<HierarchyBreakdownDto, String> {
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        let valuation = valuation_config_from_workspace(cfg);
+        let compute = || build_hierarchy_breakdown(ledger, date, filter, root_type, &valuation);
+        if let Some(cache) = cache {
+            let key = HierarchyCacheKey {
+                as_of: date,
+                filter: filter.cloned(),
+                root_type,
+            };
+            cache.get_or_compute(version, key, |s| &mut s.hierarchy, compute)
+        } else {
+            compute()
+        }
+    })
+}
+
+pub(crate) fn net_worth_analytics_with_cache(
+    manager: &WorkspaceManager,
+    as_of_date: Option<IsoDate>,
+    filter: Option<&RegisterFilter>,
+    range_months: Option<u32>,
+    group_by: NetWorthGroupByDto,
+    cache: Option<&AnalyticsCache>,
+) -> Result<NetWorthAnalyticsDto, String> {
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        let valuation = valuation_config_from_workspace(cfg);
+        let compute = || {
+            build_net_worth_analytics(
+                ledger,
+                date,
+                filter,
+                range_months,
+                group_by,
+                cfg.owner_mode,
+                &cfg.owner_emojis,
+                &valuation,
+            )
+        };
+        if let Some(cache) = cache {
+            let key = NetWorthCacheKey {
+                as_of: date,
+                filter: filter.cloned(),
+                range_months,
+                group_by,
+            };
+            cache.get_or_compute(version, key, |s| &mut s.net_worth, compute)
+        } else {
+            compute()
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn activity_analytics_with_cache(
+    manager: &WorkspaceManager,
+    as_of_date: Option<IsoDate>,
+    filter: Option<&RegisterFilter>,
+    year: Option<i32>,
+    dimension: ActivityDimensionDto,
+    selected_project: Option<String>,
+    upcoming_months: Option<u32>,
+    cache: Option<&AnalyticsCache>,
+) -> Result<ActivityAnalyticsDto, String> {
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        let valuation = valuation_config_from_workspace(cfg);
+        let norm_proj = selected_project
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let compute = || {
+            build_activity_analytics(
+                ledger,
+                date,
+                filter,
+                year,
+                dimension,
+                norm_proj.as_deref(),
+                upcoming_months,
+                &valuation,
+            )
+        };
+        if let Some(cache) = cache {
+            let key = ActivityCacheKey {
+                as_of: date,
+                filter: filter.cloned(),
+                year,
+                dimension,
+                selected_project: norm_proj.clone(),
+                upcoming_months,
+            };
+            cache.get_or_compute(version, key, |s| &mut s.activity, compute)
+        } else {
+            compute()
+        }
+    })
+}
+
+pub(crate) fn fx_history_with_cache(
+    manager: &WorkspaceManager,
+    currency: String,
+    as_of_date: Option<IsoDate>,
+    range_months: Option<u32>,
+    cache: Option<&AnalyticsCache>,
+) -> Result<FxHistoryDto, String> {
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        let valuation = valuation_config_from_workspace(cfg);
+        let norm_ccy = currency.trim().to_ascii_uppercase();
+        let compute = || build_fx_history(ledger, &norm_ccy, date, range_months, &valuation);
+        if let Some(cache) = cache {
+            let key = FxHistoryCacheKey {
+                currency: norm_ccy.clone(),
+                as_of: date,
+                range_months,
+            };
+            cache.get_or_compute(version, key, |s| &mut s.fx_history, compute)
+        } else {
+            compute()
+        }
     })
 }
 
@@ -637,6 +958,7 @@ pub fn get_overview(
     as_of_date: Option<IsoDate>,
     month: Option<String>,
     filter: Option<RegisterFilter>,
+    range_months: Option<u32>,
 ) -> Result<OverviewDto, String> {
     let state = state.current()?;
     overview_with_cache(
@@ -644,7 +966,108 @@ pub fn get_overview(
         as_of_date,
         month,
         filter.as_ref(),
+        range_months,
         Some(&state.dashboard_cache),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_cashflow_analytics(
+    state: State<'_, DesktopWorkspaces>,
+    as_of_date: Option<IsoDate>,
+    filter: Option<RegisterFilter>,
+    range_months: Option<u32>,
+    sankey_depth: Option<u8>,
+) -> Result<CashflowAnalyticsDto, String> {
+    let state = state.current()?;
+    cashflow_analytics_with_cache(
+        &state.manager,
+        as_of_date,
+        filter.as_ref(),
+        range_months,
+        sankey_depth,
+        Some(&state.analytics_cache),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_hierarchy_breakdown(
+    state: State<'_, DesktopWorkspaces>,
+    as_of_date: Option<IsoDate>,
+    filter: Option<RegisterFilter>,
+    root_type: AccountRootTypeDto,
+) -> Result<HierarchyBreakdownDto, String> {
+    let state = state.current()?;
+    hierarchy_breakdown_with_cache(
+        &state.manager,
+        as_of_date,
+        filter.as_ref(),
+        root_type,
+        Some(&state.analytics_cache),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_net_worth_analytics(
+    state: State<'_, DesktopWorkspaces>,
+    as_of_date: Option<IsoDate>,
+    filter: Option<RegisterFilter>,
+    range_months: Option<u32>,
+    group_by: NetWorthGroupByDto,
+) -> Result<NetWorthAnalyticsDto, String> {
+    let state = state.current()?;
+    net_worth_analytics_with_cache(
+        &state.manager,
+        as_of_date,
+        filter.as_ref(),
+        range_months,
+        group_by,
+        Some(&state.analytics_cache),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_activity_analytics(
+    state: State<'_, DesktopWorkspaces>,
+    as_of_date: Option<IsoDate>,
+    filter: Option<RegisterFilter>,
+    year: Option<i32>,
+    dimension: ActivityDimensionDto,
+    selected_project: Option<String>,
+    upcoming_months: Option<u32>,
+) -> Result<ActivityAnalyticsDto, String> {
+    let state = state.current()?;
+    activity_analytics_with_cache(
+        &state.manager,
+        as_of_date,
+        filter.as_ref(),
+        year,
+        dimension,
+        selected_project,
+        upcoming_months,
+        Some(&state.analytics_cache),
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_fx_history(
+    state: State<'_, DesktopWorkspaces>,
+    currency: String,
+    as_of_date: Option<IsoDate>,
+    range_months: Option<u32>,
+) -> Result<FxHistoryDto, String> {
+    let state = state.current()?;
+    fx_history_with_cache(
+        &state.manager,
+        currency,
+        as_of_date,
+        range_months,
+        Some(&state.analytics_cache),
     )
 }
 

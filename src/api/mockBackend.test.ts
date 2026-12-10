@@ -4,6 +4,108 @@ import { DemoLedgerBackend, generateEntityId } from './mockBackend';
 import { EMPTY_REGISTER_FILTER } from './types';
 
 describe('DemoLedgerBackend v3.0 invariants', () => {
+  test('analytics values inverse and pivot quotes at the query date and rounds the combined portfolio once', async () => {
+    const api = new DemoLedgerBackend();
+    Object.assign(api, {
+      fxQuotes: [
+        { base: 'CNY', quote: 'USD', date: '2026-11-01', rate: '2' },
+        { base: 'GBP', quote: 'USD', date: '2026-11-01', rate: '2' },
+        { base: 'USD', quote: 'CNY', date: '2026-11-30', rate: '20' },
+      ],
+    });
+    const date = '2026-11-29';
+    const filter = { ...EMPTY_REGISTER_FILTER, project: 'Valuation Test' };
+    const postings = [
+      ['CNY', '0.004'],
+      ['USD', '0.008'],
+      ['GBP', '0.004'],
+    ].flatMap(([currency, amount]) =>
+      ['Expenses:Precision', 'Assets:Precision'].map((account, i) => ({
+        account,
+        currency: currency!,
+        amount: (i ? '-' : '') + amount!,
+        tags: [],
+        memo: null,
+        payee: null,
+      })),
+    );
+    await api.upsertTransaction({
+      id: null,
+      date,
+      kind: 'standard',
+      status: 'cleared',
+      project: filter.project,
+      tags: [],
+      memo: 'Fractional display amounts',
+      postings,
+    });
+    const cashflow = await api.getCashflowAnalytics({ asOfDate: date, filter });
+    expect(cashflow.totalExpenses).toMatchObject({
+      amount: '0.01',
+      status: 'stale',
+      staleCurrencies: ['GBP', 'USD'],
+    });
+    for (const [asOfDate, isStale] of [
+      ['2026-11-08', false],
+      ['2026-11-09', true],
+    ] as const) {
+      const fx = await api.getFxHistory({ asOfDate, currency: 'USD' });
+      expect(fx.points[0]?.isStale).toBe(isStale);
+    }
+    const history = await api.getFxHistory({ asOfDate: date, currency: 'USD' });
+    expect(history.points).toEqual([{ date: '2026-11-01', rate: '0.500000', isStale: true }]);
+    expect((await api.getOverview({ asOfDate: date, rangeMonths: 0 })).monthlySeries).toHaveLength(
+      1,
+    );
+    expect(
+      (await api.getCashflowAnalytics({ asOfDate: '2000-01-01', rangeMonths: 60 })).monthlySeries,
+    ).toHaveLength(1);
+  });
+
+  test('refund-only YTD stays in the selected year and reconciles the Sankey with signed savings', async () => {
+    const api = new DemoLedgerBackend();
+    const date = '2027-01-03';
+    const project = 'Refund Review';
+    await api.upsertTransaction({
+      id: null,
+      date,
+      kind: 'standard',
+      status: 'cleared',
+      project,
+      tags: [],
+      memo: 'Refund',
+      postings: [
+        {
+          account: 'Expenses:Review',
+          currency: 'CNY',
+          amount: '-25',
+          memo: null,
+          payee: null,
+          tags: [],
+        },
+        {
+          account: 'Assets:Review',
+          currency: 'CNY',
+          amount: '25',
+          memo: null,
+          payee: null,
+          tags: [],
+        },
+      ],
+    });
+    const cf = await api.getCashflowAnalytics({
+      asOfDate: date,
+      filter: { ...EMPTY_REGISTER_FILTER, project },
+    });
+    expect(cf.netSavings.amount).toBe('25.00');
+    expect(cf.sankeyLinks.find((link) => link.target === 'savings:net')?.value).toBe(
+      cf.netSavings.amount,
+    );
+    const bd = await api.getHierarchyBreakdown({ asOfDate: date, rootType: 'expenses' });
+    expect(bd.periodFrom).toBe('2027-01-01');
+    expect(bd.root.children).toHaveLength(0);
+  });
+
   test('P1.8: generates unique safe-integer EntityIds even in a 1,500-ID burst', () => {
     const seen = new Set<number>();
     let prev = 0;
@@ -748,5 +850,83 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const bucket = archiveRes.months.find((m) => m.yearMonth === ym);
     expect(bucket).toBeDefined();
     expect(bucket!.balanceCount).toBeGreaterThanOrEqual(1);
+  });
+
+  test('getOverview reports partial when some totals are valued and one is unvalued, and unvalued only when nothing non-empty is valued', async () => {
+    const partialApi = new DemoLedgerBackend();
+    await partialApi.upsertTransaction({
+      id: null,
+      date: '2026-12-05',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Unpriced December expense',
+      postings: [
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '25.00',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Equity:OpeningBalances',
+          amount: '-25.00',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+
+    const partialOv = await partialApi.getOverview({ asOfDate: '2026-12-15', month: '2026-12' });
+    expect(partialOv.assets.amount).not.toBeNull();
+    expect(partialOv.monthlyExpenses.status).toBe('unvalued');
+    expect(partialOv.monthlyExpenses.amount).toBeNull();
+    expect(partialOv.fxCoverageStatus).toBe('partial');
+    expect(partialOv.missingFxCurrencies).toEqual(['XYZ']);
+
+    const unvaluedApi = new DemoLedgerBackend();
+    Object.assign(unvaluedApi, {
+      transactions: [],
+      balanceAssertions: [],
+      fxQuotes: [],
+    });
+    await unvaluedApi.upsertTransaction({
+      id: null,
+      date: '2026-12-05',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Only unpriced currency',
+      postings: [
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '40.00',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Assets:Wallet:Cash',
+          amount: '-40.00',
+          currency: 'XYZ',
+          payee: null,
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+
+    const unvaluedOv = await unvaluedApi.getOverview({ asOfDate: '2026-12-15', month: '2026-12' });
+    expect(unvaluedOv.assets.status).toBe('unvalued');
+    expect(unvaluedOv.monthlyExpenses.status).toBe('unvalued');
+    expect(unvaluedOv.fxCoverageStatus).toBe('unvalued');
+    expect(unvaluedOv.missingFxCurrencies).toEqual(['XYZ']);
   });
 });

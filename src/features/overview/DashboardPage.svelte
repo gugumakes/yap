@@ -1,7 +1,10 @@
 <script lang="ts">
-  import type { DashboardMonthPointDto, ValuedTotalDto } from '../../api/types';
+  import type { DashboardMonthPointDto, FxHistoryDto, ValuedTotalDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import { formatAxisTick, niceCeiling } from '../../lib/chart';
+  import CashflowComboChart from '../../lib/charts/CashflowComboChart.svelte';
+  import { formatAxisTick } from '../../lib/chart';
+  import FxHistoryChart from '../../lib/charts/FxHistoryChart.svelte';
+  import { getInkPatterns, nextChartUid } from '../../lib/charts/patterns';
   import { formatShortMonth, formatShortMonthTick, monthDateRange } from '../../lib/date';
   import {
     currencySymbol,
@@ -11,9 +14,100 @@
   } from '../../lib/decimal';
   import { ledger } from '../../state/ledger.svelte';
 
+  const dashPatterns = getInkPatterns(nextChartUid('dashboard-cf'));
+  const legendHatchId = `${dashPatterns.uid}-legend-hatch`;
+  const DASHBOARD_RANGE_OPTIONS: ReadonlyArray<{
+    months: 6 | 12 | 60;
+    label: '6M' | '1Y' | 'ALL';
+  }> = [
+    { months: 6, label: '6M' },
+    { months: 12, label: '1Y' },
+    { months: 60, label: 'ALL' },
+  ];
+
   let chartMode = $state<'cashflow' | 'networth'>('cashflow');
   let breakdownMode = $state<'expenses' | 'assets'>('expenses');
   let hoveredMonthIdx = $state<number | null>(null);
+  let showRateOverlay = $state<boolean>(false);
+  let zone2El = $state<HTMLDivElement | null>(null);
+  let zone2Width = $state(720);
+  let expandedFxCurrency = $state<string | null>(null);
+  let activeFxHistory = $state.raw<FxHistoryDto | null>(null);
+  let fxHistoryLoading = $state<boolean>(false);
+  let fxHistoryError = $state<string | null>(null);
+  let fxHistoryReqGen = 0;
+
+  $effect(() => {
+    const el = zone2El;
+    if (!el) return;
+    const syncWidth = () => {
+      const measured = el.clientWidth;
+      zone2Width = measured > 0 ? measured : 720;
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      syncWidth();
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  });
+
+  function toggleFxRow(currency: string) {
+    if (expandedFxCurrency === currency) {
+      expandedFxCurrency = null;
+      activeFxHistory = null;
+      fxHistoryError = null;
+      fxHistoryLoading = false;
+      fxHistoryReqGen++;
+    } else {
+      activeFxHistory = null;
+      fxHistoryError = null;
+      expandedFxCurrency = currency;
+    }
+  }
+
+  $effect(() => {
+    const ccy = expandedFxCurrency;
+    const asOfDate = ledger.effectiveAsOfDate;
+    const snapVer = ledger.summary?.snapshotVersion;
+    void snapVer;
+    if (!ccy) return;
+    if (ov && !ov.fxQuotes.some((q) => q.currency === ccy)) {
+      expandedFxCurrency = null;
+      activeFxHistory = null;
+      fxHistoryError = null;
+      fxHistoryLoading = false;
+      return;
+    }
+    if (typeof ledger.api.getFxHistory !== 'function') return;
+    const gen = ++fxHistoryReqGen;
+    activeFxHistory = null;
+    fxHistoryLoading = true;
+    fxHistoryError = null;
+    void ledger.api
+      .getFxHistory({ currency: ccy, asOfDate, rangeMonths: 12 })
+      .then((res) => {
+        if (gen === fxHistoryReqGen && expandedFxCurrency === ccy) {
+          activeFxHistory = res;
+        }
+      })
+      .catch((err) => {
+        if (gen === fxHistoryReqGen && expandedFxCurrency === ccy) {
+          fxHistoryError = err instanceof Error ? err.message : String(err);
+        }
+      })
+      .finally(() => {
+        if (gen === fxHistoryReqGen) {
+          fxHistoryLoading = false;
+        }
+      });
+    return () => {
+      fxHistoryReqGen++;
+    };
+  });
 
   const THERMAL_CELLS = Array.from({ length: 20 }, (_, idx) => idx);
 
@@ -120,73 +214,28 @@
   const heroTotal = $derived(ov ? (ov.isFiltered ? ov.monthlyNetSavings : ov.netWorth) : undefined);
   const heroSplit = $derived(splitHeroValued(heroTotal));
 
-  const cashflowChart = $derived.by(() => {
-    const series = ov?.monthlySeries ?? [];
-    if (series.length === 0) return null;
-    const W = 720;
-    const H = 166;
-    const padL = 48;
-    const padR = 12;
-    const padT = 12;
-    const padB = 24;
-    const rawMax = Math.max(
-      ...series.map((p) =>
-        Math.max(
-          Math.max(0, parseNumeric(p.income.amount)),
-          Math.max(0, parseNumeric(p.expenses.amount)),
-        ),
-      ),
-      100,
-    );
-    const maxV = niceCeiling(rawMax);
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-    const slotW = plotW / series.length;
-    const barW = Math.min(20, Math.max(9, slotW * 0.21));
-    const yAt = (v: number) => padT + (1 - v / maxV) * plotH;
-
-    const grids = [0, 0.5, 1].map((r) => {
-      const val = maxV * r;
-      return { y: yAt(val), label: formatAxisTick(val), isZero: r === 0 };
-    });
-
-    const bars = series.map((pt, idx) => {
-      const cx = padL + slotW * idx + slotW / 2;
-      const inc = Math.max(0, parseNumeric(pt.income.amount));
-      const exp = Math.max(0, parseNumeric(pt.expenses.amount));
-      const incY = yAt(inc);
-      const expY = yAt(exp);
-      return {
-        idx,
-        point: pt,
-        cx,
-        slotX: padL + slotW * idx,
-        slotW,
-        label: formatShortMonthTick(pt.month),
-        incX: cx - barW - 1.5,
-        incY,
-        incH: Math.max(inc > 0 ? 2 : 0, H - padB - incY),
-        expX: cx + 1.5,
-        expY,
-        expH: Math.max(exp > 0 ? 2 : 0, H - padB - expY),
-        barW,
-      };
-    });
-
-    return { W, H, padL, padR, padB, grids, bars };
-  });
+  const cashflowSeries = $derived(
+    (ov?.monthlySeries ?? []).map((point) => ({
+      ...point,
+      savingsRatePct:
+        point.netSavings.amount !== null && Number(point.income.amount) > 0
+          ? Math.round((Number(point.netSavings.amount) / Number(point.income.amount)) * 1000) / 10
+          : null,
+    })),
+  );
 
   const netWorthChart = $derived.by(() => {
     const series = ov?.monthlySeries ?? [];
-    if (series.length < 2) return null;
-    const vals = series.map((p) => parseNumeric(p.netWorth.amount));
-    const minRaw = Math.min(...vals);
-    const maxRaw = Math.max(...vals);
+    if (!series.length) return null;
+    const vals = series.map((p) => (p.netWorth.amount === null ? null : Number(p.netWorth.amount)));
+    const known = vals.filter((v): v is number => v !== null);
+    const minRaw = known.length ? Math.min(...known) : 0;
+    const maxRaw = known.length ? Math.max(...known) : 0;
     const span = Math.max(maxRaw - minRaw, Math.abs(maxRaw) * 0.1, 100);
     const minV = minRaw - span * 0.18;
     const maxV = maxRaw + span * 0.14;
 
-    const W = 720;
+    const W = Math.max(320, zone2Width);
     const H = 166;
     const padL = 52;
     const padR = 16;
@@ -194,7 +243,9 @@
     const padB = 24;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-    const xAt = (i: number) => padL + (i / (series.length - 1)) * plotW;
+    const labelStride = series.length > 24 ? 4 : series.length > 14 ? 2 : 1;
+    const xAt = (i: number) =>
+      series.length === 1 ? padL + plotW / 2 : padL + (i / (series.length - 1)) * plotW;
     const yAt = (v: number) => padT + (1 - (v - minV) / Math.max(1, maxV - minV)) * plotH;
 
     const grids = [minV, (minV + maxV) / 2, maxV].map((val) => ({
@@ -206,12 +257,20 @@
       idx,
       point: pt,
       x: xAt(idx),
-      y: yAt(vals[idx]!),
+      y: vals[idx] == null ? null : yAt(vals[idx]!),
       label: formatShortMonthTick(pt.month),
+      showTick:
+        idx === 0 ||
+        idx === series.length - 1 ||
+        (idx % labelStride === 0 && series.length - 1 - idx >= labelStride),
     }));
 
     const path = coords
-      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+      .map((c, i) =>
+        c.y === null
+          ? ''
+          : `${coords[i - 1]?.y == null ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`,
+      )
       .join(' ');
     return { W, H, padL, padR, padB, grids, coords, path };
   });
@@ -394,216 +453,159 @@
           </div>
 
           <!-- Zone 2: Plotter Chart (166px fixed height) -->
-          {#if cashflowChart}
-            <div class="border-b border-dashed border-border py-4">
-              <div class="mb-2.5 flex flex-wrap items-center justify-between gap-3">
-                <div
-                  class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
-                >
-                  <button
-                    type="button"
-                    onclick={() => (chartMode = 'cashflow')}
-                    aria-pressed={effectiveChartMode === 'cashflow'}
-                    class="px-2.5 py-0.5 {effectiveChartMode === 'cashflow'
-                      ? 'bg-ink font-bold text-slip'
-                      : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
+          {#if cashflowSeries.length}
+            <div bind:this={zone2El} class="border-b border-dashed border-border py-4">
+              <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <div
+                    class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
                   >
-                    Monthly Cashflow
-                  </button>
-                  {#if !ov.isFiltered && netWorthChart}
                     <button
                       type="button"
-                      onclick={() => (chartMode = 'networth')}
-                      aria-pressed={effectiveChartMode === 'networth'}
-                      class="border-l border-border px-2.5 py-0.5 {effectiveChartMode === 'networth'
+                      onclick={() => (chartMode = 'cashflow')}
+                      aria-pressed={effectiveChartMode === 'cashflow'}
+                      class="px-2.5 py-0.5 {effectiveChartMode === 'cashflow'
                         ? 'bg-ink font-bold text-slip'
                         : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                     >
-                      Net Worth
+                      Monthly Cashflow
+                    </button>
+                    {#if !ov.isFiltered && netWorthChart}
+                      <button
+                        type="button"
+                        onclick={() => (chartMode = 'networth')}
+                        aria-pressed={effectiveChartMode === 'networth'}
+                        class="border-l border-border px-2.5 py-0.5 {effectiveChartMode ===
+                        'networth'
+                          ? 'bg-ink font-bold text-slip'
+                          : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
+                      >
+                        Net Worth
+                      </button>
+                    {/if}
+                  </div>
+
+                  {#if !ledger.filter.dateFrom}
+                    <div
+                      class="num inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+                      role="group"
+                      aria-label="Dashboard chart range"
+                    >
+                      {#each DASHBOARD_RANGE_OPTIONS as opt, idx (opt.months)}
+                        <button
+                          type="button"
+                          data-testid={`dashboard-range-${opt.label}`}
+                          aria-pressed={ledger.dashboardRangeMonths === opt.months}
+                          onclick={() => void ledger.setDashboardRangeMonths(opt.months)}
+                          class="{idx > 0
+                            ? 'border-l border-border '
+                            : ''}px-1.5 py-0.5 {ledger.dashboardRangeMonths === opt.months
+                            ? 'bg-ink font-bold text-slip'
+                            : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
+                        >
+                          {opt.label}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+
+                  {#if effectiveChartMode === 'cashflow'}
+                    <button
+                      type="button"
+                      data-testid="dashboard-rate-toggle"
+                      aria-pressed={showRateOverlay}
+                      onclick={() => (showRateOverlay = !showRateOverlay)}
+                      class="num rounded-[1.5px] border px-2 py-0.5 text-[10px] {showRateOverlay
+                        ? 'border-accent bg-accent-soft font-bold text-accent'
+                        : 'border-border bg-slip text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
+                    >
+                      + Rate
                     </button>
                   {/if}
                 </div>
 
-                {#if hoveredPoint}
-                  <div class="num flex flex-wrap items-center gap-3 text-[10.5px] text-ink-muted">
-                    <span class="font-bold text-ink">{hoveredPoint.month}</span>
-                    {#if effectiveChartMode === 'cashflow'}
-                      <span class="font-bold text-positive"
-                        >In {formatValued(hoveredPoint.income, true)}</span
-                      >
-                      <span class="font-bold text-ink"
-                        >Out {formatValued(hoveredPoint.expenses)}</span
-                      >
-                      <span
-                        class="font-bold {hoveredPoint.netSavings.amount &&
-                        isNegativeWire(hoveredPoint.netSavings.amount)
-                          ? 'text-negative'
-                          : 'text-positive'}"
-                      >
-                        Net {formatValued(hoveredPoint.netSavings, true)}
+                <div class="flex flex-wrap items-center gap-3">
+                  {#if effectiveChartMode === 'cashflow'}
+                    <div class="num flex items-center gap-3 text-[10px] text-ink-muted">
+                      <span class="inline-flex items-center gap-1.5">
+                        <span class="h-2.5 w-2.5 bg-positive"></span>
+                        <span>Income</span>
                       </span>
-                    {:else}
-                      <span class="font-bold text-ink">{formatValued(hoveredPoint.netWorth)}</span>
-                    {/if}
-                  </div>
-                {:else if effectiveChartMode === 'cashflow'}
-                  <div class="num flex items-center gap-3 text-[10px] text-ink-muted">
-                    <span class="inline-flex items-center gap-1.5">
-                      <span class="h-2.5 w-2.5 bg-positive"></span>
-                      <span>Income</span>
+                      <span class="inline-flex items-center gap-1.5">
+                        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                          <defs>
+                            <pattern
+                              id={legendHatchId}
+                              width="4"
+                              height="4"
+                              patternUnits="userSpaceOnUse"
+                              patternTransform="rotate(45)"
+                            >
+                              <line
+                                x1="0"
+                                y1="0"
+                                x2="0"
+                                y2="4"
+                                stroke="var(--text-primary)"
+                                stroke-width="1.3"
+                              />
+                            </pattern>
+                          </defs>
+                          <rect
+                            x="0.5"
+                            y="0.5"
+                            width="9"
+                            height="9"
+                            fill="url(#{legendHatchId})"
+                            stroke="var(--text-primary)"
+                            stroke-width="1"
+                          />
+                        </svg>
+                        <span>Expenses (45° hatch)</span>
+                      </span>
+                      {#if showRateOverlay}
+                        <span class="inline-flex items-center gap-1 text-accent">
+                          <span class="h-[5px] w-[5px] border border-accent bg-paper"></span>
+                          <span>Save %</span>
+                        </span>
+                      {/if}
+                    </div>
+                  {:else if hoveredPoint}
+                    <span class="num whitespace-nowrap text-[10px] text-ink-muted">
+                      <strong class="text-ink">{hoveredPoint.month}</strong>
+                      ·
+                      <strong class="text-ink">{formatValued(hoveredPoint.netWorth)}</strong>
                     </span>
-                    <span class="inline-flex items-center gap-1.5">
-                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                        <defs>
-                          <pattern
-                            id="legend-hatch"
-                            width="4"
-                            height="4"
-                            patternUnits="userSpaceOnUse"
-                            patternTransform="rotate(45)"
-                          >
-                            <line
-                              x1="0"
-                              y1="0"
-                              x2="0"
-                              y2="4"
-                              stroke="var(--text-primary)"
-                              stroke-width="1.3"
-                            />
-                          </pattern>
-                        </defs>
-                        <rect
-                          x="0.5"
-                          y="0.5"
-                          width="9"
-                          height="9"
-                          fill="url(#legend-hatch)"
-                          stroke="var(--text-primary)"
-                          stroke-width="1"
-                        />
-                      </svg>
-                      <span>Expenses (45° hatch)</span>
+                  {:else}
+                    <span
+                      class="num whitespace-nowrap text-[10px] uppercase tracking-[0.06em] text-ink-muted"
+                    >
+                      Month-end ({ov.displayCurrency})
                     </span>
-                  </div>
-                {:else}
-                  <span class="num text-[10px] uppercase tracking-[0.06em] text-ink-muted">
-                    Month-end ({ov.displayCurrency})
-                  </span>
-                {/if}
+                  {/if}
+
+                  <button
+                    type="button"
+                    data-testid="dashboard-analytics-link"
+                    onclick={() =>
+                      void ledger.openAnalytics(
+                        effectiveChartMode === 'networth' ? 'networth' : 'cashflow',
+                      )}
+                    class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
+                  >
+                    Analytics →
+                  </button>
+                </div>
               </div>
 
               {#if effectiveChartMode === 'cashflow'}
-                <svg
-                  viewBox="0 0 {cashflowChart.W} {cashflowChart.H}"
-                  class="h-[166px] w-full overflow-visible"
-                  role="img"
-                  aria-label="Monthly cashflow chart"
-                  onmouseleave={() => (hoveredMonthIdx = null)}
-                >
-                  <defs>
-                    <pattern
-                      id="ink-hatch"
-                      width="5"
-                      height="5"
-                      patternUnits="userSpaceOnUse"
-                      patternTransform="rotate(45)"
-                    >
-                      <rect width="5" height="5" fill="var(--bg-paper)" />
-                      <line
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="5"
-                        stroke="var(--text-primary)"
-                        stroke-width="1.35"
-                      />
-                    </pattern>
-                  </defs>
-
-                  {#each cashflowChart.grids as g (g.y)}
-                    <line
-                      x1={cashflowChart.padL}
-                      y1={g.y}
-                      x2={cashflowChart.W - cashflowChart.padR}
-                      y2={g.y}
-                      stroke={g.isZero ? 'var(--border-strong)' : 'var(--border-default)'}
-                      stroke-width="1"
-                      stroke-dasharray={g.isZero ? undefined : '2 3'}
-                    />
-                    <text
-                      x={cashflowChart.padL - 8}
-                      y={g.y + 3.5}
-                      text-anchor="end"
-                      fill="var(--text-muted)"
-                      font-size="10"
-                      class="num"
-                    >
-                      {g.label}
-                    </text>
-                  {/each}
-
-                  {#each cashflowChart.bars as bar (bar.point.month)}
-                    {@const dimmed = hoveredMonthIdx !== null && hoveredMonthIdx !== bar.idx}
-                    <g
-                      class="cursor-pointer"
-                      role="button"
-                      tabindex="0"
-                      aria-label="Filter to {bar.point.month}"
-                      onmouseenter={() => (hoveredMonthIdx = bar.idx)}
-                      onclick={() => selectChartMonth(bar.point.month)}
-                      onkeydown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          selectChartMonth(bar.point.month);
-                        }
-                      }}
-                    >
-                      <rect
-                        x={bar.slotX}
-                        y={0}
-                        width={bar.slotW}
-                        height={cashflowChart.H}
-                        fill="transparent"
-                      />
-                      {#if bar.incH > 0}
-                        <rect
-                          x={bar.incX}
-                          y={bar.incY}
-                          width={bar.barW}
-                          height={bar.incH}
-                          rx="0"
-                          fill="var(--semantic-positive)"
-                          opacity={dimmed ? '0.35' : '0.92'}
-                        />
-                      {/if}
-                      {#if bar.expH > 0}
-                        <rect
-                          x={bar.expX}
-                          y={bar.expY}
-                          width={bar.barW}
-                          height={bar.expH}
-                          rx="0"
-                          fill="url(#ink-hatch)"
-                          stroke="var(--text-primary)"
-                          stroke-width="1"
-                          opacity={dimmed ? '0.35' : '1'}
-                        />
-                      {/if}
-                      <text
-                        x={bar.cx}
-                        y={cashflowChart.H - 6}
-                        text-anchor="middle"
-                        fill={hoveredMonthIdx === bar.idx
-                          ? 'var(--text-primary)'
-                          : 'var(--text-muted)'}
-                        font-size="10"
-                        class="num"
-                      >
-                        {bar.label}
-                      </text>
-                    </g>
-                  {/each}
-                </svg>
+                <CashflowComboChart
+                  series={cashflowSeries}
+                  width={zone2Width}
+                  height={166}
+                  showSavingsRate={showRateOverlay}
+                  onSelectMonth={selectChartMonth}
+                />
               {:else if netWorthChart}
                 <svg
                   viewBox="0 0 {netWorthChart.W} {netWorthChart.H}"
@@ -648,6 +650,8 @@
                       role="button"
                       tabindex="0"
                       aria-label="Net worth for {pt.point.month}"
+                      onfocus={() => (hoveredMonthIdx = pt.idx)}
+                      onblur={() => (hoveredMonthIdx = null)}
                       onmouseenter={() => (hoveredMonthIdx = pt.idx)}
                       onclick={() => selectChartMonth(pt.point.month)}
                       onkeydown={(e) => {
@@ -657,27 +661,41 @@
                         }
                       }}
                     >
-                      <circle cx={pt.x} cy={pt.y} r="10" fill="transparent" />
-                      <rect
-                        x={pt.x - 3}
-                        y={pt.y - 3}
-                        width="6"
-                        height="6"
-                        rx="0"
-                        fill={isHovered ? 'var(--text-primary)' : 'var(--bg-paper)'}
-                        stroke="var(--text-primary)"
-                        stroke-width="1.5"
-                      />
-                      <text
-                        x={pt.x}
-                        y={netWorthChart.H - 6}
-                        text-anchor="middle"
-                        fill={isHovered ? 'var(--text-primary)' : 'var(--text-muted)'}
-                        font-size="10"
-                        class="num"
-                      >
-                        {pt.label}
-                      </text>
+                      {#if pt.y !== null}
+                        <circle cx={pt.x} cy={pt.y} r="10" fill="transparent" />
+                        <rect
+                          x={pt.x - 3}
+                          y={pt.y - 3}
+                          width="6"
+                          height="6"
+                          rx="0"
+                          fill={isHovered ? 'var(--text-primary)' : 'var(--bg-paper)'}
+                          stroke="var(--text-primary)"
+                          stroke-width="1.5"
+                        />
+                      {:else}
+                        <text
+                          x={pt.x}
+                          y={netWorthChart.H / 2}
+                          text-anchor="middle"
+                          class="num"
+                          fill="var(--semantic-negative)"
+                          font-size="10"
+                          aria-label="Unvalued">?</text
+                        >
+                      {/if}
+                      {#if pt.showTick}
+                        <text
+                          x={pt.x}
+                          y={netWorthChart.H - 6}
+                          text-anchor="middle"
+                          fill={isHovered ? 'var(--text-primary)' : 'var(--text-muted)'}
+                          font-size="10"
+                          class="num"
+                        >
+                          {pt.label}
+                        </text>
+                      {/if}
                     </g>
                   {/each}
                 </svg>
@@ -714,9 +732,22 @@
                   </button>
                 {/if}
               </div>
-              <span class="num text-[10px] uppercase tracking-[0.06em] text-ink-muted">
-                {effectiveBreakdownMode === 'expenses' ? flowTitle : `as of ${ov.asOfDate}`}
-              </span>
+              <div class="flex items-center gap-3">
+                <span class="num text-[10px] uppercase tracking-[0.06em] text-ink-muted">
+                  {effectiveBreakdownMode === 'expenses' ? flowTitle : `as of ${ov.asOfDate}`}
+                </span>
+                <button
+                  type="button"
+                  data-testid="dashboard-treemap-link"
+                  onclick={() => {
+                    void ledger.setAnalyticsBreakdownRoot(effectiveBreakdownMode);
+                    void ledger.openAnalytics('breakdown');
+                  }}
+                  class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
+                >
+                  Treemap →
+                </button>
+              </div>
             </div>
 
             {#if activeBreakdownItems.length === 0}
@@ -837,23 +868,36 @@
                     </thead>
                     <tbody class="divide-y divide-dashed divide-border/75">
                       {#each ov.fxQuotes as q (q.currency)}
+                        {@const isExpanded = expandedFxCurrency === q.currency}
                         <tr
                           data-testid={`fx-quote-row-${q.currency}`}
                           data-fx-empty={q.rate === null ? 'true' : 'false'}
-                          class="num"
+                          onclick={() => toggleFxRow(q.currency)}
+                          class="num group cursor-pointer {isExpanded
+                            ? 'bg-surface-selected'
+                            : 'hover:bg-surface-hover/55'}"
                         >
                           <td class="py-1.5 font-bold text-ink">
-                            <span class="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              aria-label="Toggle {q.currency} FX quote history"
+                              onclick={(e) => {
+                                e.stopPropagation();
+                                toggleFxRow(q.currency);
+                              }}
+                              class="inline-flex items-center gap-1 text-left font-bold text-ink group-hover:underline"
+                            >
                               <span>{q.currency}</span>
                               {#if q.isStale}
                                 <span
-                                  class="rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-1 text-[8.5px] font-bold uppercase text-warning"
+                                  class="rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-1 text-[9.5px] font-bold uppercase text-warning"
                                   title="Stale FX quote"
                                 >
                                   STALE
                                 </span>
                               {/if}
-                            </span>
+                            </button>
                           </td>
                           <td
                             class="ink-display py-1.5 text-right text-[13px] {q.rate === null
@@ -872,6 +916,27 @@
                             {q.quoteDate ?? ''}
                           </td>
                         </tr>
+                        {#if isExpanded}
+                          <tr data-testid={`fx-history-drawer-${q.currency}`}>
+                            <td colspan="3" class="pt-1 pb-2.5">
+                              {#if fxHistoryError}
+                                <div
+                                  class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1.5 text-[10px] text-negative"
+                                >
+                                  {fxHistoryError}
+                                </div>
+                              {:else if activeFxHistory && activeFxHistory.baseCurrency === q.currency}
+                                <FxHistoryChart history={activeFxHistory} />
+                              {:else if fxHistoryLoading}
+                                <div
+                                  class="rounded-[3px] border border-dashed border-border bg-paper px-2.5 py-4 text-center text-[10px] text-ink-muted"
+                                >
+                                  Loading {q.currency} history…
+                                </div>
+                              {/if}
+                            </td>
+                          </tr>
+                        {/if}
                       {/each}
                     </tbody>
                   </table>

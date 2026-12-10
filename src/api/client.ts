@@ -8,17 +8,25 @@
 
 import type { DemoHealthMode, DemoLedgerBackend } from './mockBackend';
 import type {
+  AccountRootType,
   AccountTreeNodeDto,
+  ActivityAnalyticsDto,
+  ActivityDimension,
   AutoBalanceOutcome,
   AutoBalanceRequest,
   AutocompleteCatalogDto,
   BatchMutationResultDto,
+  CashflowAnalyticsDto,
   CreateBalanceAssertionInput,
   CreateTransactionsBatchInput,
   EntityId,
+  FxHistoryDto,
+  HierarchyBreakdownDto,
   IsoDate,
   LedgerApi,
   MutationResultDto,
+  NetWorthAnalyticsDto,
+  NetWorthGroupBy,
   OverviewDto,
   RegisterArchiveIndexDto,
   RegisterArchiveIndexRequest,
@@ -48,6 +56,11 @@ export const TAURI_IPC_COMMANDS = {
   getWorkspaceSummary: 'get_workspace_summary',
   getOverview: 'get_overview',
   getAccountTree: 'get_account_tree',
+  getCashflowAnalytics: 'get_cashflow_analytics',
+  getHierarchyBreakdown: 'get_hierarchy_breakdown',
+  getNetWorthAnalytics: 'get_net_worth_analytics',
+  getActivityAnalytics: 'get_activity_analytics',
+  getFxHistory: 'get_fx_history',
   queryRegister: 'query_register',
   getRegisterArchiveIndex: 'get_register_archive_index',
   getRegisterFilterOptions: 'get_register_filter_options',
@@ -86,11 +99,13 @@ export class TauriLedgerClient implements LedgerApi {
     asOfDate?: IsoDate;
     month?: string;
     filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
   }): Promise<OverviewDto> {
     return this.invokeCmd(TAURI_IPC_COMMANDS.getOverview, {
       asOfDate: params?.asOfDate ?? null,
       month: params?.month ?? null,
       filter: params?.filter ?? null,
+      rangeMonths: params?.rangeMonths ?? null,
     });
   }
 
@@ -101,6 +116,76 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.getAccountTree, {
       asOfDate: params?.asOfDate ?? null,
       filter: params?.filter ?? null,
+    });
+  }
+
+  getCashflowAnalytics(params?: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    sankeyDepth?: number | null;
+  }): Promise<CashflowAnalyticsDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getCashflowAnalytics, {
+      asOfDate: params?.asOfDate ?? null,
+      filter: params?.filter ?? null,
+      rangeMonths: params?.rangeMonths ?? null,
+      sankeyDepth: params?.sankeyDepth ?? null,
+    });
+  }
+
+  getHierarchyBreakdown(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rootType: AccountRootType;
+  }): Promise<HierarchyBreakdownDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getHierarchyBreakdown, {
+      asOfDate: params.asOfDate ?? null,
+      filter: params.filter ?? null,
+      rootType: params.rootType,
+    });
+  }
+
+  getNetWorthAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    groupBy: NetWorthGroupBy;
+  }): Promise<NetWorthAnalyticsDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getNetWorthAnalytics, {
+      asOfDate: params.asOfDate ?? null,
+      filter: params.filter ?? null,
+      rangeMonths: params.rangeMonths ?? null,
+      groupBy: params.groupBy,
+    });
+  }
+
+  getActivityAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    year?: number | null;
+    dimension: ActivityDimension;
+    selectedProject?: string | null;
+    upcomingMonths?: number | null;
+  }): Promise<ActivityAnalyticsDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getActivityAnalytics, {
+      asOfDate: params.asOfDate ?? null,
+      filter: params.filter ?? null,
+      year: params.year ?? null,
+      dimension: params.dimension,
+      selectedProject: params.selectedProject ?? null,
+      upcomingMonths: params.upcomingMonths ?? null,
+    });
+  }
+
+  getFxHistory(params: {
+    currency: string;
+    asOfDate?: IsoDate;
+    rangeMonths?: number | null;
+  }): Promise<FxHistoryDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getFxHistory, {
+      currency: params.currency,
+      asOfDate: params.asOfDate ?? null,
+      rangeMonths: params.rangeMonths ?? null,
     });
   }
 
@@ -252,6 +337,7 @@ export class LazyDemoLedgerClient implements LedgerApi {
     asOfDate?: IsoDate;
     month?: string;
     filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
   }): Promise<OverviewDto> {
     return this.call((b) => b.getOverview(params));
   }
@@ -261,6 +347,51 @@ export class LazyDemoLedgerClient implements LedgerApi {
     filter?: RegisterFilter | null;
   }): Promise<AccountTreeNodeDto[]> {
     return this.call((b) => b.getAccountTree(params));
+  }
+
+  getCashflowAnalytics(params?: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    sankeyDepth?: number | null;
+  }): Promise<CashflowAnalyticsDto> {
+    return this.call((b) => b.getCashflowAnalytics(params));
+  }
+
+  getHierarchyBreakdown(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rootType: AccountRootType;
+  }): Promise<HierarchyBreakdownDto> {
+    return this.call((b) => b.getHierarchyBreakdown(params));
+  }
+
+  getNetWorthAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    groupBy: NetWorthGroupBy;
+  }): Promise<NetWorthAnalyticsDto> {
+    return this.call((b) => b.getNetWorthAnalytics(params));
+  }
+
+  getActivityAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    year?: number | null;
+    dimension: ActivityDimension;
+    selectedProject?: string | null;
+    upcomingMonths?: number | null;
+  }): Promise<ActivityAnalyticsDto> {
+    return this.call((b) => b.getActivityAnalytics(params));
+  }
+
+  getFxHistory(params: {
+    currency: string;
+    asOfDate?: IsoDate;
+    rangeMonths?: number | null;
+  }): Promise<FxHistoryDto> {
+    return this.call((b) => b.getFxHistory(params));
   }
 
   queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse> {

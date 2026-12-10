@@ -6,7 +6,9 @@
 import {
   addExact,
   compareExact,
-  convertDisplayFx,
+  computeReadOnlyRatio,
+  divRoundHalfToEven,
+  isWithinI128,
   DecimalOverflowError,
   defaultDisplayDecimals,
   formatExactDecimal,
@@ -19,63 +21,91 @@ import {
   parseExactDecimalResult,
   parsePostingAmount,
   parsePostingAmountResult,
-  roundDisplayDecimal,
   subExact,
   ZERO_DECIMAL,
   type ExactDecimal,
 } from '../lib/decimal';
-import { currentMonthIso, daysBetweenIso, isValidIsoDate, todayIso } from '../lib/date';
+import {
+  currentMonthIso,
+  daysBetweenIso,
+  isValidIsoDate,
+  nudgeIsoDateMonths,
+  todayIso,
+} from '../lib/date';
 import {
   accountRootType,
+  detectKnownOwners,
   DISPLAY_NEGATED_ROOTS,
   ROOT_LABEL,
   ROOT_ORDER,
 } from '../lib/ledger/account';
 import { evaluateAutoBalanceDraft } from '../lib/ledger/autoBalance';
 import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
-import type {
-  AccountDto,
-  AccountRootType,
-  AccountTreeNodeDto,
-  AutoBalanceOutcome,
-  AutoBalanceRequest,
-  AutocompleteCatalogDto,
-  BatchMutationResultDto,
-  BalanceAssertionStatusDto,
-  CreateBalanceAssertionInput,
-  CreateTransactionsBatchInput,
-  CurrencyAmount,
-  DashboardCategoryItemDto,
-  DashboardMonthPointDto,
-  DiagnosticDto,
-  EntityId,
-  FxQuoteDisplayDto,
-  IsoDate,
-  LedgerApi,
-  MutationResultDto,
-  OverviewDto,
-  PostingDto,
-  ProjectDto,
-  RegisterArchiveIndexDto,
-  RegisterArchiveIndexRequest,
-  RegisterFilter,
-  RegisterFilterOptions,
-  RegisterMonthBucketDto,
-  RegisterPageRequest,
-  RegisterPageResponse,
-  RegisterRowDto,
-  SnapshotPublishedEvent,
-  SyncFxRatesResultDto,
-  SyncedFxRateDto,
-  TagDto,
-  TransactionDto,
-  UndoRedoResultDto,
-  UpsertTransactionInput,
-  ValuedTotalDto,
-  ValuationStatus,
-  WireDecimal,
-  WorkspaceHealthDto,
-  WorkspaceSummaryDto,
+import {
+  EMPTY_REGISTER_FILTER,
+  type AccountDto,
+  type AccountRootType,
+  type AccountTreeNodeDto,
+  type ActivityAnalyticsDto,
+  type ActivityDimension,
+  type AutoBalanceOutcome,
+  type AutoBalanceRequest,
+  type AutocompleteCatalogDto,
+  type BatchMutationResultDto,
+  type BalanceAssertionStatusDto,
+  type CashflowAnalyticsDto,
+  type CashflowMonthPointDto,
+  type CreateBalanceAssertionInput,
+  type CreateTransactionsBatchInput,
+  type CurrencyAmount,
+  type CurrencyExposureItemDto,
+  type DailyActivityCellDto,
+  type DashboardCategoryItemDto,
+  type DashboardMonthPointDto,
+  type DiagnosticDto,
+  type DimensionBreakdownItemDto,
+  type EntityId,
+  type FxHistoryDto,
+  type FxHistoryPointDto,
+  type FxQuoteDisplayDto,
+  type HierarchyBreakdownDto,
+  type HierarchyBreakdownNodeDto,
+  type IsoDate,
+  type LedgerApi,
+  type MutationResultDto,
+  type NetWorthAnalyticsDto,
+  type NetWorthGroupBy,
+  type NetWorthSeriesPointDto,
+  type OverviewDto,
+  type PostingDto,
+  type ProjectDayPointDto,
+  type ProjectDetailSeriesDto,
+  type ProjectDto,
+  type RegisterArchiveIndexDto,
+  type RegisterArchiveIndexRequest,
+  type RegisterFilter,
+  type RegisterFilterOptions,
+  type RegisterMonthBucketDto,
+  type RegisterPageRequest,
+  type RegisterPageResponse,
+  type RegisterRowDto,
+  type SankeyLinkDto,
+  type SankeyNodeDto,
+  type SeriesKeyDto,
+  type SeriesSliceDto,
+  type SnapshotPublishedEvent,
+  type SyncFxRatesResultDto,
+  type SyncedFxRateDto,
+  type TagDto,
+  type TransactionDto,
+  type UndoRedoResultDto,
+  type UpcomingCommitmentMonthDto,
+  type UpsertTransactionInput,
+  type ValuedTotalDto,
+  type ValuationStatus,
+  type WireDecimal,
+  type WorkspaceHealthDto,
+  type WorkspaceSummaryDto,
 } from './types';
 import {
   buildInitialAccounts,
@@ -107,7 +137,7 @@ interface TransactionCatalogAdditions {
 
 export type DemoHealthMode = 'healthy' | 'sync-conflict' | 'lkg-invalid';
 
-const STALE_FX_DAYS = 14;
+const STALE_FX_DAYS = 7;
 const TRADING_PREFIX = 'Equity:Trading:';
 
 let lastGeneratedId = 0;
@@ -190,49 +220,22 @@ function mapToSortedCurrencyAmounts(
   return formatCurrencyMap(map, { negateForDisplay, omitZero: true, padDisplayDecimals: true });
 }
 
-function combineValuationStatus(
-  a: ValuedTotalDto,
-  b: ValuedTotalDto,
-  displayCurrency: string,
-  nativeBreakdown: CurrencyAmount[],
-  computeAmount: (amtA: ExactDecimal, amtB: ExactDecimal) => ExactDecimal,
-): ValuedTotalDto {
-  const targetScale = defaultDisplayDecimals(displayCurrency);
-  const missingCurrencies = [...new Set([...a.missingCurrencies, ...b.missingCurrencies])].sort();
-  const staleCurrencies = [...new Set([...a.staleCurrencies, ...b.staleCurrencies])].sort();
+interface DisplayRate {
+  numerator: bigint;
+  denominator: bigint;
+  directWire?: string;
+  date: IsoDate;
+}
 
-  let oldestQuoteDate: IsoDate | null = null;
-  for (const d of [a.oldestQuoteDate, b.oldestQuoteDate]) {
-    if (d && (!oldestQuoteDate || d < oldestQuoteDate)) {
-      oldestQuoteDate = d;
-    }
+function roundedRatio(numerator: bigint, denominator: bigint, scale: number): string {
+  let mantissa = divRoundHalfToEven(numerator * 10n ** BigInt(scale), denominator);
+  const minDecimals = scale;
+  while (scale > 0 && mantissa % 10n === 0n) {
+    mantissa /= 10n;
+    scale--;
   }
-
-  let status: ValuationStatus = 'complete';
-  if (a.status === 'unvalued' || b.status === 'unvalued') {
-    status = 'unvalued';
-  } else if (missingCurrencies.length > 0) {
-    status = 'partial';
-  } else if (staleCurrencies.length > 0) {
-    status = 'stale';
-  }
-
-  let amount: WireDecimal | null = null;
-  if (status !== 'unvalued' && a.amount !== null && b.amount !== null) {
-    const pa = parseExactDecimal(a.amount)!;
-    const pb = parseExactDecimal(b.amount)!;
-    amount = formatExactDecimal(computeAmount(pa, pb), targetScale);
-  }
-
-  return {
-    displayCurrency,
-    amount,
-    status,
-    oldestQuoteDate,
-    missingCurrencies,
-    staleCurrencies,
-    nativeBreakdown,
-  };
+  if (!isWithinI128(mantissa)) throw new DecimalOverflowError('Display amount overflow');
+  return formatExactDecimal({ mantissa, scale }, minDecimals);
 }
 
 export class DemoLedgerBackend implements LedgerApi {
@@ -250,6 +253,8 @@ export class DemoLedgerBackend implements LedgerApi {
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
   private healthMode: DemoHealthMode = 'healthy';
+  private ownerMode = false;
+  private ownerEmojis: Record<string, string> = {};
   private listeners = new Set<{
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
@@ -429,16 +434,33 @@ export class DemoLedgerBackend implements LedgerApi {
     return results;
   }
 
-  private lookupFxQuote(currency: string, asOfDate: IsoDate): FxQuote | null {
-    let best: FxQuote | null = null;
-    for (const q of this.fxQuotes) {
-      if (q.base === currency && q.quote === this.displayCurrency && q.date <= asOfDate) {
-        if (!best || q.date > best.date) {
-          best = q;
-        }
+  private lookupFxQuote(currency: string, asOfDate: IsoDate): DisplayRate | null {
+    const hop = (from: string, to: string): DisplayRate | null => {
+      let best: FxQuote | null = null;
+      for (const quote of this.fxQuotes) {
+        const direct = quote.base === from && quote.quote === to;
+        const inverse = quote.base === to && quote.quote === from;
+        if ((!direct && !inverse) || quote.date > asOfDate) continue;
+        if (!best || quote.date > best.date || (quote.date === best.date && direct)) best = quote;
       }
-    }
-    return best;
+      if (!best) return null;
+      const value = parseExactDecimal(best.rate)!;
+      const unit = 10n ** BigInt(value.scale);
+      return best.base === from
+        ? { numerator: value.mantissa, denominator: unit, date: best.date, directWire: best.rate }
+        : { numerator: unit, denominator: value.mantissa, date: best.date };
+    };
+    const direct = hop(currency, this.displayCurrency);
+    if (direct || currency === 'USD' || this.displayCurrency === 'USD') return direct;
+    const first = hop(currency, 'USD');
+    const second = hop('USD', this.displayCurrency);
+    return first && second
+      ? {
+          numerator: first.numerator * second.numerator,
+          denominator: first.denominator * second.denominator,
+          date: first.date < second.date ? first.date : second.date,
+        }
+      : null;
   }
 
   private valueCurrencyMap(
@@ -449,7 +471,8 @@ export class DemoLedgerBackend implements LedgerApi {
     const targetScale = defaultDisplayDecimals(this.displayCurrency);
     const nativeBreakdown = mapToSortedCurrencyAmounts(rawMap, negateForDisplay);
 
-    let total: ExactDecimal = ZERO_DECIMAL;
+    let numerator = 0n;
+    let denominator = 1n;
     let valuedCount = 0;
     const missingCurrencies: string[] = [];
     const staleCurrencies: string[] = [];
@@ -461,27 +484,24 @@ export class DemoLedgerBackend implements LedgerApi {
       if (isZeroExact(rawVal)) continue;
       const adjusted = negateForDisplay ? negExact(rawVal) : rawVal;
 
-      if (currency === this.displayCurrency) {
-        // Apply display banker's rounding consistently to base currency as well (§6.2)
-        const roundedBase = roundDisplayDecimal(adjusted, targetScale);
-        total = addExact(total, roundedBase);
-        valuedCount++;
-        continue;
-      }
-
-      const quote = this.lookupFxQuote(currency, asOfDate);
+      const identity = currency === this.displayCurrency;
+      const quote = identity
+        ? { numerator: 1n, denominator: 1n, date: asOfDate }
+        : this.lookupFxQuote(currency, asOfDate);
       if (!quote) {
         missingCurrencies.push(currency);
         continue;
       }
-
-      const convertedWire = convertDisplayFx(formatExactDecimal(adjusted), quote.rate, targetScale);
-      const convertedRes = parseExactDecimalResult(convertedWire);
-      if (!convertedRes.ok) {
-        throw new DecimalOverflowError(convertedRes.message);
+      const legNumerator = adjusted.mantissa * quote.numerator;
+      const legDenominator = 10n ** BigInt(adjusted.scale) * quote.denominator;
+      if (denominator === legDenominator) {
+        numerator += legNumerator;
+      } else {
+        numerator = numerator * legDenominator + legNumerator * denominator;
+        denominator *= legDenominator;
       }
-      total = addExact(total, convertedRes.value);
       valuedCount++;
+      if (identity) continue;
 
       if (!oldestQuoteDate || quote.date < oldestQuoteDate) {
         oldestQuoteDate = quote.date;
@@ -502,7 +522,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
     return {
       displayCurrency: this.displayCurrency,
-      amount: status === 'unvalued' ? null : formatExactDecimal(total, targetScale),
+      amount: status === 'unvalued' ? null : roundedRatio(numerator, denominator, targetScale),
       status,
       oldestQuoteDate,
       missingCurrencies: [...new Set(missingCurrencies)].sort(),
@@ -524,8 +544,8 @@ export class DemoLedgerBackend implements LedgerApi {
       canRedo: this.redoStack.length > 0,
       undoLabel: topUndo?.label ?? null,
       redoLabel: topRedo?.label ?? null,
-      ownerMode: false,
-      ownerEmojis: {},
+      ownerMode: this.ownerMode,
+      ownerEmojis: this.ownerMode ? { ...this.ownerEmojis } : {},
       health: this.computeHealth(),
     };
   }
@@ -563,9 +583,24 @@ export class DemoLedgerBackend implements LedgerApi {
     return { year: nextYear, month: nextMonth };
   }
 
-  private dashboardMonthWindow(
+  private earliestTxDateUpTo(endDate: IsoDate): IsoDate | null {
+    let earliest: IsoDate | null = null;
+    for (const tx of this.transactions) {
+      if (tx.date <= endDate && (!earliest || tx.date < earliest)) {
+        earliest = tx.date;
+      }
+    }
+    return earliest;
+  }
+
+  private buildMonthWindow(
     endDate: IsoDate,
     dateFrom: IsoDate | null,
+    rangeMonths: number | null | undefined,
+    defaultMonths: number,
+    minMonths: number,
+    dateFromCap: number,
+    emptyAllMonths = minMonths,
   ): { year: number; month: number; label: string; start: IsoDate; end: IsoDate }[] {
     const [endYStr, endMStr] = endDate.split('-');
     const endY = Number(endYStr);
@@ -578,23 +613,48 @@ export class DemoLedgerBackend implements LedgerApi {
       end: this.monthEndIso(y, m),
     });
 
+    let count: number;
     if (dateFrom && dateFrom <= endDate) {
-      const [startYStr, startMStr] = dateFrom.split('-');
-      let cur = { year: Number(startYStr), month: Number(startMStr) };
-      const out: ReturnType<typeof makeEntry>[] = [];
-      while (cur.year < endY || (cur.year === endY && cur.month <= endM)) {
-        out.push(makeEntry(cur.year, cur.month));
-        cur = this.stepYearMonth(cur.year, cur.month, 1);
+      const [year, month] = dateFrom.split('-').map(Number);
+      const span = (endY - year!) * 12 + endM - month! + 1;
+      count = Math.max(minMonths, Math.min(dateFromCap, span));
+    } else if (rangeMonths == null) {
+      count = Math.max(minMonths, Math.min(60, defaultMonths));
+    } else if (rangeMonths === 0 || rangeMonths >= 60) {
+      const earliest = this.earliestTxDateUpTo(endDate);
+      if (earliest) {
+        const [sY, sM] = earliest.split('-').map(Number);
+        const span = (endY - sY!) * 12 + (endM - sM!) + 1;
+        count = Math.max(minMonths, Math.min(60, span));
+      } else {
+        count = emptyAllMonths;
       }
-      return out.length > 12 ? out.slice(out.length - 12) : out;
+    } else {
+      count = Math.max(minMonths, Math.min(60, Math.floor(rangeMonths)));
     }
 
     const out: ReturnType<typeof makeEntry>[] = [];
-    for (let offset = 5; offset >= 0; offset--) {
+    for (let offset = count - 1; offset >= 0; offset--) {
       const ym = this.stepYearMonth(endY, endM, -offset);
       out.push(makeEntry(ym.year, ym.month));
     }
     return out;
+  }
+
+  private dashboardMonthWindow(
+    endDate: IsoDate,
+    dateFrom: IsoDate | null,
+    rangeMonths?: number | null,
+  ): { year: number; month: number; label: string; start: IsoDate; end: IsoDate }[] {
+    return this.buildMonthWindow(
+      endDate,
+      dateFrom,
+      rangeMonths === 0 ? 1 : rangeMonths,
+      6,
+      1,
+      12,
+      6,
+    );
   }
 
   private computeFilteredPostingBalances(filter: RegisterFilter): {
@@ -672,38 +732,41 @@ export class DemoLedgerBackend implements LedgerApi {
     return ranked.slice(0, limit).map((r) => r.dto);
   }
 
-  private reconcileNetWorthValued(
-    assets: ValuedTotalDto,
-    liabilities: ValuedTotalDto,
-    netWorthRaw: Map<string, ExactDecimal>,
+  private reconcileDifference(
+    lhs: ValuedTotalDto,
+    rhs: ValuedTotalDto,
+    difference: Map<string, ExactDecimal>,
     asOfDate: IsoDate,
   ): ValuedTotalDto {
-    const netWorthFromNet = this.valueCurrencyMap(netWorthRaw, asOfDate, false);
-    const targetScale = defaultDisplayDecimals(this.displayCurrency);
-    if (
-      netWorthFromNet.status !== 'unvalued' &&
-      assets.status !== 'unvalued' &&
-      liabilities.status !== 'unvalued' &&
-      assets.missingCurrencies.length === netWorthFromNet.missingCurrencies.length &&
-      liabilities.missingCurrencies.length === netWorthFromNet.missingCurrencies.length &&
-      assets.amount !== null &&
-      liabilities.amount !== null
-    ) {
-      return {
-        ...netWorthFromNet,
-        amount: formatExactDecimal(
-          subExact(parseExactDecimal(assets.amount)!, parseExactDecimal(liabilities.amount)!),
-          targetScale,
-        ),
-      };
-    }
-    return netWorthFromNet;
+    const net = this.valueCurrencyMap(difference, asOfDate, false);
+    if (net.amount === null || lhs.amount === null || rhs.amount === null) return net;
+    const staleCurrencies = [
+      ...new Set([...lhs.staleCurrencies, ...rhs.staleCurrencies, ...net.staleCurrencies]),
+    ].sort();
+    const dates = [lhs.oldestQuoteDate, rhs.oldestQuoteDate, net.oldestQuoteDate]
+      .filter((d): d is string => !!d)
+      .sort();
+    return {
+      ...net,
+      amount: formatExactDecimal(
+        subExact(parseExactDecimal(lhs.amount)!, parseExactDecimal(rhs.amount)!),
+        defaultDisplayDecimals(this.displayCurrency),
+      ),
+      status: net.missingCurrencies.length
+        ? 'partial'
+        : staleCurrencies.length
+          ? 'stale'
+          : 'complete',
+      oldestQuoteDate: dates[0] ?? null,
+      staleCurrencies,
+    };
   }
 
   async getOverview(params?: {
     asOfDate?: IsoDate;
     month?: string;
     filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
   }): Promise<OverviewDto> {
     const filter = params?.filter ?? null;
     const hasSlice = this.hasSlicePredicates(filter);
@@ -828,20 +891,19 @@ export class DemoLedgerBackend implements LedgerApi {
 
     const assets = this.valueCurrencyMap(assetsRaw, asOfDate, false);
     const liabilities = this.valueCurrencyMap(liabilitiesRaw, asOfDate, true);
-    const netWorth = this.reconcileNetWorthValued(assets, liabilities, netWorthRaw, asOfDate);
+    const netWorth = this.reconcileDifference(assets, liabilities, netWorthRaw, asOfDate);
 
     const monthlyIncome = this.valueCurrencyMap(monthlyIncomeRaw, asOfDate, true);
     const monthlyExpenses = this.valueCurrencyMap(monthlyExpensesRaw, asOfDate, false);
-    const monthlyNetSavings = combineValuationStatus(
+    const monthlyNetSavings = this.reconcileDifference(
       monthlyIncome,
       monthlyExpenses,
-      this.displayCurrency,
-      mapToSortedCurrencyAmounts(monthlySavingsRaw, false),
-      (inc, exp) => subExact(inc, exp),
+      monthlySavingsRaw,
+      asOfDate,
     );
 
-    // Monthly series (6 months by default, up to 12 when dateFrom spans more)
-    const monthWindow = this.dashboardMonthWindow(asOfDate, filterDateFrom);
+    // Monthly series (6 months by default, up to 12 when dateFrom spans more, or rangeMonths when set)
+    const monthWindow = this.dashboardMonthWindow(asOfDate, filterDateFrom, params?.rangeMonths);
     const monthlySeries: DashboardMonthPointDto[] = monthWindow.map((mw) => {
       const mFrom = filterDateFrom && filterDateFrom > mw.start ? filterDateFrom : mw.start;
       const mTo = mw.end < asOfDate ? mw.end : asOfDate;
@@ -919,16 +981,10 @@ export class DemoLedgerBackend implements LedgerApi {
 
       const incV = this.valueCurrencyMap(mIncRaw, mTo, true);
       const expV = this.valueCurrencyMap(mExpRaw, mTo, false);
-      const savV = combineValuationStatus(
-        incV,
-        expV,
-        this.displayCurrency,
-        mapToSortedCurrencyAmounts(mSavRaw, false),
-        (inc, exp) => subExact(inc, exp),
-      );
+      const savV = this.reconcileDifference(incV, expV, mSavRaw, mTo);
       const aV = this.valueCurrencyMap(mAssetsRaw, mTo, false);
       const lV = this.valueCurrencyMap(mLiabRaw, mTo, true);
-      const nwV = this.reconcileNetWorthValued(aV, lV, mNwRaw, mTo);
+      const nwV = this.reconcileDifference(aV, lV, mNwRaw, mTo);
 
       return {
         month: mw.label,
@@ -987,20 +1043,35 @@ export class DemoLedgerBackend implements LedgerApi {
         })
       : [];
 
-    const allTotals = [assets, liabilities, netWorth, monthlyIncome, monthlyExpenses];
+    const allTotals = [
+      assets,
+      liabilities,
+      netWorth,
+      monthlyIncome,
+      monthlyExpenses,
+      monthlyNetSavings,
+    ];
     const missingFxCurrencies = [...new Set(allTotals.flatMap((t) => t.missingCurrencies))].sort();
     const staleFxCurrencies = [...new Set(allTotals.flatMap((t) => t.staleCurrencies))].sort();
     let oldestFxDate: IsoDate | null = null;
+    let anyUnvalued = false;
+    let anyPartial = false;
+    let anyValuedNonzero = false;
     for (const t of allTotals) {
+      if (t.nativeBreakdown.length > 0 && t.amount !== null) {
+        anyValuedNonzero = true;
+      }
       if (t.oldestQuoteDate && (!oldestFxDate || t.oldestQuoteDate < oldestFxDate)) {
         oldestFxDate = t.oldestQuoteDate;
       }
+      if (t.status === 'unvalued') anyUnvalued = true;
+      else if (t.status === 'partial') anyPartial = true;
     }
 
     let fxCoverageStatus: ValuationStatus = 'complete';
-    if (allTotals.some((t) => t.status === 'unvalued')) {
+    if (anyUnvalued && !anyValuedNonzero) {
       fxCoverageStatus = 'unvalued';
-    } else if (missingFxCurrencies.length > 0) {
+    } else if (anyPartial || missingFxCurrencies.length > 0) {
       fxCoverageStatus = 'partial';
     } else if (staleFxCurrencies.length > 0) {
       fxCoverageStatus = 'stale';
@@ -1014,7 +1085,13 @@ export class DemoLedgerBackend implements LedgerApi {
         }
         return {
           currency,
-          rate: quote.rate,
+          rate:
+            quote.directWire ??
+            (() => {
+              const rate = Number(quote.numerator) / Number(quote.denominator);
+              const scale = rate >= 0.01 ? 6 : rate >= 0.0001 ? 8 : 12;
+              return roundedRatio(quote.numerator, quote.denominator, scale).replace(/\.?0+$/, '');
+            })(),
           quoteDate: quote.date,
           isStale: daysBetweenIso(quote.date, asOfDate) > STALE_FX_DAYS,
         };
@@ -2397,6 +2474,1517 @@ export class DemoLedgerBackend implements LedgerApi {
       rates,
       snapshotVersion: this.snapshotVersion,
       summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  setDemoOwnerConfig(ownerMode: boolean, ownerEmojis: Record<string, string> = {}): void {
+    this.ownerMode = ownerMode;
+    this.ownerEmojis = { ...ownerEmojis };
+    this.snapshotVersion++;
+    this.emitSnapshot();
+  }
+
+  private computeSavingsRatePct(income: ValuedTotalDto, netSavings: ValuedTotalDto): number | null {
+    if (
+      income.status === 'unvalued' ||
+      netSavings.status === 'unvalued' ||
+      income.amount === null ||
+      netSavings.amount === null
+    ) {
+      return null;
+    }
+    const inc = Number(income.amount);
+    const net = Number(netSavings.amount);
+    if (!Number.isFinite(inc) || inc <= 0 || !Number.isFinite(net)) return null;
+    return (Math.sign(net) * Math.round((Math.abs(net) / inc) * 1000)) / 10;
+  }
+
+  private positiveValuedExact(v: ValuedTotalDto): ExactDecimal | null {
+    if (v.status === 'unvalued' || v.amount === null) return null;
+    const parsed = parseExactDecimal(v.amount);
+    return parsed && isPositiveExact(parsed) ? parsed : null;
+  }
+
+  async getCashflowAnalytics(params?: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    sankeyDepth?: number | null;
+  }): Promise<CashflowAnalyticsDto> {
+    const filter = params?.filter ?? null;
+    const hasSlice = this.hasSlicePredicates(filter);
+    const filterDateFrom = filter?.dateFrom ?? null;
+    const asOfDate = filter?.dateTo ?? params?.asOfDate ?? todayIso();
+    const depthLimit = Math.max(1, Math.min(3, Math.floor(params?.sankeyDepth ?? 2)));
+    const targetScale = defaultDisplayDecimals(this.displayCurrency);
+
+    const monthWindow = this.buildMonthWindow(
+      asOfDate,
+      filterDateFrom,
+      params?.rangeMonths,
+      12,
+      1,
+      60,
+    );
+
+    let periodFrom: IsoDate | null;
+    const periodTo: IsoDate = asOfDate;
+    if (filterDateFrom) {
+      periodFrom = filterDateFrom;
+    } else if (hasSlice) {
+      periodFrom = null;
+    } else {
+      periodFrom = monthWindow[0]?.start ?? asOfDate;
+    }
+
+    const monthlySeries: CashflowMonthPointDto[] = monthWindow.map((mw) => {
+      const mFrom = filterDateFrom && filterDateFrom > mw.start ? filterDateFrom : mw.start;
+      const mTo = mw.end < asOfDate ? mw.end : asOfDate;
+      const mIncRaw = new Map<string, ExactDecimal>();
+      const mExpRaw = new Map<string, ExactDecimal>();
+      const mSavRaw = new Map<string, ExactDecimal>();
+
+      if (mFrom <= mTo) {
+        if (!hasSlice) {
+          for (const tx of this.transactions) {
+            if (tx.date < mFrom || tx.date > mTo) continue;
+            for (const p of tx.postings) {
+              const parsed = parsePostingAmount(p.amount);
+              if (!parsed) continue;
+              const root = rootFromAccountName(p.account);
+              if (root === 'income') {
+                addBalanceMap(mIncRaw, p.currency, parsed.sum);
+                addBalanceMap(mSavRaw, p.currency, negExact(parsed.sum));
+              } else if (root === 'expenses') {
+                addBalanceMap(mExpRaw, p.currency, parsed.sum);
+                addBalanceMap(mSavRaw, p.currency, negExact(parsed.sum));
+              }
+            }
+          }
+        } else {
+          const mSlice = this.computeFilteredPostingBalances({
+            ...(filter as RegisterFilter),
+            dateFrom: mFrom,
+            dateTo: mTo,
+          });
+          for (const [accName, currMap] of mSlice.balances.entries()) {
+            const root = rootFromAccountName(accName);
+            if (root === 'income' || root === 'expenses') {
+              for (const [c, v] of currMap.entries()) {
+                if (root === 'income') addBalanceMap(mIncRaw, c, v);
+                else addBalanceMap(mExpRaw, c, v);
+                addBalanceMap(mSavRaw, c, negExact(v));
+              }
+            }
+          }
+        }
+      }
+
+      const income = this.valueCurrencyMap(mIncRaw, mTo, true);
+      const expenses = this.valueCurrencyMap(mExpRaw, mTo, false);
+      const netSavings = this.reconcileDifference(income, expenses, mSavRaw, mTo);
+      return {
+        month: mw.label,
+        income,
+        expenses,
+        netSavings,
+        savingsRatePct: this.computeSavingsRatePct(income, netSavings),
+      };
+    });
+
+    const periodAccountMap = new Map<string, Map<string, ExactDecimal>>();
+    let matchedTxCount = 0;
+    if (!hasSlice) {
+      for (const tx of this.transactions) {
+        if (periodFrom && tx.date < periodFrom) continue;
+        if (tx.date > periodTo) continue;
+        matchedTxCount++;
+        for (const p of tx.postings) {
+          const parsed = parsePostingAmount(p.amount);
+          if (!parsed) continue;
+          let accMap = periodAccountMap.get(p.account);
+          if (!accMap) {
+            accMap = new Map();
+            periodAccountMap.set(p.account, accMap);
+          }
+          addBalanceMap(accMap, p.currency, parsed.sum);
+        }
+      }
+    } else {
+      const slice = this.computeFilteredPostingBalances({
+        ...(filter as RegisterFilter),
+        dateFrom: filterDateFrom,
+        dateTo: periodTo,
+      });
+      matchedTxCount = slice.matchedTxCount;
+      for (const [acc, map] of slice.balances.entries()) {
+        periodAccountMap.set(acc, map);
+      }
+    }
+
+    const totalIncRaw = new Map<string, ExactDecimal>();
+    const totalExpRaw = new Map<string, ExactDecimal>();
+    const totalSavRaw = new Map<string, ExactDecimal>();
+    const incomeRolled = new Map<string, Map<string, ExactDecimal>>();
+    const expenseRolled = new Map<string, Map<string, ExactDecimal>>();
+
+    for (const [accName, currMap] of periodAccountMap.entries()) {
+      const root = rootFromAccountName(accName);
+      if (root !== 'income' && root !== 'expenses') continue;
+      const parts = accName.split(':');
+      let bucket: Map<string, ExactDecimal> | null = null;
+      const getBucket = (): Map<string, ExactDecimal> | null => {
+        if (parts.length < 2) return null;
+        if (bucket) return bucket;
+        const subLen = Math.min(parts.length - 1, depthLimit);
+        const prefix = parts.slice(0, subLen + 1).join(':');
+        const targetRolled = root === 'income' ? incomeRolled : expenseRolled;
+        bucket = targetRolled.get(prefix) ?? null;
+        if (!bucket) {
+          bucket = new Map();
+          targetRolled.set(prefix, bucket);
+        }
+        return bucket;
+      };
+      for (const [c, v] of currMap.entries()) {
+        if (isZeroExact(v)) continue;
+        const targetBucket = getBucket();
+        if (root === 'income') {
+          addBalanceMap(totalIncRaw, c, v);
+          if (targetBucket) addBalanceMap(targetBucket, c, negExact(v));
+        } else {
+          addBalanceMap(totalExpRaw, c, v);
+          if (targetBucket) addBalanceMap(targetBucket, c, v);
+        }
+        addBalanceMap(totalSavRaw, c, negExact(v));
+      }
+    }
+
+    const totalIncome = this.valueCurrencyMap(totalIncRaw, asOfDate, true);
+    const totalExpenses = this.valueCurrencyMap(totalExpRaw, asOfDate, false);
+    const netSavings = this.reconcileDifference(totalIncome, totalExpenses, totalSavRaw, asOfDate);
+    const savingsRatePct = this.computeSavingsRatePct(totalIncome, netSavings);
+
+    // Sankey construction
+    const stripRoot = (name: string) => {
+      const idx = name.indexOf(':');
+      return idx >= 0 ? name.slice(idx + 1) : name;
+    };
+
+    const incomeItems: {
+      prefix: string;
+      pos: ExactDecimal;
+      dispMap: Map<string, ExactDecimal>;
+      valued: ValuedTotalDto;
+    }[] = [];
+    for (const [prefix, dispMap] of incomeRolled.entries()) {
+      const valued = this.valueCurrencyMap(dispMap, asOfDate, false);
+      const pos = this.positiveValuedExact(valued);
+      if (pos) incomeItems.push({ prefix, pos, dispMap, valued });
+    }
+    incomeItems.sort((a, b) => compareExact(b.pos, a.pos) || a.prefix.localeCompare(b.prefix));
+
+    const sankeyNodes: SankeyNodeDto[] = [];
+    const sankeyLinks: SankeyLinkDto[] = [];
+    const hubId = 'hub:total-inflow';
+
+    const keptIncome = incomeItems.slice(0, 8);
+    const tailIncome = incomeItems.slice(8);
+    let sumIn: ExactDecimal = ZERO_DECIMAL;
+
+    for (const item of keptIncome) {
+      const wire = formatExactDecimal(item.pos, targetScale);
+      const valued = { ...item.valued, amount: wire };
+      sumIn = addExact(sumIn, item.pos);
+      const depth = Math.max(1, item.prefix.split(':').length - 1);
+      const nodeId = `income:${item.prefix}`;
+      sankeyNodes.push({
+        id: nodeId,
+        label: stripRoot(item.prefix),
+        accountPrefix: item.prefix,
+        column: 'income',
+        depth,
+        total: valued,
+      });
+      sankeyLinks.push({
+        source: nodeId,
+        target: hubId,
+        value: wire,
+        total: valued,
+      });
+    }
+
+    if (tailIncome.length > 0) {
+      const otherMap = new Map<string, ExactDecimal>();
+      for (const item of tailIncome) {
+        for (const [c, v] of item.dispMap.entries()) addBalanceMap(otherMap, c, v);
+      }
+      const valued = this.valueCurrencyMap(otherMap, asOfDate, false);
+      const pos = this.positiveValuedExact(valued);
+      if (pos) {
+        const wire = formatExactDecimal(pos, targetScale);
+        const fixedVal = { ...valued, amount: wire };
+        sumIn = addExact(sumIn, pos);
+        const nodeId = 'income:other';
+        sankeyNodes.push({
+          id: nodeId,
+          label: 'Other Income',
+          accountPrefix: null,
+          column: 'income',
+          depth: 1,
+          total: fixedVal,
+        });
+        sankeyLinks.push({
+          source: nodeId,
+          target: hubId,
+          value: wire,
+          total: fixedVal,
+        });
+      }
+    }
+
+    interface ExpBucket {
+      segs: string[];
+      dispMap: Map<string, ExactDecimal>;
+      pos: ExactDecimal;
+    }
+
+    const expLeafBuckets: ExpBucket[] = [];
+    for (const [prefix, dispMap] of expenseRolled.entries()) {
+      const valued = this.valueCurrencyMap(dispMap, asOfDate, false);
+      const pos = this.positiveValuedExact(valued);
+      if (pos) {
+        expLeafBuckets.push({
+          segs: prefix.split(':').slice(1),
+          dispMap,
+          pos,
+        });
+      }
+    }
+
+    const expenseNodes: SankeyNodeDto[] = [];
+    const expenseLinks: SankeyLinkDto[] = [];
+
+    const buildExpLayer = (
+      items: ExpBucket[],
+      level: number,
+      parentNodeId: string,
+      parentPrefix: string,
+    ): ExactDecimal => {
+      const grouped = new Map<
+        string,
+        {
+          isDirect: boolean;
+          seg: string;
+          sum: ExactDecimal;
+          map: Map<string, ExactDecimal>;
+          items: ExpBucket[];
+        }
+      >();
+      for (const it of items) {
+        const seg = it.segs[level - 1];
+        const key = seg !== undefined ? `n:${seg}` : 'd:__direct__';
+        let g = grouped.get(key);
+        if (!g) {
+          g = {
+            isDirect: seg === undefined,
+            seg: seg ?? '(Direct)',
+            sum: ZERO_DECIMAL,
+            map: new Map(),
+            items: [],
+          };
+          grouped.set(key, g);
+        }
+        g.sum = addExact(g.sum, it.pos);
+        for (const [c, v] of it.dispMap.entries()) addBalanceMap(g.map, c, v);
+        g.items.push(it);
+      }
+
+      const candidates = [...grouped.values()]
+        .filter((g) => isPositiveExact(g.sum))
+        .sort((a, b) => compareExact(b.sum, a.sum) || a.seg.localeCompare(b.seg));
+
+      const kept = candidates.slice(0, 8);
+      const tail = candidates.slice(8);
+      let layerSum: ExactDecimal = ZERO_DECIMAL;
+
+      for (const g of kept) {
+        layerSum = addExact(layerSum, g.sum);
+        const wire = formatExactDecimal(g.sum, targetScale);
+        const fullPrefix = g.isDirect ? parentPrefix : `${parentPrefix}:${g.seg}`;
+        const nodeId = g.isDirect
+          ? `expense-direct:${level}:${parentPrefix}`
+          : `expense:${level}:${fullPrefix}`;
+        const label = g.isDirect ? `${stripRoot(parentPrefix)} (Direct)` : g.seg;
+        const valued = { ...this.valueCurrencyMap(g.map, asOfDate, false), amount: wire };
+
+        expenseNodes.push({
+          id: nodeId,
+          label,
+          accountPrefix: fullPrefix,
+          column: 'expense',
+          depth: level,
+          total: valued,
+        });
+        expenseLinks.push({
+          source: parentNodeId,
+          target: nodeId,
+          value: wire,
+          total: valued,
+        });
+
+        const hasDeeper =
+          !g.isDirect && level < depthLimit && g.items.some((it) => it.segs.length > level);
+        if (hasDeeper) {
+          buildExpLayer(g.items, level + 1, nodeId, fullPrefix);
+        }
+      }
+
+      if (tail.length > 0) {
+        let otherSum: ExactDecimal = ZERO_DECIMAL;
+        const otherMap = new Map<string, ExactDecimal>();
+        for (const g of tail) {
+          otherSum = addExact(otherSum, g.sum);
+          for (const [c, v] of g.map.entries()) addBalanceMap(otherMap, c, v);
+        }
+        if (isPositiveExact(otherSum)) {
+          layerSum = addExact(layerSum, otherSum);
+          const wire = formatExactDecimal(otherSum, targetScale);
+          const nodeId = `expense-other:${level}:${parentPrefix}`;
+          const label = level === 1 ? 'Other Expenses' : 'Other';
+          const valued = { ...this.valueCurrencyMap(otherMap, asOfDate, false), amount: wire };
+          expenseNodes.push({
+            id: nodeId,
+            label,
+            accountPrefix: null,
+            column: 'expense',
+            depth: level,
+            total: valued,
+          });
+          expenseLinks.push({
+            source: parentNodeId,
+            target: nodeId,
+            value: wire,
+            total: valued,
+          });
+        }
+      }
+
+      return layerSum;
+    };
+
+    let sumOutExp = buildExpLayer(expLeafBuckets, 1, hubId, 'Expenses');
+
+    // Ribbons are positive magnitudes. Refunds and reversals run in the opposite
+    // direction, including any cent difference from rounding the portfolio once.
+    const auditedNet = netSavings.amount === null ? null : parseExactDecimal(netSavings.amount);
+    if (auditedNet) {
+      const adjustment = subExact(auditedNet, subExact(sumIn, sumOutExp));
+      if (!isZeroExact(adjustment)) {
+        const inflow = isPositiveExact(adjustment);
+        const value = inflow ? adjustment : negExact(adjustment);
+        const wire = formatExactDecimal(value, targetScale);
+        const id = 'adjustment:cashflow';
+        const total = { ...netSavings, amount: wire, nativeBreakdown: [] };
+        sankeyNodes.push({
+          id,
+          label: inflow ? 'Refunds / adjustments' : 'Reversals / adjustments',
+          accountPrefix: null,
+          depth: 1,
+          column: inflow ? 'income' : 'expense',
+          total,
+        });
+        sankeyLinks.push({
+          source: inflow ? id : hubId,
+          target: inflow ? hubId : id,
+          value: wire,
+          total,
+        });
+        if (inflow) sumIn = addExact(sumIn, value);
+        else sumOutExp = addExact(sumOutExp, value);
+      }
+    }
+    if (isPositiveExact(sumIn) || isPositiveExact(sumOutExp)) {
+      const cmp = compareExact(sumIn, sumOutExp);
+      const hubAmount = cmp >= 0 ? sumIn : sumOutExp;
+      const hubWire = formatExactDecimal(hubAmount, targetScale);
+
+      if (cmp < 0 && auditedNet) {
+        const drawdown = subExact(sumOutExp, sumIn);
+        const ddWire = formatExactDecimal(drawdown, targetScale);
+        const ddTotal: ValuedTotalDto = {
+          ...netSavings,
+          amount: ddWire,
+          nativeBreakdown: netSavings.nativeBreakdown.map((entry) => ({
+            ...entry,
+            amount: formatExactDecimal(negExact(parseExactDecimal(entry.amount)!)),
+          })),
+        };
+        sankeyNodes.push({
+          id: 'income:drawdown',
+          label: 'Savings Drawdown',
+          accountPrefix: null,
+          column: 'income',
+          depth: 1,
+          total: ddTotal,
+        });
+        sankeyLinks.push({
+          source: 'income:drawdown',
+          target: hubId,
+          value: ddWire,
+          total: ddTotal,
+        });
+      }
+
+      const baseHubTotal = cmp >= 0 ? totalIncome : totalExpenses;
+      sankeyNodes.push({
+        id: hubId,
+        label: 'Total Cashflow',
+        accountPrefix: null,
+        column: 'hub',
+        depth: 0,
+        total: {
+          ...baseHubTotal,
+          amount: hubWire,
+          status: baseHubTotal.status === 'unvalued' ? 'partial' : baseHubTotal.status,
+        },
+      });
+
+      sankeyNodes.push(...expenseNodes);
+      sankeyLinks.push(...expenseLinks);
+
+      if (cmp > 0 && auditedNet) {
+        const savings = subExact(sumIn, sumOutExp);
+        const savWire = formatExactDecimal(savings, targetScale);
+        const savTotal: ValuedTotalDto = {
+          ...netSavings,
+          amount: savWire,
+          status: netSavings.status === 'unvalued' ? 'partial' : netSavings.status,
+        };
+        sankeyNodes.push({
+          id: 'savings:net',
+          label: 'Net Savings',
+          accountPrefix: null,
+          column: 'savings',
+          depth: 1,
+          total: savTotal,
+        });
+        sankeyLinks.push({
+          source: hubId,
+          target: 'savings:net',
+          value: savWire,
+          total: savTotal,
+        });
+      }
+    } else {
+      sankeyNodes.length = 0;
+      sankeyLinks.length = 0;
+    }
+
+    return {
+      asOfDate,
+      periodFrom,
+      periodTo,
+      displayCurrency: this.displayCurrency,
+      isFiltered: hasSlice,
+      matchedTxCount,
+      totalIncome,
+      totalExpenses,
+      netSavings,
+      savingsRatePct,
+      monthlySeries,
+      sankeyNodes,
+      sankeyLinks,
+    };
+  }
+
+  async getHierarchyBreakdown(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rootType: AccountRootType;
+  }): Promise<HierarchyBreakdownDto> {
+    const filter = params.filter ?? null;
+    const hasSlice = this.hasSlicePredicates(filter);
+    const filterDateFrom = filter?.dateFrom ?? null;
+    const asOfDate = filter?.dateTo ?? params.asOfDate ?? todayIso();
+    const rootType = params.rootType;
+    const isFlow = rootType === 'expenses' || rootType === 'income';
+    const negate = DISPLAY_NEGATED_ROOTS.has(rootType);
+
+    const accumulateRange = (from: IsoDate | null, to: IsoDate) => {
+      const map = new Map<string, Map<string, ExactDecimal>>();
+      for (const tx of this.transactions) {
+        if (from && tx.date < from) continue;
+        if (tx.date > to) continue;
+        for (const p of tx.postings) {
+          const parsed = parsePostingAmount(p.amount);
+          if (!parsed) continue;
+          let accMap = map.get(p.account);
+          if (!accMap) {
+            accMap = new Map();
+            map.set(p.account, accMap);
+          }
+          addBalanceMap(accMap, p.currency, parsed.sum);
+        }
+      }
+      return map;
+    };
+
+    let rawAccountMap: Map<string, Map<string, ExactDecimal>>;
+    let periodFrom: IsoDate | null;
+
+    if (!isFlow) {
+      if (!hasSlice && !filterDateFrom) {
+        rawAccountMap = this.computeBalancesUpTo(asOfDate);
+        periodFrom = null;
+      } else if (hasSlice) {
+        rawAccountMap = this.computeFilteredPostingBalances({
+          ...(filter as RegisterFilter),
+          dateFrom: filterDateFrom,
+          dateTo: asOfDate,
+        }).balances;
+        periodFrom = filterDateFrom;
+      } else {
+        rawAccountMap = accumulateRange(filterDateFrom, asOfDate);
+        periodFrom = filterDateFrom;
+      }
+    } else if (filterDateFrom) {
+      rawAccountMap = hasSlice
+        ? this.computeFilteredPostingBalances({
+            ...(filter as RegisterFilter),
+            dateFrom: filterDateFrom,
+            dateTo: asOfDate,
+          }).balances
+        : accumulateRange(filterDateFrom, asOfDate);
+      periodFrom = filterDateFrom;
+    } else if (hasSlice) {
+      rawAccountMap = this.computeFilteredPostingBalances({
+        ...(filter as RegisterFilter),
+        dateFrom: null,
+        dateTo: asOfDate,
+      }).balances;
+      periodFrom = null;
+    } else {
+      const ytdStart = `${asOfDate.slice(0, 4)}-01-01`;
+      const ytdMap = accumulateRange(ytdStart, asOfDate);
+      const hasYtdActivity = this.transactions.some(
+        (tx) =>
+          tx.date >= ytdStart &&
+          tx.date <= asOfDate &&
+          tx.postings.some((p) => rootFromAccountName(p.account) === rootType),
+      );
+      if (hasYtdActivity) {
+        rawAccountMap = ytdMap;
+        periodFrom = ytdStart;
+      } else {
+        rawAccountMap = accumulateRange(null, asOfDate);
+        periodFrom = null;
+      }
+    }
+
+    interface MutableBreakNode {
+      account: string;
+      segment: string;
+      depth: number;
+      directDisp: Map<string, ExactDecimal>;
+      children: Map<string, MutableBreakNode>;
+    }
+
+    const rootLabel = ROOT_LABEL[rootType];
+    const rootMutable: MutableBreakNode = {
+      account: rootLabel,
+      segment: rootLabel,
+      depth: 0,
+      directDisp: new Map(),
+      children: new Map(),
+    };
+
+    for (const [accName, currMap] of rawAccountMap.entries()) {
+      if (rootFromAccountName(accName) !== rootType) continue;
+      const parts = accName.split(':');
+      let cursor = rootMutable;
+      let pathAcc = rootLabel;
+      for (let i = 1; i < parts.length; i++) {
+        const seg = parts[i]!;
+        pathAcc = `${pathAcc}:${seg}`;
+        let child = cursor.children.get(seg);
+        if (!child) {
+          child = {
+            account: pathAcc,
+            segment: seg,
+            depth: i,
+            directDisp: new Map(),
+            children: new Map(),
+          };
+          cursor.children.set(seg, child);
+        }
+        cursor = child;
+      }
+      for (const [c, v] of currMap.entries()) {
+        if (isZeroExact(v)) continue;
+        addBalanceMap(cursor.directDisp, c, negate ? negExact(v) : v);
+      }
+    }
+
+    const stripRoot = (name: string) => {
+      const idx = name.indexOf(':');
+      return idx >= 0 ? name.slice(idx + 1) : name;
+    };
+
+    const shouldInclude = (
+      dispMap: Map<string, ExactDecimal>,
+      valued: ValuedTotalDto,
+    ): { included: boolean; rank: ExactDecimal | null } => {
+      let hasAny = false;
+      for (const [, v] of dispMap.entries()) {
+        if (!isZeroExact(v)) hasAny = true;
+      }
+      if (!hasAny) return { included: false, rank: null };
+      if (valued.status === 'unvalued') {
+        return { included: hasAny, rank: null };
+      }
+      const pos = this.positiveValuedExact(valued);
+      return pos ? { included: true, rank: pos } : { included: false, rank: null };
+    };
+
+    const buildDtoNode = (
+      node: MutableBreakNode,
+    ): {
+      dto: HierarchyBreakdownNodeDto;
+      rollupDisp: Map<string, ExactDecimal>;
+      rank: ExactDecimal | null;
+    } | null => {
+      const directValued =
+        node.directDisp.size > 0 ? this.valueCurrencyMap(node.directDisp, asOfDate, false) : null;
+      const directCheck = directValued
+        ? shouldInclude(node.directDisp, directValued)
+        : { included: false, rank: null };
+
+      const builtChildren: {
+        dto: HierarchyBreakdownNodeDto;
+        rollupDisp: Map<string, ExactDecimal>;
+        rank: ExactDecimal | null;
+      }[] = [];
+
+      for (const child of node.children.values()) {
+        const built = buildDtoNode(child);
+        if (built) builtChildren.push(built);
+      }
+
+      if (node.depth > 0 && builtChildren.length === 0 && !directCheck.included) {
+        return null;
+      }
+
+      if (builtChildren.length > 0 && directCheck.included && directValued) {
+        builtChildren.push({
+          dto: {
+            account: node.account,
+            segment: '(Direct)',
+            label: '(Direct)',
+            depth: node.depth + 1,
+            isLeaf: true,
+            total: directValued,
+            sharePct: null,
+            children: [],
+          },
+          rollupDisp: new Map(node.directDisp),
+          rank: directCheck.rank,
+        });
+      }
+
+      builtChildren.sort((a, b) => {
+        if (a.rank && b.rank) {
+          return compareExact(b.rank, a.rank) || a.dto.segment.localeCompare(b.dto.segment);
+        }
+        if (a.rank) return -1;
+        if (b.rank) return 1;
+        return a.dto.segment.localeCompare(b.dto.segment);
+      });
+
+      let rollupDisp: Map<string, ExactDecimal>;
+      let total: ValuedTotalDto;
+      let rank: ExactDecimal | null;
+
+      if (builtChildren.length === 0) {
+        rollupDisp = new Map(node.directDisp);
+        total = directValued ?? this.valueCurrencyMap(new Map(), asOfDate, false);
+        rank = directCheck.rank;
+      } else {
+        rollupDisp = new Map();
+        for (const ch of builtChildren) {
+          for (const [c, v] of ch.rollupDisp.entries()) addBalanceMap(rollupDisp, c, v);
+        }
+        total = this.valueCurrencyMap(rollupDisp, asOfDate, false);
+        rank = this.positiveValuedExact(total);
+      }
+
+      return {
+        dto: {
+          account: node.account,
+          segment: node.segment,
+          label: node.depth === 0 ? node.account : stripRoot(node.account),
+          depth: node.depth,
+          isLeaf: builtChildren.length === 0,
+          total,
+          sharePct: null,
+          children: builtChildren.map((c) => c.dto),
+        },
+        rollupDisp,
+        rank,
+      };
+    };
+
+    const builtRoot = buildDtoNode(rootMutable)!;
+    const rootNum =
+      builtRoot.rank && builtRoot.dto.total.amount ? Number(builtRoot.dto.total.amount) : 0;
+
+    const assignShares = (n: HierarchyBreakdownNodeDto) => {
+      if (n.depth === 0) {
+        n.sharePct = rootNum > 0 ? 100 : null;
+      } else if (rootNum > 0 && n.total.status !== 'unvalued' && n.total.amount !== null) {
+        const val = Number(n.total.amount);
+        n.sharePct =
+          Number.isFinite(val) && val > 0
+            ? Math.min(100, Math.max(0, Math.round((val / rootNum) * 1000) / 10))
+            : null;
+      } else {
+        n.sharePct = null;
+      }
+      for (const ch of n.children) assignShares(ch);
+    };
+    assignShares(builtRoot.dto);
+
+    const exposureRanked: { rank: ExactDecimal | null; dto: CurrencyExposureItemDto }[] = [];
+    for (const [currency, amt] of builtRoot.rollupDisp.entries()) {
+      if (isZeroExact(amt)) continue;
+      const singleMap = new Map<string, ExactDecimal>([[currency, amt]]);
+      const valuedTotal = this.valueCurrencyMap(singleMap, asOfDate, false);
+      const rank = this.positiveValuedExact(valuedTotal);
+      const valNum = rank && valuedTotal.amount ? Number(valuedTotal.amount) : 0;
+      const sharePct =
+        rootNum > 0 && rank && Number.isFinite(valNum) && valNum > 0
+          ? Math.min(100, Math.max(0, Math.round((valNum / rootNum) * 1000) / 10))
+          : null;
+      const nativeAmount =
+        valuedTotal.nativeBreakdown[0]?.amount ??
+        formatExactDecimal(amt, defaultDisplayDecimals(currency));
+      exposureRanked.push({
+        rank,
+        dto: {
+          currency,
+          nativeAmount,
+          valuedTotal,
+          sharePct,
+        },
+      });
+    }
+
+    exposureRanked.sort((a, b) => {
+      if (a.rank && b.rank) {
+        return compareExact(b.rank, a.rank) || a.dto.currency.localeCompare(b.dto.currency);
+      }
+      if (a.rank) return -1;
+      if (b.rank) return 1;
+      return a.dto.currency.localeCompare(b.dto.currency);
+    });
+
+    return {
+      asOfDate,
+      periodFrom,
+      periodTo: asOfDate,
+      displayCurrency: this.displayCurrency,
+      rootType,
+      isFiltered: hasSlice,
+      root: builtRoot.dto,
+      currencyExposure: exposureRanked.map((e) => e.dto),
+    };
+  }
+
+  async getNetWorthAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    rangeMonths?: number | null;
+    groupBy: NetWorthGroupBy;
+  }): Promise<NetWorthAnalyticsDto> {
+    const filter = params.filter ?? null;
+    const hasSlice = this.hasSlicePredicates(filter);
+    const filterDateFrom = filter?.dateFrom ?? null;
+    const asOfDate = filter?.dateTo ?? params.asOfDate ?? todayIso();
+    const effectiveGroupBy: NetWorthGroupBy =
+      params.groupBy === 'owner' && !this.ownerMode ? 'category' : params.groupBy;
+    const knownOwners =
+      effectiveGroupBy === 'owner'
+        ? detectKnownOwners(this.accounts, this.ownerEmojis)
+        : new Set<string>();
+
+    const monthWindow = this.buildMonthWindow(
+      asOfDate,
+      filterDateFrom,
+      params.rangeMonths,
+      12,
+      2,
+      60,
+    );
+    const endDates = monthWindow.map((m) => (m.end < asOfDate ? m.end : asOfDate));
+
+    const ordered = this.transactions
+      .filter((tx) => tx.date <= asOfDate && (!hasSlice || this.matchesTxFilter(tx, filter!)))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    let cursor = 0;
+    const running = new Map<string, Map<string, ExactDecimal>>();
+    const monthTotals: {
+      assetsRaw: Map<string, ExactDecimal>;
+      liabRaw: Map<string, ExactDecimal>;
+      nwRaw: Map<string, ExactDecimal>;
+    }[] = [];
+
+    const assetMeta = new Map<string, { label: string; accountPrefix: string | null }>();
+    const liabMeta = new Map<string, { label: string; accountPrefix: string | null }>();
+    const monthAssetBuckets: Map<string, Map<string, ExactDecimal>>[] = [];
+    const monthLiabBuckets: Map<string, Map<string, ExactDecimal>>[] = [];
+
+    const classify = (
+      accName: string,
+      root: 'assets' | 'liabilities',
+    ): { key: string; label: string; accountPrefix: string | null } => {
+      const parts = accName.split(':');
+      const rootPrefix = ROOT_LABEL[root];
+      if (effectiveGroupBy === 'category') {
+        const seg = parts[1] ?? rootPrefix;
+        return { key: seg, label: seg, accountPrefix: `${rootPrefix}:${seg}` };
+      }
+      if (parts.length >= 3 && knownOwners.has(parts[1]!)) {
+        const owner = parts[1]!;
+        return { key: owner, label: owner, accountPrefix: `${rootPrefix}:${owner}` };
+      }
+      return { key: 'Shared', label: 'Shared', accountPrefix: null };
+    };
+
+    for (const to of endDates) {
+      while (cursor < ordered.length && ordered[cursor]!.date <= to) {
+        const tx = ordered[cursor++]!;
+        for (const posting of tx.postings) {
+          const root = rootFromAccountName(posting.account);
+          if (root !== 'assets' && root !== 'liabilities') continue;
+          if (hasSlice && !this.matchesPostingFilter(tx, posting, filter!)) continue;
+          const balance = running.get(posting.account) ?? new Map<string, ExactDecimal>();
+          addBalanceMap(balance, posting.currency, parsePostingAmount(posting.amount)!.sum);
+          running.set(posting.account, balance);
+        }
+      }
+      const assetsRaw = new Map<string, ExactDecimal>();
+      const liabRaw = new Map<string, ExactDecimal>();
+      const nwRaw = new Map<string, ExactDecimal>();
+      const aBuckets = new Map<string, Map<string, ExactDecimal>>();
+      const lBuckets = new Map<string, Map<string, ExactDecimal>>();
+      for (const [accName, currMap] of running.entries()) {
+        const root = rootFromAccountName(accName);
+        if (root !== 'assets' && root !== 'liabilities') continue;
+        if (![...currMap.values()].some((v) => !isZeroExact(v))) continue;
+        for (const [c, v] of currMap) {
+          addBalanceMap(root === 'assets' ? assetsRaw : liabRaw, c, v);
+          addBalanceMap(nwRaw, c, v);
+        }
+        const negate = root === 'liabilities';
+        if (effectiveGroupBy === 'currency') {
+          for (const [c, v] of currMap.entries()) {
+            if (isZeroExact(v)) continue;
+            const disp = negate ? negExact(v) : v;
+            const targetMeta = root === 'assets' ? assetMeta : liabMeta;
+            const targetBuckets = root === 'assets' ? aBuckets : lBuckets;
+            if (!targetMeta.has(c)) targetMeta.set(c, { label: c, accountPrefix: null });
+            let bMap = targetBuckets.get(c);
+            if (!bMap) {
+              bMap = new Map();
+              targetBuckets.set(c, bMap);
+            }
+            addBalanceMap(bMap, c, disp);
+          }
+        } else {
+          const info = classify(accName, root);
+          const targetMeta = root === 'assets' ? assetMeta : liabMeta;
+          const targetBuckets = root === 'assets' ? aBuckets : lBuckets;
+          if (!targetMeta.has(info.key)) {
+            targetMeta.set(info.key, { label: info.label, accountPrefix: info.accountPrefix });
+          }
+          let bMap = targetBuckets.get(info.key);
+          if (!bMap) {
+            bMap = new Map();
+            targetBuckets.set(info.key, bMap);
+          }
+          for (const [c, v] of currMap.entries()) {
+            if (isZeroExact(v)) continue;
+            addBalanceMap(bMap, c, negate ? negExact(v) : v);
+          }
+        }
+      }
+      monthTotals.push({ assetsRaw, liabRaw, nwRaw });
+      monthAssetBuckets.push(aBuckets);
+      monthLiabBuckets.push(lBuckets);
+    }
+
+    const selectTopKeys = (
+      meta: Map<string, { label: string; accountPrefix: string | null }>,
+      bucketsByMonth: Map<string, Map<string, ExactDecimal>>[],
+    ) => {
+      const lastIdx = Math.max(0, bucketsByMonth.length - 1);
+      const ranked: { latest: ExactDecimal; max: ExactDecimal; key: string }[] = [];
+      for (const key of meta.keys()) {
+        let latest = ZERO_DECIMAL;
+        let max = ZERO_DECIMAL;
+        let anyNonEmpty = false;
+        bucketsByMonth.forEach((mBuckets, idx) => {
+          const bMap = mBuckets.get(key);
+          if (bMap && bMap.size > 0) {
+            anyNonEmpty = true;
+            const valued = this.valueCurrencyMap(bMap, endDates[idx]!, false);
+            const parsed =
+              valued.status !== 'unvalued' && valued.amount
+                ? parseExactDecimal(valued.amount)
+                : null;
+            if (parsed) {
+              const absVal = isNegativeExact(parsed) ? negExact(parsed) : parsed;
+              if (compareExact(absVal, max) > 0) max = absVal;
+              if (idx === lastIdx) latest = absVal;
+            }
+          }
+        });
+        if (anyNonEmpty) {
+          ranked.push({ latest, max, key });
+        }
+      }
+      ranked.sort(
+        (a, b) =>
+          compareExact(b.latest, a.latest) ||
+          compareExact(b.max, a.max) ||
+          a.key.localeCompare(b.key),
+      );
+      const hasOther = ranked.length > 5;
+      const top = hasOther ? ranked.slice(0, 5) : ranked;
+      const keptSet = new Set(top.map((t) => t.key));
+      const keysOut: SeriesKeyDto[] = top.map((t) => {
+        const m = meta.get(t.key)!;
+        return { key: t.key, label: m.label, accountPrefix: m.accountPrefix };
+      });
+      if (hasOther) {
+        let key = 'Other';
+        while (keptSet.has(key)) key += ' (remaining)';
+        keysOut.push({ key, label: key, accountPrefix: null });
+      }
+      return { keysOut, keptSet, hasOther };
+    };
+
+    const assetSelection = selectTopKeys(assetMeta, monthAssetBuckets);
+    const liabSelection = selectTopKeys(liabMeta, monthLiabBuckets);
+
+    const points: NetWorthSeriesPointDto[] = monthWindow.map((mw, idx) => {
+      const to = endDates[idx]!;
+      const { assetsRaw, liabRaw, nwRaw } = monthTotals[idx]!;
+      const assetsTotal = this.valueCurrencyMap(assetsRaw, to, false);
+      const liabilitiesTotal = this.valueCurrencyMap(liabRaw, to, true);
+      const netWorth = this.reconcileDifference(assetsTotal, liabilitiesTotal, nwRaw, to);
+
+      const buildSlices = (
+        sel: ReturnType<typeof selectTopKeys>,
+        mBuckets: Map<string, Map<string, ExactDecimal>>,
+      ): SeriesSliceDto[] => {
+        const otherMap = new Map<string, ExactDecimal>();
+        if (sel.hasOther) {
+          for (const [k, bMap] of mBuckets.entries()) {
+            if (!sel.keptSet.has(k)) {
+              for (const [c, v] of bMap.entries()) addBalanceMap(otherMap, c, v);
+            }
+          }
+        }
+        return sel.keysOut.map((sk) => {
+          const bMap = !sel.keptSet.has(sk.key)
+            ? otherMap
+            : (mBuckets.get(sk.key) ?? new Map<string, ExactDecimal>());
+          return {
+            key: sk.key,
+            total: this.valueCurrencyMap(bMap, to, false),
+          };
+        });
+      };
+
+      return {
+        month: mw.label,
+        date: to,
+        assetsTotal,
+        liabilitiesTotal,
+        netWorth,
+        assetSlices: buildSlices(assetSelection, monthAssetBuckets[idx]!),
+        liabilitySlices: buildSlices(liabSelection, monthLiabBuckets[idx]!),
+      };
+    });
+
+    return {
+      asOfDate,
+      displayCurrency: this.displayCurrency,
+      groupBy: effectiveGroupBy,
+      ownerModeEnabled: this.ownerMode,
+      isFiltered: hasSlice,
+      assetSeriesKeys: assetSelection.keysOut,
+      liabilitySeriesKeys: liabSelection.keysOut,
+      points,
+    };
+  }
+
+  async getActivityAnalytics(params: {
+    asOfDate?: IsoDate;
+    filter?: RegisterFilter | null;
+    year?: number | null;
+    dimension: ActivityDimension;
+    selectedProject?: string | null;
+    upcomingMonths?: number | null;
+  }): Promise<ActivityAnalyticsDto> {
+    const filter = params.filter ?? null;
+    const hasSlice = this.hasSlicePredicates(filter);
+    const filterDateFrom = filter?.dateFrom ?? null;
+    const asOfDate = filter?.dateTo ?? params.asOfDate ?? todayIso();
+    const asOfYear = Number(asOfDate.slice(0, 4));
+
+    const yearSet = new Set<number>([asOfYear]);
+    for (const tx of this.transactions) {
+      if (tx.date <= asOfDate) {
+        yearSet.add(Number(tx.date.slice(0, 4)));
+      }
+    }
+    const availableYears = [...yearSet].sort((a, b) => b - a);
+    const targetYear = params.year ?? asOfYear;
+
+    const yearStart = `${String(targetYear).padStart(4, '0')}-01-01`;
+    const yearEnd = `${String(targetYear).padStart(4, '0')}-12-31`;
+    const calFrom = filterDateFrom && filterDateFrom > yearStart ? filterDateFrom : yearStart;
+    const calTo = yearEnd < asOfDate ? yearEnd : asOfDate;
+
+    const baseFilter: RegisterFilter = {
+      ...(filter ?? EMPTY_REGISTER_FILTER),
+      dateFrom: calFrom,
+      dateTo: calTo,
+    };
+
+    const dailyCalendar: DailyActivityCellDto[] = [];
+    if (calFrom <= calTo) {
+      const byDay = new Map<
+        IsoDate,
+        { txCount: number; expRaw: Map<string, ExactDecimal>; incRaw: Map<string, ExactDecimal> }
+      >();
+      for (const tx of this.transactions) {
+        if (!this.matchesTxFilter(tx, baseFilter)) continue;
+        let entry = byDay.get(tx.date);
+        if (!entry) {
+          entry = { txCount: 0, expRaw: new Map(), incRaw: new Map() };
+          byDay.set(tx.date, entry);
+        }
+        entry.txCount += 1;
+        for (const p of tx.postings) {
+          if (hasSlice && !this.matchesPostingFilter(tx, p, baseFilter)) continue;
+          const parsed = parsePostingAmount(p.amount);
+          if (!parsed) continue;
+          const root = rootFromAccountName(p.account);
+          if (root === 'expenses') addBalanceMap(entry.expRaw, p.currency, parsed.sum);
+          else if (root === 'income') addBalanceMap(entry.incRaw, p.currency, parsed.sum);
+        }
+      }
+
+      for (const [date, entry] of [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        const expenses = this.valueCurrencyMap(entry.expRaw, date, false);
+        const income = this.valueCurrencyMap(entry.incRaw, date, true);
+        const netRaw = new Map<string, ExactDecimal>();
+        for (const [c, v] of entry.incRaw.entries()) addBalanceMap(netRaw, c, negExact(v));
+        for (const [c, v] of entry.expRaw.entries()) addBalanceMap(netRaw, c, negExact(v));
+        const net = this.reconcileDifference(income, expenses, netRaw, date);
+        dailyCalendar.push({
+          date,
+          txCount: entry.txCount,
+          expenses,
+          income,
+          net,
+        });
+      }
+    }
+
+    interface DimAcc {
+      txCount: number;
+      grossRaw: Map<string, ExactDecimal>;
+      netRaw: Map<string, ExactDecimal>;
+      incRaw: Map<string, ExactDecimal>;
+    }
+
+    const dimFilter: RegisterFilter = {
+      ...(filter ?? EMPTY_REGISTER_FILTER),
+      dateFrom: filterDateFrom,
+      dateTo: asOfDate,
+    };
+    const dimMap = new Map<string, DimAcc>();
+    const projectMeta = new Map(this.projects.map((p) => [p.name, p]));
+
+    const selectedProj = params.selectedProject?.trim() || null;
+    let projTxCount = 0;
+    const projGrossRaw = new Map<string, ExactDecimal>();
+    const projNetRaw = new Map<string, ExactDecimal>();
+    const projByDay = new Map<IsoDate, Map<string, ExactDecimal>>();
+    const projByAcc = new Map<string, Map<string, ExactDecimal>>();
+
+    const ensureDim = (key: string): DimAcc => {
+      let d = dimMap.get(key);
+      if (!d) {
+        d = { txCount: 0, grossRaw: new Map(), netRaw: new Map(), incRaw: new Map() };
+        dimMap.set(key, d);
+      }
+      return d;
+    };
+
+    for (const tx of this.transactions) {
+      if (!this.matchesTxFilter(tx, dimFilter)) continue;
+
+      if (selectedProj && tx.project === selectedProj) {
+        projTxCount += 1;
+        for (const p of tx.postings) {
+          if (hasSlice && !this.matchesPostingFilter(tx, p, dimFilter)) continue;
+          if (rootFromAccountName(p.account) !== 'expenses') continue;
+          const parsed = parsePostingAmount(p.amount);
+          if (!parsed) continue;
+          if (isPositiveExact(parsed.sum)) addBalanceMap(projGrossRaw, p.currency, parsed.sum);
+          addBalanceMap(projNetRaw, p.currency, parsed.sum);
+          let dayMap = projByDay.get(tx.date);
+          if (!dayMap) {
+            dayMap = new Map();
+            projByDay.set(tx.date, dayMap);
+          }
+          addBalanceMap(dayMap, p.currency, parsed.sum);
+          let accMap = projByAcc.get(p.account);
+          if (!accMap) {
+            accMap = new Map();
+            projByAcc.set(p.account, accMap);
+          }
+          addBalanceMap(accMap, p.currency, parsed.sum);
+        }
+      }
+
+      if (params.dimension === 'project') {
+        if (!tx.project) continue;
+        const entry = ensureDim(tx.project);
+        entry.txCount += 1;
+        for (const p of tx.postings) {
+          if (hasSlice && !this.matchesPostingFilter(tx, p, dimFilter)) continue;
+          const parsed = parsePostingAmount(p.amount);
+          if (!parsed) continue;
+          const root = rootFromAccountName(p.account);
+          if (root === 'expenses') {
+            if (isPositiveExact(parsed.sum)) addBalanceMap(entry.grossRaw, p.currency, parsed.sum);
+            addBalanceMap(entry.netRaw, p.currency, parsed.sum);
+          } else if (root === 'income') {
+            addBalanceMap(entry.incRaw, p.currency, parsed.sum);
+          }
+        }
+      } else if (params.dimension === 'tag') {
+        const seenInTx = new Set<string>();
+        for (const p of tx.postings) {
+          if (hasSlice && !this.matchesPostingFilter(tx, p, dimFilter)) continue;
+          const parsed = parsePostingAmount(p.amount);
+          if (!parsed) continue;
+          const effTags = new Set<string>([...tx.tags, ...p.tags]);
+          if (effTags.size === 0) continue;
+          const root = rootFromAccountName(p.account);
+          for (const t of effTags) {
+            const entry = ensureDim(t);
+            if (!seenInTx.has(t)) {
+              seenInTx.add(t);
+              entry.txCount += 1;
+            }
+            if (root === 'expenses') {
+              if (isPositiveExact(parsed.sum))
+                addBalanceMap(entry.grossRaw, p.currency, parsed.sum);
+              addBalanceMap(entry.netRaw, p.currency, parsed.sum);
+            } else if (root === 'income') {
+              addBalanceMap(entry.incRaw, p.currency, parsed.sum);
+            }
+          }
+        }
+      } else {
+        const seenInTx = new Set<string>();
+        for (const p of tx.postings) {
+          if (hasSlice && !this.matchesPostingFilter(tx, p, dimFilter)) continue;
+          const payee = p.payee?.trim();
+          if (!payee) continue;
+          const parsed = parsePostingAmount(p.amount);
+          if (!parsed) continue;
+          const entry = ensureDim(payee);
+          if (!seenInTx.has(payee)) {
+            seenInTx.add(payee);
+            entry.txCount += 1;
+          }
+          const root = rootFromAccountName(p.account);
+          if (root === 'expenses') {
+            if (isPositiveExact(parsed.sum)) addBalanceMap(entry.grossRaw, p.currency, parsed.sum);
+            addBalanceMap(entry.netRaw, p.currency, parsed.sum);
+          } else if (root === 'income') {
+            addBalanceMap(entry.incRaw, p.currency, parsed.sum);
+          }
+        }
+      }
+    }
+
+    const parseOptExact = (v: ValuedTotalDto): ExactDecimal | null =>
+      v.status !== 'unvalued' && v.amount !== null ? parseExactDecimal(v.amount) : null;
+    const cmpOptExactDesc = (a: ExactDecimal | null, b: ExactDecimal | null): number => {
+      if (a && b) return compareExact(b, a);
+      if (a) return -1;
+      if (b) return 1;
+      return 0;
+    };
+
+    const rankedDims = [...dimMap.entries()]
+      .filter(([, acc]) => acc.txCount > 0)
+      .map(([key, acc]) => {
+        const grossExpenses = this.valueCurrencyMap(acc.grossRaw, asOfDate, false);
+        const netExpenses = this.valueCurrencyMap(acc.netRaw, asOfDate, false);
+        const income = this.valueCurrencyMap(acc.incRaw, asOfDate, true);
+        const meta = params.dimension === 'project' ? projectMeta.get(key) : undefined;
+        const dto: DimensionBreakdownItemDto = {
+          key,
+          label: key,
+          txCount: acc.txCount,
+          grossExpenses,
+          netExpenses,
+          income,
+          status: meta?.status ?? null,
+          startDate: meta?.startDate ?? null,
+          endDate: meta?.endDate ?? null,
+        };
+        return {
+          netRank: parseOptExact(netExpenses),
+          grossRank: parseOptExact(grossExpenses),
+          incRank: parseOptExact(income),
+          dto,
+        };
+      })
+      .sort(
+        (a, b) =>
+          cmpOptExactDesc(a.netRank, b.netRank) ||
+          cmpOptExactDesc(a.grossRank, b.grossRank) ||
+          cmpOptExactDesc(a.incRank, b.incRank) ||
+          b.dto.txCount - a.dto.txCount ||
+          a.dto.key.localeCompare(b.dto.key),
+      )
+      .slice(0, 16)
+      .map((r) => r.dto);
+
+    let projectDetail: ProjectDetailSeriesDto | null = null;
+    if (selectedProj) {
+      const meta = projectMeta.get(selectedProj);
+      const runningRaw = new Map<string, ExactDecimal>();
+      const cumulativeSeries: ProjectDayPointDto[] = [...projByDay.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, dayMap]) => {
+          for (const [c, v] of dayMap.entries()) addBalanceMap(runningRaw, c, v);
+          return {
+            date,
+            dailyExpenses: this.valueCurrencyMap(dayMap, date, false),
+            cumulativeExpenses: this.valueCurrencyMap(runningRaw, date, false),
+          };
+        });
+      projectDetail = {
+        project: selectedProj,
+        status: meta?.status ?? null,
+        startDate: meta?.startDate ?? null,
+        endDate: meta?.endDate ?? null,
+        txCount: projTxCount,
+        grossExpenses: this.valueCurrencyMap(projGrossRaw, asOfDate, false),
+        netExpenses: this.valueCurrencyMap(projNetRaw, asOfDate, false),
+        cumulativeSeries,
+        categoryBreakdown: this.buildCategoryBreakdown(projByAcc, 'expenses', asOfDate, 8),
+      };
+    }
+
+    // Upcoming commitments beyond asOfDate
+    const horizon = Math.max(1, Math.min(24, Math.floor(params.upcomingMonths ?? 6)));
+    const [asOfY, asOfM] = asOfDate.split('-').map(Number);
+    const futureEndYm = this.stepYearMonth(asOfY!, asOfM!, horizon);
+    const futureEnd = this.monthEndIso(futureEndYm.year, futureEndYm.month);
+    const futureSliceFilter: RegisterFilter = {
+      ...(filter ?? EMPTY_REGISTER_FILTER),
+      dateFrom: null,
+      dateTo: null,
+    };
+
+    const futureBuckets = new Map<
+      string,
+      {
+        inst: Map<string, ExactDecimal>;
+        rep: Map<string, ExactDecimal>;
+        other: Map<string, ExactDecimal>;
+        total: Map<string, ExactDecimal>;
+        txCount: number;
+      }
+    >();
+
+    for (const tx of this.transactions) {
+      if (tx.date <= asOfDate || tx.date > futureEnd) continue;
+      if (!this.matchesTxFilter(tx, futureSliceFilter)) continue;
+
+      const txExp = new Map<string, ExactDecimal>();
+      let hasInst = false;
+      let hasRep = false;
+      for (const p of tx.postings) {
+        if (!p.autoTrading) {
+          for (const rawLink of p.links ?? []) {
+            const norm = rawLink.trim().replace(/^\^+/, '');
+            if (norm.startsWith('inst-')) hasInst = true;
+            else if (norm.startsWith('rep-')) hasRep = true;
+          }
+        }
+        if (hasSlice && !this.matchesPostingFilter(tx, p, futureSliceFilter)) continue;
+        if (rootFromAccountName(p.account) === 'expenses') {
+          const parsed = parsePostingAmount(p.amount);
+          if (parsed) addBalanceMap(txExp, p.currency, parsed.sum);
+        }
+      }
+
+      let anyPos = false;
+      for (const [, amt] of txExp.entries()) {
+        if (isPositiveExact(amt)) {
+          anyPos = true;
+          break;
+        }
+      }
+      if (!anyPos) continue;
+
+      const ym = tx.date.slice(0, 7);
+      let b = futureBuckets.get(ym);
+      if (!b) {
+        b = { inst: new Map(), rep: new Map(), other: new Map(), total: new Map(), txCount: 0 };
+        futureBuckets.set(ym, b);
+      }
+      b.txCount += 1;
+      const targetSub = hasInst ? b.inst : hasRep ? b.rep : b.other;
+      for (const [c, v] of txExp.entries()) {
+        addBalanceMap(targetSub, c, v);
+        addBalanceMap(b.total, c, v);
+      }
+    }
+
+    const upcomingCommitments: UpcomingCommitmentMonthDto[] = [...futureBuckets.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, b]) => ({
+        month,
+        installment: this.valueCurrencyMap(b.inst, asOfDate, false),
+        recurring: this.valueCurrencyMap(b.rep, asOfDate, false),
+        other: this.valueCurrencyMap(b.other, asOfDate, false),
+        total: this.valueCurrencyMap(b.total, asOfDate, false),
+        txCount: b.txCount,
+      }));
+
+    return {
+      asOfDate,
+      displayCurrency: this.displayCurrency,
+      year: targetYear,
+      availableYears,
+      dimension: params.dimension,
+      dailyCalendar,
+      dimensionItems: rankedDims,
+      projectDetail,
+      upcomingCommitments,
+    };
+  }
+
+  async getFxHistory(params: {
+    currency: string;
+    asOfDate?: IsoDate;
+    rangeMonths?: number | null;
+  }): Promise<FxHistoryDto> {
+    const baseCurrency = params.currency.trim().toUpperCase();
+    if (!isValidCurrencyCode(baseCurrency)) {
+      throw new Error(`Invalid currency code "${params.currency}"`);
+    }
+    const asOfDate = params.asOfDate ?? todayIso();
+    const monthsBack = Math.max(1, Math.min(60, Math.floor(params.rangeMonths ?? 12)));
+    const windowStart = nudgeIsoDateMonths(asOfDate, -monthsBack);
+
+    if (baseCurrency === this.displayCurrency) {
+      return {
+        baseCurrency,
+        displayCurrency: this.displayCurrency,
+        asOfDate,
+        points: [],
+        latestRate: null,
+        latestDate: null,
+        minRate: null,
+        maxRate: null,
+        changePct: null,
+      };
+    }
+
+    const byDate = new Map<IsoDate, { isDirect: boolean; dec: ExactDecimal; wire: WireDecimal }>();
+    for (const q of this.fxQuotes) {
+      if (q.date > asOfDate) continue;
+      if (q.base === baseCurrency && q.quote === this.displayCurrency) {
+        const dec = parseExactDecimal(q.rate);
+        if (dec && isPositiveExact(dec)) {
+          byDate.set(q.date, { isDirect: true, dec, wire: q.rate });
+        }
+      } else if (q.base === this.displayCurrency && q.quote === baseCurrency) {
+        const existing = byDate.get(q.date);
+        if (!existing?.isDirect) {
+          const invWire = computeReadOnlyRatio(q.rate, '1', 6);
+          const invDec = invWire ? parseExactDecimal(invWire) : null;
+          if (invWire && invDec) {
+            byDate.set(q.date, { isDirect: false, dec: invDec, wire: invWire });
+          }
+        }
+      }
+    }
+
+    const sortedEntries = [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b));
+    let anchor: [IsoDate, { dec: ExactDecimal; wire: WireDecimal }] | null = null;
+    const selected: [IsoDate, { dec: ExactDecimal; wire: WireDecimal }][] = [];
+    for (const [date, entry] of sortedEntries) {
+      if (date < windowStart) {
+        anchor = [date, entry];
+      } else {
+        selected.push([date, entry]);
+      }
+    }
+    if (anchor) {
+      selected.unshift(anchor);
+    }
+
+    let minEntry: { dec: ExactDecimal; wire: WireDecimal } | null = null;
+    let maxEntry: { dec: ExactDecimal; wire: WireDecimal } | null = null;
+    const points: FxHistoryPointDto[] = selected.map(([date, entry], idx) => {
+      if (!minEntry || compareExact(entry.dec, minEntry.dec) < 0) minEntry = entry;
+      if (!maxEntry || compareExact(entry.dec, maxEntry.dec) > 0) maxEntry = entry;
+      const isLast = idx === selected.length - 1;
+      return {
+        date,
+        rate: entry.wire,
+        isStale: isLast && daysBetweenIso(date, asOfDate) > STALE_FX_DAYS,
+      };
+    });
+
+    const latest = points[points.length - 1] ?? null;
+    let changePct: number | null = null;
+    if (selected.length >= 2) {
+      const firstNum = Number(selected[0]![1].wire);
+      const lastNum = Number(selected[selected.length - 1]![1].wire);
+      if (Number.isFinite(firstNum) && firstNum > 0 && Number.isFinite(lastNum)) {
+        const change = ((lastNum - firstNum) / firstNum) * 10000;
+        changePct = (Math.sign(change) * Math.round(Math.abs(change))) / 100;
+      }
+    }
+
+    return {
+      baseCurrency,
+      displayCurrency: this.displayCurrency,
+      asOfDate,
+      points,
+      latestRate: latest?.rate ?? null,
+      latestDate: latest?.date ?? null,
+      minRate: (minEntry as { wire: WireDecimal } | null)?.wire ?? null,
+      maxRate: (maxEntry as { wire: WireDecimal } | null)?.wire ?? null,
+      changePct,
     };
   }
 

@@ -16,6 +16,7 @@
     { id: 'dashboard', label: 'Dashboard', shortcutHint: 'G D' },
     { id: 'transactions', label: 'Transactions', shortcutHint: 'G T' },
     { id: 'accounts', label: 'Accounts', shortcutHint: 'G A' },
+    { id: 'analytics', label: 'Analytics', shortcutHint: 'G R' },
   ];
 
   const mod = modKeyLabel();

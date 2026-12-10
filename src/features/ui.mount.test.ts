@@ -8,6 +8,8 @@ import { todayIso } from '../lib/date';
 import { DOUBLE_ESC_WINDOW_MS } from '../lib/shortcuts';
 import { ledger } from '../state/ledger.svelte';
 import AccountsPage from './accounts/AccountsPage.svelte';
+import AccountChartBand from './accounts/AccountChartBand.svelte';
+import type { AccountPeriodMetrics } from './accounts/accountAnalysis';
 import TransactionFormModal from './entry-form/TransactionFormModal.svelte';
 import DashboardPage from './overview/DashboardPage.svelte';
 import FilterBar from './register/FilterBar.svelte';
@@ -58,6 +60,8 @@ afterEach(async () => {
   ledger.setRegisterViewPref('books');
   ledger.activePage = 'dashboard';
   ledger.accountsOwnerTab = '__all__';
+  ledger.analyticsTab = 'cashflow';
+  ledger.dashboardRangeMonths = 6;
   document.body.innerHTML = '';
 });
 
@@ -3505,5 +3509,370 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       await ledger.resetFilter();
       await ledger.navigate('dashboard');
     }
+  });
+
+  test('TopNav renders Analytics tab, G R chord opens AnalyticsPage, sub-tabs switch cleanly, and Dashboard FX row expands FxHistoryChart', async () => {
+    await ledger.init();
+    await ledger.resetFilter();
+
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    flushSync();
+    await tick();
+
+    // 1. TopNav renders the 4th Analytics ear-tab
+    const navAnalytics = target.querySelector<HTMLButtonElement>('[data-testid="nav-analytics"]')!;
+    expect(navAnalytics).toBeTruthy();
+    expect(navAnalytics.textContent).toContain('Analytics');
+
+    // 2. Dashboard FX Quote Tape row click expands inline FxHistoryChart drawer
+    const usdRow = target.querySelector<HTMLElement>('[data-testid="fx-quote-row-USD"]')!;
+    expect(usdRow).toBeTruthy();
+    expect(target.querySelector('[data-testid="fx-history-drawer-USD"]')).toBeNull();
+
+    usdRow.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+
+    expect(target.querySelector('[data-testid="fx-history-drawer-USD"]')).toBeTruthy();
+    expect(target.querySelector('[data-testid="fx-history-chart-USD"]')).toBeTruthy();
+
+    // Clicking again collapses the inline drawer
+    usdRow.click();
+    await tick();
+    flushSync();
+    expect(target.querySelector('[data-testid="fx-history-drawer-USD"]')).toBeNull();
+
+    // 3. Pressing G then R chord navigates to AnalyticsPage (Cashflow sub-tab by default)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    await tick();
+    flushSync();
+
+    expect(ledger.activePage).toBe('analytics');
+    expect(target.querySelector('[data-testid="analytics-page"]')).toBeTruthy();
+    expect(target.querySelector('[data-testid="analytics-cashflow-tab"]')).toBeTruthy();
+    expect(target.querySelector('[data-testid="sankey-chart-svg"]')).toBeTruthy();
+
+    // 4. Switching sub-tabs mounts Breakdown, Net Worth, and Activity & Projects views
+    target.querySelector<HTMLButtonElement>('[data-testid="analytics-tab-breakdown"]')!.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+    expect(target.querySelector('[data-testid="analytics-breakdown-tab"]')).toBeTruthy();
+    expect(target.querySelector('[data-testid="treemap-chart-svg"]')).toBeTruthy();
+
+    target.querySelector<HTMLButtonElement>('[data-testid="analytics-tab-networth"]')!.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+    expect(target.querySelector('[data-testid="analytics-networth-tab"]')).toBeTruthy();
+    expect(target.querySelector('[data-testid="networth-stacked-svg"]')).toBeTruthy();
+
+    target.querySelector<HTMLButtonElement>('[data-testid="analytics-tab-activity"]')!.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+    expect(target.querySelector('[data-testid="analytics-activity-tab"]')).toBeTruthy();
+    expect(target.querySelector('[data-testid="calendar-heatmap-svg"]')).toBeTruthy();
+  });
+
+  test('AccountChartBand supports keyboard focus tooltip inspection and renders zero-value flow bars with 0 height', async () => {
+    const flowMetrics: AccountPeriodMetrics = {
+      primaryCurrency: 'CNY',
+      postingCount: 2,
+      txCount: 2,
+      inflowByCurrency: [{ currency: 'CNY', amount: '500.00' }],
+      outflowByCurrency: [],
+      netByCurrency: [{ currency: 'CNY', amount: '500.00' }],
+      refundByCurrency: [],
+      topPayees: [],
+      stepPoints: [],
+      monthlyBars: [
+        { month: '2026-10', value: 0, formatted: '0.00' },
+        { month: '2026-11', value: 500, formatted: '500.00' },
+      ],
+      monthlyAvg: 250,
+      monthlyAvgFormatted: '250.00',
+    };
+
+    const flowTarget = mountTarget();
+    mountedApps.push(
+      mount(AccountChartBand, {
+        target: flowTarget,
+        props: {
+          isFlow: true,
+          rootType: 'expenses',
+          metrics: flowMetrics,
+          onHide: () => {},
+        },
+      }),
+    );
+    flushSync();
+    await tick();
+
+    const zeroBarGroup = flowTarget.querySelector<SVGGElement>(
+      '[data-account-flow-bar="2026-10"]',
+    )!;
+    expect(zeroBarGroup).toBeTruthy();
+    expect(zeroBarGroup.getAttribute('role')).toBe('group');
+    expect(zeroBarGroup.getAttribute('tabindex')).toBe('0');
+    const zeroVisibleRect = zeroBarGroup.querySelector('rect[rx="0"]')!;
+    expect(Number(zeroVisibleRect.getAttribute('height'))).toBe(0);
+
+    // Keyboard focus opens ChartTooltip, blur closes it
+    zeroBarGroup.dispatchEvent(new FocusEvent('focus'));
+    flushSync();
+    await new Promise((r) => setTimeout(r, 10));
+    await tick();
+    const flowTip = document.body.querySelector<HTMLElement>('[data-testid="chart-tooltip"]')!;
+    expect(flowTip).toBeTruthy();
+    expect(flowTip.textContent).toContain('2026-10');
+    expect(flowTip.textContent).toContain('0.00 CNY');
+
+    zeroBarGroup.dispatchEvent(new FocusEvent('blur'));
+    flushSync();
+    expect(document.body.querySelector('[data-testid="chart-tooltip"]')).toBeNull();
+
+    // Step-balance mode keyboard focus opens ChartTooltip with EOD assertion row
+    const stepMetrics: AccountPeriodMetrics = {
+      primaryCurrency: 'CNY',
+      postingCount: 2,
+      txCount: 2,
+      inflowByCurrency: [],
+      outflowByCurrency: [],
+      netByCurrency: [],
+      refundByCurrency: [],
+      topPayees: [],
+      stepPoints: [
+        { date: '2026-10-01', value: 1000, formatted: '1,000.00', assertion: null },
+        { date: '2026-10-31', value: 1500, formatted: '1,500.00', assertion: 'pass' },
+      ],
+      monthlyBars: [],
+      monthlyAvg: 0,
+      monthlyAvgFormatted: '0',
+    };
+
+    const stepTarget = mountTarget();
+    mountedApps.push(
+      mount(AccountChartBand, {
+        target: stepTarget,
+        props: {
+          isFlow: false,
+          rootType: 'assets',
+          metrics: stepMetrics,
+          onHide: () => {},
+        },
+      }),
+    );
+    flushSync();
+    await tick();
+
+    const stepPoint = stepTarget.querySelector<SVGGElement>(
+      '[data-account-step-point="2026-10-31"]',
+    )!;
+    expect(stepPoint.getAttribute('role')).toBe('group');
+    expect(stepPoint.getAttribute('tabindex')).toBe('0');
+    stepPoint.dispatchEvent(new FocusEvent('focus'));
+    flushSync();
+    await new Promise((r) => setTimeout(r, 10));
+    await tick();
+
+    const stepTip = document.body.querySelector<HTMLElement>('[data-testid="chart-tooltip"]')!;
+    expect(stepTip).toBeTruthy();
+    expect(stepTip.textContent).toContain('2026-10-31');
+    expect(stepTip.textContent).toContain('VERIFIED PASS');
+  });
+
+  test('Dashboard Zone 2 range 6M|1Y|ALL, + Rate toggle, Net Worth focus, Analytics -> and Treemap -> links work cleanly', async () => {
+    await ledger.init();
+    await ledger.resetFilter();
+
+    const target = mountTarget();
+    mountedApps.push(mount(DashboardPage, { target }));
+    flushSync();
+    await tick();
+
+    // Range switcher 6M | 1Y | ALL
+    const btn1Y = target.querySelector<HTMLButtonElement>('[data-testid="dashboard-range-1Y"]')!;
+    btn1Y.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await tick();
+    flushSync();
+    expect(ledger.dashboardRangeMonths).toBe(12);
+    expect(btn1Y.getAttribute('aria-pressed')).toBe('true');
+
+    const btnAll = target.querySelector<HTMLButtonElement>('[data-testid="dashboard-range-ALL"]')!;
+    btnAll.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await tick();
+    flushSync();
+    expect(ledger.dashboardRangeMonths).toBe(60);
+
+    // + Rate toggle
+    const rateBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="dashboard-rate-toggle"]',
+    )!;
+    expect(rateBtn.getAttribute('aria-pressed')).toBe('false');
+    rateBtn.click();
+    flushSync();
+    expect(rateBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(target.textContent).toContain('Save %');
+
+    // Switch to Net Worth chart mode & focus a point
+    const nwBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Net Worth',
+    )!;
+    nwBtn.click();
+    flushSync();
+    const nwPoints = target.querySelectorAll<SVGGElement>('[aria-label^="Net worth for "]');
+    expect(nwPoints.length).toBeGreaterThan(0);
+    nwPoints[0]!.dispatchEvent(new FocusEvent('focus'));
+    flushSync();
+    expect(target.textContent).toContain(
+      nwPoints[0]!.getAttribute('aria-label')!.replace('Net worth for ', ''),
+    );
+
+    // Analytics -> opens Analytics on matching networth tab
+    target.querySelector<HTMLButtonElement>('[data-testid="dashboard-analytics-link"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ledger.activePage).toBe('analytics');
+    expect(ledger.analyticsTab).toBe('networth');
+
+    // Treemap -> opens Analytics on breakdown tab
+    await ledger.navigate('dashboard');
+    flushSync();
+    target.querySelector<HTMLButtonElement>('[data-testid="dashboard-treemap-link"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ledger.activePage).toBe('analytics');
+    expect(ledger.analyticsTab).toBe('breakdown');
+  });
+
+  test('Analytics sub-tabs support depth/range/root/group/dimension/horizon controls, role="group" ARIA, and matching SVG legend swatches', async () => {
+    await ledger.init();
+    await ledger.resetFilter();
+
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.openAnalytics('cashflow');
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+
+    // 1. Cashflow controls: sankey-depth-* and cashflow-range-*
+    const depthGroup = target.querySelector('[aria-label="Sankey account depth"]')!;
+    expect(depthGroup.getAttribute('role')).toBe('group');
+    target.querySelector<HTMLButtonElement>('[data-testid="sankey-depth-3"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await tick();
+    flushSync();
+    expect(ledger.analyticsSankeyDepth).toBe(3);
+
+    const cfWindowGroup = target.querySelector('[aria-label="Cashflow window"]')!;
+    expect(cfWindowGroup.getAttribute('role')).toBe('group');
+    target.querySelector<HTMLButtonElement>('[data-testid="cashflow-range-1Y"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await tick();
+    flushSync();
+    expect(ledger.analyticsCashflowMonths).toBe(12);
+
+    // 2. Breakdown controls: breakdown-root-*
+    target.querySelector<HTMLButtonElement>('[data-testid="analytics-tab-breakdown"]')!.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+    target.querySelector<HTMLButtonElement>('[data-testid="breakdown-root-assets"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await tick();
+    flushSync();
+    expect(ledger.analyticsBreakdownRoot).toBe('assets');
+
+    // 3. Net Worth controls + inline SVG legend swatches + ownerMode owner group
+    const origSummary = ledger.summary;
+    try {
+      ledger.summary = { ...ledger.summary!, ownerMode: true };
+      target.querySelector<HTMLButtonElement>('[data-testid="analytics-tab-networth"]')!.click();
+      await new Promise((r) => setTimeout(r, 25));
+      await tick();
+      flushSync();
+
+      expect(target.querySelector('[aria-label="Group net worth by"]')?.getAttribute('role')).toBe(
+        'group',
+      );
+      expect(target.querySelector('[data-testid="networth-group-owner"]')).toBeTruthy();
+      target.querySelector<HTMLButtonElement>('[data-testid="networth-group-currency"]')!.click();
+      await new Promise((r) => setTimeout(r, 20));
+      await tick();
+      flushSync();
+      expect(ledger.analyticsNetWorthGroupBy).toBe('currency');
+
+      const nwLegend = target.querySelector('[data-testid="networth-series-legend"]')!;
+      expect(nwLegend.querySelectorAll('svg[width="9"][height="9"]').length).toBeGreaterThan(0);
+    } finally {
+      ledger.summary = origSummary;
+    }
+
+    // 4. Activity & Projects controls + Upcoming Commitments SVG legend swatches
+    target.querySelector<HTMLButtonElement>('[data-testid="analytics-tab-activity"]')!.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+
+    expect(
+      target.querySelector('[aria-label="Activity breakdown dimension"]')?.getAttribute('role'),
+    ).toBe('group');
+    expect(
+      target.querySelector('[aria-label="Upcoming runway horizon"]')?.getAttribute('role'),
+    ).toBe('group');
+
+    target.querySelector<HTMLButtonElement>('[data-testid="activity-dim-tag"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await tick();
+    flushSync();
+    expect(ledger.analyticsActivityDimension).toBe('tag');
+
+    target.querySelector<HTMLButtonElement>('[data-testid="upcoming-months-12"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await tick();
+    flushSync();
+    expect(ledger.analyticsUpcomingMonths).toBe(12);
+
+    const upcomingLegend = target.querySelector('[data-testid="upcoming-legend"]')!;
+    expect(upcomingLegend.querySelectorAll('svg[width="10"][height="10"]').length).toBe(2);
+  });
+
+  test('CommandPaletteModal Go to Analytics and ShortcutsHelpModal G R parity', async () => {
+    await ledger.init();
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    flushSync();
+    await tick();
+
+    // ShortcutsHelpModal displays G R -> Go to Analytics
+    ledger.openShortcutsHelp();
+    flushSync();
+    const helpModal = target.querySelector('[data-testid="shortcuts-help-modal"]')!;
+    expect(helpModal.textContent).toContain('Go to Analytics');
+    expect(helpModal.textContent).toContain('G');
+    expect(helpModal.textContent).toContain('R');
+    ledger.closeShortcutsHelp(false);
+    flushSync();
+
+    // CommandPaletteModal executes Go to Analytics
+    ledger.openCommandPalette();
+    flushSync();
+    const paletteBtns = [
+      ...target.querySelectorAll<HTMLButtonElement>('div[aria-label="Command Palette"] button'),
+    ];
+    const goAnalyticsBtn = paletteBtns.find((b) => b.textContent?.includes('Go to Analytics'))!;
+    expect(goAnalyticsBtn).toBeTruthy();
+    expect(goAnalyticsBtn.textContent).toContain('G R');
+    goAnalyticsBtn.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+    expect(ledger.activePage).toBe('analytics');
   });
 });
