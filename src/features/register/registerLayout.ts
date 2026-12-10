@@ -23,6 +23,131 @@ export const DAY_COLUMN_GAP_PX = 12;
 export const MONTH_DIVIDER_WIDTH_PX = 28;
 export const OPENED_BOOK_COVER_WIDTH_PX = 56;
 export const OPENED_BOOK_ENDCAP_WIDTH_PX = 14;
+export const PRINTER_WIDTH_WIDE_PX = 424;
+export const PRINTER_WIDTH_COMPACT_PX = 396;
+export const PRINTER_WIDE_BREAKPOINT_PX = 1200;
+export const PRINTER_DOCK_GAP_PX = 16;
+
+export type PrinterAlignmentMode = 'left-of-center-printer' | 'paired-center' | 'center-overlap';
+
+export interface PrinterDockLayout {
+  mode: PrinterAlignmentMode;
+  printerWidthPx: number;
+  /** Horizontal offset from exact viewport center (0 = dead-center; positive = minimal right nudge on medium viewports so the full day fits unobstructed on the left) */
+  printerShiftFromCenterPx: number;
+  /** Left edge of NO.80 PRESS in scroller/viewport coordinates */
+  printerLeftPx: number;
+  /** Ideal left edge of the target day/spine column in scroller/viewport coordinates */
+  targetLeftPx: number;
+  /** Leading virtualizer slack needed in flat Days mode so item 0 can reach targetLeftPx */
+  leadingSlackPx: number;
+  /** Trailing virtualizer slack needed so even the last column can scroll to targetLeftPx */
+  trailingSlackPx: number;
+}
+
+/**
+ * Computes responsive horizontal placement for the bottom-centered `NO.80 PRESS` printer
+ * and its synced target day/spine column:
+ * 1. Wide viewports (`left-of-center-printer`): printer stays dead-center; target sits flush
+ *    to the printer's left with `gap` clearance and zero overlap.
+ * 2. Medium viewports (`paired-center`): when `[target + gap + printer]` still fits side-by-side
+ *    inside the safe viewport span, nudges the printer rightward by ONLY the exact pixel deficit
+ *    so the target day stays 100% unobstructed on the left while keeping the printer near center.
+ * 3. Narrow viewports (`center-overlap`): when side-by-side cannot fit at all, both printer and
+ *    target day center horizontally so the entire day column stays within viewport bounds.
+ */
+export function computePrinterAndTargetLayout(params: {
+  viewportWidth: number;
+  targetItemWidth: number;
+  scrollerPadX?: number;
+  stickyLeftReserve?: number;
+  gap?: number;
+}): PrinterDockLayout {
+  const {
+    viewportWidth,
+    targetItemWidth,
+    scrollerPadX = 12,
+    stickyLeftReserve = 0,
+    gap = PRINTER_DOCK_GAP_PX,
+  } = params;
+
+  if (viewportWidth <= 0) {
+    return {
+      mode: 'left-of-center-printer',
+      printerWidthPx: PRINTER_WIDTH_WIDE_PX,
+      printerShiftFromCenterPx: 0,
+      printerLeftPx: 0,
+      targetLeftPx: scrollerPadX + stickyLeftReserve,
+      leadingSlackPx: 0,
+      trailingSlackPx: PRINTER_WIDTH_WIDE_PX + gap * 2,
+    };
+  }
+
+  const basePrinterW =
+    viewportWidth >= PRINTER_WIDE_BREAKPOINT_PX ? PRINTER_WIDTH_WIDE_PX : PRINTER_WIDTH_COMPACT_PX;
+  const printerWidthPx = Math.min(basePrinterW, Math.max(0, viewportWidth - scrollerPadX * 2));
+  const centeredPrinterLeft = Math.max(
+    scrollerPadX,
+    Math.floor((viewportWidth - printerWidthPx) / 2),
+  );
+
+  const minTargetLeft = scrollerPadX + stickyLeftReserve;
+  const maxRightEdge = Math.max(minTargetLeft, viewportWidth - scrollerPadX);
+  const availableWidth = Math.max(0, maxRightEdge - minTargetLeft);
+
+  // Tier 1: fits completely to the left of the dead-center printer
+  const leftOfCenteredPrinter = centeredPrinterLeft - gap - targetItemWidth;
+  if (leftOfCenteredPrinter >= minTargetLeft) {
+    const targetLeftPx = leftOfCenteredPrinter;
+    return {
+      mode: 'left-of-center-printer',
+      printerWidthPx,
+      printerShiftFromCenterPx: 0,
+      printerLeftPx: centeredPrinterLeft,
+      targetLeftPx,
+      leadingSlackPx: Math.max(0, Math.round(targetLeftPx - scrollerPadX)),
+      trailingSlackPx: Math.max(
+        0,
+        Math.ceil(viewportWidth - scrollerPadX - (targetLeftPx + targetItemWidth)),
+      ),
+    };
+  }
+
+  // Tier 2: fits side-by-side without overlap by minimally nudging the printer rightward
+  const pairWidth = targetItemWidth + gap + printerWidthPx;
+  if (pairWidth <= availableWidth) {
+    const targetLeftPx = minTargetLeft;
+    const printerLeftPx = targetLeftPx + targetItemWidth + gap;
+    return {
+      mode: 'paired-center',
+      printerWidthPx,
+      printerShiftFromCenterPx: Math.max(0, Math.round(printerLeftPx - centeredPrinterLeft)),
+      printerLeftPx,
+      targetLeftPx,
+      leadingSlackPx: Math.max(0, Math.round(targetLeftPx - scrollerPadX)),
+      trailingSlackPx: Math.max(
+        0,
+        Math.ceil(viewportWidth - scrollerPadX - (targetLeftPx + targetItemWidth)),
+      ),
+    };
+  }
+
+  // Tier 3: truly narrow viewport -> printer dead-center & target day centered horizontally so the full day stays inside the frame
+  const targetLeftPx =
+    minTargetLeft + Math.max(0, Math.floor((availableWidth - targetItemWidth) / 2));
+  return {
+    mode: 'center-overlap',
+    printerWidthPx,
+    printerShiftFromCenterPx: 0,
+    printerLeftPx: centeredPrinterLeft,
+    targetLeftPx,
+    leadingSlackPx: Math.max(0, Math.round(targetLeftPx - scrollerPadX)),
+    trailingSlackPx: Math.max(
+      0,
+      Math.ceil(viewportWidth - scrollerPadX - (targetLeftPx + targetItemWidth)),
+    ),
+  };
+}
 
 export const MONTH_ABBR_EN = [
   'JAN',

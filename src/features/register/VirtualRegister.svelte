@@ -16,6 +16,7 @@
     buildHorizontalLedgerItems,
     buildRegisterDayBlocks,
     computeOpenedBookStickySpan,
+    computePrinterAndTargetLayout,
     countLoadedDistinctDates,
     createWheelArbitrationState,
     DAY_COLUMN_GAP_PX,
@@ -29,6 +30,7 @@
     monthDateBounds,
     OPENED_BOOK_COVER_WIDTH_PX,
     OPENED_BOOK_ENDCAP_WIDTH_PX,
+    PRINTER_DOCK_GAP_PX,
     resolveBookSpineWidth,
     resolveDayColumnWidth,
     resolveHorizontalWheelGesture,
@@ -38,8 +40,7 @@
   } from './registerLayout';
 
   const COL_DENSITY_STORAGE_KEY = 'ledger-register-col-density';
-  const SCROLLER_HORIZONTAL_PAD_PX = 24; // px-3 = 12px left + 12px right
-  const FLOATING_PRINTER_CLEARANCE_PX = 456;
+  const SCROLLER_SIDE_PAD_PX = 12; // px-[12px] left + right
   const INITIAL_ROWS_PER_DAY = 60;
   const DAY_ROWS_STEP = 60;
   const REGISTER_CHUNK_SIZE = 200;
@@ -272,18 +273,63 @@
 
   const hasPinnedOutOfFilterPreview = $derived(activeDraftDate !== null && isOutOfFilterDraft);
 
-  // Trailing slack when the floating bottom-right NO.80 PRESS is open so rightmost books/columns clear the printer
-  const trailingPrinterSlackPx = $derived(
-    isPrinterOpen && !hasPinnedOutOfFilterPreview ? FLOATING_PRINTER_CLEARANCE_PX : 0,
+  // Target column width & sticky-cover reserve for centering NO.80 PRESS while keeping the active day unobstructed on its left
+  const activePrinterTargetMeta = $derived.by(() => {
+    if (hasPinnedOutOfFilterPreview) {
+      return { targetWidth: columnWidthPx, stickyReserve: 0 };
+    }
+    if (isBooksMode) {
+      const openYm = ledger.openArchiveMonth;
+      if (openYm && (!activeDraftDate || activeDraftDate.slice(0, 7) === openYm)) {
+        return {
+          targetWidth: columnWidthPx,
+          stickyReserve: OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX,
+        };
+      }
+      const draftYm = activeDraftDate?.slice(0, 7) ?? null;
+      const spineBucket = draftYm
+        ? (ledger.activeArchiveYearMonths.find((m) => m.yearMonth === draftYm) ?? null)
+        : null;
+      const spineWidth = spineBucket
+        ? resolveBookSpineWidth(spineBucket.txCount + spineBucket.balanceCount)
+        : 78;
+      return { targetWidth: spineWidth, stickyReserve: 0 };
+    }
+    return { targetWidth: columnWidthPx, stickyReserve: 0 };
+  });
+
+  const printerLayout = $derived.by(() =>
+    computePrinterAndTargetLayout({
+      viewportWidth: scrollerClientWidth,
+      targetItemWidth: activePrinterTargetMeta.targetWidth,
+      scrollerPadX: SCROLLER_SIDE_PAD_PX,
+      stickyLeftReserve: activePrinterTargetMeta.stickyReserve,
+      gap: PRINTER_DOCK_GAP_PX,
+    }),
   );
 
-  // Leading horizontal slack in flat days mode so even Column 0 can align cleanly to the left of NO.80 PRESS
+  // Keep medium-screen horizontal printer nudge pre-warmed (frozen during 200ms retract) so NO.80 PRESS always rises & retracts straight vertically
+  $effect(() => {
+    if (isPrinterOpen || !ledger.exitingPrinterVisible) {
+      ledger.printerHorizontalShiftPx = printerLayout.printerShiftFromCenterPx;
+    }
+  });
+
+  $effect(() => {
+    return () => {
+      ledger.printerHorizontalShiftPx = 0;
+    };
+  });
+
+  // Trailing slack when NO.80 PRESS is open so even the rightmost book/day column can scroll clear to the left of the centered printer
+  const trailingPrinterSlackPx = $derived(
+    isPrinterOpen && !hasPinnedOutOfFilterPreview ? printerLayout.trailingSlackPx : 0,
+  );
+
+  // Leading horizontal slack in flat Days mode so even Column 0 can align beside (or centered with) NO.80 PRESS
   const leadingAlignSlackPx = $derived.by(() => {
-    if (isBooksMode || !activeDraftDate || isOutOfFilterDraft) return 0;
-    const innerWidth = Math.max(0, scrollerClientWidth - SCROLLER_HORIZONTAL_PAD_PX);
-    const visibleLane = Math.max(columnWidthPx, innerWidth - FLOATING_PRINTER_CLEARANCE_PX);
-    if (visibleLane <= columnWidthPx) return 0;
-    return visibleLane - columnWidthPx;
+    if (isBooksMode || !isPrinterOpen || !activeDraftDate || isOutOfFilterDraft) return 0;
+    return printerLayout.leadingSlackPx;
   });
 
   // Sticky left-spine track spanning the single opened month book so its cover stays pinned while scrolling rightward
@@ -376,7 +422,7 @@
     }
   });
 
-  // Auto-scroll target day column or closed month spine clear to the left of NO.80 PRESS whenever activeDraftDate changes
+  // Auto-scroll target day column or closed month spine to the left of centered NO.80 PRESS (or viewport center on narrow screens) whenever activeDraftDate changes
   let lastAlignedDraftKey = '';
   $effect(() => {
     const draft = activeDraftDate;
@@ -388,35 +434,52 @@
     const colW = columnWidthPx;
     const clientW = scrollerClientWidth;
     const booksMode = isBooksMode;
+    const openYm = ledger.openArchiveMonth;
+    const printerOpen = isPrinterOpen;
     if (!draft) {
       lastAlignedDraftKey = '';
       return;
     }
     if (outOfSpan || !virtualizerInstance || !el || items.length === 0) return;
-    const key = `${draft}:${items.length}:${ledger.sortDirection}:${padStart}:${colW}:${clientW}:${booksMode}:${ledger.openArchiveMonth ?? ''}`;
-    if (key === lastAlignedDraftKey) return;
+    const effectiveWidth = clientW || el.clientWidth;
     let targetIdx = findBlockIndexForDate(items, draft);
     if (targetIdx < 0 && booksMode) {
       targetIdx = findBookshelfItemIndexForMonth(items, draft.slice(0, 7));
     }
-    if (targetIdx >= 0) {
-      lastAlignedDraftKey = key;
-      const innerWidth = Math.max(0, (clientW || el.clientWidth) - SCROLLER_HORIZONTAL_PAD_PX);
-      const visibleLane = isPrinterOpen
-        ? Math.max(colW, innerWidth - FLOATING_PRINTER_CLEARANCE_PX)
-        : innerWidth;
-      let itemStart = padStart;
-      for (let i = 0; i < targetIdx; i++) {
-        itemStart += estimateHorizontalItemStride(items[i], density);
-      }
-      const targetItem = items[targetIdx];
-      const itemWidth = targetItem
-        ? estimateHorizontalItemStride(targetItem, density) - DAY_COLUMN_GAP_PX
-        : colW;
-      const targetScrollLeft = Math.max(0, itemStart + itemWidth - visibleLane);
-      el.scrollLeft = targetScrollLeft;
-      el.dispatchEvent(new Event('scroll'));
+    if (targetIdx < 0) return;
+
+    const targetItem = items[targetIdx];
+    const itemWidth = targetItem
+      ? estimateHorizontalItemStride(targetItem, density) - DAY_COLUMN_GAP_PX
+      : colW;
+    const targetStickyReserve =
+      booksMode && openYm && targetItem && targetItem.kind !== 'closed-spine'
+        ? OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX
+        : 0;
+    const alignLayout = computePrinterAndTargetLayout({
+      viewportWidth: effectiveWidth,
+      targetItemWidth: itemWidth,
+      scrollerPadX: SCROLLER_SIDE_PAD_PX,
+      stickyLeftReserve: targetStickyReserve,
+      gap: PRINTER_DOCK_GAP_PX,
+    });
+    const desiredLeftPx = printerOpen
+      ? alignLayout.targetLeftPx
+      : SCROLLER_SIDE_PAD_PX + targetStickyReserve;
+    const key = `${draft}:${items.length}:${ledger.sortDirection}:${padStart}:${colW}:${effectiveWidth}:${booksMode}:${openYm ?? ''}:${printerOpen}:${alignLayout.mode}:${desiredLeftPx}`;
+    if (key === lastAlignedDraftKey) return;
+
+    lastAlignedDraftKey = key;
+    let itemStart = padStart;
+    for (let i = 0; i < targetIdx; i++) {
+      itemStart += estimateHorizontalItemStride(items[i], density);
     }
+    const targetScrollLeft = Math.max(
+      0,
+      Math.round(SCROLLER_SIDE_PAD_PX + itemStart - desiredLeftPx),
+    );
+    el.scrollLeft = targetScrollLeft;
+    el.dispatchEvent(new Event('scroll'));
   });
 
   // Scroll an opened month book smoothly into view when user clicks its spine
@@ -848,8 +911,11 @@
     </div>
   {/snippet}
 
-  <!-- Horizontal Day-Column Area + Optional Pinned Out-of-Filter Folio Preview -->
-  <div bind:this={wheelHostEl} class="flex min-h-0 flex-1 flex-row overflow-hidden bg-desk">
+  <!-- Horizontal Day-Column Area + Optional Out-of-Filter Folio Preview -->
+  <div
+    bind:this={wheelHostEl}
+    class="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-desk"
+  >
     <!-- Horizontal Day-Column Folio Canvas on Desk (explicit 12px horizontal gutter independent of 12.5px root rem) -->
     <div
       bind:this={scrollEl}
@@ -1819,21 +1885,21 @@
       {/if}
     </div>
 
-    <!-- State C: Pinned Read-Only Out-of-Filter / Out-of-Page Folio Preview Column flush left of NO.80 PRESS -->
+    <!-- State C: Floating Read-Only Out-of-Filter / Out-of-Page Folio Preview aligned left of centered NO.80 PRESS (or centered on narrow viewports) -->
     {#if activeDraftDate && isOutOfFilterDraft}
       {@const preview =
         ledger.draftDatePreview?.date === activeDraftDate ? ledger.draftDatePreview : null}
       {@const previewWeekday = formatIsoWeekday(activeDraftDate)}
       <div
         data-testid="out-of-filter-folio-preview-lane"
-        class="shrink-0 border-l border-dashed border-border-strong bg-desk py-2.5 pr-[12px] pl-[8px] {isPrinterOpen
-          ? 'mr-[416px] min-[1200px]:mr-[444px]'
-          : ''}"
+        data-layout-mode={printerLayout.mode}
+        style="left: {Math.round(printerLayout.targetLeftPx)}px;"
+        class="pointer-events-auto absolute top-0 bottom-0 z-30 flex py-2.5"
       >
         <section
           data-testid="out-of-filter-folio-preview"
           data-preview-date={activeDraftDate}
-          class="flex h-full flex-col overflow-hidden rounded-[3px] border border-dashed border-warning/70 bg-paper shadow-[0_1px_4px_rgba(28,25,22,0.12)]"
+          class="flex h-full flex-col overflow-hidden rounded-[3px] border border-dashed border-warning/75 bg-paper shadow-[0_6px_22px_rgba(28,25,22,0.18)]"
           style="width: {columnWidthPx}px;"
         >
           <div

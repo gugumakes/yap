@@ -51,7 +51,7 @@
     sourceTxUpdate = null,
     refundLink = null,
   }: {
-    presentation?: 'corner' | 'standalone';
+    presentation?: 'dock' | 'standalone';
     modalSeq?: number;
     mode: 'create' | 'edit' | 'duplicate' | 'refund';
     initial: TransactionDto | null;
@@ -512,6 +512,7 @@
       const targetEl =
         typeof document !== 'undefined'
           ? (document.querySelector<HTMLElement>(`[data-day-group="${date}"]`) ??
+            document.querySelector<HTMLElement>(`[data-preview-date="${date}"]`) ??
             document.querySelector<HTMLElement>(`[data-month-spine="${date.slice(0, 7)}"]`) ??
             document.querySelector<HTMLElement>(`[data-opened-book="${date.slice(0, 7)}"]`))
           : null;

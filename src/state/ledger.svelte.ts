@@ -245,6 +245,8 @@ export class LedgerStore {
   /** Lightweight retracting bezel ghost shown for 200ms after closing/saving NO.80 PRESS */
   exitingPrinterVisible = $state<boolean>(false);
   exitingPrinterSeq = $state<number>(0);
+  /** Horizontal nudge (px) from viewport center on medium-width Transactions screens so the target day stays unobstructed */
+  printerHorizontalShiftPx = $state<number>(0);
 
   /** Form modals stay mounted even while Command Palette or Shortcuts Help is toggled on top (P1.7) */
   activeModal = $state<ActiveModal>({ kind: 'none' });

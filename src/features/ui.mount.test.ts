@@ -2761,7 +2761,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       flushSync();
       const dockOnDash = target.querySelector<HTMLElement>('[data-testid="pos-printer-dock"]')!;
       expect(dockOnDash).toBeTruthy();
-      expect(dockOnDash.dataset.dockMode).toBe('corner');
+      expect(dockOnDash.dataset.dockMode).toBe('center');
       expect(target.querySelector('[data-testid="pos-rising-receipt"]')).toBeTruthy();
       expect(target.querySelector('[data-testid="pos-printer-base"]')).toBeTruthy();
 
@@ -2770,14 +2770,14 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       memoEl.dispatchEvent(new Event('input', { bubbles: true }));
       flushSync();
 
-      // Clicking "Open in Journal" switches to Transactions keeping the SAME unified bottom-right printer WITHOUT losing draft
+      // Clicking "Open in Journal" switches to Transactions keeping the SAME unified centered printer WITHOUT losing draft
       target.querySelector<HTMLButtonElement>('[data-testid="open-in-journal-btn"]')!.click();
       await tick();
       flushSync();
       expect(ledger.activePage).toBe('transactions');
       expect(
         target.querySelector<HTMLElement>('[data-testid="pos-printer-dock"]')?.dataset.dockMode,
-      ).toBe('corner');
+      ).toBe('center');
       expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
         'Carry draft into journal split',
       );
@@ -3467,7 +3467,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
         '✓',
       );
 
-      // P2 #7: Pinned out-of-filter preview reserves right clearance lane while NO.80 PRESS is open
+      // P2 #7: Out-of-filter preview floats directly to the left of centered NO.80 PRESS (at 1280px, Standard 324px -> left: 88px, zero overlap with 428..852 printer)
       ledger.openNewTransaction('2028-04-01');
       ledger.setDraftSync(
         '2028-04-01',
@@ -3481,7 +3481,9 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
         '[data-testid="out-of-filter-folio-preview-lane"]',
       );
       expect(previewLane).toBeTruthy();
-      expect(previewLane?.className).toContain('mr-[416px]');
+      expect(previewLane?.dataset.layoutMode).toBe('left-of-center-printer');
+      expect(previewLane?.style.left).toBe('88px');
+      expect(ledger.printerHorizontalShiftPx).toBe(0);
       ledger.closeModal();
 
       // P2 #9: Switch back to real demo backend; under narrow auto-flattened filter, clicking Books button directly restores Bookshelf!
@@ -3874,5 +3876,93 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     await tick();
     flushSync();
     expect(ledger.activePage).toBe('analytics');
+  });
+
+  test('Centered NO.80 PRESS responsive tiers: wide dead-center with day on left (1440px), medium minimal nudge (1024px), and narrow full-day center fallback (720px)', async () => {
+    window.localStorage?.removeItem('ledger-register-col-density');
+    let mockClientWidth = 1440;
+    const height = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientHeight');
+    const width = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 720,
+    });
+    Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => mockClientWidth,
+    });
+
+    try {
+      await ledger.init();
+      await ledger.setRegisterViewPref('days');
+      await ledger.navigate('transactions');
+      await ledger.resetFilter();
+
+      // 1. Wide (1440px): printer dead-center (shift=0), out-of-filter day preview (324px) sits at left=168px (flush left of 508..932 printer)
+      const tWide = mountTarget();
+      const wideInst = mount(App, { target: tWide });
+      mountedApps.push(wideInst);
+      ledger.openNewTransaction('2028-04-01');
+      await tick();
+      flushSync();
+      expect(
+        tWide.querySelector<HTMLElement>('[data-testid="pos-printer-dock"]')?.dataset.dockMode,
+      ).toBe('center');
+      expect(
+        tWide.querySelector<HTMLElement>('[data-testid="pos-printer-shift-shell"]')?.dataset
+          .printerShift,
+      ).toBe('0');
+      const widePreview = tWide.querySelector<HTMLElement>(
+        '[data-testid="out-of-filter-folio-preview-lane"]',
+      )!;
+      expect(widePreview.dataset.layoutMode).toBe('left-of-center-printer');
+      expect(widePreview.style.left).toBe('168px');
+      await unmount(wideInst);
+      mountedApps.pop();
+
+      // 2. Medium (1024px): minimal +38px nudge keeps full 324px day unobstructed at left=12px (12..336) beside 352..748 printer
+      mockClientWidth = 1024;
+      const tMed = mountTarget();
+      const medInst = mount(App, { target: tMed });
+      mountedApps.push(medInst);
+      await tick();
+      flushSync();
+      expect(
+        tMed.querySelector<HTMLElement>('[data-testid="pos-printer-shift-shell"]')?.dataset
+          .printerShift,
+      ).toBe('38');
+      const medPreview = tMed.querySelector<HTMLElement>(
+        '[data-testid="out-of-filter-folio-preview-lane"]',
+      )!;
+      expect(medPreview.dataset.layoutMode).toBe('paired-center');
+      expect(medPreview.style.left).toBe('12px');
+      await unmount(medInst);
+      mountedApps.pop();
+
+      // 3. Narrow half-screen (720px): printer dead-center (shift=0), full 324px day centers horizontally at left=198px (198..522)
+      mockClientWidth = 720;
+      const tNarrow = mountTarget();
+      const narrowInst = mount(App, { target: tNarrow });
+      mountedApps.push(narrowInst);
+      await tick();
+      flushSync();
+      expect(
+        tNarrow.querySelector<HTMLElement>('[data-testid="pos-printer-shift-shell"]')?.dataset
+          .printerShift,
+      ).toBe('0');
+      const narrowPreview = tNarrow.querySelector<HTMLElement>(
+        '[data-testid="out-of-filter-folio-preview-lane"]',
+      )!;
+      expect(narrowPreview.dataset.layoutMode).toBe('center-overlap');
+      expect(narrowPreview.style.left).toBe('198px');
+    } finally {
+      if (height) Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', height);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientHeight');
+      if (width) Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', width);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientWidth');
+      ledger.closeModal();
+      await ledger.resetFilter();
+      await ledger.navigate('dashboard');
+    }
   });
 });

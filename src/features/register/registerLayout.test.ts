@@ -10,6 +10,7 @@ import {
   buildRegisterDayBlocks,
   clampFilterToMonth,
   computeOpenedBookStickySpan,
+  computePrinterAndTargetLayout,
   createWheelArbitrationState,
   DAY_COLUMN_GAP_PX,
   detectKnownOwners,
@@ -632,5 +633,61 @@ describe('registerLayout helpers', () => {
     // 3. Default budget caps even an unbounded 100,000-row flat gap to <= 32 skeletons
     const defaultCapped = buildRegisterDayBlocks(100_000, hugeMonthRows, 4);
     expect(defaultCapped.filter((b) => b.kind === 'skeleton').length).toBeLessThanOrEqual(32);
+  });
+
+  test('computePrinterAndTargetLayout centers NO.80 PRESS, aligns day flush left without overlap on wide/medium screens, and centers full day on narrow screens', () => {
+    // 1. Wide desktop (1440px, Standard 356px): printer dead-center (508..932), day flush left (136..492), 0px overlap
+    const wide = computePrinterAndTargetLayout({
+      viewportWidth: 1440,
+      targetItemWidth: 356,
+    });
+    expect(wide.mode).toBe('left-of-center-printer');
+    expect(wide.printerWidthPx).toBe(424);
+    expect(wide.printerShiftFromCenterPx).toBe(0);
+    expect(wide.printerLeftPx).toBe(508);
+    expect(wide.targetLeftPx).toBe(136);
+    expect(wide.targetLeftPx + 356 + 16).toBe(wide.printerLeftPx);
+    expect(wide.leadingSlackPx).toBe(124);
+    expect(wide.trailingSlackPx).toBe(936);
+
+    // 2. Main design size (1360px) with open-book sticky spine (56 + 12 = 68px reserve): still fits dead-center!
+    const designSizeOpenBook = computePrinterAndTargetLayout({
+      viewportWidth: 1360,
+      targetItemWidth: 356,
+      stickyLeftReserve: OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    });
+    expect(designSizeOpenBook.mode).toBe('left-of-center-printer');
+    expect(designSizeOpenBook.printerShiftFromCenterPx).toBe(0);
+    expect(designSizeOpenBook.targetLeftPx).toBe(96);
+    expect(designSizeOpenBook.targetLeftPx).toBeGreaterThanOrEqual(
+      12 + OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    );
+
+    // 3. Minimum desktop window (1024px, Standard 356px): minimal right nudge keeps full day unobstructed on left (12..368) & printer near center (384..780)
+    const medium = computePrinterAndTargetLayout({
+      viewportWidth: 1024,
+      targetItemWidth: 356,
+    });
+    expect(medium.mode).toBe('paired-center');
+    expect(medium.printerWidthPx).toBe(396);
+    expect(medium.targetLeftPx).toBe(12);
+    expect(medium.printerLeftPx).toBe(384);
+    expect(medium.printerShiftFromCenterPx).toBe(70);
+    expect(medium.printerLeftPx + medium.printerWidthPx).toBeLessThanOrEqual(1024 - 12);
+
+    // 4. Half-screen narrow viewport (760px, Standard 356px): side-by-side cannot fit -> both printer and day center horizontally with zero edge clipping
+    const narrow = computePrinterAndTargetLayout({
+      viewportWidth: 760,
+      targetItemWidth: 356,
+    });
+    expect(narrow.mode).toBe('center-overlap');
+    expect(narrow.printerShiftFromCenterPx).toBe(0);
+    expect(narrow.targetLeftPx).toBe(202);
+    expect(narrow.targetLeftPx + 356).toBeLessThanOrEqual(760 - 12);
+
+    // 5. Zero-width unmeasured fallback stays finite and non-negative
+    const zero = computePrinterAndTargetLayout({ viewportWidth: 0, targetItemWidth: 356 });
+    expect(zero.printerShiftFromCenterPx).toBe(0);
+    expect(zero.targetLeftPx).toBe(12);
   });
 });

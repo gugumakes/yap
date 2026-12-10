@@ -43,6 +43,7 @@
     const start = ghost.startRect;
     const targetEl =
       document.querySelector<HTMLElement>(`[data-day-group="${ghost.date}"]`) ??
+      document.querySelector<HTMLElement>(`[data-preview-date="${ghost.date}"]`) ??
       document.querySelector<HTMLElement>(`[data-month-spine="${ghost.date.slice(0, 7)}"]`) ??
       document.querySelector<HTMLElement>(`[data-opened-book="${ghost.date.slice(0, 7)}"]`);
     const liveRect = targetEl?.getBoundingClientRect();
@@ -415,7 +416,7 @@
             : undefined}
           class="pointer-events-none fixed z-45 {ghost.startRect
             ? ''
-            : 'right-6 bottom-[120px] w-[380px] min-[1200px]:w-[408px]'}"
+            : 'inset-x-0 bottom-[120px] mx-auto w-[380px] min-[1200px]:w-[408px]'}"
         >
           <div class="serrated-edge-top"></div>
           <div
@@ -443,32 +444,46 @@
 
     <!-- Lightweight Retracting NO.80 PRESS Base Ghost (plays 200ms downward slide after normal Save or Cancel) -->
     {#if ledger.exitingPrinterVisible && ledger.activeModal.kind !== 'transaction'}
+      {@const retractShiftPx =
+        ledger.activePage === 'transactions' ? ledger.printerHorizontalShiftPx : 0}
       {#key ledger.exitingPrinterSeq}
         <div
           aria-hidden="true"
-          data-testid="pos-printer-retract"
-          class="animate-pos-base-retract pointer-events-none fixed right-4 bottom-0 z-39 w-[396px] max-w-[calc(100vw-24px)] min-[1200px]:w-[424px]"
+          class="pointer-events-none fixed inset-x-0 bottom-0 z-39 flex justify-center px-3"
         >
           <div
-            class="rounded-t-[8px] border border-b-0 border-bezel-edge bg-bezel px-3 pt-1.5 pb-2.5 text-[#efe9dc] shadow-[0_-6px_24px_rgba(0,0,0,0.28)]"
+            style={retractShiftPx !== 0
+              ? `transform: translate3d(${retractShiftPx}px, 0, 0);`
+              : undefined}
+            class="w-[396px] max-w-full min-[1200px]:w-[424px]"
           >
-            <div class="mb-2 h-[6px] rounded-[2px] border border-bezel-edge bg-black/80"></div>
-            <div class="flex items-center gap-2">
-              <span class="h-[6px] w-[6px] rounded-[1px] bg-[#4ec493]/70"></span>
-              <span class="num text-[10px] font-bold uppercase tracking-[0.14em] text-[#efe9dc]">
-                NO.80 PRESS
-              </span>
-              <span class="num text-[9.5px] uppercase tracking-[0.06em] text-[#8f8679]">
-                · DOUBLE-ENTRY TICKET
-              </span>
+            <div data-testid="pos-printer-retract" class="animate-pos-base-retract w-full">
+              <div
+                class="rounded-t-[8px] border border-b-0 border-bezel-edge bg-bezel px-3 pt-1.5 pb-2.5 text-[#efe9dc] shadow-[0_-6px_24px_rgba(0,0,0,0.28)]"
+              >
+                <div class="mb-2 h-[6px] rounded-[2px] border border-bezel-edge bg-black/80"></div>
+                <div class="flex items-center gap-2">
+                  <span class="h-[6px] w-[6px] rounded-[1px] bg-[#4ec493]/70"></span>
+                  <span
+                    class="num text-[10px] font-bold uppercase tracking-[0.14em] text-[#efe9dc]"
+                  >
+                    NO.80 PRESS
+                  </span>
+                  <span class="num text-[9.5px] uppercase tracking-[0.06em] text-[#8f8679]">
+                    · DOUBLE-ENTRY TICKET
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       {/key}
     {/if}
 
-    <!-- Unified Bottom-Right Upward-Feeding NO.80 PRESS POS Printer -->
+    <!-- Unified Bottom-Center Upward-Feeding NO.80 PRESS POS Printer -->
     {#if ledger.activeModal.kind === 'transaction'}
+      {@const printerShiftPx =
+        ledger.activePage === 'transactions' ? ledger.printerHorizontalShiftPx : 0}
       {#if ledger.activePage !== 'transactions'}
         <div
           class="fixed inset-0 z-35 bg-black/15"
@@ -481,24 +496,35 @@
         ></div>
       {/if}
 
-      <aside
-        data-testid="pos-printer-dock"
-        data-dock-mode="corner"
-        class="animate-pos-base-rise fixed right-4 bottom-0 z-40 flex w-[396px] max-w-[calc(100vw-24px)] flex-col justify-end min-[1200px]:w-[424px]"
-      >
-        {#key `tx:${ledger.activeModal.seq}`}
-          <TransactionFormModal
-            presentation="corner"
-            modalSeq={ledger.activeModal.seq}
-            mode={ledger.activeModal.mode}
-            initial={ledger.activeModal.initial}
-            initialDate={ledger.activeModal.initialDate ?? null}
-            initialAccount={ledger.activeModal.initialAccount ?? null}
-            sourceTxUpdate={ledger.activeModal.sourceTxUpdate ?? null}
-            refundLink={ledger.activeModal.refundLink ?? null}
-          />
-        {/key}
-      </aside>
+      <div class="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3">
+        <div
+          data-testid="pos-printer-shift-shell"
+          data-printer-shift={printerShiftPx}
+          style={printerShiftPx !== 0
+            ? `transform: translate3d(${printerShiftPx}px, 0, 0);`
+            : undefined}
+          class="w-[396px] max-w-full transition-transform duration-150 ease-out min-[1200px]:w-[424px]"
+        >
+          <aside
+            data-testid="pos-printer-dock"
+            data-dock-mode="center"
+            class="animate-pos-base-rise pointer-events-auto flex w-full flex-col justify-end"
+          >
+            {#key `tx:${ledger.activeModal.seq}`}
+              <TransactionFormModal
+                presentation="dock"
+                modalSeq={ledger.activeModal.seq}
+                mode={ledger.activeModal.mode}
+                initial={ledger.activeModal.initial}
+                initialDate={ledger.activeModal.initialDate ?? null}
+                initialAccount={ledger.activeModal.initialAccount ?? null}
+                sourceTxUpdate={ledger.activeModal.sourceTxUpdate ?? null}
+                refundLink={ledger.activeModal.refundLink ?? null}
+              />
+            {/key}
+          </aside>
+        </div>
+      </div>
     {/if}
   </div>
 
@@ -545,14 +571,9 @@
     <ShortcutsHelpModal />
   {/if}
 
-  <!-- Toast Notifications (shift to bottom-left while bottom-right NO.80 PRESS is open so keys stay clear) -->
+  <!-- Toast Notifications (anchor bottom-right, clear of centered NO.80 PRESS and left-aligned target day) -->
   {#if ledger.toasts.length > 0}
-    <div
-      class="pointer-events-none fixed bottom-4 z-50 flex flex-col gap-2 {ledger.activeModal
-        .kind === 'transaction'
-        ? 'left-4'
-        : 'right-4'}"
-    >
+    <div class="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col gap-2">
       {#each ledger.toasts as toast (toast.id)}
         <div
           class="pointer-events-auto flex items-center gap-2 rounded-[3px] border border-t-2 px-3 py-2 text-[12px] shadow-lg {toast.tone ===
