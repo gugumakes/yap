@@ -314,7 +314,7 @@
   }
 </script>
 
-<section class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface" data-testid="single-account-view">
+<section class="flex min-h-0 min-w-0 flex-1 flex-col bg-paper" data-testid="single-account-view">
   <AccountHeader
     {accountName}
     {accountNode}
@@ -341,9 +341,9 @@
   <!-- Sub-Accounts Drilldown Strip (when viewing a parent account) -->
   {#if accountNode && accountNode.children.length > 0}
     <div
-      class="flex items-center gap-1.5 overflow-x-auto border-b border-border bg-surface-subtle/20 px-4 py-1.5"
+      class="flex items-center gap-1.5 overflow-x-auto border-b border-dashed border-border bg-paper px-4 py-1.5"
     >
-      <span class="num shrink-0 text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted">
+      <span class="num shrink-0 text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
         Children
       </span>
       {#each accountNode.children as child (child.name)}
@@ -351,7 +351,7 @@
         <button
           type="button"
           onclick={() => void ledger.openAccountView(child.name)}
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[11px] hover:border-border-strong"
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[11px] hover:border-border-strong"
           title={child.name}
         >
           <span class="font-semibold text-ink">{child.segment}</span>
@@ -369,10 +369,10 @@
 
   <!-- Statement Toolbar -->
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-4 py-1.5 text-[11px] text-ink-muted"
+    class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper px-4 py-1.5 text-[11px] text-ink-muted"
   >
     <div class="flex items-center gap-3">
-      <span class="num font-semibold text-ink">
+      <span class="num font-bold text-ink">
         {ledger.registerTotalCount}
         {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
       </span>
@@ -389,7 +389,7 @@
         <button
           type="button"
           onclick={() => (showChart = true)}
-          class="rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-[10px] text-ink-secondary hover:text-ink"
+          class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:text-ink"
         >
           Show chart
         </button>
@@ -399,7 +399,7 @@
     <div class="flex items-center gap-2.5">
       {#if isFlow && exactOpeningAllowed}
         <div
-          class="inline-flex overflow-hidden rounded-[3px] border border-border bg-surface text-[10.5px]"
+          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
           role="group"
           aria-label="Cumulative column mode"
         >
@@ -407,7 +407,7 @@
             type="button"
             onclick={() => (flowCumMode = 'period')}
             class="border-r border-border px-2 py-0.5 {flowCumMode === 'period'
-              ? 'bg-ink font-semibold text-surface'
+              ? 'bg-ink font-bold text-slip'
               : 'text-ink-muted hover:text-ink'}"
           >
             Period Cumul
@@ -416,7 +416,7 @@
             type="button"
             onclick={() => (flowCumMode = 'all')}
             class="px-2 py-0.5 {flowCumMode === 'all'
-              ? 'bg-ink font-semibold text-surface'
+              ? 'bg-ink font-bold text-slip'
               : 'text-ink-muted hover:text-ink'}"
           >
             All-Time
@@ -427,7 +427,7 @@
       <button
         type="button"
         onclick={() => void ledger.toggleSortDirection()}
-        class="inline-flex items-center gap-1 rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[10.5px] text-ink-secondary hover:border-border-strong hover:text-ink"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
         title="Toggle chronological sort order"
       >
         <Icon name={ledger.sortDirection === 'desc' ? 'sort-desc' : 'sort-asc'} size={11.5} />
@@ -438,26 +438,26 @@
         <input
           type="checkbox"
           bind:checked={showAutoTrading}
-          class="h-3 w-3 rounded-[2px] accent-exchange"
+          class="h-3 w-3 rounded-[1.5px] accent-exchange"
         />
         <span>Auto trading</span>
       </label>
 
       <div
-        class="inline-flex overflow-hidden rounded-[3px] border border-border bg-surface text-[10.5px]"
+        class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
         role="group"
         aria-label="Account view mode"
       >
         <span
           aria-current="page"
-          class="border-r border-border bg-ink px-2 py-0.5 font-semibold text-surface"
+          class="border-r border-border bg-ink px-2 py-0.5 font-bold text-slip"
         >
           Statement
         </span>
         <button
           type="button"
           onclick={() => void ledger.drillToTransactions({ accountPrefix: accountName })}
-          class="px-2 py-0.5 text-ink-muted hover:text-ink"
+          class="px-2 py-0.5 font-bold text-ink-secondary hover:bg-surface-hover hover:text-ink"
         >
           Day Cards
         </button>
@@ -550,10 +550,10 @@
               <tr
                 data-statement-row="balance"
                 onmousedown={() => (ledger.selectedRowIndex = item.rowIndex)}
-                class="group transition-colors {bal.passed
-                  ? 'bg-positive-soft/35 hover:bg-positive-soft/55'
-                  : 'bg-negative-soft/50 hover:bg-negative-soft/70'} {isSelected
-                  ? 'shadow-[inset_2.5px_0_0_0_var(--accent-primary)]'
+                class="group {bal.passed
+                  ? 'bg-positive-soft/60 hover:bg-positive-soft'
+                  : 'bg-negative-soft/65 hover:bg-negative-soft'} {isSelected
+                  ? 'outline outline-1 -outline-offset-1 outline-accent'
                   : ''}"
               >
                 <td class="num whitespace-nowrap py-2 pl-4 pr-2.5 text-[11px] text-ink-secondary"
@@ -576,7 +576,7 @@
                   </div>
                 </td>
                 {#if isFlow}
-                  <td class="px-2 py-2 text-center font-mono text-[10px] text-ink-muted">—</td>
+                  <td class="px-2 py-2 text-center font-mono text-[10px] text-ink-muted">--</td>
                 {/if}
                 <td class="num truncate px-2.5 py-2 text-[10.5px] text-ink-secondary">
                   Exp {formatAmountDisplay(formatExactDecimal(expectedSigned), {
@@ -643,9 +643,9 @@
                   if (isExpandable) toggleExpanded(tx.id);
                 }}
                 ondblclick={() => ledger.openEditTransaction(tx)}
-                class="group cursor-pointer transition-colors {isSelected || isExpanded
-                  ? 'bg-accent-soft/35 shadow-[inset_2.5px_0_0_0_var(--accent-primary)]'
-                  : 'hover:bg-surface-subtle/50'}"
+                class="group cursor-pointer {isSelected || isExpanded
+                  ? 'bg-surface-selected outline outline-1 -outline-offset-1 outline-accent'
+                  : 'hover:bg-surface-hover/60'}"
               >
                 <td
                   class="num whitespace-nowrap py-2 pl-4 pr-2.5 align-top text-[11px] text-ink-secondary"
@@ -653,7 +653,9 @@
                   <div class="flex items-center gap-1.5">
                     <span>{tx.date}</span>
                     {#if tx.status === 'pending'}
-                      <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" title="Pending"
+                      <span
+                        class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-warning"
+                        title="Pending"
                       ></span>
                     {/if}
                   </div>
@@ -678,7 +680,7 @@
                                 {/if}
                               </span>
                             {:else}
-                              <span class="num text-ink-muted/45">—</span>
+                              <span class="num text-ink-muted/45">--</span>
                             {/if}
                             <span class="num shrink-0 text-[10.5px] text-ink-secondary">
                               {formatAmountDisplay(formatExactDecimal(disp), {
@@ -700,7 +702,7 @@
                           {/each}
                           {#if tx.project}
                             <span
-                              class="num border-l-2 border-accent pl-1 text-[9px] font-semibold text-ink"
+                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-[9.5px] font-bold text-accent"
                               >{tx.project}</span
                             >
                           {/if}
@@ -758,7 +760,7 @@
                           {/each}
                           {#if tx.project}
                             <span
-                              class="num border-l-2 border-accent pl-1 text-[9px] font-semibold text-ink"
+                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-[9.5px] font-bold text-accent"
                               >{tx.project}</span
                             >
                           {/if}
@@ -1003,7 +1005,7 @@
                             e.stopPropagation();
                             void ledger.setFilter({ project: tx.project });
                           }}
-                          class="num max-w-full truncate border-l-2 border-accent pl-1 text-[9.5px] font-semibold text-ink hover:text-accent"
+                          class="num max-w-full truncate rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1.5 py-[1px] text-[9.5px] font-bold text-accent hover:border-accent"
                         >
                           {tx.project}
                         </button>

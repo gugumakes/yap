@@ -65,35 +65,39 @@ export function rootLabel(rootType: AccountRootType): string {
   return ROOT_LABEL[rootType];
 }
 
-export function rootBarClass(rootType: AccountRootType | null): string {
+export function rootDotClass(rootType: AccountRootType | null): string {
   switch (rootType) {
     case 'expenses':
-      return 'bg-warning/85';
+      return 'bg-warning';
     case 'assets':
-      return 'bg-accent/85';
+      return 'bg-accent';
     case 'liabilities':
-      return 'bg-negative/85';
+      return 'bg-negative';
     case 'income':
-      return 'bg-positive/85';
+      return 'bg-positive';
     case 'equity':
-      return 'bg-exchange/85';
+      return 'bg-ink-muted';
     default:
-      return 'bg-border';
+      return 'bg-border-strong';
   }
+}
+
+export function rootBarClass(rootType: AccountRootType | null): string {
+  return rootDotClass(rootType);
 }
 
 export function rootAccentClass(rootType: AccountRootType): string {
   switch (rootType) {
     case 'assets':
-      return 'text-positive';
+      return 'text-accent';
     case 'liabilities':
       return 'text-negative';
     case 'equity':
-      return 'text-exchange';
+      return 'text-ink-secondary';
     case 'income':
       return 'text-positive';
     case 'expenses':
-      return 'text-ink';
+      return 'text-warning';
   }
 }
 

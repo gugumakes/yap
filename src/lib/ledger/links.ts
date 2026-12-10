@@ -45,23 +45,23 @@ export function getLinkVisualMeta(
     return {
       icon: 'refund',
       badgeClass: active
-        ? 'border-exchange bg-exchange text-surface'
-        : 'border-exchange/35 bg-exchange-soft text-exchange hover:border-exchange',
+        ? 'border-exchange bg-exchange text-slip'
+        : 'border-exchange/50 bg-exchange-soft text-exchange hover:border-exchange',
     };
   }
   if (kind === 'rep') {
     return {
       icon: 'repeat',
       badgeClass: active
-        ? 'border-positive bg-positive text-surface'
-        : 'border-positive/35 bg-positive-soft text-positive hover:border-positive',
+        ? 'border-positive bg-positive text-slip'
+        : 'border-positive/50 bg-positive-soft text-positive hover:border-positive',
     };
   }
   return {
     icon: 'link',
     badgeClass: active
-      ? 'border-accent bg-accent text-surface'
-      : 'border-accent/35 bg-accent-soft text-accent hover:border-accent',
+      ? 'border-accent bg-accent text-slip'
+      : 'border-accent/50 bg-accent-soft text-accent hover:border-accent',
   };
 }
 

@@ -36,7 +36,7 @@
       title: 'Register & Filters',
       items: [
         { keys: ['J', 'K'], label: 'Move selection down / up' },
-        { keys: ['←', '→', '↑', '↓'], label: 'Navigate cards' },
+        { keys: ['←', '→'], label: 'Jump across day columns' },
         { keys: ['A', `${mod}N`], label: 'New transaction (selected date)' },
         { keys: ['Enter', 'E'], label: 'Edit selected transaction' },
         { keys: ['D'], label: 'Duplicate selected transaction' },
@@ -51,7 +51,7 @@
         { keys: ['↑', '↓'], label: 'Move across rows (same column)' },
         { keys: ['Tab', '⇧Tab'], label: 'Move across fields' },
         { keys: ['Esc'], label: 'Leave active field' },
-        { keys: ['Esc×2'], label: 'Close modal' },
+        { keys: ['Esc×2'], label: 'Close printer' },
         { keys: ['T'], label: 'Jump to date (outside input)' },
         { keys: ['P'], label: 'Jump to first empty posting field' },
         { keys: ['A'], label: 'Add posting row (outside input)' },
@@ -62,8 +62,8 @@
         { keys: [`${mod}D`], label: 'Duplicate current posting row' },
         { keys: [`${mod}⌫`], label: 'Delete empty posting row' },
         { keys: [`${mod}.`], label: 'Toggle Cleared / Pending' },
-        { keys: [`⇧${mod}↵`], label: 'Save & New' },
-        { keys: [`${mod}↵`], label: 'Save & Close' },
+        { keys: [`⇧${mod}↵`], label: 'Save & New (0ms feed)' },
+        { keys: [`${mod}↵`], label: 'Tear off & paste' },
       ],
     },
     {
@@ -83,36 +83,38 @@
   testId="shortcuts-help-modal"
   maxWidthClass="max-w-2xl"
   zIndexClass="z-[65]"
-  backdropClass="items-center justify-center p-4 backdrop-blur-[1px]"
-  dialogClass="flex max-h-[84vh] flex-col rounded-xl border border-border-strong bg-surface shadow-2xl outline-none"
+  backdropClass="items-center justify-center p-4"
+  dialogClass="flex max-h-[84vh] flex-col rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip shadow-2xl outline-none"
   closeOnEscape={false}
   focusDialogOnMount={true}
   onClose={() => ledger.closeShortcutsHelp(true)}
 >
-  <div class="flex items-center justify-between border-b border-border px-5 py-3">
+  <div
+    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-5 py-3"
+  >
     <div class="flex items-center gap-2">
-      <Icon name="keyboard" size={16} class="text-accent" />
-      <h2 class="text-[14px] font-semibold text-ink">Keyboard Shortcuts</h2>
+      <Icon name="keyboard" size={15} class="text-accent" />
+      <h2 class="ink-display text-[15px] text-ink">Keyboard Shortcuts</h2>
     </div>
     <button
       type="button"
       onclick={() => ledger.closeShortcutsHelp(true)}
-      class="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
+      class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
       aria-label="Close keyboard shortcuts"
     >
       <Icon name="x" size={15} />
     </button>
   </div>
 
-  <div class="grid flex-1 grid-cols-1 gap-4 overflow-y-auto px-5 py-4 sm:grid-cols-2">
+  <div class="grid flex-1 grid-cols-1 gap-3.5 overflow-y-auto bg-slip px-5 py-4 sm:grid-cols-2">
     {#each groups as group (group.title)}
-      <section class="rounded-lg border border-border/80 bg-canvas/55 p-3">
-        <h3 class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+      <section class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3">
+        <h3 class="mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">
           {group.title}
         </h3>
         <div class="space-y-1.5">
           {#each group.items as item (item.label)}
-            <div class="flex items-center justify-between gap-3 text-[12px]">
+            <div class="flex items-center justify-between gap-3 text-[11.5px]">
               <span class="text-ink-secondary">{item.label}</span>
               <span class="inline-flex shrink-0 items-center gap-1">
                 {#each item.keys as k (k)}

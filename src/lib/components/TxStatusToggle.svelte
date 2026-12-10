@@ -15,14 +15,14 @@
 <button
   type="button"
   onclick={() => (status = status === 'cleared' ? 'pending' : 'cleared')}
-  class="num inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 font-semibold uppercase tracking-wider transition-colors {compact
-    ? 'text-[10px]'
-    : 'text-[10.5px]'} {status === 'cleared'
-    ? 'border-positive/35 bg-positive-soft text-positive'
-    : 'border-warning/35 bg-warning-soft text-warning'}"
+  class="num inline-flex items-center gap-1.5 rounded-[1.5px] border border-dashed px-2 py-0.5 font-bold uppercase tracking-[0.06em] {compact
+    ? 'text-[9.5px]'
+    : 'text-[10px]'} {status === 'cleared'
+    ? 'border-positive/55 bg-positive-soft text-positive'
+    : 'border-warning/55 bg-warning-soft text-warning'}"
   {title}
 >
-  <span class="h-1.5 w-1.5 rounded-[1px] {status === 'cleared' ? 'bg-positive' : 'bg-warning'}"
+  <span class="h-[5px] w-[5px] rounded-[1px] {status === 'cleared' ? 'bg-positive' : 'bg-warning'}"
   ></span>
   {status === 'cleared' ? 'Cleared' : 'Pending'}
 </button>

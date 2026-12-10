@@ -5,7 +5,7 @@
     formatAmountDisplay,
     formatExactDecimal,
   } from '../../lib/decimal';
-  import { parsePostingAccountDisplay } from '../../lib/ledger/account';
+  import { parsePostingAccountDisplay, rootDotClass } from '../../lib/ledger/account';
   import { formatCompactCurrencyList } from '../../lib/ledger/currency';
   import { ledger } from '../../state/ledger.svelte';
   import type { AnalyzedAccountTx, AnalyzedPosting } from './accountAnalysis';
@@ -37,9 +37,9 @@
     analyzed.selfPostings.some((s) =>
       isAllocation ? s.exactAmount.mantissa > 0n : s.exactAmount.mantissa < 0n,
     )}
-  <div class="rounded-[3px] border border-border bg-surface p-2">
+  <div class="rounded-[2px] border border-border bg-slip p-2">
     <div
-      class="mb-1 flex items-center justify-between border-b border-border pb-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
+      class="mb-1 flex items-center justify-between border-b border-dashed border-border pb-1 font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
     >
       <span>{title}</span>
       <span>{formatCompactCurrencyList(totals, { showPlus: isAllocation })}</span>
@@ -48,11 +48,13 @@
       {#each legs as leg, lIdx (lIdx)}
         {@const lInfo = parsePostingAccountDisplay(leg.posting.account, knownOwners, ownerEmojis)}
         <div
-          class="flex items-center justify-between gap-2 rounded-[2px] px-1.5 py-1 text-[11px] {leg.isSelf
-            ? 'bg-accent-soft/60 shadow-[inset_2px_0_0_0_var(--accent-primary)]'
-            : ''}"
+          class="flex items-center justify-between gap-2 rounded-[1.5px] border px-1.5 py-1 text-[11px] {leg.isSelf
+            ? 'border-accent/55 bg-accent-soft'
+            : 'border-transparent'}"
         >
           <div class="flex min-w-0 items-center gap-1.5">
+            <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(lInfo.rootType)}"
+            ></span>
             {#if lInfo.ownerEmoji}
               <span class="shrink-0 text-[12px] leading-none">{lInfo.ownerEmoji}</span>
             {/if}
@@ -68,13 +70,13 @@
             </button>
             {#if leg.isSelf}
               <span
-                class="num shrink-0 rounded-[2px] border border-accent/45 px-1 text-[8.5px] font-bold text-accent"
+                class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/60 bg-slip px-1 text-[9.5px] font-bold text-accent"
               >
                 THIS
               </span>
             {:else if showCoBadge}
               <span
-                class="num shrink-0 rounded-[2px] border border-border px-1 text-[8.5px] font-semibold text-ink-muted"
+                class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-paper px-1 text-[9.5px] font-bold text-ink-muted"
               >
                 {isAllocation ? 'CO-LEG' : 'CO-PAYER'}
               </span>
@@ -91,7 +93,7 @@
               showPlus: isAllocation,
               minDecimals: defaultDisplayDecimals(leg.posting.currency),
             })}
-            <span class="ml-0.5 text-[9px] text-ink-muted">{leg.posting.currency}</span>
+            <span class="ml-0.5 text-[9.5px] text-ink-muted">{leg.posting.currency}</span>
           </span>
         </div>
       {/each}
@@ -99,13 +101,15 @@
   </div>
 {/snippet}
 
-<tr class="bg-surface-subtle/50" data-testid="balanced-journal-drawer">
-  <td colspan={colSpan} class="p-0">
-    <div class="border-l-[2.5px] border-accent px-4 py-2.5">
+<tr class="bg-paper" data-testid="balanced-journal-drawer">
+  <td colspan={colSpan} class="px-4 py-2">
+    <div
+      class="rounded-[2px] border border-dashed border-exchange/65 bg-exchange-soft/45 px-3 py-2.5"
+    >
       <div
-        class="mb-2 flex items-center justify-between border-b border-dashed border-border-strong pb-1 font-mono text-[10px] text-ink-muted"
+        class="mb-2 flex items-center justify-between border-b border-dashed border-exchange/40 pb-1 font-mono text-[10px] text-exchange"
       >
-        <span>
+        <span class="font-bold">
           COMPLETE BALANCED JOURNAL · tx #{tx.id}
           {#if analyzed.topology === 'pool-m-n'}
             (Unattributed M:N Pool)

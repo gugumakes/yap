@@ -115,11 +115,16 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       dateTo: '2026-10-12',
     });
     const target = mountTarget();
-    // Give the virtualizer a viewport in the layout-free DOM test environment.
+    // Give the horizontal virtualizer a viewport in the layout-free DOM test environment.
     const height = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientHeight');
+    const width = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientWidth');
     Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', {
       configurable: true,
       get: () => 600,
+    });
+    Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 1200,
     });
     try {
       const inst = mount(VirtualRegister, { target });
@@ -146,32 +151,36 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
         'Tokyo Autumn Trip',
       );
 
-      // Max/row selector switches cleanly between 2, 3, 4, and 5
-      const maxRowButtons = [
-        ...target.querySelectorAll<HTMLButtonElement>('[aria-label="Max cards per row"] button'),
+      // Day column width selector switches cleanly between Compact, Standard, and Wide
+      const densityButtons = [
+        ...target.querySelectorAll<HTMLButtonElement>('[aria-label="Day column width"] button'),
       ];
-      expect(maxRowButtons.map((b) => b.textContent?.trim())).toEqual(['2', '3', '4', '5']);
-      maxRowButtons[0]!.click();
+      expect(densityButtons.map((b) => b.textContent?.trim())).toEqual([
+        'Compact',
+        'Standard',
+        'Wide',
+      ]);
+      densityButtons[0]!.click();
       flushSync();
-      expect(maxRowButtons[0]!.getAttribute('aria-pressed')).toBe('true');
-      maxRowButtons[2]!.click();
+      expect(densityButtons[0]!.getAttribute('aria-pressed')).toBe('true');
+      densityButtons[2]!.click();
       flushSync();
-      expect(maxRowButtons[2]!.getAttribute('aria-pressed')).toBe('true');
+      expect(densityButtons[2]!.getAttribute('aria-pressed')).toBe('true');
+      densityButtons[1]!.click();
+      flushSync();
+      expect(densityButtons[1]!.getAttribute('aria-pressed')).toBe('true');
 
-      // Reset to all entries and verify multi-leg transaction (>3 legs) collapses & expands in place
+      // Reset to all entries and verify multi-leg transaction (>3 legs) renders all visible legs directly without collapse button
       await ledger.resetFilter();
       await ledger.setFilter({ dateFrom: '2026-09-01', dateTo: '2026-09-01' });
       flushSync();
       const openingCard = target.querySelector<HTMLElement>('[data-tx-card]');
       expect(openingCard).toBeTruthy();
-      expect(openingCard!.querySelectorAll('[data-posting-row]').length).toBe(3);
+      expect(openingCard!.querySelectorAll('[data-posting-row]').length).toBeGreaterThan(3);
       const expandBtn = [...openingCard!.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent?.includes('more legs'),
-      )!;
-      expect(expandBtn).toBeTruthy();
-      expandBtn.click();
-      flushSync();
-      expect(openingCard!.querySelectorAll('[data-posting-row]').length).toBeGreaterThan(3);
+      );
+      expect(expandBtn).toBeUndefined();
 
       // Configured owner emojis render on matching postings (2nd account segment)
       const origSummary = ledger.summary;
@@ -240,6 +249,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     } finally {
       if (height) Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', height);
       else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientHeight');
+      if (width) Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', width);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientWidth');
       await ledger.resetFilter();
     }
   });
@@ -2692,6 +2703,430 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       ledger.summary = origSummary;
       ledger.accountTree = origTree;
       ledger.catalog = origCatalog;
+    }
+  });
+
+  test('Horizontal day-column wheel arbitration, ArrowLeft/ArrowRight day jumping, NO.80 PRESS 3-state date sync, CSS Grid focus disclosure, and Shift+Cmd+Enter 0ms continuous feed', async () => {
+    const height = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientHeight');
+    const width = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 640,
+    });
+    Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 1360,
+    });
+
+    const target = mountTarget();
+    const inst = mount(App, { target });
+    mountedApps.push(inst);
+    await ledger.init();
+    await ledger.resetFilter();
+    await tick();
+    flushSync();
+
+    try {
+      // 1. Open New Transaction on Dashboard -> opens as context-preserving drawer with "Open in Journal"
+      expect(ledger.activePage).toBe('dashboard');
+      expect(target.querySelector('[data-testid="pos-printer-dock"]')).toBeNull();
+
+      ledger.openNewTransaction('2026-10-12');
+      await tick();
+      flushSync();
+      const dockOnDash = target.querySelector<HTMLElement>('[data-testid="pos-printer-dock"]')!;
+      expect(dockOnDash).toBeTruthy();
+      expect(dockOnDash.dataset.dockMode).toBe('drawer');
+
+      const memoEl = target.querySelector<HTMLInputElement>('#tx-memo')!;
+      memoEl.value = 'Carry draft into journal split';
+      memoEl.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      // Clicking "Open in Journal" switches to split workbench on Transactions WITHOUT losing draft
+      target.querySelector<HTMLButtonElement>('[data-testid="open-in-journal-btn"]')!.click();
+      await tick();
+      flushSync();
+      expect(ledger.activePage).toBe('transactions');
+      expect(
+        target.querySelector<HTMLElement>('[data-testid="pos-printer-dock"]')?.dataset.dockMode,
+      ).toBe('split');
+      expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
+        'Carry draft into journal split',
+      );
+      ledger.closeModal();
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-testid="pos-printer-dock"]')).toBeNull();
+
+      // 2. Wheel arbitration on horizontal scroller + ArrowRight / ArrowLeft day-column jumping
+      const scroller = target.querySelector<HTMLDivElement>(
+        '[data-testid="register-horizontal-scroller"]',
+      )!;
+      expect(scroller).toBeTruthy();
+      scroller.scrollLeft = 0;
+
+      const firstColBody = scroller.querySelector<HTMLElement>('[data-day-col-body]')!;
+      expect(firstColBody).toBeTruthy();
+
+      // Short column (scrollHeight <= clientHeight) maps vertical wheel to horizontal scrollLeft
+      Object.defineProperty(firstColBody, 'scrollHeight', { configurable: true, get: () => 300 });
+      Object.defineProperty(firstColBody, 'clientHeight', { configurable: true, get: () => 500 });
+      const shortWheel = new window.WheelEvent('wheel', {
+        deltaX: 0,
+        deltaY: 90,
+        bubbles: true,
+        cancelable: true,
+      });
+      firstColBody.dispatchEvent(shortWheel);
+      expect(shortWheel.defaultPrevented).toBe(true);
+      expect(scroller.scrollLeft).toBe(90);
+
+      // Overflowing column with downward headroom lets native vertical scroll proceed without hijacking scrollLeft
+      Object.defineProperty(firstColBody, 'scrollHeight', { configurable: true, get: () => 1200 });
+      firstColBody.scrollTop = 100;
+      const verticalHeadroomWheel = new window.WheelEvent('wheel', {
+        deltaX: 0,
+        deltaY: 80,
+        bubbles: true,
+        cancelable: true,
+      });
+      firstColBody.dispatchEvent(verticalHeadroomWheel);
+      expect(verticalHeadroomWheel.defaultPrevented).toBe(false);
+      expect(scroller.scrollLeft).toBe(90);
+
+      // Overflowing column at bottom boundary absorbs initial hit with rubber-band stretch, then breaks out after threshold
+      Object.defineProperty(firstColBody, 'scrollTop', {
+        configurable: true,
+        writable: true,
+        value: 700,
+      }); // clientHeight 500 + scrollTop 700 === scrollHeight 1200 (at bottom)
+      const boundaryHit1 = new window.WheelEvent('wheel', {
+        deltaX: 0,
+        deltaY: 55,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(boundaryHit1, 'timeStamp', { value: 5000 });
+      firstColBody.dispatchEvent(boundaryHit1);
+      flushSync();
+      expect(boundaryHit1.defaultPrevented).toBe(true);
+      expect(scroller.scrollLeft).toBe(90); // Still absorbed!
+      expect(firstColBody.querySelector('[data-day-col-stretch="true"]')).toBeTruthy();
+
+      const boundaryBreakout = new window.WheelEvent('wheel', {
+        deltaX: 0,
+        deltaY: 75,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(boundaryBreakout, 'timeStamp', { value: 5040 });
+      firstColBody.dispatchEvent(boundaryBreakout);
+      flushSync();
+      expect(boundaryBreakout.defaultPrevented).toBe(true);
+      expect(scroller.scrollLeft).toBe(165); // Broke out into horizontal pan (90 + 75)
+
+      // Shift+Wheel forces horizontal pan even when column has vertical headroom
+      firstColBody.scrollTop = 100;
+      const shiftWheel = new window.WheelEvent('wheel', {
+        deltaX: 0,
+        deltaY: 50,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(shiftWheel, 'shiftKey', { value: true });
+      firstColBody.dispatchEvent(shiftWheel);
+      expect(shiftWheel.defaultPrevented).toBe(true);
+      expect(scroller.scrollLeft).toBe(215);
+
+      // Trackpad horizontal swipe (|deltaX| > |deltaY|) passes straight through natively
+      const trackpadSwipe = new window.WheelEvent('wheel', {
+        deltaX: 110,
+        deltaY: 10,
+        bubbles: true,
+        cancelable: true,
+      });
+      firstColBody.dispatchEvent(trackpadSwipe);
+      expect(trackpadSwipe.defaultPrevented).toBe(false);
+
+      // ArrowRight jumps to next day column, ArrowLeft jumps back
+      ledger.selectedRowIndex = 0;
+      flushSync();
+      const date0 = ledger.getSelectedRowDate();
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+      flushSync();
+      const date1 = ledger.getSelectedRowDate();
+      expect(date1).not.toBe(date0);
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }),
+      );
+      flushSync();
+      expect(ledger.getSelectedRowDate()).toBe(date0);
+
+      // 3. Edit existing transaction -> State A detached slot, then State B empty draft-day, then State C out-of-filter preview
+      const existingTx = firstRegisterTransaction();
+      ledger.openEditTransaction(existingTx);
+      await tick();
+      flushSync();
+
+      expect(
+        target.querySelector(`[data-tx-card="${existingTx.id}"][data-detached-slot="true"]`),
+      ).toBeTruthy();
+      expect(target.querySelector('[data-testid="pending-paste-slot"]')).toBeTruthy();
+
+      // Find an in-range date near the front of the register with zero existing entries for State B
+      const usedDates = new Set(
+        [...ledger.registerRows.values()].map((r) =>
+          r.kind === 'transaction' ? r.transaction?.date : r.balanceAssertion?.date,
+        ),
+      );
+      let emptyNearDate = '2026-12-09';
+      const [ey, em, ed] = existingTx.date.split('-').map(Number);
+      for (let offset = 1; offset <= 25; offset++) {
+        const cand = new Date(Date.UTC(ey!, em! - 1, ed! - offset)).toISOString().slice(0, 10);
+        if (!usedDates.has(cand)) {
+          emptyNearDate = cand;
+          break;
+        }
+      }
+      const [bY, bM, bD] = emptyNearDate.split('-');
+
+      const yearInput = target.querySelector<HTMLInputElement>('input[aria-label="Date year"]')!;
+      const monthInput = target.querySelector<HTMLInputElement>('input[aria-label="Date month"]')!;
+      const dayInput = target.querySelector<HTMLInputElement>('input[aria-label="Date day"]')!;
+
+      yearInput.value = bY!;
+      yearInput.dispatchEvent(new Event('input', { bubbles: true }));
+      monthInput.value = bM!;
+      monthInput.dispatchEvent(new Event('input', { bubbles: true }));
+      dayInput.value = bD!;
+      dayInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+      flushSync();
+
+      expect(target.querySelector(`[data-draft-day-column="${emptyNearDate}"]`)).toBeTruthy();
+
+      // State C: change date beyond FilterBar dateTo (e.g. 2028-06-15) -> shows out-of-filter preview WITHOUT altering ledger.filter!
+      const committedDateTo = ledger.filter.dateTo;
+      yearInput.value = '2028';
+      yearInput.dispatchEvent(new Event('input', { bubbles: true }));
+      monthInput.value = '06';
+      monthInput.dispatchEvent(new Event('input', { bubbles: true }));
+      dayInput.value = '15';
+      dayInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 150));
+      await tick();
+      flushSync();
+
+      expect(ledger.filter.dateTo).toBe(committedDateTo);
+      const previewCol = target.querySelector<HTMLElement>(
+        '[data-testid="out-of-filter-folio-preview"]',
+      );
+      expect(previewCol).toBeTruthy();
+      expect(previewCol?.dataset.previewDate).toBe('2028-06-15');
+
+      // Wheeling over the pinned preview column header or non-overflowing body pans the main horizontal scroller
+      const previewHeader = previewCol!.querySelector('header')!;
+      const beforePreviewWheel = scroller.scrollLeft;
+      const previewWheel = new window.WheelEvent('wheel', {
+        deltaX: 0,
+        deltaY: 60,
+        bubbles: true,
+        cancelable: true,
+      });
+      previewHeader.dispatchEvent(previewWheel);
+      expect(previewWheel.defaultPrevented).toBe(true);
+      expect(scroller.scrollLeft).toBe(beforePreviewWheel + 60);
+
+      // Moving FilterBar cutoff while printer is open triggers preview query instead of stalling in Loading...
+      yearInput.value = existingTx.date.slice(0, 4);
+      yearInput.dispatchEvent(new Event('input', { bubbles: true }));
+      monthInput.value = existingTx.date.slice(5, 7);
+      monthInput.dispatchEvent(new Event('input', { bubbles: true }));
+      dayInput.value = existingTx.date.slice(8, 10);
+      dayInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+      flushSync();
+      await ledger.setFilter({ dateTo: '2026-09-01' });
+      await new Promise((r) => setTimeout(r, 150));
+      await tick();
+      flushSync();
+      const filterTriggeredPreview = target.querySelector<HTMLElement>(
+        '[data-testid="out-of-filter-folio-preview"]',
+      );
+      expect(filterTriggeredPreview).toBeTruthy();
+      expect(filterTriggeredPreview?.textContent).not.toContain('Loading...');
+      await ledger.setFilter({ dateTo: committedDateTo });
+      await tick();
+      flushSync();
+
+      // Unsaved dirty draft guard: modifying memo then clicking New prompts confirmation instead of silent loss
+      const dirtyMemo = target.querySelector<HTMLInputElement>('#tx-memo')!;
+      dirtyMemo.focus();
+      dirtyMemo.value = 'Important unsaved memo';
+      dirtyMemo.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      // Single Esc leaves active input onto Transaction Form dialog, then '?' opens ShortcutsHelpModal preserving draft
+      dirtyMemo.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      flushSync();
+      const formDialog = target.querySelector<HTMLElement>('div[aria-label="Transaction Form"]')!;
+      formDialog.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: '?',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-testid="shortcuts-help-modal"]')).toBeTruthy();
+      ledger.closeShortcutsHelp();
+      await tick();
+      flushSync();
+      expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
+        'Important unsaved memo',
+      );
+
+      // Command Palette uses zero .kbd elements (reserved strictly for ShortcutsHelpModal)
+      ledger.openCommandPalette();
+      await tick();
+      flushSync();
+      expect(target.querySelectorAll('.kbd').length).toBe(0);
+      ledger.closeCommandPalette();
+      await tick();
+      flushSync();
+
+      // Triggering New while dirty displays unsaved-draft-guard and keeps current draft intact until confirmed
+      target.querySelector<HTMLButtonElement>('[data-testid="new-transaction-btn"]')!.click();
+      await tick();
+      flushSync();
+      expect(target.querySelector('[data-testid="unsaved-draft-guard"]')).toBeTruthy();
+      expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
+        'Important unsaved memo',
+      );
+
+      target.querySelector<HTMLButtonElement>('[data-testid="keep-editing-draft"]')!.click();
+      flushSync();
+      expect(target.querySelector('[data-testid="unsaved-draft-guard"]')).toBeNull();
+      expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe(
+        'Important unsaved memo',
+      );
+
+      // 4. Confirm discard to switch to New Transaction -> CSS Grid progressive row disclosure + Shift+Cmd+Enter 0ms continuous ticket feed
+      ledger.openNewTransaction(todayIso());
+      flushSync();
+      target.querySelector<HTMLButtonElement>('[data-testid="confirm-discard-draft"]')!.click();
+      await tick();
+      flushSync();
+
+      const row1 = target.querySelector<HTMLElement>('[data-form-posting-row="1"]')!;
+      const row2 = target.querySelector<HTMLElement>('[data-form-posting-row="2"]')!;
+      expect(row1.dataset.rowExpanded).toBe('true');
+      expect(row2.dataset.rowExpanded).toBe('false');
+
+      const payeeInputs = [
+        ...target.querySelectorAll<HTMLInputElement>('input[placeholder="Payee"]'),
+      ];
+      expect(payeeInputs.length).toBe(2);
+      payeeInputs[0]!.focus();
+      payeeInputs[0]!.value = 'Morning Roasters';
+      payeeInputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      // ArrowDown from Row 1 Payee jumps directly into Row 2 Payee (still in DOM!) and expands Row 2
+      payeeInputs[0]!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+      flushSync();
+      expect(document.activeElement).toBe(payeeInputs[1]);
+      expect(row1.dataset.rowExpanded).toBe('false');
+      expect(row2.dataset.rowExpanded).toBe('true');
+      expect(
+        target.querySelector('[data-testid="posting-collapsed-summary-1"]')?.textContent,
+      ).toContain('@Morning Roasters');
+
+      // Fill balanced entry and trigger Shift+Cmd+Enter -> saves, shows torn-slip ghost, and immediately feeds fresh blank ticket
+      const beforeTxCount = ledger.summary!.txCount;
+      const newMemo = target.querySelector<HTMLInputElement>('#tx-memo')!;
+      const acc1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 account"]')!;
+      const acc2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 account"]')!;
+      const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
+      const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
+
+      newMemo.value = 'Rapid continuous ticket';
+      newMemo.dispatchEvent(new Event('input', { bubbles: true }));
+      acc1.value = 'Assets:Bank:CMB';
+      acc1.dispatchEvent(new Event('input', { bubbles: true }));
+      amt1.value = '-18.50';
+      amt1.dispatchEvent(new Event('input', { bubbles: true }));
+      acc2.value = 'Expenses:Food:Groceries';
+      acc2.dispatchEvent(new Event('input', { bubbles: true }));
+      amt2.value = '18.50';
+      amt2.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      amt2.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          metaKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 25));
+      await tick();
+      flushSync();
+
+      expect(ledger.summary!.txCount).toBe(beforeTxCount + 1);
+      expect(ledger.activeModal.kind).toBe('transaction');
+      expect(target.querySelector('[data-testid="torn-slip-ghost"]')).toBeTruthy();
+      expect(target.querySelector<HTMLInputElement>('#tx-memo')?.value).toBe('');
+      expect(document.activeElement).toBe(
+        target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 account"]'),
+      );
+
+      await ledger.undo();
+
+      // 5. Refund mode ignores Shift+Cmd+Enter continuous feed and closes after saving once (never replays sourceTxUpdate)
+      ledger.closeModal();
+      ledger.openRefundTransaction(existingTx, 0);
+      await tick();
+      flushSync();
+      const refundAmt = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Posting 1 amount"]',
+      )!;
+      const beforeRefundCount = ledger.summary!.txCount;
+      refundAmt.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          metaKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 25));
+      await tick();
+      flushSync();
+      expect(ledger.summary!.txCount).toBe(beforeRefundCount + 1);
+      expect(ledger.activeModal.kind).toBe('none');
+      await ledger.undo();
+    } finally {
+      if (height) Object.defineProperty(HTMLDivElement.prototype, 'clientHeight', height);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientHeight');
+      if (width) Object.defineProperty(HTMLDivElement.prototype, 'clientWidth', width);
+      else Reflect.deleteProperty(HTMLDivElement.prototype, 'clientWidth');
+      ledger.closeModal();
+      await ledger.resetFilter();
+      await ledger.navigate('dashboard');
     }
   });
 });

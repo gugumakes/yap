@@ -76,14 +76,13 @@
   }
 </script>
 
-<div
-  class="grid grid-cols-1 divide-y divide-border border-b border-border bg-surface-subtle/35 md:grid-cols-[184px_176px_minmax(0,1fr)] md:divide-x md:divide-y-0"
->
+<div class="border-b border-dashed border-border bg-paper/75 text-[11.5px]">
+  <!-- Date Row -->
   <div
-    class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 transition-colors focus-within:bg-surface"
+    class="flex min-h-[32px] items-center gap-1.5 border-b border-dashed border-border/80 px-3 py-1 focus-within:bg-slip"
     title={dateTitle}
   >
-    <Icon name="calendar" size={12.5} class="text-ink-muted/75" />
+    <Icon name="calendar" size={12} class="shrink-0 text-ink-muted" />
     <SplitDateInput
       bind:this={splitDateRef}
       bind:value={date}
@@ -93,57 +92,62 @@
     />
   </div>
 
+  <!-- Single-line Dashed Project + Tx Tags Strip -->
   <div
-    class="flex min-h-[34px] items-center gap-1.5 px-3 py-1 transition-colors focus-within:bg-surface"
-    title={projectTitle}
+    class="grid grid-cols-1 divide-y divide-dashed divide-border/80 sm:grid-cols-2 sm:divide-x sm:divide-y-0"
   >
-    <Icon name="folder" size={12.5} class="text-ink-muted/75" />
-    <FuzzyCombobox
-      bind:value={project}
-      bind:inputEl={projectInputEl}
-      items={projectItems}
-      placeholder={projectPlaceholder}
-      ariaLabel={projectAriaLabel}
-      inputClass="!border-0 !bg-transparent !p-0 !text-[12px] !ring-0 focus:!ring-0"
-      openOnFocus={false}
-      {stopEscapePropagation}
-      onKeyDown={onProjectKeyDown}
-    />
-  </div>
-
-  <div
-    class="flex min-h-[34px] min-w-0 flex-wrap items-center gap-1 px-3 py-1 transition-colors focus-within:bg-surface"
-    title={tagsTitle}
-  >
-    <Icon name="tag" size={12} class="text-ink-muted/75" />
-    {#each tags as tag (tag)}
-      <span
-        class="num inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-border bg-surface px-1.5 py-0.2 text-[10px] font-medium text-ink"
-      >
-        #{tag}
-        <button
-          type="button"
-          onclick={() => removeTag(tag)}
-          class="text-ink-muted hover:text-negative"
-          aria-label="Remove tag {tag}"
-        >
-          <Icon name="x" size={9.5} />
-        </button>
-      </span>
-    {/each}
-    <div class="min-w-[96px] flex-1">
+    <div
+      class="flex min-h-[30px] min-w-0 items-center gap-1.5 px-3 py-0.5 focus-within:bg-slip"
+      title={projectTitle}
+    >
+      <Icon name="folder" size={11.5} class="shrink-0 text-ink-muted" />
       <FuzzyCombobox
-        bind:value={tagDraft}
-        bind:inputEl={tagInputEl}
-        items={tagItems}
-        placeholder={tagPlaceholder}
-        ariaLabel={tagAriaLabel}
-        inputClass="!border-0 !bg-transparent !px-1 !py-0 !text-[11.5px] !ring-0 focus:!ring-0"
+        bind:value={project}
+        bind:inputEl={projectInputEl}
+        items={projectItems}
+        placeholder={projectPlaceholder}
+        ariaLabel={projectAriaLabel}
+        inputClass="!border-0 !bg-transparent !p-0 !text-[11.5px]"
         openOnFocus={false}
         {stopEscapePropagation}
-        onSelect={(v) => addTag(v)}
-        onKeyDown={handleTagInputKeyDown}
+        onKeyDown={onProjectKeyDown}
       />
+    </div>
+
+    <div
+      class="flex min-h-[30px] min-w-0 flex-wrap items-center gap-1 px-3 py-0.5 focus-within:bg-slip"
+      title={tagsTitle}
+    >
+      <Icon name="tag" size={11.5} class="shrink-0 text-ink-muted" />
+      {#each tags as tag (tag)}
+        <span
+          class="num inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1 py-[1px] text-[9.5px] text-ink"
+        >
+          #{tag}
+          <button
+            type="button"
+            onclick={() => removeTag(tag)}
+            class="text-ink-muted hover:text-negative"
+            aria-label="Remove tag {tag}"
+          >
+            <Icon name="x" size={9} />
+          </button>
+        </span>
+      {/each}
+      <div class="min-w-[82px] flex-1">
+        <FuzzyCombobox
+          bind:value={tagDraft}
+          bind:inputEl={tagInputEl}
+          items={tagItems}
+          placeholder={tagPlaceholder}
+          ariaLabel={tagAriaLabel}
+          inputClass="!border-0 !bg-transparent !px-0.5 !py-0 !text-[11px]"
+          openOnFocus={false}
+          {stopEscapePropagation}
+          onSelect={(v) => addTag(v)}
+          onKeyDown={handleTagInputKeyDown}
+        />
+      </div>
     </div>
   </div>
 </div>

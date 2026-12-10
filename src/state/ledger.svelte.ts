@@ -21,7 +21,7 @@ import {
   type WorkspaceHealthDto,
   type WorkspaceSummaryDto,
 } from '../api/types';
-import { currentMonthIso, todayIso } from '../lib/date';
+import { currentMonthIso, isValidIsoDate, todayIso } from '../lib/date';
 import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from '../lib/ledger/account';
 import { buildRefundDraft } from '../lib/ledger/links';
 
@@ -48,6 +48,21 @@ export interface ToastNotice {
   id: number;
   tone: 'info' | 'success' | 'warning' | 'error';
   message: string;
+}
+
+export interface DraftDatePreviewState {
+  date: IsoDate;
+  totalCount: number;
+  rows: RegisterRowDto[];
+  loading: boolean;
+  error: string | null;
+}
+
+export interface PastedSlipFeedback {
+  id: EntityId | null;
+  date: IsoDate;
+  memo: string;
+  seq: number;
 }
 
 const PAGE_SIZE = 200;
@@ -175,6 +190,18 @@ export class LedgerStore {
   commandPaletteOpen = $state<boolean>(false);
   shortcutsHelpOpen = $state<boolean>(false);
 
+  /** Live POS printer -> horizontal day-column ledger synchronization state (one-way, zero filter mutation) */
+  activeDraftDate = $state<IsoDate | null>(null);
+  editingTxId = $state<EntityId | null>(null);
+  draftSyncSeq = $state<number | null>(null);
+  draftPreviewEnabled = $state<boolean>(false);
+  isDraftDirty = $state<boolean>(false);
+  discardConfirmOpen = $state<boolean>(false);
+  lastPastedTx = $state.raw<PastedSlipFeedback | null>(null);
+  tornSlipGhost = $state.raw<PastedSlipFeedback | null>(null);
+  draftDatePreview = $state.raw<DraftDatePreviewState | null>(null);
+  lastSavedEntityId = $state<EntityId | null>(null);
+
   loading = $state<boolean>(true);
   busy = $state<boolean>(false);
   fxSyncing = $state<boolean>(false);
@@ -188,6 +215,15 @@ export class LedgerStore {
 
   private nextToastId = 1;
   private nextModalSeq = 1;
+  private nextPasteSeq = 1;
+  private previewGen = 0;
+  private previewDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingGuardedAction: (() => void) | null = null;
+  private dayNavInFlight = false;
+  private draftPageResolvingKey: string | null = null;
+  private failedDraftChunkPageKey = $state<string | null>(null);
+  private tornGhostTimer: ReturnType<typeof setTimeout> | null = null;
+  private pastedHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   private inflightPages = new Map<string, Promise<RegisterPageResponse>>();
   private unsubEvents: (() => void) | null = null;
   private focusBeforePalette: HTMLElement | null = null;
@@ -334,6 +370,406 @@ export class LedgerStore {
   destroy(): void {
     this.unsubEvents?.();
     this.unsubEvents = null;
+    this.cancelDraftPreviewTimer();
+    if (this.tornGhostTimer !== null) {
+      clearTimeout(this.tornGhostTimer);
+      this.tornGhostTimer = null;
+    }
+    if (this.pastedHighlightTimer !== null) {
+      clearTimeout(this.pastedHighlightTimer);
+      this.pastedHighlightTimer = null;
+    }
+  }
+
+  private cancelDraftPreviewTimer(): void {
+    if (this.previewDebounceTimer !== null) {
+      clearTimeout(this.previewDebounceTimer);
+      this.previewDebounceTimer = null;
+    }
+  }
+
+  readonly isCurrentPageFullyLoaded = $derived.by(() => {
+    if (this.registerPageEnd <= this.registerPageStart) return true;
+    const firstChunk = Math.floor(this.registerPageStart / PAGE_SIZE);
+    const lastChunk = Math.floor((this.registerPageEnd - 1) / PAGE_SIZE);
+    for (let p = firstChunk; p <= lastChunk; p++) {
+      const probe = Math.max(this.registerPageStart, p * PAGE_SIZE);
+      if (!this.registerRows.has(probe)) return false;
+    }
+    return true;
+  });
+
+  readonly hasUnloadedOlderRowsOnPage = $derived.by(() => {
+    if (this.registerPageEnd <= this.registerPageStart) return false;
+    if (this.isCurrentPageFullyLoaded) return false;
+    const oldestEdgeIdx =
+      this.sortDirection === 'desc' ? this.registerPageEnd - 1 : this.registerPageStart;
+    return !this.registerRows.has(oldestEdgeIdx);
+  });
+
+  readonly hasUnloadedNewerRowsOnPage = $derived.by(() => {
+    if (this.registerPageEnd <= this.registerPageStart) return false;
+    if (this.isCurrentPageFullyLoaded) return false;
+    const newestEdgeIdx =
+      this.sortDirection === 'desc' ? this.registerPageStart : this.registerPageEnd - 1;
+    return !this.registerRows.has(newestEdgeIdx);
+  });
+
+  private get currentDraftChunkScopeKey(): string {
+    return `${this.registerGen}:${this.registerPage}`;
+  }
+
+  private canDateExistInUnloadedCurrentPage(date: IsoDate): boolean {
+    if (this.registerPageEnd <= this.registerPageStart || this.isCurrentPageFullyLoaded) {
+      return false;
+    }
+    if (this.failedDraftChunkPageKey === this.currentDraftChunkScopeKey) {
+      return false;
+    }
+    const minFilter = this.filter.dateFrom;
+    const maxFilter = this.filter.dateTo ?? this.registerCutoff;
+    if (minFilter && date < minFilter) return false;
+    if (maxFilter && date > maxFilter) return false;
+
+    let i = this.registerPageStart;
+    while (i < this.registerPageEnd) {
+      if (this.registerRows.has(i)) {
+        i++;
+        continue;
+      }
+      const uStart = i;
+      while (i < this.registerPageEnd && !this.registerRows.has(i)) {
+        i++;
+      }
+      const uEnd = i - 1;
+      const prevRow = uStart > this.registerPageStart ? this.registerRows.get(uStart - 1) : null;
+      const nextRow = uEnd + 1 < this.registerPageEnd ? this.registerRows.get(uEnd + 1) : null;
+      const prevDate = prevRow ? getRowDate(prevRow) : null;
+      const nextDate = nextRow ? getRowDate(nextRow) : null;
+
+      if (this.sortDirection === 'desc') {
+        const fitsAfterPrev = prevDate === null || date <= prevDate;
+        const fitsBeforeNext = nextDate === null || date >= nextDate;
+        if (fitsAfterPrev && fitsBeforeNext) return true;
+      } else {
+        const fitsAfterPrev = prevDate === null || date >= prevDate;
+        const fitsBeforeNext = nextDate === null || date <= nextDate;
+        if (fitsAfterPrev && fitsBeforeNext) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Determines whether `date` falls outside the currently visible/filterable register day columns
+   * (State C: excluded by FilterBar date/slice filter, or located on another 1,000-row page).
+   * Never misclassifies unloaded chunks of the current page using partial 200-row bounds.
+   */
+  isDraftDateOutOfRegisterSpan(date: IsoDate): boolean {
+    for (let i = this.registerPageStart; i < this.registerPageEnd; i++) {
+      const r = this.registerRows.get(i);
+      if (r && getRowDate(r) === date) {
+        return false; // State A: already present in loaded page rows
+      }
+    }
+    const minFilter = this.filter.dateFrom;
+    const maxFilter = this.filter.dateTo ?? this.registerCutoff;
+    if (minFilter && date < minFilter) return true;
+    if (maxFilter && date > maxFilter) return true;
+
+    // If an unloaded gap on the current 1,000-row page can chronologically hold `date` (and hasn't failed loading),
+    // keep it on the current page while `resolveCurrentPageForDraft` loads the missing chunk(s), even under slice filters.
+    if (this.canDateExistInUnloadedCurrentPage(date)) {
+      return false;
+    }
+
+    // If chunk loading failed while the page is still incomplete, fall back to State C preview so errors surface cleanly.
+    if (
+      !this.isCurrentPageFullyLoaded &&
+      this.failedDraftChunkPageKey === this.currentDraftChunkScopeKey
+    ) {
+      return true;
+    }
+
+    if (this.hasSliceFilter) {
+      return true;
+    }
+
+    if (this.registerTotalPages > 1 && this.registerPageEnd > this.registerPageStart) {
+      const newestEdgeIdx =
+        this.sortDirection === 'desc' ? this.registerPageStart : this.registerPageEnd - 1;
+      const oldestEdgeIdx =
+        this.sortDirection === 'desc' ? this.registerPageEnd - 1 : this.registerPageStart;
+      const newestRow = this.registerRows.get(newestEdgeIdx);
+      const oldestRow = this.registerRows.get(oldestEdgeIdx);
+
+      const atNewestEdge =
+        (this.sortDirection === 'desc' && this.registerPage === 0) ||
+        (this.sortDirection === 'asc' && this.registerPage === this.registerTotalPages - 1);
+      const atOldestEdge =
+        (this.sortDirection === 'asc' && this.registerPage === 0) ||
+        (this.sortDirection === 'desc' && this.registerPage === this.registerTotalPages - 1);
+
+      const newestDate = newestRow ? getRowDate(newestRow) : null;
+      const oldestDate = oldestRow ? getRowDate(oldestRow) : null;
+
+      if (!atNewestEdge && newestDate && date > newestDate) return true;
+      if (!atOldestEdge && oldestDate && date < oldestDate) return true;
+    }
+    return false;
+  }
+
+  private async loadPageChunksQuietly(startIndex: number, endIndex: number): Promise<boolean> {
+    if (this.registerTotalCount === 0 || endIndex < startIndex) return true;
+    const gen = this.registerGen;
+    const scopeKey = this.currentDraftChunkScopeKey;
+    const filterSnapshot = this.globalQueryFilter;
+    const sortSnapshot = this.sortDirection;
+    const startPage = Math.max(0, Math.floor(startIndex / PAGE_SIZE));
+    const endPage = Math.min(
+      Math.floor(Math.max(0, this.registerTotalCount - 1) / PAGE_SIZE),
+      Math.floor(endIndex / PAGE_SIZE),
+    );
+
+    for (let page = startPage; page <= endPage; page++) {
+      const offset = page * PAGE_SIZE;
+      if (this.registerRows.has(offset)) continue;
+      const inflightKey = `${gen}:${page}`;
+      let reqPromise = this.inflightPages.get(inflightKey);
+      if (!reqPromise) {
+        reqPromise = this.api.queryRegister({
+          filter: filterSnapshot,
+          offset,
+          limit: PAGE_SIZE,
+          sortDirection: sortSnapshot,
+        });
+        this.inflightPages.set(inflightKey, reqPromise);
+        void reqPromise
+          .finally(() => {
+            if (this.inflightPages.get(inflightKey) === reqPromise) {
+              this.inflightPages.delete(inflightKey);
+            }
+          })
+          .catch(() => {});
+      }
+      try {
+        const res = await reqPromise;
+        if (gen === this.registerGen && res.snapshotVersion === this.registerLoadedVersion) {
+          const next = new Map(this.registerRows);
+          res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
+          this.registerRows = next;
+          this.registerTotalCount = res.totalCount;
+        }
+      } catch {
+        if (gen === this.registerGen) {
+          this.failedDraftChunkPageKey = scopeKey;
+        }
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private async resolveCurrentPageForDraft(date: IsoDate): Promise<void> {
+    if (this.registerPageEnd <= this.registerPageStart || this.isCurrentPageFullyLoaded) return;
+    const scopeKey = this.currentDraftChunkScopeKey;
+    if (this.failedDraftChunkPageKey === scopeKey || this.draftPageResolvingKey === scopeKey) {
+      return;
+    }
+    this.draftPageResolvingKey = scopeKey;
+    try {
+      await this.loadPageChunksQuietly(this.registerPageStart, this.registerPageEnd - 1);
+    } finally {
+      if (this.draftPageResolvingKey === scopeKey) {
+        this.draftPageResolvingKey = null;
+      }
+    }
+    if (this.activeDraftDate === date && this.draftPreviewEnabled) {
+      this.syncDraftPreviewForCurrentState(date);
+    }
+  }
+
+  private syncDraftPreviewForCurrentState(date: IsoDate): void {
+    const onTransactions = this.activePage === 'transactions';
+    const canLiveInUnloadedGap = onTransactions && this.canDateExistInUnloadedCurrentPage(date);
+
+    if (canLiveInUnloadedGap) {
+      let exactLoaded = false;
+      for (let i = this.registerPageStart; i < this.registerPageEnd; i++) {
+        const r = this.registerRows.get(i);
+        if (r && getRowDate(r) === date) {
+          exactLoaded = true;
+          break;
+        }
+      }
+      if (!exactLoaded) {
+        void this.resolveCurrentPageForDraft(date);
+      }
+    }
+
+    const outOfSpan = this.isDraftDateOutOfRegisterSpan(date);
+    const shouldFetchPreview = this.draftPreviewEnabled && (!onTransactions || outOfSpan);
+
+    if (!shouldFetchPreview) {
+      this.cancelDraftPreviewTimer();
+      this.previewGen++;
+      this.draftDatePreview = null;
+      return;
+    }
+
+    if (
+      this.draftDatePreview?.date === date &&
+      !this.draftDatePreview.loading &&
+      this.draftDatePreview.error === null
+    ) {
+      return;
+    }
+
+    if (this.draftDatePreview?.date === date && this.draftDatePreview.loading) {
+      return;
+    }
+
+    this.cancelDraftPreviewTimer();
+    const gen = ++this.previewGen;
+    this.draftDatePreview = {
+      date,
+      totalCount: this.draftDatePreview?.date === date ? this.draftDatePreview.totalCount : 0,
+      rows: this.draftDatePreview?.date === date ? this.draftDatePreview.rows : [],
+      loading: true,
+      error: null,
+    };
+
+    this.previewDebounceTimer = setTimeout(() => {
+      this.previewDebounceTimer = null;
+      void this.fetchDraftDatePreview(date, gen);
+    }, 120);
+  }
+
+  setDraftSync(
+    date: IsoDate | null,
+    editingId: EntityId | null,
+    ownerSeq?: number,
+    enablePreviewQuery = true,
+  ): void {
+    this.draftSyncSeq = ownerSeq ?? null;
+    this.editingTxId = editingId;
+    this.draftPreviewEnabled = enablePreviewQuery;
+    if (!date || !isValidIsoDate(date)) {
+      this.activeDraftDate = null;
+      this.cancelDraftPreviewTimer();
+      this.previewGen++;
+      this.draftDatePreview = null;
+      return;
+    }
+    this.activeDraftDate = date;
+    this.syncDraftPreviewForCurrentState(date);
+  }
+
+  setDraftDirty(dirty: boolean, ownerSeq?: number): void {
+    if (
+      ownerSeq !== undefined &&
+      this.activeModal.kind === 'transaction' &&
+      this.activeModal.seq !== ownerSeq
+    ) {
+      return;
+    }
+    this.isDraftDirty = dirty;
+    if (!dirty) {
+      this.discardConfirmOpen = false;
+      this.pendingGuardedAction = null;
+    }
+  }
+
+  confirmDiscardDraft(): void {
+    const action = this.pendingGuardedAction;
+    this.pendingGuardedAction = null;
+    this.discardConfirmOpen = false;
+    this.isDraftDirty = false;
+    action?.();
+  }
+
+  cancelDiscardDraft(): void {
+    this.pendingGuardedAction = null;
+    this.discardConfirmOpen = false;
+  }
+
+  private async fetchDraftDatePreview(date: IsoDate, gen: number): Promise<void> {
+    try {
+      const res = await this.api.queryRegister({
+        filter: {
+          ...EMPTY_REGISTER_FILTER,
+          dateFrom: date,
+          dateTo: date,
+        },
+        offset: 0,
+        limit: 50,
+        sortDirection: 'desc',
+      });
+      if (gen !== this.previewGen || this.activeDraftDate !== date) return;
+      this.draftDatePreview = {
+        date,
+        totalCount: res.totalCount,
+        rows: res.rows,
+        loading: false,
+        error: null,
+      };
+    } catch (err) {
+      if (gen !== this.previewGen || this.activeDraftDate !== date) return;
+      this.draftDatePreview = {
+        date,
+        totalCount: 0,
+        rows: [],
+        loading: false,
+        error: this.errMsg(err),
+      };
+    }
+  }
+
+  clearDraftSync(expectedSeq?: number): void {
+    if (
+      expectedSeq !== undefined &&
+      this.draftSyncSeq !== null &&
+      this.draftSyncSeq !== expectedSeq
+    ) {
+      return;
+    }
+    this.draftSyncSeq = null;
+    this.draftPreviewEnabled = false;
+    this.activeDraftDate = null;
+    this.editingTxId = null;
+    this.isDraftDirty = false;
+    this.discardConfirmOpen = false;
+    this.pendingGuardedAction = null;
+    this.cancelDraftPreviewTimer();
+    this.previewGen++;
+    this.draftDatePreview = null;
+  }
+
+  markJustPasted(date: IsoDate, memo: string, id: EntityId | null = null): void {
+    const feedback: PastedSlipFeedback = {
+      id,
+      date,
+      memo,
+      seq: this.nextPasteSeq++,
+    };
+    this.lastPastedTx = feedback;
+    this.tornSlipGhost = feedback;
+
+    if (this.tornGhostTimer !== null) clearTimeout(this.tornGhostTimer);
+    this.tornGhostTimer = setTimeout(() => {
+      this.tornGhostTimer = null;
+      if (this.tornSlipGhost?.seq === feedback.seq) {
+        this.tornSlipGhost = null;
+      }
+    }, 250);
+
+    if (this.pastedHighlightTimer !== null) clearTimeout(this.pastedHighlightTimer);
+    this.pastedHighlightTimer = setTimeout(() => {
+      this.pastedHighlightTimer = null;
+      if (this.lastPastedTx?.seq === feedback.seq) {
+        this.lastPastedTx = null;
+      }
+    }, 600);
   }
 
   private maxInFlightRefreshVersion(): number {
@@ -956,16 +1392,124 @@ export class LedgerStore {
     this.selectionNavSeq++;
   }
 
+  private tryStepByDay(
+    dayDelta: -1 | 1,
+  ): { kind: 'moved' | 'at-edge' } | { kind: 'needs-load'; missingIdx: number } {
+    const minIdx = this.registerPageStart;
+    const maxIdx = Math.max(minIdx, this.registerPageEnd);
+    if (maxIdx <= minIdx) return { kind: 'at-edge' };
+    const clampedCur = Math.max(minIdx, Math.min(maxIdx - 1, this.selectedRowIndex));
+    const curRow = this.registerRows.get(clampedCur);
+    if (!curRow) return { kind: 'needs-load', missingIdx: clampedCur };
+    const curDate = getRowDate(curRow) ?? 'unknown';
+
+    // Always locate curStart (left boundary of current day) to preserve within-day ordinal
+    let curStart = clampedCur;
+    while (curStart > minIdx) {
+      const prev = this.registerRows.get(curStart - 1);
+      if (!prev) return { kind: 'needs-load', missingIdx: curStart - 1 };
+      if ((getRowDate(prev) ?? 'unknown') !== curDate) break;
+      curStart--;
+    }
+    const ordinal = Math.max(0, clampedCur - curStart);
+
+    if (dayDelta < 0) {
+      // Stepping left does NOT require curEnd (right boundary of current day), avoiding wasted rightward chunk loads
+      const targetEnd = curStart - 1;
+      if (targetEnd < minIdx) return { kind: 'at-edge' };
+      const targetEndRow = this.registerRows.get(targetEnd);
+      if (!targetEndRow) return { kind: 'needs-load', missingIdx: targetEnd };
+      const targetDate = getRowDate(targetEndRow) ?? 'unknown';
+
+      let targetStart = targetEnd;
+      while (targetStart > minIdx) {
+        const prev = this.registerRows.get(targetStart - 1);
+        if (!prev) return { kind: 'needs-load', missingIdx: targetStart - 1 };
+        if ((getRowDate(prev) ?? 'unknown') !== targetDate) break;
+        targetStart--;
+      }
+      this.selectedRowIndex = Math.min(targetEnd, targetStart + ordinal);
+      this.pendingScrollReset = false;
+      this.selectionNavSeq++;
+      return { kind: 'moved' };
+    }
+
+    // Stepping right: scan right to curEnd, then into the next day up to `ordinal`
+    let curEnd = clampedCur;
+    while (curEnd + 1 < maxIdx) {
+      const next = this.registerRows.get(curEnd + 1);
+      if (!next) return { kind: 'needs-load', missingIdx: curEnd + 1 };
+      if ((getRowDate(next) ?? 'unknown') !== curDate) break;
+      curEnd++;
+    }
+
+    const targetStart = curEnd + 1;
+    if (targetStart >= maxIdx) return { kind: 'at-edge' };
+    const targetStartRow = this.registerRows.get(targetStart);
+    if (!targetStartRow) return { kind: 'needs-load', missingIdx: targetStart };
+    const targetDate = getRowDate(targetStartRow) ?? 'unknown';
+
+    let targetEnd = targetStart;
+    while (targetEnd < targetStart + ordinal && targetEnd + 1 < maxIdx) {
+      const next = this.registerRows.get(targetEnd + 1);
+      if (!next) return { kind: 'needs-load', missingIdx: targetEnd + 1 };
+      if ((getRowDate(next) ?? 'unknown') !== targetDate) break;
+      targetEnd++;
+    }
+    this.selectedRowIndex = targetEnd;
+    this.pendingScrollReset = false;
+    this.selectionNavSeq++;
+    return { kind: 'moved' };
+  }
+
+  private async loadAndMoveSelectionByDay(dayDelta: -1 | 1): Promise<void> {
+    if (this.dayNavInFlight) return;
+    this.dayNavInFlight = true;
+    try {
+      const maxAttempts = Math.ceil(REGISTER_VIEW_PAGE_SIZE / PAGE_SIZE) + 2;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const res = this.tryStepByDay(dayDelta);
+        if (res.kind !== 'needs-load') return;
+
+        const ok = await this.loadPageChunksQuietly(res.missingIdx, res.missingIdx);
+        if (!ok) return;
+      }
+    } finally {
+      this.dayNavInFlight = false;
+    }
+  }
+
+  moveSelectionByDay(dayDelta: -1 | 1): void {
+    if (this.registerTotalCount === 0) return;
+    const res = this.tryStepByDay(dayDelta);
+    if (res.kind === 'needs-load') {
+      void this.loadAndMoveSelectionByDay(dayDelta);
+    }
+  }
+
   // ---- Modals & Command Palette (P1.1 keyed seq, P1.7 palette never unmounts forms) ----
 
   private openGuardedModal(
     buildModal: (seq: number) => ActiveModal,
     lockedMessage = 'Writes are locked while viewing LKG snapshot.',
+    force = false,
   ): boolean {
     if (this.isMutationsLocked) {
       this.pushToast('warning', lockedMessage);
       return false;
     }
+    if (!force && this.activeModal.kind === 'transaction' && this.isDraftDirty) {
+      this.commandPaletteOpen = false;
+      this.shortcutsHelpOpen = false;
+      this.pendingGuardedAction = () => {
+        this.openGuardedModal(buildModal, lockedMessage, true);
+      };
+      this.discardConfirmOpen = true;
+      return false;
+    }
+    this.discardConfirmOpen = false;
+    this.pendingGuardedAction = null;
+    this.isDraftDirty = false;
     this.commandPaletteOpen = false;
     this.shortcutsHelpOpen = false;
     this.activeModal = buildModal(this.nextModalSeq++);
@@ -1123,12 +1667,35 @@ export class LedgerStore {
     }
   }
 
+  requestCloseModal(expectedSeq?: number): void {
+    if (expectedSeq !== undefined) {
+      if (this.activeModal.kind === 'none' || this.activeModal.seq !== expectedSeq) {
+        return;
+      }
+    }
+    if (this.activeModal.kind === 'transaction' && this.isDraftDirty) {
+      const seq = this.activeModal.seq;
+      this.pendingGuardedAction = () => {
+        this.closeModal(seq);
+      };
+      this.discardConfirmOpen = true;
+      return;
+    }
+    this.closeModal(expectedSeq);
+  }
+
   closeModal(expectedSeq?: number): void {
     if (expectedSeq !== undefined) {
       if (this.activeModal.kind === 'none' || this.activeModal.seq !== expectedSeq) {
         return; // Never close an unrelated newly opened modal (P1.2)
       }
     }
+    if (this.activeModal.kind === 'transaction') {
+      this.clearDraftSync(this.activeModal.seq);
+    }
+    this.isDraftDirty = false;
+    this.discardConfirmOpen = false;
+    this.pendingGuardedAction = null;
     this.activeModal = { kind: 'none' };
   }
 
@@ -1158,7 +1725,11 @@ export class LedgerStore {
 
   saveTransaction(input: UpsertTransactionInput): Promise<boolean> {
     return this.runMutation(
-      () => this.api.upsertTransaction(input),
+      async () => {
+        const res = await this.api.upsertTransaction(input);
+        this.lastSavedEntityId = res.entityId ?? input.id;
+        return res;
+      },
       'success',
       () => (input.id !== null ? 'Transaction updated' : 'Transaction saved'),
       'Transaction was saved, but view refresh failed',
@@ -1170,7 +1741,11 @@ export class LedgerStore {
     successMessage?: string,
   ): Promise<boolean> {
     return this.runMutation(
-      () => this.api.createTransactionsBatch(input),
+      async () => {
+        const res = await this.api.createTransactionsBatch(input);
+        this.lastSavedEntityId = res.entityIds[0] ?? null;
+        return res;
+      },
       'success',
       (res) =>
         successMessage ??

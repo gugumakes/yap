@@ -1,5 +1,4 @@
 <script lang="ts">
-  import yapLogo from '../../../src-tauri/icons/32x32.png';
   import type { DemoHealthMode } from '../../api/mockBackend';
   import Icon from '../../lib/components/Icon.svelte';
   import { portalFloating } from '../../lib/floating';
@@ -45,11 +44,11 @@
 </script>
 
 <header
-  class="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-canvas px-4"
+  class="flex h-[42px] shrink-0 items-center justify-between gap-2.5 border-b border-border bg-desk px-3.5"
   data-testid="top-nav"
 >
-  <div class="flex min-w-0 items-center gap-3">
-    <!-- Workspace Switcher / Utility Menu -->
+  <div class="flex h-full min-w-0 items-center gap-2.5">
+    <!-- Double-framed YAP Stamp + Workspace Switcher -->
     <div class="relative flex min-w-0 items-center">
       <button
         bind:this={brandBtnEl}
@@ -58,15 +57,25 @@
         aria-expanded={workspaceMenuOpen}
         aria-haspopup="menu"
         data-testid="workspace-menu-trigger"
-        class="flex min-w-0 items-center gap-2 rounded-[4px] px-1.5 py-1 text-left transition-colors hover:bg-surface-hover"
+        class="flex min-w-0 items-center gap-2 rounded-[3px] px-1.5 py-1 text-left hover:bg-surface-hover"
         title={ledger.summary?.workspacePath ?? 'Workspace menu'}
       >
-        <img src={yapLogo} alt="" width="20" height="20" class="shrink-0" />
-        <span class="truncate text-[13px] font-semibold tracking-tight text-ink">
+        <span class="inline-flex shrink-0 border border-ink bg-slip p-[1.5px]" aria-hidden="true">
+          <span
+            class="ink-display border border-ink px-1.5 py-[1px] text-[12px] leading-none tracking-[0.06em] text-ink"
+          >
+            YAP
+          </span>
+        </span>
+        <span class="truncate text-[12.5px] font-bold text-ink">
           {ledger.switchingWorkspace ? 'Switching workspace…' : workspaceName}
         </span>
         {#if ledger.api.mode === 'demo'}
-          <span class="num text-[10px] text-ink-muted">(Demo)</span>
+          <span
+            class="num rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          >
+            Demo
+          </span>
         {/if}
         <Icon name="chevron-down" size={11.5} class="text-ink-muted" />
       </button>
@@ -82,19 +91,19 @@
           }}
           role="menu"
           data-testid="workspace-popover"
-          class="z-50 w-72 overflow-hidden rounded-[6px] border border-border-strong bg-surface shadow-lg"
+          class="z-50 w-72 overflow-hidden rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip shadow-lg"
         >
-          <div class="border-b border-border px-3 py-2.5">
-            <div class="text-[12px] font-semibold text-ink">{workspaceName}</div>
+          <div class="border-b border-dashed border-border bg-paper px-3 py-2.5">
+            <div class="text-[12px] font-bold text-ink">{workspaceName}</div>
             <div
               class="num mt-0.5 truncate text-[10.5px] text-ink-muted"
               title={ledger.summary?.workspacePath}
             >
               {ledger.summary?.workspacePath ?? 'Loading workspace...'}
             </div>
-            <div class="num mt-1 flex items-center justify-between text-[10.5px] text-ink-muted">
+            <div class="num mt-1 flex items-center justify-between text-[10px] text-ink-muted">
               <span>{ledger.summary?.txCount ?? 0} transactions</span>
-              <span>v{ledger.summary?.snapshotVersion ?? 0}</span>
+              <span>REV {ledger.summary?.snapshotVersion ?? 0}</span>
             </div>
           </div>
 
@@ -108,7 +117,7 @@
                   workspaceMenuOpen = false;
                   void ledger.switchWorkspace();
                 }}
-                class="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-ink hover:bg-surface-hover disabled:opacity-40"
+                class="flex w-full items-center gap-2 rounded-[1.5px] px-2.5 py-1.5 text-ink hover:bg-surface-hover disabled:opacity-40"
               >
                 <Icon name="folder" size={13} class="text-ink-muted" />
                 Switch workspace…
@@ -121,14 +130,16 @@
                 workspaceMenuOpen = false;
                 void ledger.reload();
               }}
-              class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
+              class="flex w-full items-center justify-between rounded-[1.5px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
             >
               <span class="flex items-center gap-2">
                 <Icon name="refresh" size={13} class="text-ink-muted" />
                 <span>Reload workspace</span>
               </span>
               <span
-                class="num text-[10.5px] {hasDiagnosticsIssue ? 'text-warning' : 'text-ink-muted'}"
+                class="num text-[10px] font-bold uppercase tracking-[0.06em] {hasDiagnosticsIssue
+                  ? 'text-warning'
+                  : 'text-ink-muted'}"
               >
                 {hasDiagnosticsIssue ? 'Check issues' : 'Clean'}
               </span>
@@ -142,13 +153,13 @@
                 workspaceMenuOpen = false;
                 ledger.openNewBalanceAssertion();
               }}
-              class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-ink hover:bg-surface-hover disabled:opacity-40"
+              class="flex w-full items-center justify-between rounded-[1.5px] px-2.5 py-1.5 text-ink hover:bg-surface-hover disabled:opacity-40"
             >
               <span class="flex items-center gap-2">
                 <Icon name="scale" size={13} class="text-ink-muted" />
                 <span>New balance assertion</span>
               </span>
-              <span class="num text-[10.5px] text-ink-muted">{mod}B</span>
+              <span class="num text-[10px] text-ink-muted">{mod}B</span>
             </button>
 
             <button
@@ -158,7 +169,7 @@
                 workspaceMenuOpen = false;
                 ledger.toggleTheme();
               }}
-              class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
+              class="flex w-full items-center justify-between rounded-[1.5px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
             >
               <span class="flex items-center gap-2">
                 <Icon
@@ -178,18 +189,18 @@
                 workspaceMenuOpen = false;
                 ledger.openShortcutsHelp();
               }}
-              class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
+              class="flex w-full items-center justify-between rounded-[1.5px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
             >
               <span class="flex items-center gap-2">
                 <Icon name="keyboard" size={13} class="text-ink-muted" />
                 <span>Keyboard shortcuts</span>
               </span>
-              <span class="num text-[10.5px] text-ink-muted">?</span>
+              <span class="num text-[10px] text-ink-muted">?</span>
             </button>
           </div>
 
           {#if ledger.api.mode === 'demo'}
-            <div class="border-t border-border px-3 py-2">
+            <div class="border-t border-dashed border-border bg-paper px-3 py-2">
               <label class="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
                 <span>Demo state</span>
                 <select
@@ -197,7 +208,7 @@
                   value={ledger.demoHealthMode}
                   onchange={(e) =>
                     ledger.switchDemoHealthMode(e.currentTarget.value as DemoHealthMode)}
-                  class="rounded-[3px] border border-border bg-canvas px-1.5 py-0.5 text-[11px] text-ink focus:border-border-strong focus:outline-none"
+                  class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[11px] text-ink focus:border-accent focus:outline-none"
                 >
                   <option value="healthy">Healthy</option>
                   <option value="sync-conflict">Sync Conflict</option>
@@ -210,10 +221,8 @@
       {/if}
     </div>
 
-    <span class="select-none text-border-strong">/</span>
-
-    <!-- Primary Horizontal Navigation -->
-    <nav class="flex h-11 items-center gap-1" aria-label="Primary">
+    <!-- Folder Index Ear-Tabs -->
+    <nav class="flex h-full items-end gap-1 pt-1.5" aria-label="Primary">
       {#each NAV_ITEMS as item (item.id)}
         {@const active = ledger.activePage === item.id}
         <button
@@ -222,14 +231,11 @@
           aria-current={active ? 'page' : undefined}
           onclick={() => void ledger.navigate(item.id)}
           title="{item.label} ({item.shortcutHint})"
-          class="relative flex h-11 items-center px-2.5 text-[12.5px] transition-colors {active
-            ? 'font-semibold text-ink'
-            : 'font-medium text-ink-muted hover:text-ink'}"
+          class="relative flex items-center rounded-t-[3px] px-3 text-[12px] {active
+            ? '-mb-px h-[34px] border border-border border-t-2 border-b-paper border-t-ink bg-paper font-bold text-ink'
+            : 'h-[31px] border border-transparent text-ink-secondary hover:border-border/80 hover:bg-surface-hover/65 hover:text-ink'}"
         >
           <span>{item.label}</span>
-          {#if active}
-            <span class="absolute bottom-0 left-2.5 right-2.5 h-[2px] bg-ink"></span>
-          {/if}
         </button>
       {/each}
     </nav>
@@ -237,14 +243,10 @@
 
   <!-- Right Utility & Primary Action Cluster -->
   <div class="flex shrink-0 items-center gap-1.5">
-    <!-- Exceptional-only Diagnostics / LKG / Conflict / Refresh Error Trigger -->
     <DiagnosticsBanner />
 
-    <!-- Undo / Redo (quiet, unobtrusive) -->
     {#if ledger.summary?.canUndo || ledger.summary?.canRedo}
-      <div
-        class="flex h-7 items-center overflow-hidden rounded-[4px] border border-border bg-surface"
-      >
+      <div class="flex h-7 items-center overflow-hidden rounded-[3px] border border-border bg-slip">
         <button
           type="button"
           disabled={!ledger.summary?.canUndo || ledger.isMutationsLocked}
@@ -272,19 +274,17 @@
       </div>
     {/if}
 
-    <!-- Command Palette -->
     <button
       type="button"
       onclick={() => ledger.openCommandPalette()}
       data-testid="command-palette-trigger"
-      class="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-border bg-surface px-2.5 text-[11.5px] text-ink-secondary transition-colors hover:border-border-strong hover:text-ink"
+      class="inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-border bg-slip px-2.5 text-[11.5px] text-ink-secondary hover:border-border-strong hover:bg-surface-hover hover:text-ink"
       title="Command Palette ({mod}K)"
     >
       <Icon name="search" size={12} />
       <span class="hidden sm:inline">Command</span>
     </button>
 
-    <!-- Primary CTA: New Transaction -->
     <button
       type="button"
       disabled={ledger.isMutationsLocked}
@@ -294,7 +294,7 @@
           ledger.filter.accountPrefix,
         )}
       data-testid="new-transaction-btn"
-      class="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-ink px-2.5 text-[11.5px] font-semibold text-surface transition-opacity hover:opacity-90 disabled:opacity-40"
+      class="inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-2.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
       title="New Transaction ({mod}N)"
     >
       <Icon name="plus" size={12.5} />

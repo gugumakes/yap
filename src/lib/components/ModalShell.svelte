@@ -8,7 +8,7 @@
     maxWidthClass = 'max-w-3xl',
     zIndexClass = 'z-50',
     backdropClass = 'items-center justify-center p-4',
-    dialogClass = 'flex max-h-[90vh] flex-col rounded border border-border-strong bg-surface shadow-xl outline-none',
+    dialogClass = 'flex max-h-[90vh] flex-col rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip shadow-xl outline-none',
     suspendShortcuts = false,
     closeOnEscape = true,
     focusDialogOnMount = false,
@@ -60,7 +60,7 @@
 <svelte:window onkeydown={handleWindowKeyDown} />
 
 <div
-  class="fixed inset-0 flex bg-black/45 {zIndexClass} {backdropClass}"
+  class="fixed inset-0 flex bg-black/40 {zIndexClass} {backdropClass}"
   role="presentation"
   onmousedown={(e) => {
     if (e.target === e.currentTarget) onClose();
@@ -69,7 +69,7 @@
   <div
     bind:this={dialogEl}
     data-testid={testId}
-    class="w-full overflow-hidden {maxWidthClass} {dialogClass}"
+    class="w-full overflow-hidden overscroll-contain {maxWidthClass} {dialogClass}"
     onkeydown={onDialogKeyDown}
     onfocusin={onDialogFocusIn}
     role="dialog"

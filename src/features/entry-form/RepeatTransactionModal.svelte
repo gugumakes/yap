@@ -7,6 +7,7 @@
   import type SplitDateInput from '../../lib/components/SplitDateInput.svelte';
   import TxStatusToggle from '../../lib/components/TxStatusToggle.svelte';
   import { isValidIsoDate } from '../../lib/date';
+  import { accountRootType, rootDotClass } from '../../lib/ledger/account';
   import { formatHeroAmount } from '../../lib/ledger/currency';
   import { modKeyLabel } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
@@ -211,10 +212,12 @@
   onSubmit={() => void submitRepeat()}
 >
   <!-- Header -->
-  <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
+  <div
+    class="flex items-center justify-between gap-3 border-b border-dashed border-border bg-paper px-4 py-2"
+  >
     <div class="flex min-w-0 flex-1 items-center gap-2">
       <span
-        class="num shrink-0 rounded-[2px] border border-positive/35 bg-positive-soft px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-positive"
+        class="num shrink-0 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-positive"
       >
         REPEAT
       </span>
@@ -225,7 +228,7 @@
         bind:value={memoTemplate}
         oninput={syncRowMemos}
         placeholder={'Memo ({i}/{n})'}
-        class="min-w-0 flex-1 rounded-[3px] border border-transparent bg-transparent px-1.5 py-1 text-[14px] font-semibold tracking-tight text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
+        class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-[14px] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
       />
     </div>
 
@@ -234,7 +237,7 @@
       <button
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
-        class="rounded-[3px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
+        class="rounded-[1.5px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
         aria-label="Close modal"
       >
         <Icon name="x" size={14} />
@@ -258,19 +261,26 @@
   />
 
   <!-- Body -->
-  <div class="flex flex-1 flex-col gap-3 overflow-y-auto bg-surface p-4">
+  <div class="flex flex-1 flex-col gap-3 overflow-y-auto bg-slip p-4">
     <!-- Compact Template Postings Strip -->
-    <div class="divide-y divide-border/60 rounded border border-border bg-surface-subtle/35">
+    <div
+      class="divide-y divide-dashed divide-border rounded-[2px] border border-dashed border-border-strong bg-paper"
+    >
       {#each seed.business as p, idx (idx)}
         {@const hero = formatHeroAmount(p.amount, p.currency)}
         <div
           class="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px] {idx ===
           seed.postingIndex
-            ? 'bg-positive-soft/45'
+            ? 'bg-positive-soft/55'
             : ''}"
         >
           <div class="flex min-w-0 items-center gap-2">
-            <span class="num truncate font-semibold text-ink">{p.account}</span>
+            <span
+              class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(
+                accountRootType(p.account),
+              )}"
+            ></span>
+            <span class="num truncate font-bold text-ink">{p.account}</span>
             {#if idx === seed.postingIndex}
               <LinkBadge link={seed.link} size="sm" />
             {/if}
@@ -384,7 +394,7 @@
 
   <!-- Footer -->
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5"
+    class="accounting-double-rule-top flex flex-wrap items-center justify-between gap-2 bg-paper px-4 py-2.5"
   >
     <span class="num text-[11px] text-ink-muted">
       {#if rows.length > 0}

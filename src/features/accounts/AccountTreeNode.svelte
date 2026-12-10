@@ -2,7 +2,7 @@
   import type { AccountTreeNodeDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../lib/decimal';
-  import { rootAccentClass } from '../../lib/ledger/account';
+  import { rootAccentClass, rootDotClass } from '../../lib/ledger/account';
   import AccountTreeNode from './AccountTreeNode.svelte';
 
   let {
@@ -33,24 +33,25 @@
   const isSelected = $derived(selectedPrefix === node.name);
   const balances = $derived(showRawSign ? node.rollupBalances : node.displayRollupBalances);
   const accentClass = $derived(rootAccentClass(node.rootType));
+  const dotClass = $derived(isSelected ? 'bg-accent' : rootDotClass(node.rootType));
 </script>
 
 <div>
   <div
-    class="group flex items-start justify-between gap-1.5 rounded-[3px] border py-1 pr-2 transition-colors {isSelected
-      ? 'border-border bg-surface font-medium text-ink shadow-[inset_2.5px_0_0_0_var(--accent-primary)]'
+    class="group flex items-start justify-between gap-1.5 rounded-[1.5px] border py-1 pr-2 {isSelected
+      ? 'border-accent/55 bg-accent-soft font-bold text-ink'
       : 'border-transparent text-ink hover:bg-surface-hover/80'}"
-    style="padding-left: {depth * 13 + 6}px;"
+    style="padding-left: {depth * 14 + 6}px;"
   >
-    <div class="flex min-w-0 flex-1 items-center gap-1">
+    <div class="flex min-w-0 flex-1 items-center gap-1.5">
       {#if hasChildren}
         <button
           type="button"
           onclick={() => onToggleExpand(node.name)}
-          class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-surface-subtle hover:text-ink"
+          class="flex h-4 w-4 shrink-0 items-center justify-center rounded-[1.5px] text-ink-muted hover:bg-surface-subtle hover:text-ink"
           aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
         >
-          <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={12} />
+          <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11.5} />
         </button>
       {:else}
         <span class="inline-block h-4 w-4 shrink-0"></span>
@@ -62,12 +63,13 @@
         class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         title={node.name}
       >
+        <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {dotClass}"></span>
         <span
           class="truncate {isCanonicalRoot
-            ? 'text-[11.5px] font-semibold uppercase tracking-wider ' + accentClass
+            ? 'text-[11.5px] font-bold uppercase tracking-[0.06em] ' + accentClass
             : node.isVirtual
-              ? 'text-[12px] font-medium text-ink-secondary'
-              : 'text-[12.5px] font-normal text-ink'} {node.isClosed
+              ? 'text-[12px] font-bold text-ink-secondary'
+              : 'text-[12px] font-normal text-ink'} {node.isClosed
             ? 'line-through opacity-55'
             : ''}"
         >
@@ -83,9 +85,9 @@
               : `Balance assertion FAILED (${a.date}): expected ${a.expected} ${a.currency}, actual ${a.actual} ${a.currency} (diff ${a.difference})`}
           >
             {#if a.passed}
-              <Icon name="check-circle" size={12} class="text-positive" />
+              <Icon name="check-circle" size={11.5} class="text-positive" />
             {:else}
-              <Icon name="alert-octagon" size={12} class="text-negative" />
+              <Icon name="alert-octagon" size={11.5} class="text-negative" />
             {/if}
           </span>
         {/if}
@@ -98,7 +100,7 @@
             e.stopPropagation();
             onAssertAccount(node.name);
           }}
-          class="hidden h-4 w-4 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-surface-subtle hover:text-accent group-hover:flex"
+          class="hidden h-4 w-4 shrink-0 items-center justify-center rounded-[1.5px] text-ink-muted hover:bg-surface-subtle hover:text-accent group-hover:flex"
           title="Add End-of-Day Balance Assertion for {node.name}"
         >
           <Icon name="scale" size={11} />
@@ -106,21 +108,23 @@
       {/if}
     </div>
 
-    <!-- Exact multi-currency balances (never mixed or floated!) -->
+    <!-- Exact multi-currency balances -->
     <div class="flex shrink-0 flex-col items-end">
       {#if balances.length === 0}
-        <span class="num text-[11px] text-ink-muted/60">—</span>
+        <span class="num text-[11px] text-ink-muted/60">--</span>
       {:else}
         {#each balances as bal (bal.currency)}
           <span
-            class="num text-[11.5px] leading-tight {isCanonicalRoot
-              ? 'font-semibold'
-              : ''} {isNegativeWire(bal.amount) ? 'text-negative' : 'text-ink-secondary'}"
+            class="num text-[12px] leading-tight {isCanonicalRoot || !node.isVirtual
+              ? 'font-bold'
+              : ''} {isNegativeWire(bal.amount) ? 'text-negative' : 'text-ink'}"
           >
             {formatAmountDisplay(bal.amount, {
               minDecimals: defaultDisplayDecimals(bal.currency),
             })}
-            <span class="ml-0.5 text-[10px] text-ink-muted">{bal.currency}</span>
+            <span class="ml-0.5 text-[9.5px] font-bold uppercase text-ink-muted"
+              >{bal.currency}</span
+            >
           </span>
         {/each}
       {/if}

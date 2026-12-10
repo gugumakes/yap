@@ -28,12 +28,12 @@
 
   const sizeClass = $derived(
     size === 'xs'
-      ? 'gap-0.5 rounded-[2px] px-1 py-0 text-[8.5px] leading-[1.35]'
+      ? 'gap-0.5 rounded-[1.5px] px-1 py-0 text-[9.5px] leading-[1.3]'
       : size === 'md'
-        ? 'gap-1 rounded-[4px] px-2 py-1 text-[11px]'
-        : 'gap-0.5 rounded-[2px] px-1 text-[9px]',
+        ? 'h-[26px] gap-1 rounded-[1.5px] px-2 text-[10.5px]'
+        : 'gap-0.5 rounded-[1.5px] px-1 py-[1px] text-[9.5px]',
   );
-  const iconSize = $derived(size === 'md' ? 11 : size === 'xs' ? 8.5 : 8.5);
+  const iconSize = $derived(size === 'md' ? 11 : 9);
 </script>
 
 {#if onclick}
@@ -43,7 +43,7 @@
     data-posting-link={dataPostingLink ? link : undefined}
     {onclick}
     title={title ?? `Filter linked group: ^${link}`}
-    class="num inline-flex shrink-0 items-center border font-semibold transition-colors {sizeClass} {meta.badgeClass}"
+    class="num inline-flex shrink-0 items-center border border-dashed font-bold {sizeClass} {meta.badgeClass}"
   >
     <Icon name={meta.icon} size={iconSize} />
     <span>{label}</span>
@@ -55,7 +55,7 @@
   <span
     data-testid={testId}
     title={title ?? `^${link}`}
-    class="num inline-flex shrink-0 items-center border font-semibold {sizeClass} {meta.badgeClass}"
+    class="num inline-flex shrink-0 items-center border border-dashed font-bold {sizeClass} {meta.badgeClass}"
   >
     <Icon name={meta.icon} size={iconSize} />
     <span>{label}</span>

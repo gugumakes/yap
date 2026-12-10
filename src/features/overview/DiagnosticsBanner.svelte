@@ -42,12 +42,12 @@
       onclick={() => (open = !open)}
       aria-expanded={open}
       data-testid="toolbar-diagnostics-trigger"
-      class="inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition-colors {tone ===
+      class="inline-flex h-7 items-center gap-1.5 rounded-[1.5px] border border-dashed px-2 text-[10px] font-bold uppercase tracking-[0.06em] {tone ===
       'error'
-        ? 'border-negative/40 bg-negative-soft text-negative hover:border-negative/60'
+        ? 'border-negative/60 bg-negative-soft text-negative hover:border-negative'
         : tone === 'warning'
-          ? 'border-warning/40 bg-warning-soft text-warning hover:border-warning/60'
-          : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink'}"
+          ? 'border-warning/60 bg-warning-soft text-warning hover:border-warning'
+          : 'border-border-strong bg-slip text-ink-secondary hover:text-ink'}"
       title={isInvalid
         ? 'Workspace invalid (viewing LKG read-only snapshot). Click for details.'
         : hasSyncConflict
@@ -59,17 +59,17 @@
               : 'Workspace healthy. Click to inspect or reload.'}
     >
       {#if isInvalid}
-        <Icon name="lock" size={11.5} />
+        <Icon name="lock" size={11} />
       {:else if tone === 'error'}
-        <Icon name="alert-octagon" size={11.5} />
+        <Icon name="alert-octagon" size={11} />
       {:else if tone === 'warning'}
-        <Icon name="alert-triangle" size={11.5} />
+        <Icon name="alert-triangle" size={11} />
       {:else}
-        <span class="h-1.5 w-1.5 rounded-full bg-positive"></span>
+        <span class="h-[5px] w-[5px] rounded-[1px] bg-positive"></span>
       {/if}
       <span class="num whitespace-nowrap">{compactLabel}</span>
       {#if hasAlert}
-        <Icon name="chevron-down" size={10.5} class="opacity-70" />
+        <Icon name="chevron-down" size={10} class="opacity-70" />
       {/if}
     </button>
 
@@ -84,19 +84,20 @@
         }}
         data-testid="diagnostics-popover"
         role={hasAlert ? 'alert' : 'dialog'}
-        class="z-50 w-[420px] max-w-[92vw] overflow-hidden rounded border border-border-strong bg-surface shadow-lg"
+        class="z-50 w-[420px] max-w-[92vw] overflow-hidden rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip shadow-lg"
       >
-        <!-- Popover Header -->
-        <div class="flex items-center justify-between border-b border-border bg-canvas px-3 py-2">
+        <div
+          class="flex items-center justify-between border-b border-dashed border-border bg-paper px-3 py-2"
+        >
           <div class="flex items-center gap-2">
             <span
-              class="h-2 w-2 rounded-full {tone === 'error'
+              class="h-[5px] w-[5px] rounded-[1px] {tone === 'error'
                 ? 'bg-negative'
                 : tone === 'warning'
                   ? 'bg-warning'
                   : 'bg-positive'}"
             ></span>
-            <span class="text-[12px] font-semibold text-ink">Workspace Diagnostics</span>
+            <span class="text-[12px] font-bold text-ink">Workspace Diagnostics</span>
             <span class="num text-[10px] text-ink-muted"
               >v{ledger.summary?.snapshotVersion ?? 0}</span
             >
@@ -106,7 +107,7 @@
             <button
               type="button"
               onclick={() => void ledger.reload()}
-              class="inline-flex items-center gap-1 rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+              class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
             >
               <Icon name="refresh" size={11} />
               Reload
@@ -114,7 +115,7 @@
             <button
               type="button"
               onclick={() => (open = false)}
-              class="rounded-[3px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink"
+              class="rounded-[1.5px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink"
               aria-label="Close diagnostics"
             >
               <Icon name="x" size={12.5} />
@@ -122,28 +123,27 @@
           </div>
         </div>
 
-        <!-- Popover Body -->
         <div class="max-h-[340px] divide-y divide-border overflow-y-auto text-[11.5px]">
           {#if ledger.refreshError}
             <div
-              class="flex items-start justify-between gap-2 bg-warning-soft/75 px-3 py-2 text-warning"
+              class="flex items-start justify-between gap-2 bg-warning-soft px-3 py-2 text-warning"
             >
               <div class="flex min-w-0 items-start gap-2">
                 <Icon name="alert-triangle" size={13} class="mt-0.5 shrink-0" />
-                <span class="break-words font-medium">{ledger.refreshError}</span>
+                <span class="break-words font-bold">{ledger.refreshError}</span>
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onclick={() => void ledger.refreshAll()}
-                  class="rounded-[2px] border border-current/30 bg-surface/70 px-1.5 py-0.5 text-[10.5px] font-medium hover:bg-surface"
+                  class="rounded-[1.5px] border border-current/40 bg-slip px-1.5 py-0.5 text-[10.5px] font-bold hover:bg-paper"
                 >
                   Retry
                 </button>
                 <button
                   type="button"
                   onclick={() => ledger.dismissRefreshError()}
-                  class="rounded-[2px] p-0.5 hover:bg-current/10"
+                  class="rounded-[1.5px] p-0.5 hover:bg-current/10"
                   aria-label="Dismiss refresh error"
                 >
                   <Icon name="x" size={11} />
@@ -153,8 +153,8 @@
           {/if}
 
           {#if isInvalid}
-            <div class="bg-negative-soft/70 px-3 py-2 text-negative">
-              <div class="flex items-center gap-1.5 font-semibold">
+            <div class="bg-negative-soft px-3 py-2 text-negative">
+              <div class="flex items-center gap-1.5 font-bold">
                 <Icon name="lock" size={13} />
                 <span>Workspace Invalid · Viewing Last Known Good (LKG)</span>
               </div>
@@ -166,8 +166,8 @@
           {/if}
 
           {#if hasSyncConflict && health}
-            <div class="bg-warning-soft/60 px-3 py-2 text-warning">
-              <div class="font-semibold">
+            <div class="bg-warning-soft px-3 py-2 text-warning">
+              <div class="font-bold">
                 Sync Conflict Files Excluded ({health.syncConflictFiles.length})
               </div>
               <ul class="num mt-1 space-y-0.5 text-[10.5px] opacity-90">
@@ -181,20 +181,20 @@
           {#if health && health.diagnostics.length > 0}
             <div class="px-3 py-2">
               <div
-                class="mb-1.5 flex items-center justify-between font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
+                class="mb-1.5 flex items-center justify-between font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
                 <span>Diagnostics ({health.diagnostics.length})</span>
                 <span>Read-only check</span>
               </div>
               <ul class="space-y-1.5">
                 {#each health.diagnostics as diag, i (i)}
-                  <li class="rounded-[3px] border border-border bg-canvas/60 px-2 py-1.5">
+                  <li class="rounded-[1.5px] border border-border bg-paper px-2 py-1.5">
                     <div class="flex items-center gap-1.5">
                       <span
-                        class="num rounded-[2px] px-1 py-0.2 text-[9.5px] font-bold {diag.severity ===
+                        class="num rounded-[1.5px] border border-dashed px-1 py-[1px] text-[9.5px] font-bold uppercase {diag.severity ===
                         'error'
-                          ? 'bg-negative-soft text-negative'
-                          : 'bg-warning-soft text-warning'}"
+                          ? 'border-negative/50 bg-negative-soft text-negative'
+                          : 'border-warning/50 bg-warning-soft text-warning'}"
                       >
                         {diag.code}
                       </span>
@@ -202,7 +202,7 @@
                         <span class="num truncate text-[10px] text-ink-muted">{diag.file}</span>
                       {/if}
                     </div>
-                    <div class="mt-0.5 text-[11px] leading-snug text-ink-secondary">
+                    <div class="mt-0.5 font-sans text-[11px] leading-snug text-ink-secondary">
                       {diag.message}
                     </div>
                   </li>

@@ -157,9 +157,9 @@
       e.key === '?' &&
       !hasPrimaryMod(e) &&
       !e.altKey &&
-      ledger.activeModal.kind === 'none' &&
       !ledger.commandPaletteOpen &&
-      !isEditableTarget(e.target)
+      !isEditableTarget(e.target) &&
+      !(document.activeElement instanceof HTMLElement && isEditableTarget(document.activeElement))
     ) {
       lastGoKeyAt = 0;
       e.preventDefault();
@@ -221,14 +221,32 @@
       // Register keyboard navigation (active on Transactions page and Single Account statement)
       if (!ledger.isRegisterActive) return;
 
-      if (key === 'j' || e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+      if (key === 'j' || e.key === 'ArrowDown') {
         e.preventDefault();
         ledger.moveSelection(1);
         return;
       }
-      if (key === 'k' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      if (key === 'k' || e.key === 'ArrowUp') {
         e.preventDefault();
         ledger.moveSelection(-1);
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (ledger.activePage === 'transactions') {
+          ledger.moveSelectionByDay(1);
+        } else {
+          ledger.moveSelection(1);
+        }
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (ledger.activePage === 'transactions') {
+          ledger.moveSelectionByDay(-1);
+        } else {
+          ledger.moveSelection(-1);
+        }
         return;
       }
       if (e.key === 'Enter') {
@@ -285,31 +303,82 @@
   <!-- Global Filter Bar (applies uniformly across Dashboard, Transactions, Accounts, and future pages) -->
   <FilterBar />
 
-  <!-- Full-Width Active Page Canvas -->
-  <main class="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
-    {#if ledger.activePage === 'dashboard'}
-      <DashboardPage />
-    {:else if ledger.activePage === 'transactions'}
-      <VirtualRegister />
-    {:else}
-      <AccountsPage />
-    {/if}
-  </main>
+  <!-- Split Workbench / Overlay Drawer Host -->
+  <div class="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-desk">
+    <!-- Active Page Canvas -->
+    <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper">
+      {#if ledger.activePage === 'dashboard'}
+        <DashboardPage />
+      {:else if ledger.activePage === 'transactions'}
+        <VirtualRegister />
+      {:else}
+        <AccountsPage />
+      {/if}
+    </main>
 
-  <!-- Active Form Modals (keyed by modal seq so mode switches always reset draft, P1.1; kept mounted beneath Command Palette, P1.7) -->
-  {#if ledger.activeModal.kind === 'transaction'}
-    {#key `tx:${ledger.activeModal.seq}`}
-      <TransactionFormModal
-        modalSeq={ledger.activeModal.seq}
-        mode={ledger.activeModal.mode}
-        initial={ledger.activeModal.initial}
-        initialDate={ledger.activeModal.initialDate ?? null}
-        initialAccount={ledger.activeModal.initialAccount ?? null}
-        sourceTxUpdate={ledger.activeModal.sourceTxUpdate ?? null}
-        refundLink={ledger.activeModal.refundLink ?? null}
-      />
-    {/key}
-  {:else if ledger.activeModal.kind === 'balance'}
+    <!-- Non-blocking 240ms Torn-Slip Paste Ghost (plays even after POS closes or resets for Save & New) -->
+    {#if ledger.tornSlipGhost && ledger.activePage === 'transactions'}
+      {#key ledger.tornSlipGhost.seq}
+        <div
+          aria-hidden="true"
+          data-testid="torn-slip-ghost"
+          class="animate-slip-tear pointer-events-none fixed top-[94px] right-[18px] z-45 w-[372px] min-[1200px]:w-[412px]"
+        >
+          <div
+            class="rounded-t-[2px] border border-border-strong border-t-2 border-t-positive bg-slip px-3 py-2.5 shadow-lg"
+          >
+            <div class="flex items-center justify-between gap-2 text-[10px] text-positive">
+              <span class="num font-bold uppercase tracking-[0.08em]">PASTING TO FOLIO</span>
+              <span class="num font-bold">{ledger.tornSlipGhost.date}</span>
+            </div>
+            <div class="ink-display mt-1 truncate text-[13.5px] text-ink">
+              {ledger.tornSlipGhost.memo || 'Journal Entry'}
+            </div>
+          </div>
+          <div class="serrated-edge"></div>
+        </div>
+      {/key}
+    {/if}
+
+    <!-- Right-Docked NO.80 PRESS POS Workbench (split on Transactions, context-preserving drawer on Dashboard/Accounts) -->
+    {#if ledger.activeModal.kind === 'transaction'}
+      {#if ledger.activePage !== 'transactions'}
+        <div
+          class="fixed inset-0 z-35 bg-black/25"
+          role="presentation"
+          onmousedown={(e) => {
+            if (e.target === e.currentTarget && ledger.activeModal.kind === 'transaction') {
+              ledger.requestCloseModal(ledger.activeModal.seq);
+            }
+          }}
+        ></div>
+      {/if}
+
+      <aside
+        data-testid="pos-printer-dock"
+        data-dock-mode={ledger.activePage === 'transactions' ? 'split' : 'drawer'}
+        class={ledger.activePage === 'transactions'
+          ? 'relative z-20 flex h-full w-[396px] shrink-0 flex-col border-l border-border-strong bg-desk p-2 min-[1200px]:w-[436px]'
+          : 'fixed top-[42px] right-0 bottom-0 z-40 flex w-[396px] flex-col border-l border-border-strong bg-desk p-2 shadow-2xl min-[1200px]:w-[436px]'}
+      >
+        {#key `tx:${ledger.activeModal.seq}`}
+          <TransactionFormModal
+            presentation={ledger.activePage === 'transactions' ? 'split' : 'drawer'}
+            modalSeq={ledger.activeModal.seq}
+            mode={ledger.activeModal.mode}
+            initial={ledger.activeModal.initial}
+            initialDate={ledger.activeModal.initialDate ?? null}
+            initialAccount={ledger.activeModal.initialAccount ?? null}
+            sourceTxUpdate={ledger.activeModal.sourceTxUpdate ?? null}
+            refundLink={ledger.activeModal.refundLink ?? null}
+          />
+        {/key}
+      </aside>
+    {/if}
+  </div>
+
+  <!-- Auxiliary Modals (keyed by modal seq; kept mounted beneath Command Palette, P1.7) -->
+  {#if ledger.activeModal.kind === 'balance'}
     {#key `bal:${ledger.activeModal.seq}`}
       <BalanceAssertionModal
         modalSeq={ledger.activeModal.seq}
@@ -356,14 +425,14 @@
     <div class="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2">
       {#each ledger.toasts as toast (toast.id)}
         <div
-          class="pointer-events-auto flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] shadow-lg {toast.tone ===
+          class="pointer-events-auto flex items-center gap-2 rounded-[3px] border border-t-2 px-3 py-2 text-[12px] shadow-lg {toast.tone ===
           'error'
-            ? 'border-negative/40 bg-negative-soft text-negative'
+            ? 'border-negative/55 border-t-negative bg-negative-soft text-negative'
             : toast.tone === 'warning'
-              ? 'border-warning/40 bg-warning-soft text-warning'
+              ? 'border-warning/55 border-t-warning bg-warning-soft text-warning'
               : toast.tone === 'success'
-                ? 'border-positive/35 bg-positive-soft text-positive'
-                : 'border-border-strong bg-surface text-ink'}"
+                ? 'border-positive/55 border-t-positive bg-positive-soft text-positive'
+                : 'border-border-strong border-t-ink bg-slip text-ink'}"
         >
           <span>{toast.message}</span>
           <button

@@ -2,16 +2,17 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DemoLedgerBackend } from '../api/mockBackend';
-import type {
-  LedgerApi,
-  MutationResultDto,
-  OverviewDto,
-  RegisterPageRequest,
-  RegisterPageResponse,
-  RegisterRowDto,
-  SnapshotPublishedEvent,
-  WorkspaceHealthDto,
-  WorkspaceSummaryDto,
+import {
+  EMPTY_REGISTER_FILTER,
+  type LedgerApi,
+  type MutationResultDto,
+  type OverviewDto,
+  type RegisterPageRequest,
+  type RegisterPageResponse,
+  type RegisterRowDto,
+  type SnapshotPublishedEvent,
+  type WorkspaceHealthDto,
+  type WorkspaceSummaryDto,
 } from '../api/types';
 import { LedgerStore } from './ledger.svelte';
 
@@ -1780,5 +1781,343 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     expect(storeC.registerLoadedVersion).toBe(2);
     expect(storeC.getRowAt(1420)?.transaction?.memo).toBe('Deep-1420');
     storeC.destroy();
+  });
+
+  test('POS draft date sync: moveSelectionByDay preserves ordinal index, out-of-filter preview debounces with previewGen guard and never mutates filter, and stale clearDraftSync(seq) is ignored', async () => {
+    const inner = new DemoLedgerBackend();
+    const previewRequests: RegisterPageRequest[] = [];
+    const pendingByDate = new Map<string, ReturnType<typeof deferred<RegisterPageResponse>>>();
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      queryRegister: (req) => {
+        if (req.limit === 50 && req.filter.dateFrom && req.filter.dateFrom === req.filter.dateTo) {
+          previewRequests.push(req);
+          const d = pendingByDate.get(req.filter.dateFrom);
+          if (d) return d.promise;
+        }
+        return inner.queryRegister(req);
+      },
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      createTransactionsBatch: (i) => inner.createTransactionsBatch(i),
+      autoBalancePostings: (r) => inner.autoBalancePostings(r),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      syncLatestFxRates: () => inner.syncLatestFxRates(),
+      subscribeEvents: () => Promise.resolve(() => {}),
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    store.navigate('transactions');
+
+    // Seed synthetic rows across 3 distinct days: Day A (2 rows), Day B (1 row), Day C (2 rows)
+    const sample = store.getRowAt(0)!;
+    const cloneOnDate = (idx: number, date: string): RegisterRowDto =>
+      sample.kind === 'transaction' && sample.transaction
+        ? {
+            kind: 'transaction',
+            transaction: { ...sample.transaction, id: 8000 + idx, date },
+            balanceAssertion: null,
+          }
+        : {
+            kind: 'balance',
+            transaction: null,
+            balanceAssertion: { ...sample.balanceAssertion!, id: 8000 + idx, date },
+          };
+    store.registerRows = new Map([
+      [0, cloneOnDate(0, '2026-11-20')],
+      [1, cloneOnDate(1, '2026-11-20')],
+      [2, cloneOnDate(2, '2026-11-18')],
+      [3, cloneOnDate(3, '2026-11-15')],
+      [4, cloneOnDate(4, '2026-11-15')],
+    ]);
+    store.registerTotalCount = 5;
+    store.selectedRowIndex = 1; // 2nd item of Day A
+
+    // Jump right to Day B (only 1 item -> clamps to index 2)
+    store.moveSelectionByDay(1);
+    expect(store.selectedRowIndex).toBe(2);
+    // Jump right to Day C (from 1st item of Day B -> 1st item of Day C, index 3)
+    store.moveSelectionByDay(1);
+    expect(store.selectedRowIndex).toBe(3);
+    // Select 2nd item of Day C (index 4) and jump left twice -> lands on 1st/2nd item cleanly
+    store.selectedRowIndex = 4;
+    store.moveSelectionByDay(-1);
+    expect(store.selectedRowIndex).toBe(2);
+
+    // State A / State B on Transactions page: no preview query fired
+    const filterBefore = { ...store.filter };
+    store.setDraftSync('2026-11-20', 8000, 10, true);
+    store.setDraftSync('2026-11-19', null, 10, true);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(previewRequests).toHaveLength(0);
+    expect(store.filter).toEqual(filterBefore);
+
+    // State C (future date past default dateTo): debounces 120ms and guards out-of-order replies via previewGen
+    const slowD1 = deferred<RegisterPageResponse>();
+    const fastD2 = deferred<RegisterPageResponse>();
+    pendingByDate.set('2028-01-10', slowD1);
+    pendingByDate.set('2028-02-15', fastD2);
+
+    store.setDraftSync('2028-01-10', null, 10, true);
+    await new Promise((r) => setTimeout(r, 140));
+    expect(previewRequests).toHaveLength(1);
+
+    // Rapidly switch to 2028-02-15 before 2028-01-10 resolves
+    store.setDraftSync('2028-02-15', null, 10, true);
+    await new Promise((r) => setTimeout(r, 140));
+    expect(previewRequests).toHaveLength(2);
+
+    fastD2.resolve({
+      snapshotVersion: 1,
+      totalCount: 1,
+      offset: 0,
+      rows: [cloneOnDate(99, '2028-02-15')],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.draftDatePreview?.date).toBe('2028-02-15');
+    expect(store.draftDatePreview?.totalCount).toBe(1);
+
+    // Stale reply for 2028-01-10 arrives late -> must be discarded!
+    slowD1.resolve({
+      snapshotVersion: 1,
+      totalCount: 4,
+      offset: 0,
+      rows: [cloneOnDate(98, '2028-01-10')],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.draftDatePreview?.date).toBe('2028-02-15');
+    expect(store.draftDatePreview?.totalCount).toBe(1);
+    expect(store.filter).toEqual(filterBefore);
+
+    // Stale clearDraftSync from an older modal seq (9) must NOT wipe seq 10
+    store.clearDraftSync(9);
+    expect(store.activeDraftDate).toBe('2028-02-15');
+    store.clearDraftSync(10);
+    expect(store.activeDraftDate).toBeNull();
+    expect(store.draftDatePreview).toBeNull();
+
+    // Rejected preview IPC sets explicit error instead of reporting a clean zero-entry day
+    const failDef = deferred<RegisterPageResponse>();
+    pendingByDate.set('2029-05-01', failDef);
+    store.setDraftSync('2029-05-01', null, 11, true);
+    await new Promise((r) => setTimeout(r, 140));
+    failDef.reject(new Error('Preview backend unavailable'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.draftDatePreview?.date).toBe('2029-05-01');
+    expect(store.draftDatePreview?.loading).toBe(false);
+    expect(store.draftDatePreview?.error).toContain('Preview backend unavailable');
+
+    store.destroy();
+  });
+
+  test('partially loaded 1,000-row page resolves unloaded chunks for draft alignment and day-arrow navigation', async () => {
+    const inner = new DemoLedgerBackend();
+    const basePage = await inner.queryRegister({
+      filter: EMPTY_REGISTER_FILTER,
+      offset: 0,
+      limit: 10,
+      sortDirection: 'desc',
+    });
+    const template = basePage.rows[0]!;
+    const makeRow = (idx: number, date: string): RegisterRowDto =>
+      template.kind === 'transaction'
+        ? {
+            kind: 'transaction',
+            transaction: { ...template.transaction!, id: 90000 + idx, date },
+            balanceAssertion: null,
+          }
+        : {
+            kind: 'balance',
+            transaction: null,
+            balanceAssertion: { ...template.balanceAssertion!, id: 90000 + idx, date },
+          };
+
+    // 1,400 rows total across 2 pages:
+    // rows 0..197: 2026-11-20, rows 198..204: 2026-10-05 (crosses 199->200 chunk boundary!), rows 205..999: 2026-09-15, rows 1000..1399: 2026-05-01
+    const allRows: RegisterRowDto[] = [];
+    for (let i = 0; i < 1400; i++) {
+      const d =
+        i < 198 ? '2026-11-20' : i < 205 ? '2026-10-05' : i < 1000 ? '2026-09-15' : '2026-05-01';
+      allRows.push(makeRow(i, d));
+    }
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: async (req) => {
+        if (req.filter.dateFrom && req.filter.dateFrom === req.filter.dateTo) {
+          const matched = allRows.filter(
+            (r) =>
+              (r.kind === 'transaction' ? r.transaction?.date : r.balanceAssertion?.date) ===
+              req.filter.dateFrom,
+          );
+          return {
+            snapshotVersion: 1,
+            totalCount: matched.length,
+            offset: 0,
+            rows: matched.slice(0, req.limit),
+          };
+        }
+        return {
+          snapshotVersion: 1,
+          totalCount: allRows.length,
+          offset: req.offset,
+          rows: allRows.slice(req.offset, req.offset + req.limit),
+        };
+      },
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    store.navigate('transactions');
+    expect(store.registerTotalCount).toBe(1400);
+    expect(store.registerRows.has(250)).toBe(false);
+
+    // 1. row 250 ('2026-09-15') is on Page 1, NOT out-of-page, even while only 0..199 are initially loaded
+    expect(store.isDraftDateOutOfRegisterSpan('2026-09-15')).toBe(false);
+
+    // 2. Day-arrow navigation from row 198 ('2026-10-05', spanning 198..204 across chunk 0->1) loads chunk 1 and lands on row 205 ('2026-09-15')
+    store.selectedRowIndex = 198;
+    store.moveSelectionByDay(1);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(store.selectedRowIndex).toBe(205);
+    expect(store.getSelectedRowDate()).toBe('2026-09-15');
+
+    // 3. Setting draft sync to '2026-05-01' (on Page 2, row 1000+) resolves Page 1 tail and triggers out-of-page preview
+    store.setDraftSync('2026-05-01', null, 1, true);
+    await new Promise((r) => setTimeout(r, 170));
+    expect(store.isDraftDateOutOfRegisterSpan('2026-05-01')).toBe(true);
+    expect(store.draftDatePreview?.date).toBe('2026-05-01');
+    expect(store.draftDatePreview?.totalCount).toBe(400);
+
+    store.destroy();
+  });
+
+  test('Pass-2 edge cases: slice-filtered unloaded Page 1 row resolves in place, ArrowLeft never stalls on long day, and failed chunk load never retries in a loop', async () => {
+    const inner = new DemoLedgerBackend();
+    const basePage = await inner.queryRegister({
+      filter: EMPTY_REGISTER_FILTER,
+      offset: 0,
+      limit: 10,
+      sortDirection: 'desc',
+    });
+    const template = basePage.rows[0]!;
+    const makeTxRow = (idx: number, date: string): RegisterRowDto => ({
+      kind: 'transaction',
+      transaction: { ...template.transaction!, id: 95000 + idx, date, status: 'cleared' },
+      balanceAssertion: null,
+    });
+
+    // 600 cleared rows: rows 0..197 = 2026-11-20, rows 198..449 = 2026-10-05 (long 252-row day!), rows 450..599 = 2026-09-15
+    const rows600: RegisterRowDto[] = [];
+    for (let i = 0; i < 600; i++) {
+      rows600.push(makeTxRow(i, i < 198 ? '2026-11-20' : i < 450 ? '2026-10-05' : '2026-09-15'));
+    }
+
+    let failChunkRequests = false;
+    let chunkRequestCount = 0;
+
+    const api: LedgerApi = {
+      ...inner,
+      mode: 'demo',
+      getWorkspaceSummary: () => inner.getWorkspaceSummary(),
+      getOverview: (p) => inner.getOverview(p),
+      getAccountTree: (p) => inner.getAccountTree(p),
+      queryRegister: async (req) => {
+        if (req.offset > 0) {
+          chunkRequestCount++;
+          if (failChunkRequests) {
+            throw new Error('Chunk read failure');
+          }
+        }
+        if (req.filter.dateFrom && req.filter.dateFrom === req.filter.dateTo) {
+          const matched = rows600.filter((r) => r.transaction?.date === req.filter.dateFrom);
+          return {
+            snapshotVersion: 1,
+            totalCount: matched.length,
+            offset: 0,
+            rows: matched.slice(0, req.limit),
+          };
+        }
+        return {
+          snapshotVersion: 1,
+          totalCount: rows600.length,
+          offset: req.offset,
+          rows: rows600.slice(req.offset, req.offset + req.limit),
+        };
+      },
+      getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
+      upsertTransaction: (i) => inner.upsertTransaction(i),
+      deleteTransaction: (id) => inner.deleteTransaction(id),
+      createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
+      undoLastAction: () => inner.undoLastAction(),
+      redoLastAction: () => inner.redoLastAction(),
+      reloadWorkspace: () => inner.reloadWorkspace(),
+      subscribeEvents: async () => () => {},
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    store.navigate('transactions');
+    await store.setFilter({ status: 'cleared' });
+    expect(store.registerRows.has(250)).toBe(false);
+
+    // 1. ArrowLeft from row 198 (start of 252-row Day 2, with rows 200..599 still unloaded) jumps immediately to row 0 with ZERO chunk fetches!
+    chunkRequestCount = 0;
+    store.selectedRowIndex = 198;
+    store.moveSelectionByDay(-1);
+    expect(store.selectedRowIndex).toBe(0);
+    expect(chunkRequestCount).toBe(0);
+
+    // 2. Rejected chunk load during draft resolution rejects ONCE (no retry loop!) and falls back to State C preview
+    failChunkRequests = true;
+    chunkRequestCount = 0;
+    store.setDraftSync('2026-09-15', null, 1, true);
+    await new Promise((r) => setTimeout(r, 170));
+    expect(chunkRequestCount).toBe(1);
+    expect(store.isDraftDateOutOfRegisterSpan('2026-09-15')).toBe(true);
+    expect(store.draftDatePreview?.date).toBe('2026-09-15');
+
+    // 3. Re-filter with healthy chunk IPC and status='cleared' -> unloaded matching row 460 ('2026-09-15') resolves into Page 1 (NOT out-of-filter!)
+    failChunkRequests = false;
+    store.clearDraftSync(1);
+    await store.setFilter({ status: 'cleared', search: null });
+    // Force fresh reload so only 0..199 are loaded under status='cleared'
+    await store.refreshAll();
+    expect(store.registerRows.has(460)).toBe(false);
+    store.setDraftSync('2026-09-15', null, 2, true);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(store.registerRows.has(460)).toBe(true);
+    expect(store.isDraftDateOutOfRegisterSpan('2026-09-15')).toBe(false);
+    expect(store.draftDatePreview).toBeNull();
+
+    store.destroy();
   });
 });

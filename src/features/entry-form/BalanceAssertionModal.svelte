@@ -5,6 +5,7 @@
   import ModalShell from '../../lib/components/ModalShell.svelte';
   import { isValidIsoDate, nudgeIsoDate, todayIso } from '../../lib/date';
   import { isValidCurrencyCode, parseExactDecimal } from '../../lib/decimal';
+  import { accountRootType, rootDotClass } from '../../lib/ledger/account';
   import { suggestAccountCurrency } from '../../lib/ledger/currency';
   import { hasPrimaryMod, isComposing, modKeyLabel } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
@@ -108,46 +109,59 @@
 <ModalShell
   ariaLabel="New End-of-Day Balance Assertion"
   maxWidthClass="max-w-lg"
-  dialogClass="rounded border border-border-strong bg-surface shadow-xl outline-none"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
   onClose={() => ledger.closeModal(modalSeq)}
   onSubmit={() => void submit()}
 >
-  <div class="flex items-center justify-between border-b border-border px-4 py-2.5">
+  <div
+    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-4 py-2.5"
+  >
     <div class="flex items-center gap-2">
       <Icon name="scale" size={14} class="text-ink-secondary" />
-      <h2 class="text-[13.5px] font-semibold text-ink">End-of-Day Balance Assertion</h2>
+      <h2 class="ink-display text-[15px] text-ink">End-of-Day Balance Assertion</h2>
     </div>
     <button
       type="button"
       onclick={() => ledger.closeModal()}
-      class="rounded-[3px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
+      aria-label="Close balance assertion"
+      class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
       <Icon name="x" size={14} />
     </button>
   </div>
 
-  <div class="space-y-3 px-4 py-3.5">
+  <div class="space-y-3 bg-slip px-4 py-3.5">
     <p
-      class="rounded-[3px] border border-border bg-surface-subtle/50 px-3 py-2 text-[11.5px] text-ink-secondary"
+      class="rounded-[1.5px] border border-dashed border-border bg-paper px-3 py-2 text-[11.5px] text-ink-secondary"
     >
       Checks the exact account balance at <strong>End-of-Day</strong> (including all transactions on the
       selected date). Use raw ledger sign (e.g., negative for credit card liabilities).
     </p>
 
     <div>
-      <div class="mb-1 text-[11px] font-medium text-ink-muted">Statement Date (End-of-Day)</div>
+      <div class="mb-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+        Statement Date (End-of-Day)
+      </div>
       <input
         type="text"
         bind:value={date}
         onkeydown={handleDateKeyDown}
         placeholder="YYYY-MM-DD"
-        class="num w-full rounded-[3px] border border-border bg-surface px-2.5 py-1.5 text-[12.5px] text-ink focus:border-ink focus:outline-none"
+        class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12.5px] text-ink focus:border-accent focus:outline-none"
       />
     </div>
 
     <div>
-      <div class="mb-1 text-[11px] font-medium text-ink-muted">Account</div>
+      <div
+        class="mb-1 flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+      >
+        <span
+          class="h-[5px] w-[5px] rounded-[1px] {account.trim()
+            ? rootDotClass(accountRootType(account.trim()))
+            : 'bg-border-strong'}"
+        ></span>
+        <span>Account</span>
+      </div>
       <FuzzyCombobox
         bind:value={account}
         bind:inputEl={accountInputEl}
@@ -160,7 +174,10 @@
 
     <div class="grid grid-cols-3 gap-2.5">
       <div class="col-span-2">
-        <label class="mb-1 block text-[11px] font-medium text-ink-muted" for="bal-amt">
+        <label
+          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          for="bal-amt"
+        >
           Expected Exact Balance (Raw Sign)
         </label>
         <input
@@ -169,11 +186,13 @@
           bind:value={amount}
           placeholder="-1280.50"
           inputmode="decimal"
-          class="num w-full rounded-[3px] border border-border bg-surface px-2.5 py-1.5 text-right text-[13px] font-semibold text-ink focus:border-ink focus:outline-none"
+          class="ink-display-input num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-right text-[14px] text-ink focus:border-accent focus:outline-none"
         />
       </div>
       <div>
-        <div class="mb-1 text-[11px] font-medium text-ink-muted">Currency</div>
+        <div class="mb-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+          Currency
+        </div>
         <FuzzyCombobox
           bind:value={currency}
           items={catalogItems.currencies}
@@ -193,7 +212,7 @@
 
     {#if error}
       <div
-        class="flex items-center gap-2 rounded-[3px] border border-negative/35 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={14} />
@@ -203,12 +222,12 @@
   </div>
 
   <div
-    class="flex items-center justify-end gap-1.5 border-t border-border bg-surface-subtle/50 px-4 py-2.5"
+    class="accounting-double-rule-top flex items-center justify-end gap-1.5 bg-paper px-4 py-2.5"
   >
     <button
       type="button"
       onclick={() => ledger.closeModal()}
-      class="rounded-[3px] border border-border bg-surface px-3 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -216,11 +235,10 @@
       type="button"
       disabled={saving}
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-[11.5px] font-semibold text-surface hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
       {saving ? 'Recording...' : 'Record Assertion'}
-      <span
-        class="rounded-[2px] border border-surface/25 px-1 py-0.2 font-mono text-[9.5px] opacity-80"
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[9.5px] opacity-85"
         >{mod}↵</span
       >
     </button>

@@ -38,7 +38,7 @@
     maxHeight,
   }}
   onmousedown={(e) => e.preventDefault()}
-  class="z-[55] overflow-y-auto rounded-lg border border-border-strong bg-surface p-1 shadow-lg"
+  class="z-[55] overflow-y-auto rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip p-1 shadow-lg"
   role="listbox"
   tabindex="-1"
 >
@@ -52,10 +52,10 @@
         onPick(entry.item.value);
       }}
       onmouseenter={() => (activeIdx = idx)}
-      class="flex w-full items-center justify-between gap-2 rounded-md px-2 text-left transition-colors {compact
+      class="flex w-full items-center justify-between gap-2 rounded-[1.5px] px-2 text-left {compact
         ? 'py-1 text-[11.5px]'
         : 'py-1.5 text-[12px]'} {idx === activeIdx
-        ? 'bg-accent-soft font-medium text-accent'
+        ? 'bg-accent-soft font-bold text-accent'
         : 'text-ink hover:bg-surface-hover'}"
     >
       <span class="truncate">{formatLabel(entry.item)}</span>

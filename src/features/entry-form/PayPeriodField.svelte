@@ -24,7 +24,7 @@
       aria-label="Pay period"
       value={preset}
       onchange={(e) => (preset = e.currentTarget.value as PayPeriodPreset)}
-      class="h-full min-w-0 flex-1 rounded-[3px] border border-border bg-surface text-[12px] font-medium text-ink focus:border-border-strong focus:outline-none {compact
+      class="h-full min-w-0 flex-1 rounded-[1.5px] border border-border bg-slip text-[12px] text-ink focus:border-accent focus:outline-none {compact
         ? 'px-2'
         : 'px-2.5'}"
     >
@@ -40,7 +40,7 @@
         aria-label="Every N"
         value={customEveryInput}
         oninput={(e) => (customEveryInput = e.currentTarget.value.replace(/[^\d]/g, ''))}
-        class="num h-full rounded-[3px] border border-border bg-surface text-center text-[12px] font-semibold text-ink focus:border-border-strong focus:outline-none {compact
+        class="num h-full rounded-[1.5px] border border-border bg-slip text-center text-[12px] font-bold text-ink focus:border-accent focus:outline-none {compact
           ? 'w-11 px-1.5'
           : 'w-14 px-2'}"
       />
@@ -49,7 +49,7 @@
         aria-label="Custom period unit"
         value={customUnit}
         onchange={(e) => (customUnit = e.currentTarget.value as PayPeriodUnit)}
-        class="h-full rounded-[3px] border border-border bg-surface text-ink focus:border-border-strong focus:outline-none {compact
+        class="h-full rounded-[1.5px] border border-border bg-slip text-ink focus:border-accent focus:outline-none {compact
           ? 'px-1.5 text-[11.5px]'
           : 'px-2 text-[12px]'}"
       >

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { AccountRootType } from '../../api/types';
   import Icon, { type IconName } from '../../lib/components/Icon.svelte';
   import { rankFuzzyItems, type FuzzyItem } from '../../lib/fuzzy';
+  import { rootDotClass } from '../../lib/ledger/account';
   import { isComposing, modKeyLabel } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
 
@@ -9,6 +11,7 @@
     id: string;
     category: 'Page' | 'Action' | 'Account' | 'Project' | 'Tag' | 'Payee';
     icon: IconName;
+    rootType?: AccountRootType;
     shortcut?: string;
     run: () => void;
   }
@@ -201,6 +204,7 @@
         sublabel: `Filter account · ${acc.rootType}`,
         category: 'Account',
         icon: 'chevron-right',
+        rootType: acc.rootType,
         usageCount: acc.usageCount,
         lastUsedDate: acc.lastUsedDate ?? null,
         run: () => {
@@ -303,22 +307,24 @@
 </script>
 
 <div
-  class="fixed inset-0 z-60 flex items-start justify-center bg-black/45 pt-[12vh] backdrop-blur-[1px]"
+  class="fixed inset-0 z-60 flex items-start justify-center bg-black/40 pt-[12vh]"
   role="presentation"
   onmousedown={(e) => {
     if (e.target === e.currentTarget) ledger.closeCommandPalette(true);
   }}
 >
   <div
-    class="w-full max-w-xl overflow-hidden rounded-xl border border-border-strong bg-surface shadow-2xl"
+    class="w-full max-w-xl overflow-hidden rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip shadow-2xl"
     onkeydown={handleKeyDown}
     role="dialog"
     aria-modal="true"
     aria-label="Command Palette"
     tabindex="-1"
   >
-    <div class="flex items-center gap-2.5 border-b border-border px-3.5 py-2.5">
-      <Icon name="command" size={16} class="text-ink-muted" />
+    <div
+      class="flex items-center gap-2.5 border-b border-dashed border-border bg-paper px-3.5 py-2.5"
+    >
+      <Icon name="command" size={15} class="text-ink-muted" />
       <input
         bind:this={inputEl}
         type="text"
@@ -328,14 +334,18 @@
         spellcheck="false"
         writingsuggestions="false"
         placeholder="Jump to account, filter project/tag/payee, or run command..."
-        class="w-full bg-transparent text-[13.5px] text-ink placeholder:text-ink-muted focus:outline-none"
+        class="w-full bg-transparent text-[13px] text-ink placeholder:text-ink-muted focus:outline-none"
       />
-      <span class="kbd">ESC</span>
+      <span
+        class="num inline-flex min-w-5 items-center justify-center rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-[10px] font-bold leading-[1.2] text-ink-secondary"
+      >
+        ESC
+      </span>
     </div>
 
     <div class="max-h-96 overflow-y-auto p-1.5">
       {#if ranked.length === 0}
-        <div class="py-8 text-center text-[12.5px] text-ink-muted">No matching commands</div>
+        <div class="py-8 text-center text-[12px] text-ink-muted">No matching commands</div>
       {:else}
         {#each ranked as entry, idx (entry.item.id)}
           {@const cmd = entry.item}
@@ -343,23 +353,28 @@
             type="button"
             onclick={() => cmd.run()}
             onmouseenter={() => (activeIdx = idx)}
-            class="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors {idx ===
+            class="flex w-full items-center justify-between gap-3 rounded-[1.5px] px-2.5 py-1.5 text-left {idx ===
             activeIdx
-              ? 'bg-accent-soft text-accent'
+              ? 'bg-accent-soft font-bold text-accent'
               : 'text-ink hover:bg-surface-hover'}"
           >
             <div class="flex min-w-0 items-center gap-2.5">
-              <Icon
-                name={cmd.icon}
-                size={14}
-                class={idx === activeIdx ? 'text-accent' : 'text-ink-muted'}
-              />
+              {#if cmd.rootType}
+                <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(cmd.rootType)}"
+                ></span>
+              {:else}
+                <Icon
+                  name={cmd.icon}
+                  size={13.5}
+                  class={idx === activeIdx ? 'text-accent' : 'text-ink-muted'}
+                />
+              {/if}
               <div class="min-w-0">
-                <div class="truncate text-[12.5px] font-medium">
+                <div class="truncate text-[12px]">
                   {cmd.label ?? cmd.value}
                 </div>
                 {#if cmd.sublabel}
-                  <div class="truncate text-[11px] text-ink-muted">
+                  <div class="truncate text-[10.5px] font-normal text-ink-muted">
                     {cmd.sublabel}
                   </div>
                 {/if}
@@ -368,12 +383,16 @@
 
             <div class="flex shrink-0 items-center gap-2">
               <span
-                class="rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
+                class="rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.04em] text-ink-muted"
               >
                 {cmd.category}
               </span>
               {#if cmd.shortcut}
-                <span class="kbd">{cmd.shortcut}</span>
+                <span
+                  class="num inline-flex min-w-5 items-center justify-center rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-[10px] font-bold leading-[1.2] text-ink-secondary"
+                >
+                  {cmd.shortcut}
+                </span>
               {/if}
             </div>
           </button>

@@ -19,11 +19,11 @@
     const pts = metrics.stepPoints;
     if (pts.length < 2) return null;
     const W = 680;
-    const H = 96;
-    const padL = 48;
+    const H = 104;
+    const padL = 52;
     const padR = 16;
-    const padT = 12;
-    const padB = 20;
+    const padT = 14;
+    const padB = 22;
     const vals = pts.map((p) => p.value);
     const minV = Math.min(...vals);
     const maxV = Math.max(...vals);
@@ -67,16 +67,16 @@
     const bars = metrics.monthlyBars;
     if (bars.length === 0) return null;
     const W = 680;
-    const H = 96;
-    const padL = 48;
+    const H = 104;
+    const padL = 52;
     const padR = 16;
-    const padT = 16;
-    const padB = 20;
+    const padT = 18;
+    const padB = 22;
     const maxV = Math.max(...bars.map((b) => b.value), metrics.monthlyAvg, 1) * 1.15;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const slotW = plotW / bars.length;
-    const barW = Math.min(54, Math.max(16, slotW * 0.56));
+    const barW = Math.min(52, Math.max(16, slotW * 0.54));
     const yAt = (v: number) => padT + (1 - v / maxV) * plotH;
 
     const rects = bars.map((b, idx) => {
@@ -90,7 +90,6 @@
         y,
         w: barW,
         h,
-        isRecent: idx >= bars.length - 3,
         isLatest: idx === bars.length - 1,
       };
     });
@@ -111,35 +110,35 @@
 </script>
 
 {#if (isFlow && flowChartGeom) || (!isFlow && stepChartGeom)}
-  <div class="border-b border-border bg-surface px-4 py-2">
-    <div class="mb-1 flex items-center justify-between text-[10.5px] text-ink-muted">
-      <span class="font-semibold text-ink">
+  <div class="border-b border-dashed border-border bg-paper px-4 py-2">
+    <div class="mb-1 flex items-center justify-between text-[10px] text-ink-muted">
+      <span class="font-bold uppercase tracking-[0.06em] text-ink">
         {#if isFlow}
-          Monthly {rootType === 'expenses' ? 'Spend' : 'Income'} Cadence · {metrics.primaryCurrency}
+          Monthly {rootType === 'expenses' ? 'Spend' : 'Income'} Plot · {metrics.primaryCurrency}
         {:else}
-          Running Balance Trajectory · {metrics.primaryCurrency}
+          Running Balance Step Plot · {metrics.primaryCurrency}
         {/if}
       </span>
-      <div class="flex items-center gap-3 font-mono text-[10px]">
+      <div class="num flex items-center gap-3 text-[10px]">
         {#if isFlow}
-          <span class="text-warning"
-            >— — Avg {metrics.monthlyAvgFormatted} {metrics.primaryCurrency}/mo</span
+          <span class="font-bold text-warning"
+            >- - Avg {metrics.monthlyAvgFormatted} {metrics.primaryCurrency}/mo</span
           >
         {:else}
           <span class="inline-flex items-center gap-1"
-            ><span class="h-1.5 w-1.5 rounded-full bg-ink"></span>EOD</span
+            ><span class="h-[5px] w-[5px] border border-ink bg-paper"></span>Step</span
           >
           <span class="inline-flex items-center gap-1"
-            ><span class="h-1.5 w-1.5 rounded-full bg-positive"></span>Pass</span
+            ><span class="h-[5px] w-[5px] bg-positive"></span>EOD Pass</span
           >
           <span class="inline-flex items-center gap-1"
-            ><span class="h-1.5 w-1.5 rounded-full bg-negative"></span>Mismatch</span
+            ><span class="h-[5px] w-[5px] bg-negative"></span>Mismatch</span
           >
         {/if}
         <button
           type="button"
           onclick={onHide}
-          class="rounded-[2px] px-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
+          class="rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-[9.5px] font-bold uppercase text-ink-muted hover:text-ink"
           title="Hide chart"
         >
           Hide
@@ -150,10 +149,23 @@
     {#if isFlow && flowChartGeom}
       <svg
         viewBox="0 0 {flowChartGeom.W} {flowChartGeom.H}"
-        class="h-[96px] w-full"
+        class="h-[104px] w-full"
         role="img"
         aria-label="Monthly flow bar chart"
       >
+        <defs>
+          <pattern
+            id="account-ink-hatch"
+            width="5"
+            height="5"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(45)"
+          >
+            <rect width="5" height="5" fill="var(--bg-paper)" />
+            <line x1="0" y1="0" x2="0" y2="5" stroke="var(--text-primary)" stroke-width="1.35" />
+          </pattern>
+        </defs>
+
         <line
           x1={flowChartGeom.padL}
           y1={flowChartGeom.padT}
@@ -161,7 +173,7 @@
           y2={flowChartGeom.padT}
           stroke="var(--border-default)"
           stroke-width="1"
-          stroke-dasharray="2 2"
+          stroke-dasharray="2 3"
         />
         <line
           x1={flowChartGeom.padL}
@@ -171,14 +183,13 @@
           stroke="var(--semantic-warning)"
           stroke-width="1"
           stroke-dasharray="4 3"
-          opacity="0.75"
         />
         <line
           x1={flowChartGeom.padL}
           y1={flowChartGeom.H - flowChartGeom.padB}
           x2={flowChartGeom.W - flowChartGeom.padR}
           y2={flowChartGeom.H - flowChartGeom.padB}
-          stroke="var(--border-default)"
+          stroke="var(--border-strong)"
           stroke-width="1"
         />
         <text
@@ -187,7 +198,7 @@
           text-anchor="end"
           fill="var(--text-muted)"
           class="num"
-          font-size="9"
+          font-size="10"
         >
           {flowChartGeom.topLabel}
         </text>
@@ -197,7 +208,7 @@
           text-anchor="end"
           fill="var(--semantic-warning)"
           class="num"
-          font-size="9"
+          font-size="10"
         >
           {flowChartGeom.avgLabel}
         </text>
@@ -207,7 +218,7 @@
           text-anchor="end"
           fill="var(--text-muted)"
           class="num"
-          font-size="9"
+          font-size="10"
         >
           0
         </text>
@@ -218,19 +229,20 @@
             y={bar.y}
             width={bar.w}
             height={bar.h}
-            rx="1.5"
-            fill="var(--text-primary)"
-            opacity={bar.isLatest ? 0.92 : bar.isRecent ? 0.65 : 0.25}
+            rx="0"
+            fill={bar.isLatest ? 'var(--text-primary)' : 'url(#account-ink-hatch)'}
+            stroke="var(--text-primary)"
+            stroke-width="1"
           >
             <title>{bar.month}: {bar.formatted} {metrics.primaryCurrency}</title>
           </rect>
           <text
             x={bar.cx}
-            y={Math.max(10, bar.y - 3)}
+            y={Math.max(11, bar.y - 4)}
             text-anchor="middle"
             fill="var(--text-secondary)"
             class="num"
-            font-size="8.5"
+            font-size="9.5"
           >
             {bar.formatted}
           </text>
@@ -240,7 +252,7 @@
             text-anchor="middle"
             fill="var(--text-muted)"
             class="num"
-            font-size="9"
+            font-size="10"
           >
             {bar.month}
           </text>
@@ -249,7 +261,7 @@
     {:else if !isFlow && stepChartGeom}
       <svg
         viewBox="0 0 {stepChartGeom.W} {stepChartGeom.H}"
-        class="h-[96px] w-full"
+        class="h-[104px] w-full"
         role="img"
         aria-label="Account step balance chart"
       >
@@ -261,7 +273,7 @@
             y2={gl.y}
             stroke="var(--border-default)"
             stroke-width="1"
-            stroke-dasharray="2 2"
+            stroke-dasharray="2 3"
           />
           <text
             x={stepChartGeom.padL - 6}
@@ -269,35 +281,42 @@
             text-anchor="end"
             fill="var(--text-muted)"
             class="num"
-            font-size="9"
+            font-size="10"
           >
             {gl.label}
           </text>
         {/each}
 
-        <path d={stepChartGeom.areaPath} fill="var(--text-primary)" fill-opacity="0.045" />
+        <path d={stepChartGeom.areaPath} fill="var(--text-primary)" fill-opacity="0.04" />
         <path
           d={stepChartGeom.stepPath}
           fill="none"
           stroke="var(--text-primary)"
-          stroke-width="1.5"
+          stroke-width="1.75"
         />
 
         {#each stepChartGeom.coords as pt (pt.date)}
-          <circle
-            cx={pt.x}
-            cy={pt.y}
-            r={pt.assertion ? 3.5 : 2}
+          {@const sz = pt.assertion ? 6 : 5}
+          <rect
+            x={pt.x - sz / 2}
+            y={pt.y - sz / 2}
+            width={sz}
+            height={sz}
+            rx="0"
             fill={pt.assertion === 'pass'
               ? 'var(--semantic-positive)'
               : pt.assertion === 'fail'
                 ? 'var(--semantic-negative)'
+                : 'var(--bg-paper)'}
+            stroke={pt.assertion === 'pass'
+              ? 'var(--semantic-positive)'
+              : pt.assertion === 'fail'
+                ? 'var(--semantic-negative)'
                 : 'var(--text-primary)'}
-            stroke={pt.assertion ? 'var(--bg-surface)' : 'none'}
             stroke-width="1.5"
           >
             <title>{pt.date}: {pt.formatted} {metrics.primaryCurrency}</title>
-          </circle>
+          </rect>
           {#if pt.showLabel}
             <text
               x={pt.x}
@@ -305,7 +324,7 @@
               text-anchor="middle"
               fill="var(--text-muted)"
               class="num"
-              font-size="8.5"
+              font-size="10"
             >
               {pt.date.slice(5)}
             </text>

@@ -4,7 +4,7 @@
   import LinkBadge from '../../lib/components/LinkBadge.svelte';
   import ModalShell from '../../lib/components/ModalShell.svelte';
   import OwnerBadge from '../../lib/components/OwnerBadge.svelte';
-  import { parsePostingAccountDisplay, rootBarClass } from '../../lib/ledger/account';
+  import { parsePostingAccountDisplay, rootDotClass } from '../../lib/ledger/account';
   import { formatHeroAmount } from '../../lib/ledger/currency';
   import { getBusinessPostings } from '../../lib/ledger/links';
   import { ledger } from '../../state/ledger.svelte';
@@ -27,24 +27,25 @@
   ariaLabel="Posting Actions"
   testId="posting-actions-modal"
   maxWidthClass="max-w-3xl"
-  dialogClass="flex max-h-[82vh] flex-col rounded border border-border-strong bg-surface shadow-xl outline-none"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
   focusDialogOnMount={true}
   onClose={() => ledger.closeModal(modalSeq)}
 >
   <!-- Header -->
-  <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+  <div
+    class="flex items-center justify-between gap-3 border-b border-dashed border-border bg-paper px-4 py-2.5"
+  >
     <div class="flex min-w-0 items-center gap-2">
       <span
-        class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-ink-muted"
+        class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         POSTINGS
       </span>
-      <span class="num shrink-0 text-[11.5px] font-semibold text-ink-secondary">
+      <span class="ink-display shrink-0 text-[14px] text-ink-secondary">
         {transaction.date}
       </span>
       {#if transaction.memo}
-        <span class="truncate text-[13px] font-semibold text-ink" title={transaction.memo}>
+        <span class="ink-display truncate text-[14px] text-ink" title={transaction.memo}>
           {transaction.memo}
         </span>
       {/if}
@@ -53,23 +54,23 @@
     <button
       type="button"
       onclick={() => ledger.closeModal(modalSeq)}
-      class="rounded-[3px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
+      class="rounded-[1.5px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
       aria-label="Close modal"
     >
       <Icon name="x" size={14} />
     </button>
   </div>
 
-  <!-- Single-select Posting Rows (no checkboxes, direct inline action buttons) -->
-  <div class="flex-1 divide-y divide-border/80 overflow-y-auto bg-surface">
+  <!-- Single-select Posting Rows (5px ink dot, no checkboxes, direct inline action buttons) -->
+  <div class="flex-1 divide-y divide-dashed divide-border overflow-y-auto bg-slip">
     {#each businessPostings as p, idx (idx)}
       {@const accInfo = parsePostingAccountDisplay(p.account, knownOwners, ownerEmojis)}
       {@const hero = formatHeroAmount(p.amount, p.currency)}
       <div
         data-testid="posting-action-row-{idx}"
-        class="flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-surface-subtle/45"
+        class="flex items-center gap-2.5 px-4 py-2.5 hover:bg-paper/65"
       >
-        <span class="h-[22px] w-[2.5px] shrink-0 rounded-full {rootBarClass(accInfo.rootType)}"
+        <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(accInfo.rootType)}"
         ></span>
 
         {#if hasOwnerColumn}
@@ -78,7 +79,7 @@
 
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
           <div class="flex min-w-0 items-center gap-1.5">
-            <span class="num truncate text-[12px] font-semibold text-ink" title={p.account}>
+            <span class="num truncate text-[12px] font-bold text-ink" title={p.account}>
               {p.account}
             </span>
             {#each p.links ?? [] as link (link)}
@@ -88,10 +89,12 @@
           {#if p.payee || p.memo || p.tags.length > 0}
             <div class="flex min-w-0 items-center gap-1.5 text-[10.5px] text-ink-muted">
               {#if p.payee}
-                <span class="shrink-0 font-medium text-ink-secondary">@{p.payee}</span>
+                <span class="shrink-0 text-ink-secondary">@{p.payee}</span>
               {/if}
               {#each p.tags as tag (tag)}
-                <span class="num shrink-0 rounded bg-surface-subtle px-1 text-[9.5px]">#{tag}</span>
+                <span class="num shrink-0 rounded-[1.5px] bg-surface-subtle px-1 text-[9.5px]"
+                  >#{tag}</span
+                >
               {/each}
               {#if p.memo}
                 <span class="truncate">{p.memo}</span>
@@ -102,14 +105,14 @@
 
         <!-- Amount -->
         <div
-          class="num shrink-0 text-right text-[14px] font-bold {hero.tone === 'positive'
+          class="ink-display num shrink-0 text-right text-[14.5px] {hero.tone === 'positive'
             ? 'text-positive'
             : hero.tone === 'negative'
               ? 'text-negative'
               : 'text-ink-muted'}"
         >
           {hero.sign}{hero.intPart}{hero.fracPart}
-          <span class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted"
+          <span class="num ml-0.5 text-[9.5px] font-bold uppercase text-ink-muted"
             >{p.currency}</span
           >
         </div>
@@ -120,7 +123,7 @@
             type="button"
             data-testid="posting-refund-btn-{idx}"
             onclick={() => ledger.openRefundTransaction(transaction, idx)}
-            class="inline-flex items-center gap-1 rounded-[3px] border border-border bg-surface px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:border-exchange/50 hover:bg-exchange-soft hover:text-exchange"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-[11px] font-bold text-ink hover:border-exchange/60 hover:bg-exchange-soft hover:text-exchange"
           >
             <Icon name="refund" size={11.5} />
             <span>Refund</span>
@@ -129,7 +132,7 @@
             type="button"
             data-testid="posting-installment-btn-{idx}"
             onclick={() => ledger.openInstallmentPlan(transaction, idx)}
-            class="inline-flex items-center gap-1 rounded-[3px] border border-border bg-surface px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:border-accent/50 hover:bg-accent-soft hover:text-accent"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-[11px] font-bold text-ink hover:border-accent/60 hover:bg-accent-soft hover:text-accent"
           >
             <Icon name="calendar" size={11.5} />
             <span>Installment</span>
@@ -138,7 +141,7 @@
             type="button"
             data-testid="posting-repeat-btn-{idx}"
             onclick={() => ledger.openRepeatTransaction(transaction, idx)}
-            class="inline-flex items-center gap-1 rounded-[3px] border border-border bg-surface px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:border-positive/50 hover:bg-positive-soft hover:text-positive"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-[11px] font-bold text-ink hover:border-positive/60 hover:bg-positive-soft hover:text-positive"
           >
             <Icon name="repeat" size={11.5} />
             <span>Repeat</span>

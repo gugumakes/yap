@@ -32,7 +32,8 @@
     | 'link'
     | 'refund'
     | 'split'
-    | 'repeat';
+    | 'repeat'
+    | 'scissors';
 
   let {
     name,
@@ -146,6 +147,10 @@
   {:else if name === 'repeat'}
     <path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path
       d="M21 13v1a4 4 0 0 1-4 4H3"
+    />
+  {:else if name === 'scissors'}
+    <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path
+      d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"
     />
   {/if}
 </svg>

@@ -301,7 +301,7 @@
 
 <div
   class={containerClass ||
-    'flex w-full items-center gap-0.5 rounded-md border border-border bg-surface px-2 py-1 text-[12.5px] text-ink focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15'}
+    'flex w-full items-center gap-0.5 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-[12.5px] text-ink focus-within:border-accent'}
   role="group"
   aria-label="Transaction date"
 >
@@ -336,7 +336,7 @@
       oninput={(e) => handlePartInput(cfg.part, e)}
       onpaste={(e) => handlePartPaste(cfg.part, e)}
       onkeydown={(e) => handlePartKeyDown(cfg.part, e)}
-      class="num {cfg.widthClass} rounded bg-transparent px-0.5 py-0.5 text-center text-[12.5px] text-ink focus:bg-accent-soft/70 focus:text-accent focus:outline-none"
+      class="num {cfg.widthClass} rounded-[1.5px] bg-transparent px-0.5 py-0.5 text-center text-[12.5px] text-ink focus:bg-accent-soft focus:text-accent focus:outline-none"
     />
   {/each}
 
@@ -344,7 +344,7 @@
     <span
       data-testid="date-weekday"
       aria-label="Date weekday"
-      class="ml-auto shrink-0 rounded bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-ink-muted select-none"
+      class="ml-auto shrink-0 rounded-[1.5px] border border-border/70 bg-surface-subtle px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted select-none"
     >
       {weekday}
     </span>

@@ -54,22 +54,22 @@
       type="button"
       disabled={page <= 0}
       onclick={() => onPageChange(page - 1)}
-      class="rounded-[3px] border border-border bg-surface px-1.5 py-0.5 text-[10.5px] hover:border-border-strong disabled:opacity-40"
+      class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
     >
       Prev
     </button>
     {#each tokens as token (token)}
       {#if token === 'ellipsis-left' || token === 'ellipsis-right'}
-        <span class="px-1 text-ink-muted">…</span>
+        <span class="px-1 text-ink-muted">·</span>
       {:else}
         <button
           type="button"
           onclick={() => onPageChange(token)}
           aria-current={page === token ? 'page' : undefined}
-          class="num min-w-[22px] rounded-[3px] border px-1 py-0.5 text-center text-[10.5px] {page ===
+          class="num min-w-[22px] rounded-[1.5px] border px-1 py-0.5 text-center text-[10.5px] {page ===
           token
-            ? 'border-ink bg-ink font-semibold text-surface'
-            : 'border-border bg-surface text-ink-secondary hover:border-border-strong'}"
+            ? 'border-ink bg-ink font-bold text-slip'
+            : 'border-border bg-slip text-ink-secondary hover:border-border-strong'}"
         >
           {token + 1}
         </button>
@@ -79,18 +79,18 @@
       type="button"
       disabled={page >= totalPages - 1}
       onclick={() => onPageChange(page + 1)}
-      class="rounded-[3px] border border-border bg-surface px-1.5 py-0.5 text-[10.5px] hover:border-border-strong disabled:opacity-40"
+      class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
     >
       Next
     </button>
   </nav>
 {:else}
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/75 px-4 py-1.5 text-[11px] text-ink-secondary"
+    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-paper px-3.5 py-1.5 text-[11px] text-ink-secondary"
     data-testid="register-pagination-bar"
   >
     <div class="flex items-center gap-2">
-      <span class="num font-medium text-ink">
+      <span class="num font-bold text-ink">
         {pageStart + 1}–{pageEnd}
       </span>
       <span class="num text-ink-muted">
@@ -103,7 +103,7 @@
         type="button"
         disabled={page <= 0}
         onclick={() => onPageChange(page - 1)}
-        class="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
       >
         <Icon name="chevron-left" size={12} />
         <span>Prev</span>
@@ -111,16 +111,16 @@
 
       {#each tokens as token (token)}
         {#if token === 'ellipsis-left' || token === 'ellipsis-right'}
-          <span class="px-1 text-ink-muted">…</span>
+          <span class="px-1 text-ink-muted">·</span>
         {:else}
           <button
             type="button"
             onclick={() => onPageChange(token)}
             aria-current={page === token ? 'page' : undefined}
-            class="num min-w-[24px] rounded-[3px] border px-1.5 py-0.5 text-center text-[11px] font-medium transition-colors {page ===
+            class="num min-w-[24px] rounded-[1.5px] border px-1.5 py-0.5 text-center text-[11px] {page ===
             token
-              ? 'border-ink bg-ink font-semibold text-surface'
-              : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink'}"
+              ? 'border-ink bg-ink font-bold text-slip'
+              : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
           >
             {token + 1}
           </button>
@@ -131,7 +131,7 @@
         type="button"
         disabled={page >= totalPages - 1}
         onclick={() => onPageChange(page + 1)}
-        class="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
       >
         <span>Next</span>
         <Icon name="chevron-right" size={12} />

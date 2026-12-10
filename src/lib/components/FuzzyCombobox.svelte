@@ -219,7 +219,7 @@
       }, 120);
     }}
     onkeydown={handleKeyDown}
-    class="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-[12.5px] text-ink placeholder:text-ink-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 disabled:opacity-50 {inputClass}"
+    class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1 text-[12px] text-ink placeholder:text-ink-muted/70 focus:border-accent focus:outline-none disabled:opacity-50 {inputClass}"
   />
 
   {#if open && ranked.length > 0}

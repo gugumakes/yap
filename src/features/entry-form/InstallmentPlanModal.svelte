@@ -20,6 +20,7 @@
     ZERO_DECIMAL,
     type ExactDecimal,
   } from '../../lib/decimal';
+  import { accountRootType, rootDotClass } from '../../lib/ledger/account';
   import { modKeyLabel } from '../../lib/shortcuts';
   import { ledger } from '../../state/ledger.svelte';
   import { buildCatalogFuzzyItems } from './catalogItems';
@@ -319,10 +320,12 @@
   onSubmit={() => void submitPlan()}
 >
   <!-- Header -->
-  <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
+  <div
+    class="flex items-center justify-between gap-3 border-b border-dashed border-border bg-paper px-4 py-2"
+  >
     <div class="flex min-w-0 flex-1 items-center gap-2">
       <span
-        class="num shrink-0 rounded-[2px] border border-accent/35 bg-accent-soft px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-accent"
+        class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/55 bg-accent-soft px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-accent"
       >
         INSTALLMENT
       </span>
@@ -333,21 +336,21 @@
         bind:value={memoTemplate}
         oninput={syncRowMemosFromTemplate}
         placeholder={'Memo template ({i}/{n})'}
-        class="min-w-0 flex-1 rounded-[3px] border border-transparent bg-transparent px-1.5 py-1 text-[14px] font-semibold tracking-tight text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
+        class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-[14px] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
       />
     </div>
 
     <div class="flex shrink-0 items-center gap-2">
       <span
-        class="num inline-flex items-center gap-1.5 rounded-[3px] border border-positive/35 bg-positive-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-positive"
+        class="num inline-flex items-center gap-1.5 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.06em] text-positive"
       >
-        <span class="h-1.5 w-1.5 rounded-[1px] bg-positive"></span>
+        <span class="h-[5px] w-[5px] rounded-[1px] bg-positive"></span>
         Cleared
       </span>
       <button
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
-        class="rounded-[3px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
+        class="rounded-[1.5px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
         aria-label="Close modal"
       >
         <Icon name="x" size={14} />
@@ -371,26 +374,31 @@
   />
 
   <!-- Body -->
-  <div class="flex flex-1 flex-col gap-3 overflow-y-auto bg-surface p-4">
+  <div class="flex flex-1 flex-col gap-3 overflow-y-auto bg-slip p-4">
     <!-- Accounts Row: Fixed Source Account -> Counterparty Account -->
     <div class="grid grid-cols-1 items-stretch gap-2.5 md:grid-cols-[1fr_auto_1fr]">
       <div
-        class="flex flex-col justify-center gap-1 rounded border border-border bg-surface-subtle/50 px-3 py-2"
+        class="flex flex-col justify-center gap-1 rounded-[2px] border border-dashed border-border-strong bg-paper px-3 py-2"
       >
-        <div class="flex items-center justify-between gap-2 text-[10px] font-medium text-ink-muted">
-          <span class="inline-flex items-center gap-1">
+        <div class="flex items-center justify-between gap-2 text-[10px] font-bold text-ink-muted">
+          <span class="inline-flex items-center gap-1.5">
+            <span
+              class="h-[5px] w-[5px] rounded-[1px] {rootDotClass(
+                accountRootType(seed.target.account),
+              )}"
+            ></span>
             <Icon name="lock" size={10} />
             <span>{seed.target.currency}</span>
           </span>
           <span
-            class="num rounded-[2px] px-1.5 py-0.2 text-[10px] font-bold {seed.offsetPositive
+            class="num rounded-[1.5px] px-1.5 py-[1px] text-[10px] font-bold {seed.offsetPositive
               ? 'bg-positive-soft text-positive'
               : 'bg-negative-soft text-negative'}"
           >
             {fixedSignChar}{formatFixedExact(seed.absTarget, seed.minDecimals)}
           </span>
         </div>
-        <div class="num truncate text-[12px] font-semibold text-ink" title={seed.target.account}>
+        <div class="num truncate text-[12px] font-bold text-ink" title={seed.target.account}>
           {seed.target.account}
         </div>
       </div>
@@ -400,12 +408,19 @@
       </div>
 
       <div
-        class="flex flex-col justify-center gap-1 rounded border border-border bg-surface px-3 py-2 focus-within:border-border-strong"
+        class="flex flex-col justify-center gap-1 rounded-[2px] border border-border bg-paper/65 px-3 py-2 focus-within:border-accent focus-within:bg-slip"
       >
-        <div class="flex items-center justify-between gap-2 text-[10px] font-medium text-ink-muted">
-          <span>Counterparty *</span>
+        <div class="flex items-center justify-between gap-2 text-[10px] font-bold text-ink-muted">
+          <span class="inline-flex items-center gap-1.5">
+            <span
+              class="h-[5px] w-[5px] rounded-[1px] {counterpartyAccount.trim()
+                ? rootDotClass(accountRootType(counterpartyAccount.trim()))
+                : 'bg-border-strong'}"
+            ></span>
+            <span>Counterparty *</span>
+          </span>
           <span
-            class="num rounded-[2px] px-1.5 py-0.2 text-[10px] font-bold {seed.offsetPositive
+            class="num rounded-[1.5px] px-1.5 py-[1px] text-[10px] font-bold {seed.offsetPositive
               ? 'bg-negative-soft text-negative'
               : 'bg-positive-soft text-positive'}"
           >
@@ -417,7 +432,7 @@
           items={catalogItems.accounts}
           placeholder="Account..."
           ariaLabel="Counterparty account"
-          inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-[12px] !font-semibold !ring-0 focus:!ring-0"
+          inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-[12px] !font-bold"
           openOnFocus={true}
         />
       </div>
@@ -555,7 +570,7 @@
                       ? 'text-negative'
                       : 'text-positive'}"
                   >
-                    {scheduleAnalysis.rowTotals[idx] ?? '—'}
+                    {scheduleAnalysis.rowTotals[idx] ?? '--'}
                   </td>
                 </tr>
               {/each}
@@ -578,7 +593,7 @@
 
   <!-- Compact Footer -->
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-2.5"
+    class="accounting-double-rule-top flex flex-wrap items-center justify-between gap-2 bg-paper px-4 py-2.5"
   >
     <div class="flex flex-wrap items-center gap-2">
       {#if rows.length === 0}
