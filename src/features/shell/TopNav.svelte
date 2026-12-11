@@ -16,6 +16,7 @@
   const NAV_ITEMS: readonly NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', shortcutHint: 'G D' },
     { id: 'transactions', label: 'Transactions', shortcutHint: 'G T' },
+    { id: 'budgets', label: 'Budgets', shortcutHint: 'G B' },
     { id: 'accounts', label: 'Accounts', shortcutHint: 'G A' },
     { id: 'analytics', label: 'Analytics', shortcutHint: 'G R' },
   ];

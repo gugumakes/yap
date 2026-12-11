@@ -73,9 +73,11 @@ export function formatIsoWeekday(iso: IsoDate): string {
 export function daysBetweenIso(earlier: IsoDate, later: IsoDate): number {
   const [y1, m1, d1] = earlier.split('-').map(Number);
   const [y2, m2, d2] = later.split('-').map(Number);
-  const t1 = Date.UTC(y1!, m1! - 1, d1!);
-  const t2 = Date.UTC(y2!, m2! - 1, d2!);
-  return Math.round((t2 - t1) / 86_400_000);
+  const dt1 = new Date(0);
+  dt1.setUTCFullYear(y1!, m1! - 1, d1!);
+  const dt2 = new Date(0);
+  dt2.setUTCFullYear(y2!, m2! - 1, d2!);
+  return Math.round((dt2.getTime() - dt1.getTime()) / 86_400_000);
 }
 
 export const SHORT_MONTHS = [

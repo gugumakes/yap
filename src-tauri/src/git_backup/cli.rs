@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use ledger_workspace::{
-    atomic_write_file, OpenOptions, WorkspaceManager, ACCOUNTS_TOML, PROJECTS_TOML, TAGS_TOML,
-    WORKSPACE_TOML,
+    atomic_write_file, OpenOptions, WorkspaceManager, ACCOUNTS_TOML, BUDGET_ENVELOPES_TOML,
+    PROJECTS_TOML, TAGS_TOML, WORKSPACE_TOML,
 };
 use thiserror::Error;
 
@@ -1084,7 +1084,7 @@ impl GitRunner {
     }
 
     /// Verify that existing managed ledger files (`workspace.toml`, `accounts.toml`,
-    /// `metadata/*.toml`, `journals/*.toml`, `prices/*.toml`) are not excluded by `.gitignore`.
+    /// `metadata/*.toml`, `journals/*.toml`, `prices/*.toml`, `budgets/**/*.toml`) are not excluded by `.gitignore`.
     pub fn ensure_managed_files_not_ignored(&self, root: &Path) -> Result<(), GitCliError> {
         let managed = collect_existing_managed_rel_paths(root);
         if managed.is_empty() {
@@ -1118,7 +1118,7 @@ impl GitRunner {
         if !ignored.is_empty() {
             let listed: Vec<_> = ignored.into_iter().take(5).collect();
             return Err(GitCliError::UnsafeRepoState(format!(
-                "Managed ledger files are excluded by .gitignore or Git ignore rules ({}). Update .gitignore so workspace.toml, accounts.toml, journals/*.toml, prices/*.toml, and metadata/*.toml are backed up.",
+                "Managed ledger files are excluded by .gitignore or Git ignore rules ({}). Update .gitignore so workspace.toml, accounts.toml, journals/*.toml, prices/*.toml, metadata/*.toml, and budgets/**/*.toml are backed up.",
                 listed.join(", ")
             )));
         }
@@ -2128,7 +2128,13 @@ fn is_canonical_prices_rel_path(rel: &str) -> bool {
 
 fn collect_existing_managed_rel_paths(root: &Path) -> Vec<String> {
     let mut paths = Vec::new();
-    for fixed in [WORKSPACE_TOML, ACCOUNTS_TOML, PROJECTS_TOML, TAGS_TOML] {
+    for fixed in [
+        WORKSPACE_TOML,
+        ACCOUNTS_TOML,
+        PROJECTS_TOML,
+        TAGS_TOML,
+        BUDGET_ENVELOPES_TOML,
+    ] {
         if root.join(fixed).is_file() {
             paths.push(fixed.to_string());
         }
@@ -2155,6 +2161,21 @@ fn collect_existing_managed_rel_paths(root: &Path) -> Vec<String> {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                     let rel = format!("prices/{name}");
                     if is_canonical_prices_rel_path(&rel) && !paths.contains(&rel) {
+                        paths.push(rel);
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(root.join("budgets").join("allocations")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    let rel = format!("budgets/allocations/{name}");
+                    if ledger_workspace::parse_canonical_budget_allocations_year(&rel).is_some()
+                        && !paths.contains(&rel)
+                    {
                         paths.push(rel);
                     }
                 }
@@ -2382,5 +2403,43 @@ mod tests {
                 .unwrap();
             assert_eq!(non_utf8, None);
         }
+    }
+
+    #[test]
+    fn collect_existing_managed_rel_paths_includes_canonical_budgets_and_ignores_non_canonical() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("budgets/allocations")).unwrap();
+        fs::create_dir_all(root.join("journals")).unwrap();
+        fs::create_dir_all(root.join("prices")).unwrap();
+        fs::create_dir_all(root.join("metadata")).unwrap();
+
+        fs::write(root.join("workspace.toml"), "schema_version = 1\n").unwrap();
+        fs::write(root.join("accounts.toml"), "schema_version = 1\n").unwrap();
+        fs::write(root.join("metadata/projects.toml"), "schema_version = 1\n").unwrap();
+        fs::write(root.join("journals/2026-05.toml"), "schema_version = 1\n").unwrap();
+        fs::write(root.join("prices/2026.toml"), "schema_version = 1\n").unwrap();
+        fs::write(root.join("budgets/envelopes.toml"), "schema_version = 1\n").unwrap();
+        fs::write(root.join("budgets/allocations/2026.toml"), "schema_version = 1\n").unwrap();
+
+        // Non-canonical files must be ignored
+        fs::write(root.join("budgets/allocations/notes.toml"), "ignored\n").unwrap();
+        fs::write(root.join("budgets/allocations/2026-extra.toml"), "ignored\n").unwrap();
+        fs::write(root.join("budgets/allocations/10000.toml"), "ignored\n").unwrap();
+        fs::write(root.join("budgets/scratch.toml"), "ignored\n").unwrap();
+
+        let paths = collect_existing_managed_rel_paths(root);
+        assert_eq!(
+            paths,
+            vec![
+                "accounts.toml".to_string(),
+                "budgets/allocations/2026.toml".to_string(),
+                "budgets/envelopes.toml".to_string(),
+                "journals/2026-05.toml".to_string(),
+                "metadata/projects.toml".to_string(),
+                "prices/2026.toml".to_string(),
+                "workspace.toml".to_string(),
+            ]
+        );
     }
 }

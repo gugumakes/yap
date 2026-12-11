@@ -10,6 +10,10 @@ use chrono::NaiveDate;
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
 
+use crate::budget::{
+    validate_budget_state, validate_project_total_envelopes, RawBudgetAllocation,
+    RawBudgetEnvelope, RawProjectBudgetCap,
+};
 use crate::decimal::{DecimalError, ExactDecimal, PostingAmount, WireDecimal, MAX_SCALE};
 use crate::display::{
     balance_to_currency_amounts, balance_to_display_currency_amounts, AccountTreeViewNode,
@@ -108,7 +112,9 @@ pub enum DiagnosticCode {
     AccountRootMismatch,
     DuplicateAccount,
     InvalidAccountDates,
+    InvalidOnBudgetAccount,
     DuplicateProject,
+    InvalidProjectDates,
     UnknownProject,
     DuplicateId,
     UnknownAccount,
@@ -127,6 +133,9 @@ pub enum DiagnosticCode {
     BalanceAssertionMismatch,
     InvalidFxRate,
     ConflictingFxRate,
+    InvalidBudgetEnvelope,
+    InvalidBudgetProjectCap,
+    InvalidBudgetAllocation,
     EntityNotFound,
     LoadError,
     WorkspaceInFlux,
@@ -141,7 +150,9 @@ impl DiagnosticCode {
             DiagnosticCode::AccountRootMismatch => "account_root_mismatch",
             DiagnosticCode::DuplicateAccount => "duplicate_account",
             DiagnosticCode::InvalidAccountDates => "invalid_account_dates",
+            DiagnosticCode::InvalidOnBudgetAccount => "invalid_on_budget_account",
             DiagnosticCode::DuplicateProject => "duplicate_project",
+            DiagnosticCode::InvalidProjectDates => "invalid_project_dates",
             DiagnosticCode::UnknownProject => "unknown_project",
             DiagnosticCode::DuplicateId => "duplicate_id",
             DiagnosticCode::UnknownAccount => "unknown_account",
@@ -160,6 +171,9 @@ impl DiagnosticCode {
             DiagnosticCode::BalanceAssertionMismatch => "balance_assertion_mismatch",
             DiagnosticCode::InvalidFxRate => "invalid_fx_rate",
             DiagnosticCode::ConflictingFxRate => "conflicting_fx_rate",
+            DiagnosticCode::InvalidBudgetEnvelope => "invalid_budget_envelope",
+            DiagnosticCode::InvalidBudgetProjectCap => "invalid_budget_project_cap",
+            DiagnosticCode::InvalidBudgetAllocation => "invalid_budget_allocation",
             DiagnosticCode::EntityNotFound => "entity_not_found",
             DiagnosticCode::LoadError => "load_error",
             DiagnosticCode::WorkspaceInFlux => "workspace_in_flux",
@@ -662,6 +676,11 @@ pub struct Ledger {
     balance_assertions: Vec<BalanceAssertion>,
     balance_assertion_results: Vec<BalanceAssertionResult>,
     fx_rates: Vec<FxRate>,
+    budget_start_date: Option<NaiveDate>,
+    budget_project_caps: Vec<RawProjectBudgetCap>,
+    budget_envelopes: Vec<RawBudgetEnvelope>,
+    budget_allocations: Vec<RawBudgetAllocation>,
+    budget_allocation_ids: HashSet<EntityId>,
     entity_ids: HashSet<EntityId>,
     account_tree: AccountTree,
     indexes: InvertedIndexes,
@@ -704,6 +723,7 @@ impl Ledger {
                 open_date: raw_acc.open_date,
                 close_date: raw_acc.close_date,
                 allowed_currencies,
+                on_budget: raw_acc.on_budget,
                 is_system_trading: false,
             });
             account_by_id.insert(id, idx);
@@ -719,6 +739,10 @@ impl Ledger {
                     DiagnosticCode::DuplicateProject,
                     format!("invalid project name '{}'", raw_proj.name),
                 ));
+                continue;
+            }
+            if let Err(mut date_diags) = validate_project_dates(&raw_proj) {
+                errors.append(&mut date_diags);
                 continue;
             }
             let id = symbols.intern_project(&raw_proj.name);
@@ -812,8 +836,41 @@ impl Ledger {
             }
         };
 
+        // 5b. Validate budget caps, envelopes, and allocations
+        if let Err(mut budget_errs) = validate_budget_state(
+            &accounts,
+            &projects,
+            data.budget_start_date,
+            &data.budget_project_caps,
+            &data.budget_envelopes,
+            &data.budget_allocations,
+        ) {
+            errors.append(&mut budget_errs);
+        }
+
         if !errors.is_empty() {
             return Err(errors);
+        }
+
+        let mut budget_project_caps = data.budget_project_caps;
+        budget_project_caps.sort_by(|a, b| {
+            a.project
+                .cmp(&b.project)
+                .then_with(|| a.currency.cmp(&b.currency))
+        });
+
+        let mut budget_envelopes = data.budget_envelopes;
+        budget_envelopes.sort_by_key(|e| e.id);
+        for env in &budget_envelopes {
+            symbols.intern_currency(&env.currency);
+        }
+
+        let mut budget_allocations = data.budget_allocations;
+        budget_allocations.sort_by_key(|a| (a.date, a.id));
+        let mut budget_allocation_ids = HashSet::with_capacity(budget_allocations.len());
+        for alloc in &budget_allocations {
+            symbols.intern_currency(&alloc.currency);
+            budget_allocation_ids.insert(alloc.id);
         }
 
         // 6. Canonical deterministic sort: (date, kind_order, id)
@@ -872,6 +929,11 @@ impl Ledger {
             balance_assertions,
             balance_assertion_results,
             fx_rates,
+            budget_start_date: data.budget_start_date,
+            budget_project_caps,
+            budget_envelopes,
+            budget_allocations,
+            budget_allocation_ids,
             entity_ids,
             account_tree,
             indexes,
@@ -939,14 +1001,33 @@ impl Ledger {
         self.project_by_id.get(&id).map(|&idx| &self.projects[idx])
     }
 
-    /// Insert or update a project without renumbering projects already used by transactions.
-    pub fn upsert_project(&mut self, raw: RawProject) -> Result<(), Diagnostic> {
+    /// Validate a candidate `RawProject` upsert read-only (including name, date range, and
+    /// effective `Total` cadence bounds of any existing envelopes attached to the project).
+    pub fn validate_project_upsert(&self, raw: &RawProject) -> Result<(), Diagnostic> {
         if raw.name.is_empty() || raw.name.trim() != raw.name {
             return Err(Diagnostic::error(
                 DiagnosticCode::DuplicateProject,
                 format!("invalid project name '{}'", raw.name),
             ));
         }
+        if let Err(diags) = validate_project_dates(raw) {
+            return Err(diags
+                .into_iter()
+                .next()
+                .expect("non-empty project date diagnostics"));
+        }
+        validate_project_total_envelopes(
+            &raw.name,
+            raw.start_date,
+            raw.end_date,
+            &self.budget_envelopes,
+        )?;
+        Ok(())
+    }
+
+    /// Insert or update a project without renumbering projects already used by transactions.
+    pub fn upsert_project(&mut self, raw: RawProject) -> Result<(), Diagnostic> {
+        self.validate_project_upsert(&raw)?;
         Arc::make_mut(&mut self.revision);
         let id = self.symbols.intern_project(&raw.name);
         let project = raw.into_project(id);
@@ -959,8 +1040,9 @@ impl Ledger {
         Ok(())
     }
 
-    /// Used before writing an undo that would remove a newly created project.
-    pub fn validate_project_removal(&self, name: &str) -> Result<(), Diagnostic> {
+    /// Validate that no live transactions or budget envelopes reference `name`
+    /// (used when removing a project together with its own budget caps).
+    pub fn validate_project_removal_without_caps(&self, name: &str) -> Result<(), Diagnostic> {
         if let Some(txs) = self
             .symbols
             .get_project(name)
@@ -972,6 +1054,28 @@ impl Ledger {
                     format!("live transactions still reference project '{name}'"),
                 ));
             }
+        }
+        if self
+            .budget_envelopes
+            .iter()
+            .any(|e| e.project.as_deref() == Some(name))
+        {
+            return Err(Diagnostic::error(
+                DiagnosticCode::UnknownProject,
+                format!("budget envelopes still reference project '{name}'"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Used before writing an undo that would remove a newly created project.
+    pub fn validate_project_removal(&self, name: &str) -> Result<(), Diagnostic> {
+        self.validate_project_removal_without_caps(name)?;
+        if self.budget_project_caps.iter().any(|c| c.project == name) {
+            return Err(Diagnostic::error(
+                DiagnosticCode::UnknownProject,
+                format!("project budget caps still reference project '{name}'"),
+            ));
         }
         Ok(())
     }
@@ -1137,6 +1241,320 @@ impl Ledger {
     #[inline]
     pub fn fx_rates(&self) -> &[FxRate] {
         &self.fx_rates
+    }
+
+    #[inline]
+    pub fn budget_start_date(&self) -> Option<NaiveDate> {
+        self.budget_start_date
+    }
+
+    pub fn set_budget_start_date_unchecked(&mut self, date: Option<NaiveDate>) {
+        Arc::make_mut(&mut self.revision);
+        self.budget_start_date = date;
+    }
+
+    #[inline]
+    pub fn budget_project_caps(&self) -> &[RawProjectBudgetCap] {
+        &self.budget_project_caps
+    }
+
+    #[inline]
+    pub fn budget_envelopes(&self) -> &[RawBudgetEnvelope] {
+        &self.budget_envelopes
+    }
+
+    #[inline]
+    pub fn budget_allocations(&self) -> &[RawBudgetAllocation] {
+        &self.budget_allocations
+    }
+
+    #[inline]
+    pub fn contains_budget_envelope_id(&self, id: EntityId) -> bool {
+        self.budget_envelopes.binary_search_by_key(&id, |e| e.id).is_ok()
+    }
+
+    #[inline]
+    pub fn contains_budget_allocation_id(&self, id: EntityId) -> bool {
+        self.budget_allocation_ids.contains(&id)
+    }
+
+    /// Insert or update an account definition with full validation (including `on_budget` rules).
+    pub fn upsert_account(&mut self, raw: RawAccount) -> Result<(), Vec<Diagnostic>> {
+        let mut data = self.to_raw_data();
+        data.accounts.retain(|a| a.name != raw.name);
+        data.accounts.push(raw);
+        let rebuilt = Self::build(data)?;
+        *self = rebuilt;
+        Ok(())
+    }
+
+    /// Validate a batch of `(account_name, on_budget)` flag updates read-only without mutating `self`.
+    pub fn validate_accounts_on_budget(
+        &self,
+        updates: &[(String, bool)],
+    ) -> Result<(), Vec<Diagnostic>> {
+        let mut candidate_accounts = self.accounts.clone();
+        let mut errors = Vec::new();
+        for (name, on_budget) in updates {
+            if is_reserved_trading_account_name(name) {
+                errors.push(
+                    Diagnostic::error(
+                        DiagnosticCode::ReservedTradingAccount,
+                        format!("reserved trading account '{name}' cannot be configured on-budget"),
+                    )
+                    .with_account(name),
+                );
+                continue;
+            }
+            let Some(acc_id) = self.symbols.get_account(name) else {
+                errors.push(
+                    Diagnostic::error(
+                        DiagnosticCode::UnknownAccount,
+                        format!("unknown account '{name}'"),
+                    )
+                    .with_account(name),
+                );
+                continue;
+            };
+            let Some(&idx) = self.account_by_id.get(&acc_id) else {
+                errors.push(
+                    Diagnostic::error(
+                        DiagnosticCode::UnknownAccount,
+                        format!("unknown account '{name}'"),
+                    )
+                    .with_account(name),
+                );
+                continue;
+            };
+            if candidate_accounts[idx].is_system_trading {
+                errors.push(
+                    Diagnostic::error(
+                        DiagnosticCode::ReservedTradingAccount,
+                        format!("reserved trading account '{name}' cannot be configured on-budget"),
+                    )
+                    .with_account(name),
+                );
+                continue;
+            }
+            if *on_budget
+                && !matches!(
+                    candidate_accounts[idx].root_type,
+                    AccountType::Assets | AccountType::Liabilities
+                )
+            {
+                errors.push(
+                    Diagnostic::error(
+                        DiagnosticCode::InvalidOnBudgetAccount,
+                        format!(
+                            "account '{name}' ({}) cannot set on_budget=true; only Assets and Liabilities may be on-budget",
+                            candidate_accounts[idx].root_type
+                        ),
+                    )
+                    .with_account(name),
+                );
+                continue;
+            }
+            candidate_accounts[idx].on_budget = *on_budget;
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        validate_budget_state(
+            &candidate_accounts,
+            &self.projects,
+            self.budget_start_date,
+            &self.budget_project_caps,
+            &self.budget_envelopes,
+            &self.budget_allocations,
+        )
+    }
+
+    /// Update `on_budget` flags in-place without rebuilding transaction indexes or checkpoints.
+    pub fn set_accounts_on_budget(
+        &mut self,
+        updates: &[(String, bool)],
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.validate_accounts_on_budget(updates)?;
+        Arc::make_mut(&mut self.revision);
+        for (name, on_budget) in updates {
+            if let Some(id) = self.symbols.get_account(name) {
+                if let Some(&idx) = self.account_by_id.get(&id) {
+                    self.accounts[idx].on_budget = *on_budget;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate candidate budget caps, envelopes, and allocations read-only against current accounts & projects.
+    pub fn validate_budget_state(
+        &self,
+        caps: &[RawProjectBudgetCap],
+        envelopes: &[RawBudgetEnvelope],
+        allocations: &[RawBudgetAllocation],
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.validate_budget_state_borrowed(None, caps, envelopes, allocations)
+    }
+
+    /// Validate borrowed budget slices against current accounts and either current or overridden projects
+    /// without cloning untouched vectors.
+    pub fn validate_budget_state_borrowed(
+        &self,
+        projects_override: Option<&[Project]>,
+        caps: &[RawProjectBudgetCap],
+        envelopes: &[RawBudgetEnvelope],
+        allocations: &[RawBudgetAllocation],
+    ) -> Result<(), Vec<Diagnostic>> {
+        let projects = projects_override.unwrap_or(&self.projects);
+        validate_budget_state(
+            &self.accounts,
+            projects,
+            self.budget_start_date,
+            caps,
+            envelopes,
+            allocations,
+        )
+    }
+
+    /// Atomically replace budget caps, envelopes, and allocations after full validation.
+    pub fn replace_budget_state(
+        &mut self,
+        mut caps: Vec<RawProjectBudgetCap>,
+        mut envelopes: Vec<RawBudgetEnvelope>,
+        mut allocations: Vec<RawBudgetAllocation>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.validate_budget_state(&caps, &envelopes, &allocations)?;
+        caps.sort_by(|a, b| {
+            a.project
+                .cmp(&b.project)
+                .then_with(|| a.currency.cmp(&b.currency))
+        });
+        envelopes.sort_by_key(|e| e.id);
+        allocations.sort_by_key(|a| (a.date, a.id));
+
+        Arc::make_mut(&mut self.revision);
+        for env in &envelopes {
+            self.symbols.intern_currency(&env.currency);
+        }
+        let mut allocation_ids = HashSet::with_capacity(allocations.len());
+        for alloc in &allocations {
+            self.symbols.intern_currency(&alloc.currency);
+            allocation_ids.insert(alloc.id);
+        }
+        self.budget_project_caps = caps;
+        self.budget_envelopes = envelopes;
+        self.budget_allocations = allocations;
+        self.budget_allocation_ids = allocation_ids;
+        Ok(())
+    }
+
+    /// Apply a pre-validated single-envelope upsert and/or removal in-place, maintaining
+    /// `budget_envelopes` sorted by `id` without cloning caps or allocations.
+    pub fn apply_budget_envelope_unchecked(
+        &mut self,
+        upsert: Option<RawBudgetEnvelope>,
+        remove_id: Option<EntityId>,
+    ) {
+        Arc::make_mut(&mut self.revision);
+        if let Some(rem_id) = remove_id {
+            if let Ok(idx) = self
+                .budget_envelopes
+                .binary_search_by_key(&rem_id, |e| e.id)
+            {
+                self.budget_envelopes.remove(idx);
+            }
+        }
+        if let Some(env) = upsert {
+            self.symbols.intern_currency(&env.currency);
+            match self
+                .budget_envelopes
+                .binary_search_by_key(&env.id, |e| e.id)
+            {
+                Ok(idx) => self.budget_envelopes[idx] = env,
+                Err(idx) => self.budget_envelopes.insert(idx, env),
+            }
+        }
+    }
+
+    /// Apply a pre-validated single project-budget-cap upsert and/or removal in-place, maintaining
+    /// `budget_project_caps` sorted by `(project, currency)` without cloning envelopes or allocations.
+    pub fn apply_project_budget_cap_unchecked(
+        &mut self,
+        upsert: Option<RawProjectBudgetCap>,
+        remove_key: Option<(&str, &str)>,
+    ) {
+        Arc::make_mut(&mut self.revision);
+        if let Some((proj, ccy)) = remove_key {
+            if let Ok(idx) = self.budget_project_caps.binary_search_by(|c| {
+                c.project
+                    .as_str()
+                    .cmp(proj)
+                    .then_with(|| c.currency.as_str().cmp(ccy))
+            }) {
+                self.budget_project_caps.remove(idx);
+            }
+        }
+        if let Some(cap) = upsert {
+            match self.budget_project_caps.binary_search_by(|c| {
+                c.project
+                    .cmp(&cap.project)
+                    .then_with(|| c.currency.cmp(&cap.currency))
+            }) {
+                Ok(idx) => self.budget_project_caps[idx] = cap,
+                Err(idx) => self.budget_project_caps.insert(idx, cap),
+            }
+        }
+    }
+
+    /// Replace all pre-validated project budget caps belonging to `project` in-place, maintaining
+    /// `budget_project_caps` sorted by `(project, currency)`.
+    pub fn apply_project_caps_replace_unchecked(
+        &mut self,
+        project: &str,
+        caps: Vec<RawProjectBudgetCap>,
+    ) {
+        Arc::make_mut(&mut self.revision);
+        self.budget_project_caps.retain(|c| c.project != project);
+        if !caps.is_empty() {
+            self.budget_project_caps.extend(caps);
+            self.budget_project_caps.sort_by(|a, b| {
+                a.project
+                    .cmp(&b.project)
+                    .then_with(|| a.currency.cmp(&b.currency))
+            });
+        }
+    }
+
+    /// Apply pre-validated budget allocation removals and additions in-place, maintaining
+    /// `budget_allocations` sorted by `(date, id)` and `budget_allocation_ids` in sync.
+    pub fn apply_budget_allocations_delta_unchecked(
+        &mut self,
+        remove_ids: &[EntityId],
+        add: Vec<RawBudgetAllocation>,
+    ) {
+        Arc::make_mut(&mut self.revision);
+        if !remove_ids.is_empty() {
+            for &id in remove_ids {
+                self.budget_allocation_ids.remove(&id);
+            }
+            if remove_ids.len() == 1 {
+                let target = remove_ids[0];
+                self.budget_allocations.retain(|a| a.id != target);
+            } else {
+                let rem_set: HashSet<EntityId> = remove_ids.iter().copied().collect();
+                self.budget_allocations.retain(|a| !rem_set.contains(&a.id));
+            }
+        }
+        if !add.is_empty() {
+            for item in &add {
+                if !self.budget_allocation_ids.insert(item.id) {
+                    self.budget_allocations.retain(|a| a.id != item.id);
+                }
+                self.symbols.intern_currency(&item.currency);
+            }
+            self.budget_allocations.extend(add);
+            self.budget_allocations.sort_by_key(|a| (a.date, a.id));
+        }
     }
 
     #[inline]
@@ -1437,6 +1855,7 @@ impl Ledger {
             && filter.link.is_none()
             && filter.status.is_none()
             && filter.kind.is_none()
+            && filter.tx_ids.is_none()
             && filter
                 .search
                 .as_deref()
@@ -1550,6 +1969,7 @@ impl Ledger {
                 open_date: account.map(|a| a.open_date),
                 close_date: account.and_then(|a| a.close_date),
                 allowed_currencies,
+                on_budget: account.is_some_and(|a| a.on_budget),
                 direct_balances: direct
                     .map(|bal| balance_to_currency_amounts(&self.symbols, bal))
                     .unwrap_or_default(),
@@ -1716,6 +2136,33 @@ impl Ledger {
             _ => None,
         };
 
+        let tx_ids_bm = match filter.tx_ids {
+            Some(ref ids) => {
+                if ids.is_empty() {
+                    return Vec::new();
+                }
+                let mut bm = RoaringBitmap::new();
+                for id in ids {
+                    if let Some(&tx_idx) = self.indexes.tx_idx_by_id.get(id) {
+                        if !self.indexes.deleted_txs.contains(tx_idx.0) {
+                            bm.insert(tx_idx.0);
+                        }
+                    }
+                }
+                if bm.is_empty() {
+                    return Vec::new();
+                }
+                Some(bm)
+            }
+            None => None,
+        };
+
+        let mut tx_bms: Vec<&RoaringBitmap> = [proj_bm, tx_tag_bm, tx_ids_bm.as_ref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        tx_bms.sort_unstable_by_key(|b| b.len());
+
         // Posting-scoped bitmap filters (intersected at PostingIdx granularity for same-leg semantics)
         let mut allowed_postings: Option<RoaringBitmap> = None;
 
@@ -1800,9 +2247,7 @@ impl Ledger {
                 if last_done_tx == Some(tx_u32) {
                     continue;
                 }
-                if proj_bm.is_some_and(|b| !b.contains(tx_u32))
-                    || tx_tag_bm.is_some_and(|b| !b.contains(tx_u32))
-                {
+                if tx_bms.iter().any(|b| !b.contains(tx_u32)) {
                     last_done_tx = Some(tx_u32);
                     continue;
                 }
@@ -1846,25 +2291,12 @@ impl Ledger {
             return results;
         }
 
-        let tx_driver = match (proj_bm, tx_tag_bm) {
-            (Some(a), Some(b)) => {
-                if a.len() <= b.len() {
-                    Some((a, Some(b)))
-                } else {
-                    Some((b, Some(a)))
-                }
-            }
-            (Some(a), None) => Some((a, None)),
-            (None, Some(b)) => Some((b, None)),
-            (None, None) => None,
-        };
-
-        if let Some((driver, secondary)) = tx_driver {
+        if let Some((&driver, secondaries)) = tx_bms.split_first() {
             for tx_u32 in driver.iter() {
                 if self.indexes.deleted_txs.contains(tx_u32) {
                     continue;
                 }
-                if secondary.is_some_and(|b| !b.contains(tx_u32)) {
+                if secondaries.iter().any(|b| !b.contains(tx_u32)) {
                     continue;
                 }
                 let tx = &self.transactions[tx_u32 as usize];
@@ -2013,6 +2445,7 @@ impl Ledger {
             || filter.link.is_some()
             || filter.status.is_some()
             || filter.kind.is_some()
+            || filter.tx_ids.is_some()
         {
             return Vec::new();
         }
@@ -2670,6 +3103,7 @@ impl Ledger {
                         .filter_map(|&cid| self.symbols.currency_code(cid).map(str::to_owned))
                         .collect()
                 }),
+                on_budget: a.on_budget,
             })
             .collect()
     }
@@ -2747,6 +3181,18 @@ impl Ledger {
             .collect()
     }
 
+    pub fn raw_budget_project_caps(&self) -> Vec<RawProjectBudgetCap> {
+        self.budget_project_caps.clone()
+    }
+
+    pub fn raw_budget_envelopes(&self) -> Vec<RawBudgetEnvelope> {
+        self.budget_envelopes.clone()
+    }
+
+    pub fn raw_budget_allocations(&self) -> Vec<RawBudgetAllocation> {
+        self.budget_allocations.clone()
+    }
+
     /// Export current compiled ledger state back into uninterned `LedgerData`
     /// (including normalized auto-generated `Equity:Trading:*` postings).
     pub fn to_raw_data(&self) -> LedgerData {
@@ -2774,6 +3220,10 @@ impl Ledger {
             transactions,
             balance_assertions,
             fx_rates,
+            budget_start_date: self.budget_start_date,
+            budget_project_caps: self.budget_project_caps.clone(),
+            budget_envelopes: self.budget_envelopes.clone(),
+            budget_allocations: self.budget_allocations.clone(),
         }
     }
 
@@ -3470,6 +3920,48 @@ fn intersect_bitmap(acc: &mut Option<RoaringBitmap>, rhs: &RoaringBitmap) {
     }
 }
 
+fn validate_project_dates(raw: &RawProject) -> Result<(), Vec<Diagnostic>> {
+    let mut errs = Vec::new();
+    if let Some(sd) = raw.start_date {
+        if !crate::budget::is_valid_persisted_date(sd) {
+            errs.push(Diagnostic::error(
+                DiagnosticCode::InvalidProjectDates,
+                format!(
+                    "project '{}' start_date ({sd}) must have year in 0001..=9999",
+                    raw.name
+                ),
+            ));
+        }
+    }
+    if let Some(ed) = raw.end_date {
+        if !crate::budget::is_valid_persisted_date(ed) {
+            errs.push(Diagnostic::error(
+                DiagnosticCode::InvalidProjectDates,
+                format!(
+                    "project '{}' end_date ({ed}) must have year in 0001..=9999",
+                    raw.name
+                ),
+            ));
+        }
+    }
+    if let (Some(sd), Some(ed)) = (raw.start_date, raw.end_date) {
+        if ed < sd {
+            errs.push(Diagnostic::error(
+                DiagnosticCode::InvalidProjectDates,
+                format!(
+                    "project '{}' end_date ({ed}) must not be before start_date ({sd})",
+                    raw.name
+                ),
+            ));
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(errs)
+    }
+}
+
 /// Validate a user-declared `RawAccount`. Returns `true` iff valid and accepted.
 fn validate_raw_account(
     raw: &RawAccount,
@@ -3532,6 +4024,22 @@ fn validate_raw_account(
         }
     }
 
+    if raw.on_budget
+        && !matches!(raw.root_type, AccountType::Assets | AccountType::Liabilities)
+    {
+        errors.push(
+            Diagnostic::error(
+                DiagnosticCode::InvalidOnBudgetAccount,
+                format!(
+                    "account '{}' ({}) cannot set on_budget=true; only Assets and Liabilities may be on-budget",
+                    raw.name, raw.root_type
+                ),
+            )
+            .with_account(&raw.name),
+        );
+        return false;
+    }
+
     if let Some(close) = raw.close_date {
         if close < raw.open_date {
             errors.push(
@@ -3584,6 +4092,7 @@ fn system_trading_account(id: AccountId, name: &str) -> Account {
         open_date: NaiveDate::from_ymd_opt(1, 1, 1).expect("valid min trading open date"),
         close_date: None,
         allowed_currencies: None,
+        on_budget: false,
         is_system_trading: true,
     }
 }

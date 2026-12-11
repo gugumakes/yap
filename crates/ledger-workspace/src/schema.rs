@@ -4,6 +4,9 @@ use chrono::{Datelike, NaiveDate};
 use ledger_core::index::month_end_date;
 use serde::{Deserialize, Serialize};
 
+pub use ledger_core::budget::{
+    BudgetCadence, RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap,
+};
 pub use ledger_core::id::{EntityId, MAX_SAFE_JS_INT};
 pub use ledger_core::model::{
     AccountType, LedgerData, ProjectStatus, RawAccount, RawBalanceAssertion, RawFxRate, RawPosting,
@@ -129,6 +132,42 @@ impl Default for PricesFile {
     }
 }
 
+/// Decoded `budgets/envelopes.toml` file envelope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetEnvelopesFile {
+    pub schema_version: u32,
+    pub start_date: Option<NaiveDate>,
+    pub project_caps: Vec<RawProjectBudgetCap>,
+    pub envelopes: Vec<RawBudgetEnvelope>,
+}
+
+impl Default for BudgetEnvelopesFile {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            start_date: None,
+            project_caps: Vec::new(),
+            envelopes: Vec::new(),
+        }
+    }
+}
+
+/// Decoded `budgets/allocations/YYYY.toml` file envelope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetAllocationsFile {
+    pub schema_version: u32,
+    pub allocations: Vec<RawBudgetAllocation>,
+}
+
+impl Default for BudgetAllocationsFile {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            allocations: Vec::new(),
+        }
+    }
+}
+
 /// Complete decoded workspace dataset plus SHA-256 hashes of all managed files read from disk.
 #[derive(Debug, Clone)]
 pub struct RawWorkspaceData {
@@ -142,10 +181,14 @@ pub struct RawWorkspaceData {
     pub rewrite_projects: bool,
     /// Price shards requiring relocation because an FX quote was stored outside its canonical `YYYY.toml`.
     pub dirty_prices: BTreeSet<String>,
+    /// Budget allocation shards requiring relocation because an allocation was stored outside its canonical `YYYY.toml`.
+    pub dirty_budget_allocations: BTreeSet<String>,
     /// Actual source file path for misplaced entities
     pub misplaced_entity_files: BTreeMap<EntityId, String>,
     /// Actual source file path for misplaced FX quotes
     pub misplaced_price_files: BTreeMap<NaiveDate, String>,
+    /// Actual source file path for misplaced budget allocations
+    pub misplaced_allocation_files: BTreeMap<EntityId, String>,
 }
 
 /// Helper to compute the canonical monthly journal relative path for a business date.
@@ -181,6 +224,23 @@ pub fn prices_rel_path_for_date(date: NaiveDate) -> String {
 /// Returns `None` for any non-canonical filename (which is ignored by price loading).
 pub fn parse_canonical_prices_year(rel_path: &str) -> Option<i32> {
     let stem = rel_path.strip_prefix("prices/")?.strip_suffix(".toml")?;
+    if stem.len() != 4 || !stem.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    stem.parse().ok()
+}
+
+/// Helper to compute the canonical annual budget allocations relative path for an allocation date.
+pub fn budget_allocations_rel_path_for_date(date: NaiveDate) -> String {
+    format!("budgets/allocations/{:04}.toml", date.year())
+}
+
+/// Parse a canonical `budgets/allocations/YYYY.toml` relative path into its year.
+/// Returns `None` for any non-canonical filename (which is ignored by allocation loading).
+pub fn parse_canonical_budget_allocations_year(rel_path: &str) -> Option<i32> {
+    let stem = rel_path
+        .strip_prefix("budgets/allocations/")?
+        .strip_suffix(".toml")?;
     if stem.len() != 4 || !stem.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }

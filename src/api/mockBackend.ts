@@ -40,11 +40,20 @@ import {
   ROOT_ORDER,
 } from '../lib/ledger/account';
 import { evaluateAutoBalanceDraft } from '../lib/ledger/autoBalance';
+import {
+  evaluateBudgetsInMemory,
+  isValidPersistedIsoDate,
+  queryBudgetAllocationsInMemory,
+  validateBudgetStateInMemory,
+  type StoredBudgetAllocation,
+  type StoredBudgetEnvelope,
+} from '../lib/ledger/budget';
 import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
 import { classifyPostingLink } from '../lib/ledger/links';
 import {
   EMPTY_REGISTER_FILTER,
   type AccountDto,
+  type AccountOnBudgetUpdateDto,
   type AccountRootType,
   type AccountTreeNodeDto,
   type ActivityAnalyticsDto,
@@ -54,8 +63,14 @@ import {
   type AutocompleteCatalogDto,
   type BatchMutationResultDto,
   type BalanceAssertionStatusDto,
+  type BudgetAllocationDto,
+  type BudgetAllocationFilterDto,
+  type BudgetCadence,
+  type BudgetEnvelopeEvaluationDto,
+  type BudgetOverviewDto,
   type CashflowAnalyticsDto,
   type CashflowMonthPointDto,
+  type CloseProjectInputDto,
   type CreateBalanceAssertionInput,
   type CreateTransactionsBatchInput,
   type CurrencyAmount,
@@ -82,9 +97,12 @@ import {
   type NetWorthSeriesPointDto,
   type OverviewDto,
   type PostingDto,
+  type PreviewCloseProjectInputDto,
+  type ProjectBudgetCapDto,
   type ProjectDayPointDto,
   type ProjectDetailSeriesDto,
   type ProjectDto,
+  type RawProjectDto,
   type RegisterArchiveIndexDto,
   type RegisterArchiveIndexRequest,
   type RegisterFilter,
@@ -106,6 +124,9 @@ import {
   type UpcomingCommitmentMonthDto,
   type UpcomingExpenseItemDto,
   type UpcomingExpenseKind,
+  type UpsertBudgetAllocationInput,
+  type UpsertBudgetEnvelopeInput,
+  type UpsertProjectWithCapsInputDto,
   type UpsertTransactionInput,
   type ValuedTotalDto,
   type ValuationStatus,
@@ -116,7 +137,11 @@ import {
 import {
   buildInitialAccounts,
   buildInitialBalanceAssertions,
+  buildInitialBudgetAllocations,
+  buildInitialBudgetEnvelopes,
+  buildInitialBudgetStartDate,
   buildInitialFxQuotes,
+  buildInitialProjectBudgetCaps,
   buildInitialProjects,
   buildInitialTags,
   buildInitialTransactions,
@@ -126,12 +151,24 @@ import {
 
 interface HistoryEntry {
   label: string;
-  txsBefore: TransactionDto[];
-  balancesBefore: BalanceAssertionRecord[];
+  txsBefore?: TransactionDto[];
+  balancesBefore?: BalanceAssertionRecord[];
   fxBefore?: FxQuote[];
-  txsAfter: TransactionDto[];
-  balancesAfter: BalanceAssertionRecord[];
+  accountsBefore?: AccountDto[];
+  projectsBefore?: ProjectDto[];
+  budgetStartDateBefore?: IsoDate | null;
+  capsBefore?: ProjectBudgetCapDto[];
+  envelopesBefore?: StoredBudgetEnvelope[];
+  allocationsBefore?: StoredBudgetAllocation[];
+  txsAfter?: TransactionDto[];
+  balancesAfter?: BalanceAssertionRecord[];
   fxAfter?: FxQuote[];
+  accountsAfter?: AccountDto[];
+  projectsAfter?: ProjectDto[];
+  budgetStartDateAfter?: IsoDate | null;
+  capsAfter?: ProjectBudgetCapDto[];
+  envelopesAfter?: StoredBudgetEnvelope[];
+  allocationsAfter?: StoredBudgetAllocation[];
   newCatalog?: TransactionCatalogAdditions;
 }
 
@@ -215,6 +252,34 @@ function cloneBalances(list: readonly BalanceAssertionRecord[]): BalanceAssertio
   return list.map((b) => ({ ...b }));
 }
 
+function cloneAccounts(list: readonly AccountDto[]): AccountDto[] {
+  return list.map((a) => ({
+    ...a,
+    allowedCurrencies: [...a.allowedCurrencies],
+    onBudget: Boolean(a.onBudget),
+  }));
+}
+
+function cloneProjects(list: readonly ProjectDto[]): ProjectDto[] {
+  return list.map((p) => ({ ...p }));
+}
+
+function cloneCaps(list: readonly ProjectBudgetCapDto[]): ProjectBudgetCapDto[] {
+  return list.map((c) => ({ ...c }));
+}
+
+function cloneEnvelopes(list: readonly StoredBudgetEnvelope[]): StoredBudgetEnvelope[] {
+  return list.map((e) => ({
+    ...e,
+    categories: [...e.categories],
+    cadence: { ...e.cadence },
+  }));
+}
+
+function cloneAllocations(list: readonly StoredBudgetAllocation[]): StoredBudgetAllocation[] {
+  return list.map((a) => ({ ...a }));
+}
+
 function rootFromAccountName(name: string): AccountRootType {
   return accountRootType(name, 'equity');
 }
@@ -256,6 +321,10 @@ export class DemoLedgerBackend implements LedgerApi {
   private fxQuotes: FxQuote[] = buildInitialFxQuotes();
   private transactions: TransactionDto[] = buildInitialTransactions();
   private balanceAssertions: BalanceAssertionRecord[] = buildInitialBalanceAssertions();
+  private budgetStartDate: IsoDate | null = buildInitialBudgetStartDate();
+  private projectBudgetCaps: ProjectBudgetCapDto[] = buildInitialProjectBudgetCaps();
+  private budgetEnvelopes: StoredBudgetEnvelope[] = buildInitialBudgetEnvelopes();
+  private budgetAllocations: StoredBudgetAllocation[] = buildInitialBudgetAllocations();
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
   private healthMode: DemoHealthMode = 'healthy';
@@ -314,6 +383,8 @@ export class DemoLedgerBackend implements LedgerApi {
     const used = new Set<EntityId>();
     for (const tx of this.transactions) used.add(tx.id);
     for (const bal of this.balanceAssertions) used.add(bal.id);
+    for (const env of this.budgetEnvelopes) used.add(env.id);
+    for (const alloc of this.budgetAllocations) used.add(alloc.id);
     return used;
   }
 
@@ -632,6 +703,7 @@ export class DemoLedgerBackend implements LedgerApi {
       f.link ||
       f.status ||
       f.kind ||
+      (f.txIds !== undefined && f.txIds !== null) ||
       (f.search && f.search.trim()),
     );
   }
@@ -1435,6 +1507,7 @@ export class DemoLedgerBackend implements LedgerApi {
       openDate: IsoDate | null;
       closeDate: IsoDate | null;
       allowedCurrencies: string[];
+      onBudget: boolean;
       directMap: Map<string, ExactDecimal>;
       rollupMap: Map<string, ExactDecimal>;
       latestAssertion: BalanceAssertionStatusDto | null;
@@ -1453,6 +1526,7 @@ export class DemoLedgerBackend implements LedgerApi {
         openDate: null,
         closeDate: null,
         allowedCurrencies: [],
+        onBudget: false,
         directMap: new Map(),
         rollupMap: new Map(),
         latestAssertion: null,
@@ -1481,6 +1555,7 @@ export class DemoLedgerBackend implements LedgerApi {
             openDate: def?.openDate ?? null,
             closeDate: def?.closeDate ?? null,
             allowedCurrencies: def?.allowedCurrencies ?? [],
+            onBudget: Boolean(def?.onBudget),
             directMap: new Map(),
             rollupMap: new Map(),
             latestAssertion: latestAssertionByAccount.get(pathAcc) ?? null,
@@ -1523,6 +1598,7 @@ export class DemoLedgerBackend implements LedgerApi {
         openDate: node.openDate,
         closeDate: node.closeDate,
         allowedCurrencies: node.allowedCurrencies,
+        onBudget: node.onBudget,
         directBalances: mapToSortedCurrencyAmounts(node.directMap, false),
         rollupBalances: mapToSortedCurrencyAmounts(node.rollupMap, false),
         displayRollupBalances: mapToSortedCurrencyAmounts(node.rollupMap, negateDisplay),
@@ -1620,7 +1696,8 @@ export class DemoLedgerBackend implements LedgerApi {
       !filter.payee &&
       !filter.link &&
       !filter.status &&
-      !filter.kind
+      !filter.kind &&
+      (filter.txIds === undefined || filter.txIds === null)
     );
   }
 
@@ -1760,6 +1837,7 @@ export class DemoLedgerBackend implements LedgerApi {
     if (f.status && tx.status !== f.status) return false;
     if (f.kind && tx.kind !== f.kind) return false;
     if (f.project && tx.project !== f.project) return false;
+    if (f.txIds !== undefined && f.txIds !== null && !f.txIds.includes(tx.id)) return false;
 
     if (f.tag && f.tagScope === 'transaction') {
       if (!tx.tags.includes(f.tag)) return false;
@@ -1870,6 +1948,9 @@ export class DemoLedgerBackend implements LedgerApi {
     for (const acc of this.accounts) {
       for (const c of acc.allowedCurrencies) currencies.add(c);
     }
+    for (const cap of this.projectBudgetCaps) currencies.add(cap.currency);
+    for (const env of this.budgetEnvelopes) currencies.add(env.currency);
+    for (const alloc of this.budgetAllocations) currencies.add(alloc.currency);
     for (const t of this.tags) {
       tagCounts.set(t.name, 0);
     }
@@ -1969,6 +2050,7 @@ export class DemoLedgerBackend implements LedgerApi {
           rootType: a.rootType,
           allowedCurrencies: a.allowedCurrencies,
           autofillCurrency: resolveAutofillCurrency(a),
+          onBudget: Boolean(a.onBudget),
           usageCount: accountCounts.get(a.name) ?? 0,
           lastUsedDate: accountLastDate.get(a.name) ?? null,
         }))
@@ -2542,16 +2624,49 @@ export class DemoLedgerBackend implements LedgerApi {
       };
     }
 
-    const nextTxs = cloneTxs(entry.txsBefore);
-    const nextBalances = cloneBalances(entry.balancesBefore);
-    this.validateCandidateState(nextTxs, nextBalances, 'Undo');
+    const hasTxOrBalanceUndo = entry.txsBefore !== undefined || entry.balancesBefore !== undefined;
+    const nextTxs = entry.txsBefore !== undefined ? cloneTxs(entry.txsBefore) : this.transactions;
+    const nextBalances =
+      entry.balancesBefore !== undefined
+        ? cloneBalances(entry.balancesBefore)
+        : this.balanceAssertions;
+    if (hasTxOrBalanceUndo) {
+      this.validateCandidateState(nextTxs, nextBalances, 'Undo');
+    }
+    const nextAccounts = entry.accountsBefore ? cloneAccounts(entry.accountsBefore) : this.accounts;
+    const nextProjects = entry.projectsBefore ? cloneProjects(entry.projectsBefore) : this.projects;
+    const nextCaps = entry.capsBefore ? cloneCaps(entry.capsBefore) : this.projectBudgetCaps;
+    const nextEnvelopes = entry.envelopesBefore
+      ? cloneEnvelopes(entry.envelopesBefore)
+      : this.budgetEnvelopes;
+    const nextAllocations = entry.allocationsBefore
+      ? cloneAllocations(entry.allocationsBefore)
+      : this.budgetAllocations;
+    const nextBudgetStartDate =
+      entry.budgetStartDateBefore !== undefined
+        ? entry.budgetStartDateBefore
+        : this.budgetStartDate;
+    validateBudgetStateInMemory({
+      accounts: nextAccounts,
+      projects: nextProjects,
+      budgetStartDate: nextBudgetStartDate,
+      caps: nextCaps,
+      envelopes: nextEnvelopes,
+      allocations: nextAllocations,
+    });
 
     this.undoStack.pop();
-    this.transactions = nextTxs;
-    this.balanceAssertions = nextBalances;
+    if (entry.txsBefore !== undefined) this.transactions = nextTxs;
+    if (entry.balancesBefore !== undefined) this.balanceAssertions = nextBalances;
     if (entry.fxBefore) {
       this.fxQuotes = entry.fxBefore.map((q) => ({ ...q }));
     }
+    if (entry.accountsBefore) this.accounts = nextAccounts;
+    if (entry.projectsBefore) this.projects = nextProjects;
+    if (entry.budgetStartDateBefore !== undefined) this.budgetStartDate = nextBudgetStartDate;
+    if (entry.capsBefore) this.projectBudgetCaps = nextCaps;
+    if (entry.envelopesBefore) this.budgetEnvelopes = nextEnvelopes;
+    if (entry.allocationsBefore) this.budgetAllocations = nextAllocations;
     if (entry.newCatalog) this.applyTransactionCatalog(entry.newCatalog, true);
     this.redoStack.push(entry);
     this.snapshotVersion++;
@@ -2575,16 +2690,47 @@ export class DemoLedgerBackend implements LedgerApi {
       };
     }
 
-    const nextTxs = cloneTxs(entry.txsAfter);
-    const nextBalances = cloneBalances(entry.balancesAfter);
-    this.validateCandidateState(nextTxs, nextBalances, 'Redo');
+    const hasTxOrBalanceRedo = entry.txsAfter !== undefined || entry.balancesAfter !== undefined;
+    const nextTxs = entry.txsAfter !== undefined ? cloneTxs(entry.txsAfter) : this.transactions;
+    const nextBalances =
+      entry.balancesAfter !== undefined
+        ? cloneBalances(entry.balancesAfter)
+        : this.balanceAssertions;
+    if (hasTxOrBalanceRedo) {
+      this.validateCandidateState(nextTxs, nextBalances, 'Redo');
+    }
+    const nextAccounts = entry.accountsAfter ? cloneAccounts(entry.accountsAfter) : this.accounts;
+    const nextProjects = entry.projectsAfter ? cloneProjects(entry.projectsAfter) : this.projects;
+    const nextCaps = entry.capsAfter ? cloneCaps(entry.capsAfter) : this.projectBudgetCaps;
+    const nextEnvelopes = entry.envelopesAfter
+      ? cloneEnvelopes(entry.envelopesAfter)
+      : this.budgetEnvelopes;
+    const nextAllocations = entry.allocationsAfter
+      ? cloneAllocations(entry.allocationsAfter)
+      : this.budgetAllocations;
+    const nextBudgetStartDate =
+      entry.budgetStartDateAfter !== undefined ? entry.budgetStartDateAfter : this.budgetStartDate;
+    validateBudgetStateInMemory({
+      accounts: nextAccounts,
+      projects: nextProjects,
+      budgetStartDate: nextBudgetStartDate,
+      caps: nextCaps,
+      envelopes: nextEnvelopes,
+      allocations: nextAllocations,
+    });
 
     this.redoStack.pop();
-    this.transactions = nextTxs;
-    this.balanceAssertions = nextBalances;
+    if (entry.txsAfter !== undefined) this.transactions = nextTxs;
+    if (entry.balancesAfter !== undefined) this.balanceAssertions = nextBalances;
     if (entry.fxAfter) {
       this.fxQuotes = entry.fxAfter.map((q) => ({ ...q }));
     }
+    if (entry.accountsAfter) this.accounts = nextAccounts;
+    if (entry.projectsAfter) this.projects = nextProjects;
+    if (entry.budgetStartDateAfter !== undefined) this.budgetStartDate = nextBudgetStartDate;
+    if (entry.capsAfter) this.projectBudgetCaps = nextCaps;
+    if (entry.envelopesAfter) this.budgetEnvelopes = nextEnvelopes;
+    if (entry.allocationsAfter) this.budgetAllocations = nextAllocations;
     if (entry.newCatalog) this.applyTransactionCatalog(entry.newCatalog);
     this.undoStack.push(entry);
     this.snapshotVersion++;
@@ -2658,18 +2804,10 @@ export class DemoLedgerBackend implements LedgerApi {
       updated.push(...syncedQuotes);
       this.fxQuotes = updated;
 
-      this.undoStack.push({
-        label: `Sync ${syncedQuotes.length} FX rates for ${today}`,
-        txsBefore: cloneTxs(this.transactions),
-        balancesBefore: cloneBalances(this.balanceAssertions),
+      this.recordMetaHistory(`Sync ${syncedQuotes.length} FX rates for ${today}`, {
         fxBefore,
-        txsAfter: cloneTxs(this.transactions),
-        balancesAfter: cloneBalances(this.balanceAssertions),
         fxAfter: this.fxQuotes.map((q) => ({ ...q })),
       });
-      this.redoStack = [];
-      this.snapshotVersion++;
-      this.emitSnapshot();
     }
 
     return {
@@ -4368,6 +4506,948 @@ export class DemoLedgerBackend implements LedgerApi {
   async openWorkspaceInTerminal(): Promise<void> {}
 
   async openWorkspaceInFolder(): Promise<void> {}
+
+  // ---- Multi-Currency Zero-Based Budgets & Project Lifecycle ----
+
+  private recordMetaHistory(
+    label: string,
+    patch: Omit<
+      HistoryEntry,
+      'label' | 'txsBefore' | 'balancesBefore' | 'txsAfter' | 'balancesAfter'
+    >,
+  ): void {
+    this.undoStack.push({
+      label,
+      ...patch,
+    });
+    this.redoStack = [];
+    this.snapshotVersion++;
+    this.emitSnapshot();
+  }
+
+  async getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
+    const rawAsOf = params?.asOfDate?.trim() || null;
+    const asOfDate = rawAsOf ?? todayIso();
+    if (!isValidPersistedIsoDate(asOfDate)) {
+      throw new Error(`Invalid asOfDate "${asOfDate}"`);
+    }
+    const evaluated = evaluateBudgetsInMemory({
+      asOfDate,
+      budgetStartDate: this.budgetStartDate,
+      accounts: this.accounts,
+      projects: this.projects,
+      transactions: this.transactions,
+      caps: this.projectBudgetCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+    const sortedCaps = [...this.projectBudgetCaps]
+      .sort((a, b) => a.project.localeCompare(b.project) || a.currency.localeCompare(b.currency))
+      .map((c) => ({ ...c }));
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      asOfDate,
+      budgetStartDate: evaluated.budgetStartDate,
+      displayCurrency: this.displayCurrency,
+      onBudgetAccounts: evaluated.onBudgetAccounts,
+      pools: evaluated.pools,
+      projects: evaluated.projects,
+      projectCaps: sortedCaps,
+      envelopes: evaluated.envelopes,
+    };
+  }
+
+  async getBudgetAllocations(
+    filter?: BudgetAllocationFilterDto | null,
+  ): Promise<BudgetAllocationDto[]> {
+    return queryBudgetAllocationsInMemory(this.budgetEnvelopes, this.budgetAllocations, filter);
+  }
+
+  async upsertProject(input: RawProjectDto): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const name = input.name.trim();
+    if (!name) {
+      throw new Error('Project name must not be empty.');
+    }
+    const startDate = input.startDate?.trim() || null;
+    const endDate = input.endDate?.trim() || null;
+    if (startDate && !isValidPersistedIsoDate(startDate)) {
+      throw new Error(`Invalid project startDate "${startDate}".`);
+    }
+    if (endDate && !isValidPersistedIsoDate(endDate)) {
+      throw new Error(`Invalid project endDate "${endDate}".`);
+    }
+    if (startDate && endDate && endDate < startDate) {
+      throw new Error(
+        `Project "${name}" endDate (${endDate}) cannot precede startDate (${startDate}).`,
+      );
+    }
+    const description = input.description?.trim() || null;
+
+    const projectsBefore = cloneProjects(this.projects);
+    const nextProjects = cloneProjects(this.projects);
+    const existingIdx = nextProjects.findIndex((p) => p.name === name);
+    const isUpdate = existingIdx >= 0;
+    if (isUpdate) {
+      nextProjects[existingIdx] = {
+        ...nextProjects[existingIdx]!,
+        status: input.status,
+        startDate,
+        endDate,
+        description,
+      };
+    } else {
+      const nextId = nextProjects.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+      nextProjects.push({
+        id: nextId,
+        name,
+        status: input.status,
+        startDate,
+        endDate,
+        description,
+      });
+    }
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: nextProjects,
+      caps: this.projectBudgetCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    this.projects = nextProjects;
+    this.recordMetaHistory(isUpdate ? `Update project ${name}` : `Create project ${name}`, {
+      projectsBefore,
+      projectsAfter: cloneProjects(this.projects),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const name = input.project.name.trim();
+    if (!name) {
+      throw new Error('Project name must not be empty.');
+    }
+    const startDate = input.project.startDate?.trim() || null;
+    const endDate = input.project.endDate?.trim() || null;
+    if (startDate && !isValidPersistedIsoDate(startDate)) {
+      throw new Error(`Invalid project startDate "${startDate}".`);
+    }
+    if (endDate && !isValidPersistedIsoDate(endDate)) {
+      throw new Error(`Invalid project endDate "${endDate}".`);
+    }
+    if (startDate && endDate && endDate < startDate) {
+      throw new Error(
+        `Project "${name}" endDate (${endDate}) cannot precede startDate (${startDate}).`,
+      );
+    }
+    const description = input.project.description?.trim() || null;
+
+    const seenCapCurrencies = new Set<string>();
+    const desiredCapsForProject: ProjectBudgetCapDto[] = [];
+    for (const rawCap of input.caps) {
+      const capProj = rawCap.project.trim();
+      if (capProj !== name) {
+        throw new Error(`Project budget cap project "${capProj}" does not match "${name}".`);
+      }
+      const ccy = rawCap.currency.trim().toUpperCase();
+      if (!isValidCurrencyCode(ccy)) {
+        throw new Error(`Invalid budget currency code "${rawCap.currency}".`);
+      }
+      if (seenCapCurrencies.has(ccy)) {
+        throw new Error(
+          `Duplicate project budget cap for project "${name}" and currency "${ccy}".`,
+        );
+      }
+      seenCapCurrencies.add(ccy);
+      const targetRes = parseExactDecimalResult(rawCap.target);
+      if (!targetRes.ok) {
+        throw new Error(`Invalid cap target "${rawCap.target}": ${targetRes.message}`);
+      }
+      if (isNegativeExact(targetRes.value)) {
+        throw new Error(`Project budget cap for "${name}" (${ccy}) must have target >= 0.`);
+      }
+      desiredCapsForProject.push({
+        project: name,
+        currency: ccy,
+        target: formatExactDecimal(targetRes.value),
+      });
+    }
+    desiredCapsForProject.sort((a, b) => a.currency.localeCompare(b.currency));
+
+    const beforeCapsForProject = this.projectBudgetCaps
+      .filter((c) => c.project === name)
+      .sort((a, b) => a.currency.localeCompare(b.currency));
+    const capsChanged =
+      beforeCapsForProject.length !== desiredCapsForProject.length ||
+      beforeCapsForProject.some(
+        (c, i) =>
+          c.currency !== desiredCapsForProject[i]!.currency ||
+          c.target !== desiredCapsForProject[i]!.target,
+      );
+
+    const projectsBefore = cloneProjects(this.projects);
+    const nextProjects = cloneProjects(this.projects);
+    const existingIdx = nextProjects.findIndex((p) => p.name === name);
+    const isUpdate = existingIdx >= 0;
+    if (isUpdate) {
+      nextProjects[existingIdx] = {
+        ...nextProjects[existingIdx]!,
+        status: input.project.status,
+        startDate,
+        endDate,
+        description,
+      };
+    } else {
+      const nextId = nextProjects.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+      nextProjects.push({
+        id: nextId,
+        name,
+        status: input.project.status,
+        startDate,
+        endDate,
+        description,
+      });
+    }
+
+    const capsBefore = capsChanged ? cloneCaps(this.projectBudgetCaps) : undefined;
+    const nextCaps = capsChanged
+      ? [
+          ...cloneCaps(this.projectBudgetCaps.filter((c) => c.project !== name)),
+          ...desiredCapsForProject,
+        ]
+      : this.projectBudgetCaps;
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: nextProjects,
+      caps: nextCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    this.projects = nextProjects;
+    if (capsChanged) {
+      this.projectBudgetCaps = nextCaps;
+    }
+
+    this.recordMetaHistory(isUpdate ? `Update project ${name}` : `Create project ${name}`, {
+      projectsBefore,
+      projectsAfter: cloneProjects(this.projects),
+      ...(capsChanged
+        ? {
+            capsBefore,
+            capsAfter: cloneCaps(this.projectBudgetCaps),
+          }
+        : {}),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async previewCloseProject(
+    input: PreviewCloseProjectInputDto,
+  ): Promise<BudgetEnvelopeEvaluationDto[]> {
+    const name = input.name.trim();
+    if (!name) {
+      throw new Error('Project name must not be empty.');
+    }
+    const closeDate = input.closeDate.trim();
+    if (!isValidPersistedIsoDate(closeDate)) {
+      throw new Error(
+        `Invalid closeDate "${input.closeDate}" (expected YYYY-MM-DD in 0001..9999).`,
+      );
+    }
+    const projIdx = this.projects.findIndex((p) => p.name === name);
+    if (projIdx < 0) {
+      throw new Error(`Project "${name}" not found.`);
+    }
+    const existing = this.projects[projIdx]!;
+    const endDate =
+      input.endDate !== undefined && input.endDate !== null && input.endDate.trim() !== ''
+        ? input.endDate.trim()
+        : null;
+    if (endDate && !isValidPersistedIsoDate(endDate)) {
+      throw new Error(`Invalid endDate "${endDate}" (expected YYYY-MM-DD in 0001..9999).`);
+    }
+    if (existing.startDate && endDate && endDate < existing.startDate) {
+      throw new Error(
+        `Project end date (${endDate}) cannot precede start date (${existing.startDate}).`,
+      );
+    }
+
+    const nextProjects = cloneProjects(this.projects);
+    if (endDate) {
+      nextProjects[projIdx] = { ...existing, endDate };
+    }
+    const nextEnvelopes = cloneEnvelopes(this.budgetEnvelopes);
+    for (const env of nextEnvelopes) {
+      if (env.project === name && !env.archived) {
+        env.archived = true;
+        env.archivedAt = closeDate;
+      }
+    }
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: nextProjects,
+      caps: this.projectBudgetCaps,
+      envelopes: nextEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    const snap = evaluateBudgetsInMemory({
+      asOfDate: closeDate,
+      budgetStartDate: this.budgetStartDate,
+      accounts: this.accounts,
+      projects: nextProjects,
+      transactions: this.transactions,
+      caps: this.projectBudgetCaps,
+      envelopes: nextEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+    return snap.envelopes.filter((e) => e.project === name);
+  }
+
+  async closeProject(input: CloseProjectInputDto): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const name = input.name.trim();
+    if (!name) {
+      throw new Error('Project name must not be empty.');
+    }
+    if (input.status !== 'completed' && input.status !== 'archived') {
+      throw new Error('close_project status must be "completed" or "archived".');
+    }
+    const closeDate = input.closeDate.trim();
+    if (!isValidPersistedIsoDate(closeDate)) {
+      throw new Error(`Invalid closeDate "${input.closeDate}".`);
+    }
+    const explicitEndDate = input.endDate?.trim() || null;
+    if (explicitEndDate && !isValidPersistedIsoDate(explicitEndDate)) {
+      throw new Error(`Invalid endDate "${input.endDate}".`);
+    }
+
+    const existingIdx = this.projects.findIndex((p) => p.name === name);
+    if (existingIdx < 0) {
+      throw new Error(`Project "${name}" not found.`);
+    }
+    const beforeProj = this.projects[existingIdx]!;
+    const resolvedEndDate = explicitEndDate ?? beforeProj.endDate;
+    if (beforeProj.startDate && resolvedEndDate && resolvedEndDate < beforeProj.startDate) {
+      throw new Error(
+        `Project "${name}" endDate (${resolvedEndDate}) cannot precede startDate (${beforeProj.startDate}).`,
+      );
+    }
+
+    const projectsBefore = cloneProjects(this.projects);
+    const envelopesBefore = cloneEnvelopes(this.budgetEnvelopes);
+    const allocationsBefore = cloneAllocations(this.budgetAllocations);
+
+    const nextProjects = cloneProjects(this.projects);
+    nextProjects[existingIdx] = {
+      ...beforeProj,
+      status: input.status,
+      endDate: resolvedEndDate,
+    };
+
+    const nextEnvelopes = cloneEnvelopes(this.budgetEnvelopes);
+    const nextAllocations = cloneAllocations(this.budgetAllocations);
+
+    if (input.sweepRemainingBalances) {
+      let envelopesChanged = false;
+      for (const env of nextEnvelopes) {
+        if (env.project === name && !env.archived) {
+          env.archived = true;
+          env.archivedAt = closeDate;
+          envelopesChanged = true;
+        }
+      }
+
+      const preSnap = envelopesChanged
+        ? evaluateBudgetsInMemory({
+            asOfDate: closeDate,
+            budgetStartDate: this.budgetStartDate,
+            accounts: this.accounts,
+            projects: this.projects,
+            transactions: this.transactions,
+            caps: this.projectBudgetCaps,
+            envelopes: this.budgetEnvelopes,
+            allocations: this.budgetAllocations,
+          })
+        : null;
+
+      const archivedSnap = evaluateBudgetsInMemory({
+        asOfDate: closeDate,
+        budgetStartDate: this.budgetStartDate,
+        accounts: this.accounts,
+        projects: nextProjects,
+        transactions: this.transactions,
+        caps: this.projectBudgetCaps,
+        envelopes: nextEnvelopes,
+        allocations: nextAllocations,
+      });
+
+      const usedIds = this.allUsedIds();
+      const sweptIds = new Set<EntityId>();
+      for (const evalEnv of archivedSnap.envelopes) {
+        const parsedAvail = parseExactDecimalResult(evalEnv.available);
+        if (evalEnv.project === name && parsedAvail.ok && isPositiveExact(parsedAvail.value)) {
+          const allocId = generateEntityId(usedIds);
+          usedIds.add(allocId);
+          sweptIds.add(evalEnv.id);
+          nextAllocations.push({
+            id: allocId,
+            date: closeDate,
+            currency: evalEnv.currency,
+            fromEnvelope: evalEnv.id,
+            toEnvelope: null,
+            amount: formatExactDecimal(parsedAvail.value),
+            memo: `Close project ${name}: sweep ${evalEnv.name}`,
+          });
+        }
+      }
+
+      const postSnap =
+        sweptIds.size > 0
+          ? evaluateBudgetsInMemory({
+              asOfDate: closeDate,
+              budgetStartDate: this.budgetStartDate,
+              accounts: this.accounts,
+              projects: nextProjects,
+              transactions: this.transactions,
+              caps: this.projectBudgetCaps,
+              envelopes: nextEnvelopes,
+              allocations: nextAllocations,
+            })
+          : archivedSnap;
+
+      for (const evalEnv of postSnap.envelopes) {
+        if (sweptIds.has(evalEnv.id)) {
+          const postAvail = parseExactDecimalResult(evalEnv.available);
+          if (!postAvail.ok || !isZeroExact(postAvail.value)) {
+            throw new Error(
+              `closeProject sweep invariant failed: envelope "${evalEnv.name}" (${evalEnv.id}) retained non-zero balance ${evalEnv.available} at ${closeDate}.`,
+            );
+          }
+        }
+      }
+
+      if (preSnap) {
+        const preOverByCcy = new Map<string, ExactDecimal>();
+        for (const p of preSnap.pools) {
+          const over = parseExactDecimalResult(p.overspentTotal);
+          if (over.ok) preOverByCcy.set(p.currency, over.value);
+        }
+        for (const postPool of postSnap.pools) {
+          const preOver = preOverByCcy.get(postPool.currency) ?? ZERO_DECIMAL;
+          const postOver = parseExactDecimalResult(postPool.overspentTotal);
+          if (postOver.ok && compareExact(postOver.value, preOver) > 0) {
+            throw new Error(
+              `closeProject archiving introduced unexpected overspending in ${postPool.currency} (${formatExactDecimal(preOver)} -> ${postPool.overspentTotal}).`,
+            );
+          }
+        }
+      }
+    }
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: nextProjects,
+      caps: this.projectBudgetCaps,
+      envelopes: nextEnvelopes,
+      allocations: nextAllocations,
+    });
+
+    this.projects = nextProjects;
+    this.budgetEnvelopes = nextEnvelopes;
+    this.budgetAllocations = nextAllocations;
+
+    this.recordMetaHistory(`Close project ${name}`, {
+      projectsBefore,
+      projectsAfter: cloneProjects(this.projects),
+      envelopesBefore,
+      envelopesAfter: cloneEnvelopes(this.budgetEnvelopes),
+      allocationsBefore,
+      allocationsAfter: cloneAllocations(this.budgetAllocations),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const norm = startDate !== null ? startDate.trim() || null : null;
+    if (norm !== null && !isValidPersistedIsoDate(norm)) {
+      throw new Error(
+        `Invalid budget startDate "${startDate}" (expected YYYY-MM-DD in 0001..9999).`,
+      );
+    }
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: this.projects,
+      budgetStartDate: norm,
+      caps: this.projectBudgetCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    const before = this.budgetStartDate;
+    this.budgetStartDate = norm;
+    this.recordMetaHistory(norm ? `Set budget start date to ${norm}` : 'Clear budget start date', {
+      budgetStartDateBefore: before,
+      budgetStartDateAfter: norm,
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async setAccountsOnBudget(
+    updates: AccountOnBudgetUpdateDto[],
+    budgetStartDate?: IsoDate | null,
+  ): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const normStartDate =
+      budgetStartDate !== undefined && budgetStartDate !== null
+        ? budgetStartDate.trim() || null
+        : null;
+    if (normStartDate !== null && !isValidPersistedIsoDate(normStartDate)) {
+      throw new Error(
+        `Invalid budget startDate "${budgetStartDate}" (expected YYYY-MM-DD in 0001..9999).`,
+      );
+    }
+
+    if (updates.length === 0) {
+      if (normStartDate !== null) {
+        return this.setBudgetStartDate(normStartDate);
+      }
+      throw new Error('At least one account onBudget update is required.');
+    }
+
+    const deduped = new Map<string, boolean>();
+    for (const u of updates) {
+      const trimmed = u.name.trim();
+      if (!trimmed) {
+        throw new Error('Account name must not be empty.');
+      }
+      deduped.set(trimmed, Boolean(u.onBudget));
+    }
+
+    const accountsBefore = cloneAccounts(this.accounts);
+    const nextAccounts = cloneAccounts(this.accounts);
+    for (const [name, onBudget] of deduped.entries()) {
+      const acc = nextAccounts.find((a) => a.name === name);
+      if (!acc) {
+        throw new Error(`Account "${name}" not found.`);
+      }
+      acc.onBudget = onBudget;
+    }
+
+    const targetStartDate = normStartDate !== null ? normStartDate : this.budgetStartDate;
+    const startDateChanged = targetStartDate !== this.budgetStartDate;
+    const budgetStartDateBefore = this.budgetStartDate;
+
+    validateBudgetStateInMemory({
+      accounts: nextAccounts,
+      projects: this.projects,
+      budgetStartDate: targetStartDate,
+      caps: this.projectBudgetCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    this.accounts = nextAccounts;
+    if (startDateChanged) {
+      this.budgetStartDate = targetStartDate;
+    }
+    const label =
+      deduped.size === 1
+        ? `Update on-budget status for ${[...deduped.keys()][0]}`
+        : `Update ${deduped.size} on-budget accounts`;
+    this.recordMetaHistory(label, {
+      accountsBefore,
+      accountsAfter: cloneAccounts(this.accounts),
+      ...(startDateChanged
+        ? {
+            budgetStartDateBefore,
+            budgetStartDateAfter: targetStartDate,
+          }
+        : {}),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const name = input.name.trim();
+    const project = input.project?.trim() || null;
+    const currency = input.currency.trim().toUpperCase();
+    const categories = input.categories.map((c) => c.trim()).filter(Boolean);
+    const targetRes = parseExactDecimalResult(input.target);
+    if (!targetRes.ok) {
+      throw new Error(`Invalid target amount "${input.target}": ${targetRes.message}`);
+    }
+
+    let resolvedId: EntityId;
+    let isUpdate = false;
+    if (input.id !== null && input.id !== undefined && input.id !== 0) {
+      if (!isValidEntityId(input.id)) {
+        throw new Error(`Invalid budget envelope EntityId "${input.id}".`);
+      }
+      isUpdate = this.budgetEnvelopes.some((e) => e.id === input.id);
+      resolvedId = input.id;
+    } else {
+      resolvedId = generateEntityId(this.allUsedIds());
+    }
+
+    const cleanCadence: BudgetCadence =
+      input.cadence.kind === 'total'
+        ? {
+            kind: 'total',
+            start: input.cadence.start?.trim() || null,
+            end: input.cadence.end?.trim() || null,
+          }
+        : {
+            kind: input.cadence.kind,
+            count: input.cadence.count,
+            anchor: input.cadence.anchor.trim(),
+          };
+
+    const archived = Boolean(input.archived);
+    const archivedAtRaw = input.archivedAt?.trim() || null;
+    const record: StoredBudgetEnvelope = {
+      id: resolvedId,
+      name,
+      project,
+      currency,
+      categories,
+      matchAllOutflows: Boolean(input.matchAllOutflows),
+      cadence: cleanCadence,
+      target: formatExactDecimal(targetRes.value),
+      rollover: Boolean(input.rollover),
+      archived,
+      ...(archivedAtRaw !== null ? { archivedAt: archivedAtRaw } : {}),
+    };
+
+    const envelopesBefore = cloneEnvelopes(this.budgetEnvelopes);
+    const nextEnvelopes = cloneEnvelopes(this.budgetEnvelopes.filter((e) => e.id !== record.id));
+    nextEnvelopes.push(record);
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: this.projects,
+      caps: this.projectBudgetCaps,
+      envelopes: nextEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    this.budgetEnvelopes = nextEnvelopes;
+    this.recordMetaHistory(
+      isUpdate ? `Update budget envelope ${record.name}` : `Create budget envelope ${record.name}`,
+      {
+        envelopesBefore,
+        envelopesAfter: cloneEnvelopes(this.budgetEnvelopes),
+      },
+    );
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: record.id,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto> {
+    this.ensureMutable();
+    if (!isValidEntityId(id) || id <= 0) {
+      throw new Error(`Invalid budget envelope id "${id}".`);
+    }
+    const existing = this.budgetEnvelopes.find((e) => e.id === id);
+    if (!existing) {
+      throw new Error(`Budget envelope ${id} not found.`);
+    }
+    const refCount = this.budgetAllocations.filter(
+      (a) => a.fromEnvelope === id || a.toEnvelope === id,
+    ).length;
+    if (refCount > 0) {
+      throw new Error(
+        `Cannot delete budget envelope "${existing.name}" (${id}) because it is referenced by ${refCount} allocation(s); archive the envelope instead.`,
+      );
+    }
+
+    const envelopesBefore = cloneEnvelopes(this.budgetEnvelopes);
+    const nextEnvelopes = cloneEnvelopes(this.budgetEnvelopes.filter((e) => e.id !== id));
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: this.projects,
+      caps: this.projectBudgetCaps,
+      envelopes: nextEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    this.budgetEnvelopes = nextEnvelopes;
+    this.recordMetaHistory(`Delete budget envelope ${existing.name}`, {
+      envelopesBefore,
+      envelopesAfter: cloneEnvelopes(this.budgetEnvelopes),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: id,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const project = input.project.trim();
+    const currency = input.currency.trim().toUpperCase();
+    const targetRes = parseExactDecimalResult(input.target);
+    if (!targetRes.ok) {
+      throw new Error(`Invalid cap target "${input.target}": ${targetRes.message}`);
+    }
+    const cap: ProjectBudgetCapDto = {
+      project,
+      currency,
+      target: formatExactDecimal(targetRes.value),
+    };
+
+    const capsBefore = cloneCaps(this.projectBudgetCaps);
+    const nextCaps = cloneCaps(
+      this.projectBudgetCaps.filter((c) => !(c.project === project && c.currency === currency)),
+    );
+    nextCaps.push(cap);
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: this.projects,
+      caps: nextCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: this.budgetAllocations,
+    });
+
+    this.projectBudgetCaps = nextCaps;
+    this.recordMetaHistory(`Set budget cap for ${project} (${currency})`, {
+      capsBefore,
+      capsAfter: cloneCaps(this.projectBudgetCaps),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const normProj = project.trim();
+    const normCcy = currency.trim().toUpperCase();
+    const exists = this.projectBudgetCaps.some(
+      (c) => c.project === normProj && c.currency === normCcy,
+    );
+    if (!exists) {
+      throw new Error(`Project budget cap "${normProj}" (${normCcy}) not found.`);
+    }
+
+    const capsBefore = cloneCaps(this.projectBudgetCaps);
+    this.projectBudgetCaps = cloneCaps(
+      this.projectBudgetCaps.filter((c) => !(c.project === normProj && c.currency === normCcy)),
+    );
+
+    this.recordMetaHistory(`Remove budget cap for ${normProj} (${normCcy})`, {
+      capsBefore,
+      capsAfter: cloneCaps(this.projectBudgetCaps),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const date = input.date.trim();
+    const currency = input.currency.trim().toUpperCase();
+    const memo = input.memo?.trim() || null;
+    const amtRes = parseExactDecimalResult(input.amount);
+    if (!amtRes.ok) {
+      throw new Error(`Invalid allocation amount "${input.amount}": ${amtRes.message}`);
+    }
+
+    let resolvedId: EntityId;
+    let isUpdate = false;
+    if (input.id !== null && input.id !== undefined && input.id !== 0) {
+      if (!isValidEntityId(input.id)) {
+        throw new Error(`Invalid budget allocation EntityId "${input.id}".`);
+      }
+      isUpdate = this.budgetAllocations.some((a) => a.id === input.id);
+      resolvedId = input.id;
+    } else {
+      resolvedId = generateEntityId(this.allUsedIds());
+    }
+
+    const record: StoredBudgetAllocation = {
+      id: resolvedId,
+      date,
+      currency,
+      fromEnvelope: input.fromEnvelope ?? null,
+      toEnvelope: input.toEnvelope ?? null,
+      amount: formatExactDecimal(amtRes.value),
+      memo,
+    };
+
+    const allocationsBefore = cloneAllocations(this.budgetAllocations);
+    const nextAllocations = cloneAllocations(
+      this.budgetAllocations.filter((a) => a.id !== record.id),
+    );
+    nextAllocations.push(record);
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: this.projects,
+      caps: this.projectBudgetCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: nextAllocations,
+    });
+
+    this.budgetAllocations = nextAllocations;
+    this.recordMetaHistory(
+      isUpdate ? `Update budget allocation ${record.id}` : `Create budget allocation ${record.id}`,
+      {
+        allocationsBefore,
+        allocationsAfter: cloneAllocations(this.budgetAllocations),
+      },
+    );
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: record.id,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto> {
+    this.ensureMutable();
+    if (!isValidEntityId(id) || id <= 0) {
+      throw new Error(`Invalid budget allocation id "${id}".`);
+    }
+    const exists = this.budgetAllocations.some((a) => a.id === id);
+    if (!exists) {
+      throw new Error(`Budget allocation ${id} not found.`);
+    }
+
+    const allocationsBefore = cloneAllocations(this.budgetAllocations);
+    const nextAllocations = cloneAllocations(this.budgetAllocations.filter((a) => a.id !== id));
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: this.projects,
+      caps: this.projectBudgetCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: nextAllocations,
+    });
+
+    this.budgetAllocations = nextAllocations;
+    this.recordMetaHistory(`Delete budget allocation ${id}`, {
+      allocationsBefore,
+      allocationsAfter: cloneAllocations(this.budgetAllocations),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityId: id,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  async createBudgetAllocationsBatch(params: {
+    allocations: UpsertBudgetAllocationInput[];
+    description?: string | null;
+  }): Promise<BatchMutationResultDto> {
+    this.ensureMutable();
+    if (params.allocations.length === 0) {
+      throw new Error('Batch must contain at least one budget allocation.');
+    }
+
+    const allocationsBefore = cloneAllocations(this.budgetAllocations);
+    const nextAllocations = cloneAllocations(this.budgetAllocations);
+    const usedIds = this.allUsedIds();
+    const createdIds: EntityId[] = [];
+
+    for (const raw of params.allocations) {
+      const amtRes = parseExactDecimalResult(raw.amount);
+      if (!amtRes.ok) {
+        throw new Error(`Invalid allocation amount "${raw.amount}": ${amtRes.message}`);
+      }
+      const id = generateEntityId(usedIds);
+      usedIds.add(id);
+      createdIds.push(id);
+      nextAllocations.push({
+        id,
+        date: raw.date.trim(),
+        currency: raw.currency.trim().toUpperCase(),
+        fromEnvelope: raw.fromEnvelope ?? null,
+        toEnvelope: raw.toEnvelope ?? null,
+        amount: formatExactDecimal(amtRes.value),
+        memo: raw.memo?.trim() || null,
+      });
+    }
+
+    validateBudgetStateInMemory({
+      accounts: this.accounts,
+      projects: this.projects,
+      caps: this.projectBudgetCaps,
+      envelopes: this.budgetEnvelopes,
+      allocations: nextAllocations,
+    });
+
+    this.budgetAllocations = nextAllocations;
+    const label =
+      params.description?.trim() ||
+      (createdIds.length === 1
+        ? `Create budget allocation ${createdIds[0]}`
+        : `Create ${createdIds.length} budget allocations`);
+    this.recordMetaHistory(label, {
+      allocationsBefore,
+      allocationsAfter: cloneAllocations(this.budgetAllocations),
+    });
+
+    return {
+      snapshotVersion: this.snapshotVersion,
+      entityIds: createdIds,
+      updatedSourceId: null,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
 
   async subscribeEvents(handlers: {
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;

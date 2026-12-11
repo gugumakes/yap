@@ -137,6 +137,7 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
       openDate: '2001-01-01',
       closeDate: null,
       allowedCurrencies: ['AUD'],
+      onBudget: false,
       directBalances: [{ currency: 'AUD', amount: '14820.45' }],
       rollupBalances: [{ currency: 'AUD', amount: '14820.45' }],
       displayRollupBalances: [{ currency: 'AUD', amount: '14820.45' }],

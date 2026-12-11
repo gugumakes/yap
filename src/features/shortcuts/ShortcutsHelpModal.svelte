@@ -22,6 +22,7 @@
       items: [
         { keys: ['G', 'D'], label: 'Go to Dashboard' },
         { keys: ['G', 'T'], label: 'Go to Transactions' },
+        { keys: ['G', 'B'], label: 'Go to Budgets' },
         { keys: ['G', 'A'], label: 'Go to Accounts' },
         { keys: ['G', 'R'], label: 'Go to Analytics' },
         { keys: ['/'], label: 'Focus Global Filter' },

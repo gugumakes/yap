@@ -47,6 +47,8 @@ pub struct AccountTreeViewNode {
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub close_date: Option<NaiveDate>,
     pub allowed_currencies: Vec<String>,
+    #[serde(default)]
+    pub on_budget: bool,
     pub direct_balances: Vec<CurrencyAmount>,
     pub rollup_balances: Vec<CurrencyAmount>,
     pub display_rollup_balances: Vec<CurrencyAmount>,
@@ -972,6 +974,7 @@ mod tests {
                     open_date: d_open,
                     close_date: None,
                     allowed_currencies: None,
+                    on_budget: false,
                 },
                 RawAccount {
                     name: "Assets:EUR".into(),
@@ -979,6 +982,7 @@ mod tests {
                     open_date: d_open,
                     close_date: None,
                     allowed_currencies: None,
+                    on_budget: false,
                 },
                 RawAccount {
                     name: "Equity:Opening".into(),
@@ -986,6 +990,7 @@ mod tests {
                     open_date: d_open,
                     close_date: None,
                     allowed_currencies: None,
+                    on_budget: false,
                 },
             ],
             transactions: vec![

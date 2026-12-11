@@ -613,6 +613,7 @@ mod tests {
                 open_date: open,
                 close_date: None,
                 allowed_currencies: ccys,
+                on_budget: false,
             })
             .unwrap();
         }
@@ -790,6 +791,7 @@ mod tests {
                 open_date: open,
                 close_date: None,
                 allowed_currencies: None,
+                on_budget: false,
             })
             .unwrap();
         }

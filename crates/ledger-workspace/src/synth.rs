@@ -604,6 +604,7 @@ fn build_synthetic_accounts(open_date: NaiveDate) -> Vec<RawAccount> {
             open_date,
             close_date: None,
             allowed_currencies: ccys.map(|s| s.iter().map(|c| (*c).to_string()).collect()),
+            on_budget: false,
         })
         .collect()
 }

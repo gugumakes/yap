@@ -74,6 +74,7 @@ impl AppState {
                 open_date,
                 close_date: None,
                 allowed_currencies: None,
+                on_budget: false,
             })
             .collect();
         let manager = WorkspaceManager::open_or_init(root, default_currency, &seed_accounts)
@@ -148,6 +149,21 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::resolve_git_conflict,
             commands::open_workspace_in_terminal,
             commands::open_workspace_in_folder,
+            commands::upsert_project,
+            commands::upsert_project_with_caps,
+            commands::preview_close_project,
+            commands::close_project,
+            commands::set_accounts_on_budget,
+            commands::set_budget_start_date,
+            commands::get_budget_overview,
+            commands::get_budget_allocations,
+            commands::upsert_budget_envelope,
+            commands::delete_budget_envelope,
+            commands::upsert_project_budget_cap,
+            commands::delete_project_budget_cap,
+            commands::upsert_budget_allocation,
+            commands::delete_budget_allocation,
+            commands::create_budget_allocations_batch,
         ])
         .events(collect_events![
             SnapshotPublishedEvent,
@@ -341,6 +357,7 @@ mod tests {
                 open_date,
                 close_date: None,
                 allowed_currencies,
+                on_budget: false,
             })
             .expect("upsert account");
         }
@@ -418,6 +435,20 @@ mod tests {
             "resolve_git_conflict",
             "open_workspace_in_terminal",
             "open_workspace_in_folder",
+            "upsert_project",
+            "preview_close_project",
+            "close_project",
+            "set_accounts_on_budget",
+            "set_budget_start_date",
+            "get_budget_overview",
+            "get_budget_allocations",
+            "upsert_budget_envelope",
+            "delete_budget_envelope",
+            "upsert_project_budget_cap",
+            "delete_project_budget_cap",
+            "upsert_budget_allocation",
+            "delete_budget_allocation",
+            "create_budget_allocations_batch",
         ] {
             assert!(
                 ts.contains(cmd),
@@ -2431,6 +2462,7 @@ mod tests {
                     open_date,
                     close_date: None,
                     allowed_currencies: None,
+                    on_budget: false,
                 })
                 .unwrap();
         }
@@ -2591,6 +2623,7 @@ mod tests {
                     open_date,
                     close_date: None,
                     allowed_currencies: None,
+                    on_budget: false,
                 })
                 .unwrap();
         }
@@ -2731,6 +2764,7 @@ mod tests {
                     open_date,
                     close_date: None,
                     allowed_currencies: None,
+                    on_budget: false,
                 })
                 .unwrap();
         }
@@ -3445,5 +3479,319 @@ mod tests {
             .map(|e| e.label.as_str())
             .collect();
         assert_eq!(jun8, vec!["Future #02", "Future #03"]);
+    }
+
+    #[test]
+    fn budget_and_project_commands_cache_camelcase_wire_and_undo_redo_end_to_end() {
+        let (_dir, state) = sample_disk_state();
+
+        // 1. Configure on-budget accounts and verify autocomplete + account tree expose `onBudget`
+        let on_budget_res = commands::set_accounts_on_budget_in_state(
+            &state,
+            vec![
+                crate::dto::AccountOnBudgetUpdateDto {
+                    name: "Assets:Bank:CNY".into(),
+                    on_budget: true,
+                },
+                crate::dto::AccountOnBudgetUpdateDto {
+                    name: "Assets:Bank:USD".into(),
+                    on_budget: true,
+                },
+                crate::dto::AccountOnBudgetUpdateDto {
+                    name: "Liabilities:Card:Chase".into(),
+                    on_budget: true,
+                },
+            ],
+            None,
+        )
+        .unwrap();
+        assert!(on_budget_res.snapshot_version >= 2);
+
+        let catalog = commands::autocomplete_catalog(&state.manager).unwrap();
+        assert_no_underscore_keys(&serde_json::to_value(&catalog).unwrap(), "$");
+        let cny_cat = catalog
+            .accounts
+            .iter()
+            .find(|a| a.name == "Assets:Bank:CNY")
+            .unwrap();
+        assert!(cny_cat.on_budget);
+
+        let tree = commands::account_tree(&state.manager, Some("2026-05-15".into())).unwrap();
+        assert_no_underscore_keys(&serde_json::to_value(&tree).unwrap(), "$");
+
+        // 2. Create a Project + Project Cap + General & Project Envelopes
+        commands::upsert_project_in_state(
+            &state,
+            ledger_core::RawProject {
+                name: "Kyoto Trip".into(),
+                status: ledger_core::ProjectStatus::Active,
+                start_date: Some(d(2026, 5, 1)),
+                end_date: Some(d(2026, 5, 25)),
+                description: Some("Spring holiday".into()),
+            },
+        )
+        .unwrap();
+
+        commands::upsert_project_budget_cap_in_state(
+            &state,
+            ledger_core::RawProjectBudgetCap {
+                project: "Kyoto Trip".into(),
+                currency: "CNY".into(),
+                target: dec("8000.00"),
+            },
+        )
+        .unwrap();
+
+        let food_env_id = commands::upsert_budget_envelope_in_state(
+            &state,
+            ledger_core::RawBudgetEnvelope {
+                id: EntityId::UNASSIGNED,
+                name: "Groceries".into(),
+                project: None,
+                currency: "CNY".into(),
+                categories: vec!["Expenses:Food".into()],
+                match_all_outflows: false,
+                cadence: ledger_core::BudgetCadence::Months {
+                    count: 1,
+                    anchor: d(2026, 5, 1),
+                },
+                target: dec("2000.00"),
+                rollover: true,
+                archived: false,
+                archived_at: None,
+            },
+        )
+        .unwrap()
+        .entity_id
+        .unwrap();
+
+        let trip_env_id = commands::upsert_budget_envelope_in_state(
+            &state,
+            ledger_core::RawBudgetEnvelope {
+                id: EntityId::UNASSIGNED,
+                name: "Trip All-In".into(),
+                project: Some("Kyoto Trip".into()),
+                currency: "CNY".into(),
+                categories: vec![],
+                match_all_outflows: true,
+                cadence: ledger_core::BudgetCadence::Total {
+                    start: None,
+                    end: None,
+                },
+                target: dec("8000.00"),
+                rollover: true,
+                archived: false,
+                archived_at: None,
+            },
+        )
+        .unwrap()
+        .entity_id
+        .unwrap();
+
+        // 3. Fund cash pool + spend + allocate via batch & single upsert
+        commands::upsert_transaction_in_state(
+            &state,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 1),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "May Salary".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "15000.00", "CNY", None, &[]),
+                    posting("Income:Salary", "-15000.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        let batch_allocs = commands::create_budget_allocations_batch_in_state(
+            &state,
+            vec![
+                ledger_core::RawBudgetAllocation {
+                    id: EntityId::UNASSIGNED,
+                    date: d(2026, 5, 1),
+                    currency: "CNY".into(),
+                    from_envelope: None,
+                    to_envelope: Some(EntityId::new(food_env_id).unwrap()),
+                    amount: dec("2000.00"),
+                    memo: Some("May groceries".into()),
+                },
+                ledger_core::RawBudgetAllocation {
+                    id: EntityId::UNASSIGNED,
+                    date: d(2026, 5, 2),
+                    currency: "CNY".into(),
+                    from_envelope: None,
+                    to_envelope: Some(EntityId::new(trip_env_id).unwrap()),
+                    amount: dec("8000.00"),
+                    memo: Some("Kyoto fund".into()),
+                },
+            ],
+            Some("Auto-fill May targets".into()),
+        )
+        .unwrap();
+        assert_eq!(batch_allocs.entity_ids.len(), 2);
+
+        commands::upsert_transaction_in_state(
+            &state,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 10),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: Some("Kyoto Trip".into()),
+                tags: vec![],
+                memo: "Kyoto Ryokan".into(),
+                postings: vec![
+                    posting("Assets:Bank:CNY", "-5500.00", "CNY", None, &[]),
+                    posting("Expenses:Food:Groceries", "5500.00", "CNY", None, &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // 4. Verify get_budget_overview caching by (snapshot_version, as_of_date) and camelCase JSON
+        let ov1 = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-05-15".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        let ov2 = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-05-15".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_eq!(ov1, ov2);
+        assert_no_underscore_keys(&serde_json::to_value(&ov1).unwrap(), "$");
+
+        // Historical as_of_date (May 5, before 5,500 spend) hits separate cache slot cleanly
+        let ov_early = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-05-05".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        let cny_early = ov_early.pools.iter().find(|p| p.currency == "CNY").unwrap();
+        assert_eq!(cny_early.cash_pool.0, "15000.00");
+        assert_eq!(cny_early.ready_to_assign.0, "5000.00");
+
+        let cny_mid = ov1.pools.iter().find(|p| p.currency == "CNY").unwrap();
+        assert_eq!(cny_mid.cash_pool.0, "9500.00");
+        assert_eq!(cny_mid.ready_to_assign.0, "5000.00");
+        assert_eq!(ov1.projects.len(), 1);
+        assert_eq!(ov1.projects[0].name, "Kyoto Trip");
+        assert_eq!(ov1.projects[0].description.as_deref(), Some("Spring holiday"));
+        assert_eq!(
+            ov1.projects[0].currencies[0].cap_target.as_ref().unwrap().0,
+            "8000.00"
+        );
+        assert_eq!(ov1.projects[0].currencies[0].available_total.0, "2500.00");
+
+        // 5. Query allocations sorted descending by (date, id) + filtered by project / generalOnly
+        let all_allocs = commands::budget_allocations(&state.manager, None).unwrap();
+        assert_eq!(all_allocs.len(), 2);
+        assert_no_underscore_keys(&serde_json::to_value(&all_allocs).unwrap(), "$");
+        assert_eq!(all_allocs[0].date, "2026-05-02");
+        assert_eq!(all_allocs[0].to_envelope_name.as_deref(), Some("Trip All-In"));
+        assert_eq!(all_allocs[1].date, "2026-05-01");
+
+        let proj_allocs = commands::budget_allocations(
+            &state.manager,
+            Some(&crate::dto::BudgetAllocationFilterDto {
+                project: Some("Kyoto Trip".into()),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        assert_eq!(proj_allocs.len(), 1);
+        assert_eq!(proj_allocs[0].amount.0, "8000.00");
+
+        let gen_allocs = commands::budget_allocations(
+            &state.manager,
+            Some(&crate::dto::BudgetAllocationFilterDto {
+                general_only: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        assert_eq!(gen_allocs.len(), 1);
+        assert_eq!(gen_allocs[0].amount.0, "2000.00");
+
+        // 6. Close project with sweepRemainingBalances = true -> sweeps +2500 back to ReadyToAssign, invalidates cache, and supports 1-step undo!
+        commands::close_project_in_state(
+            &state,
+            crate::dto::CloseProjectInputDto {
+                name: "Kyoto Trip".into(),
+                status: ledger_core::ProjectStatus::Completed,
+                end_date: Some("2026-05-20".into()),
+                close_date: "2026-05-20".into(),
+                sweep_remaining_balances: true,
+            },
+        )
+        .unwrap();
+
+        let ov_closed = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-05-25".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        let cny_closed = ov_closed.pools.iter().find(|p| p.currency == "CNY").unwrap();
+        assert_eq!(cny_closed.ready_to_assign.0, "7500.00");
+        assert_eq!(
+            ov_closed.projects[0].status,
+            ledger_core::ProjectStatus::Completed
+        );
+
+        let undo_res = commands::undo_in_state(&state).unwrap();
+        assert!(undo_res.applied);
+        let ov_reopened = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-05-25".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        let cny_reopened = ov_reopened
+            .pools
+            .iter()
+            .find(|p| p.currency == "CNY")
+            .unwrap();
+        assert_eq!(cny_reopened.ready_to_assign.0, "5000.00");
+        assert_eq!(
+            ov_reopened.projects[0].status,
+            ledger_core::ProjectStatus::Active
+        );
+        assert_eq!(ov_reopened.budget_start_date, None);
+
+        // 7. set_budget_start_date invalidates cache, serializes budgetStartDate in camelCase, and supports undo/redo
+        commands::set_budget_start_date_in_state(&state, Some("2026-05-25".into())).unwrap();
+        let ov_with_start = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-05-25".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_eq!(
+            ov_with_start.budget_start_date.as_deref(),
+            Some("2026-05-25")
+        );
+        let wire_json = serde_json::to_value(&ov_with_start).unwrap();
+        assert_no_underscore_keys(&wire_json, "$");
+        assert_eq!(wire_json["budgetStartDate"], "2026-05-25");
+
+        commands::undo_in_state(&state).unwrap();
+        let ov_after_undo = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-05-25".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_eq!(ov_after_undo.budget_start_date, None);
     }
 }

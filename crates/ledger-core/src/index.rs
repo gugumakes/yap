@@ -739,6 +739,9 @@ pub struct RegisterFilter {
     /// Fuzzy search within individual fields on transaction or balance assertion rows.
     #[serde(default)]
     pub search: Option<String>,
+    /// Optional explicit transaction EntityId whitelist (e.g. exact budget activity drill-down).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_ids: Option<Vec<EntityId>>,
 }
 
 impl RegisterFilter {
@@ -751,6 +754,7 @@ impl RegisterFilter {
             || self.link.is_some()
             || self.status.is_some()
             || self.kind.is_some()
+            || self.tx_ids.is_some()
             || self
                 .search
                 .as_deref()
@@ -859,6 +863,7 @@ mod tests {
                 open_date: d,
                 close_date: None,
                 allowed_currencies: None,
+                on_budget: false,
                 is_system_trading: false,
             },
             Account {
@@ -868,6 +873,7 @@ mod tests {
                 open_date: d,
                 close_date: None,
                 allowed_currencies: None,
+                on_budget: false,
                 is_system_trading: false,
             },
             Account {
@@ -877,6 +883,7 @@ mod tests {
                 open_date: d,
                 close_date: None,
                 allowed_currencies: None,
+                on_budget: false,
                 is_system_trading: false,
             },
         ];

@@ -34,6 +34,7 @@ export interface AccountDto {
   openDate: IsoDate;
   closeDate: IsoDate | null;
   allowedCurrencies: string[];
+  onBudget?: boolean;
 }
 
 export interface ProjectDto {
@@ -71,6 +72,7 @@ export interface AccountTreeNodeDto {
   openDate: IsoDate | null;
   closeDate: IsoDate | null;
   allowedCurrencies: string[];
+  onBudget: boolean;
   /** Raw ledger-signed balances booked directly to this account */
   directBalances: CurrencyAmount[];
   /** Raw ledger-signed rollup of this account + descendants */
@@ -158,6 +160,7 @@ export interface RegisterFilter {
   status: TxStatus | null;
   kind: TxKind | null;
   search: string | null;
+  txIds?: EntityId[] | null;
 }
 
 export interface RegisterFilterOptions {
@@ -495,9 +498,12 @@ export interface AutocompleteAccountItem {
   rootType: AccountRootType;
   allowedCurrencies: string[];
   autofillCurrency: string | null;
+  onBudget: boolean;
   usageCount: number;
   lastUsedDate?: IsoDate | null;
 }
+
+export type AutocompleteAccountItemDto = AutocompleteAccountItem;
 
 export interface AutocompletePayeeItem {
   name: string;
@@ -659,6 +665,174 @@ export interface GitBackupStatusDto {
   divergence: GitDivergenceInfoDto | null;
 }
 
+export interface AccountOnBudgetUpdateDto {
+  name: string;
+  onBudget: boolean;
+}
+
+export interface RawProjectDto {
+  name: string;
+  status: ProjectStatus;
+  startDate?: IsoDate | null;
+  endDate?: IsoDate | null;
+  description?: string | null;
+}
+
+export interface UpsertProjectWithCapsInputDto {
+  project: RawProjectDto;
+  caps: ProjectBudgetCapDto[];
+}
+
+export interface CloseProjectInputDto {
+  name: string;
+  status: ProjectStatus;
+  endDate?: IsoDate | null;
+  closeDate: IsoDate;
+  sweepRemainingBalances?: boolean;
+}
+
+export interface PreviewCloseProjectInputDto {
+  name: string;
+  closeDate: IsoDate;
+  endDate?: IsoDate | null;
+}
+
+export type BudgetCadence =
+  | { kind: 'total'; start?: IsoDate | null; end?: IsoDate | null }
+  | { kind: 'days'; count: number; anchor: IsoDate }
+  | { kind: 'weeks'; count: number; anchor: IsoDate }
+  | { kind: 'months'; count: number; anchor: IsoDate }
+  | { kind: 'years'; count: number; anchor: IsoDate };
+
+export interface ProjectBudgetCapDto {
+  project: string;
+  currency: string;
+  target: WireDecimal;
+}
+
+export interface UpsertBudgetEnvelopeInput {
+  id?: EntityId | null;
+  name: string;
+  project: string | null;
+  currency: string;
+  categories: string[];
+  matchAllOutflows: boolean;
+  cadence: BudgetCadence;
+  target: WireDecimal;
+  rollover: boolean;
+  archived: boolean;
+  archivedAt?: IsoDate | null;
+}
+
+export interface UpsertBudgetAllocationInput {
+  id?: EntityId | null;
+  date: IsoDate;
+  currency: string;
+  fromEnvelope: EntityId | null;
+  toEnvelope: EntityId | null;
+  amount: WireDecimal;
+  memo: string | null;
+}
+
+export interface UnbudgetedOutflowItemDto {
+  project: string | null;
+  account: string;
+  amount: WireDecimal;
+  txCount: number;
+  txIds: EntityId[];
+}
+
+export interface CurrencyBudgetPoolDto {
+  currency: string;
+  cashPool: WireDecimal;
+  assignedAvailableTotal: WireDecimal;
+  readyToAssign: WireDecimal;
+  overspentTotal: WireDecimal;
+  safeToAssign: WireDecimal;
+  sweptBackTotal: WireDecimal;
+  unbudgetedOutflowTotal: WireDecimal;
+  unbudgetedItems: UnbudgetedOutflowItemDto[];
+}
+
+export interface BudgetEnvelopeEvaluationDto {
+  id: EntityId;
+  name: string;
+  project: string | null;
+  currency: string;
+  categories: string[];
+  matchAllOutflows: boolean;
+  cadence: BudgetCadence;
+  target: WireDecimal;
+  rollover: boolean;
+  archived: boolean;
+  archivedAt?: IsoDate | null;
+  periodStart: IsoDate | null;
+  periodEnd: IsoDate | null;
+  carryoverIn: WireDecimal;
+  periodAssigned: WireDecimal;
+  periodActivity: WireDecimal;
+  periodActivityTxIds: EntityId[];
+  cumulativeAssigned: WireDecimal;
+  cumulativeActivity: WireDecimal;
+  sweptBack: WireDecimal;
+  scheduledInPeriod: WireDecimal;
+  available: WireDecimal;
+  underfunded: WireDecimal;
+}
+
+export interface ProjectBudgetCurrencySummaryDto {
+  currency: string;
+  capTarget: WireDecimal | null;
+  envelopesTargetTotal: WireDecimal;
+  assignedTotal: WireDecimal;
+  activityTotal: WireDecimal;
+  scheduledTotal: WireDecimal;
+  availableTotal: WireDecimal;
+  unbudgetedOutflowTotal: WireDecimal;
+}
+
+export interface ProjectBudgetSummaryDto {
+  name: string;
+  status: ProjectStatus;
+  startDate: IsoDate | null;
+  endDate: IsoDate | null;
+  description: string | null;
+  currencies: ProjectBudgetCurrencySummaryDto[];
+}
+
+export interface BudgetOverviewDto {
+  snapshotVersion: number;
+  asOfDate: IsoDate;
+  budgetStartDate: IsoDate | null;
+  displayCurrency: string;
+  onBudgetAccounts: string[];
+  pools: CurrencyBudgetPoolDto[];
+  projects: ProjectBudgetSummaryDto[];
+  projectCaps: ProjectBudgetCapDto[];
+  envelopes: BudgetEnvelopeEvaluationDto[];
+}
+
+export interface BudgetAllocationFilterDto {
+  envelopeId?: EntityId | null;
+  project?: string | null;
+  generalOnly?: boolean;
+  currency?: string | null;
+  dateFrom?: IsoDate | null;
+  dateTo?: IsoDate | null;
+}
+
+export interface BudgetAllocationDto {
+  id: EntityId;
+  date: IsoDate;
+  currency: string;
+  fromEnvelope: EntityId | null;
+  fromEnvelopeName: string | null;
+  toEnvelope: EntityId | null;
+  toEnvelopeName: string | null;
+  amount: WireDecimal;
+  memo: string | null;
+}
+
 export interface LedgerApi {
   readonly mode: 'tauri' | 'demo';
   getWorkspaceSummary(): Promise<WorkspaceSummaryDto>;
@@ -728,6 +902,27 @@ export interface LedgerApi {
   resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto>;
   openWorkspaceInTerminal(): Promise<void>;
   openWorkspaceInFolder(): Promise<void>;
+  getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto>;
+  getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]>;
+  upsertProject(input: RawProjectDto): Promise<MutationResultDto>;
+  upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto>;
+  previewCloseProject(input: PreviewCloseProjectInputDto): Promise<BudgetEnvelopeEvaluationDto[]>;
+  closeProject(input: CloseProjectInputDto): Promise<MutationResultDto>;
+  setAccountsOnBudget(
+    updates: AccountOnBudgetUpdateDto[],
+    budgetStartDate?: IsoDate | null,
+  ): Promise<MutationResultDto>;
+  setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto>;
+  upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto>;
+  deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto>;
+  upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto>;
+  deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto>;
+  upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto>;
+  deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto>;
+  createBudgetAllocationsBatch(params: {
+    allocations: UpsertBudgetAllocationInput[];
+    description?: string | null;
+  }): Promise<BatchMutationResultDto>;
   subscribeEvents(handlers: {
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
@@ -747,4 +942,5 @@ export const EMPTY_REGISTER_FILTER: RegisterFilter = {
   status: null,
   kind: null,
   search: null,
+  txIds: null,
 };

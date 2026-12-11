@@ -3,6 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
+use ledger_core::budget::{
+    evaluate_budgets, BudgetCadence, RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap,
+};
 use ledger_core::decimal::{ExactDecimal, PostingAmount};
 use ledger_core::id::{EntityId, MAX_SAFE_JS_INT};
 use ledger_core::model::{
@@ -10,11 +13,15 @@ use ledger_core::model::{
     RawTagMeta, RawTransaction, TransactionKind, TransactionStatus,
 };
 use ledger_workspace::{
-    atomic_write_file, format_journal_file, format_prices_file, format_workspace_config,
-    parse_journal_file, parse_prices_file, parse_workspace_config, scan_sync_conflicts,
-    sha256_bytes, sha256_file, validate_managed_rel_path, JournalFile, OpenOptions, PricesFile,
-    SyncConflictKind, WatcherReloadOutcome, WorkspaceConfig, WorkspaceError, WorkspaceEvent,
-    WorkspaceFileLock, WorkspaceManager, WritePlan, CURRENT_SCHEMA_VERSION,
+    atomic_write_file, budget_allocations_rel_path_for_date, format_budget_allocations_file,
+    format_budget_envelopes_file, format_journal_file, format_prices_file, format_workspace_config,
+    parse_accounts_file, parse_budget_allocations_file, parse_budget_envelopes_file,
+    parse_canonical_budget_allocations_year, parse_journal_file, parse_prices_file,
+    parse_workspace_config, scan_sync_conflicts, sha256_bytes, sha256_file,
+    validate_managed_rel_path, BudgetAllocationsFile, JournalFile,
+    OpenOptions, PricesFile, SyncConflictKind, WatcherReloadOutcome, WorkspaceConfig,
+    WorkspaceError, WorkspaceEvent, WorkspaceFileLock, WorkspaceManager, WritePlan,
+    BUDGET_ENVELOPES_TOML, CURRENT_SCHEMA_VERSION,
 };
 use tempfile::TempDir;
 
@@ -282,6 +289,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["CNY".to_string()]),
+        on_budget: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -290,6 +298,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
+        on_budget: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -298,6 +307,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: None,
+        on_budget: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -306,6 +316,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: None,
+        on_budget: false,
     })
     .unwrap();
     mgr.upsert_project(RawProject {
@@ -627,6 +638,7 @@ fn regression_p1_7_p1_8_p1_9_p2_1_and_24_validation_and_update_semantics() {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["CNY".to_string()]),
+        on_budget: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -635,6 +647,7 @@ fn regression_p1_7_p1_8_p1_9_p2_1_and_24_validation_and_update_semantics() {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
+        on_budget: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -643,6 +656,7 @@ fn regression_p1_7_p1_8_p1_9_p2_1_and_24_validation_and_update_semantics() {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: None,
+        on_budget: false,
     })
     .unwrap();
 
@@ -961,6 +975,7 @@ fn setup_basic_workspace() -> (TempDir, WorkspaceManager) {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
+        on_budget: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -969,6 +984,7 @@ fn setup_basic_workspace() -> (TempDir, WorkspaceManager) {
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
+        on_budget: false,
     })
     .unwrap();
     (dir, mgr)
@@ -1662,6 +1678,7 @@ fn open_or_init_seeds_accounts_and_preserves_existing_workspace() {
             open_date: d(2025, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         },
         RawAccount {
             name: "Expenses:Food".to_string(),
@@ -1669,6 +1686,7 @@ fn open_or_init_seeds_accounts_and_preserves_existing_workspace() {
             open_date: d(2025, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         },
     ];
 
@@ -2177,6 +2195,7 @@ fn tombstone_tx_undo_redo_avoids_rebuild_and_handles_generation_bump_fallback() 
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
+        on_budget: false,
     })
     .unwrap();
     assert!(mgr.with_state(|st| st.ledger_generation) > gen_before_acc);
@@ -2487,6 +2506,7 @@ fn issue_7_multi_term_posting_amounts_persist_reload_and_undo_redo() {
             open_date: d(2025, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         })
         .unwrap();
     }
@@ -2688,6 +2708,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             open_date: d(2025, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         },
         RawAccount {
             name: "Liabilities:CreditCard:CMB:Unbilled".to_string(),
@@ -2695,6 +2716,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             open_date: d(2025, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         },
         RawAccount {
             name: "Liabilities:CreditCard:CMB:billed".to_string(),
@@ -2702,6 +2724,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             open_date: d(2025, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         },
         RawAccount {
             name: "Expenses:Interest".to_string(),
@@ -2709,6 +2732,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             open_date: d(2025, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         },
     ];
     let mgr = WorkspaceManager::open_or_init(dir.path(), "CNY", &seed_accounts).unwrap();
@@ -2921,6 +2945,7 @@ fn transaction_batch_preserves_trading_assertion_when_replacing_last_exchange() 
         open_date: d(2025, 1, 1),
         close_date: None,
         allowed_currencies: Some(vec!["CNY".into()]),
+        on_budget: false,
     })
     .unwrap();
     let date = d(2026, 5, 10);
@@ -3378,6 +3403,7 @@ fn external_write_lock_blocks_all_workspace_manager_mutations_under_io_lock() {
             open_date: d(2020, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         }),
         &reason,
     );
@@ -3431,4 +3457,1944 @@ fn external_write_lock_blocks_all_workspace_manager_mutations_under_io_lock() {
     assert!(mgr.external_write_lock().is_none());
     mgr.undo().unwrap();
     mgr.redo().unwrap();
+}
+
+#[test]
+fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("workspace.toml"),
+        "schema_version = 1\ndisplay_currency = \"CNY\"\ndisplay_precision = 2\n",
+    )
+    .unwrap();
+    let legacy_accounts = concat!(
+        "schema_version = 1\n\n",
+        "[[account]]\n",
+        "name = \"Assets:Checking\"\n",
+        "type = \"assets\"\n",
+        "open = 2025-01-01\n\n",
+        "[[account]]\n",
+        "name = \"Liabilities:Card\"\n",
+        "type = \"liabilities\"\n",
+        "open = 2025-01-01\n\n",
+        "[[account]]\n",
+        "name = \"Expenses:Food\"\n",
+        "type = \"expenses\"\n",
+        "open = 2025-01-01\n",
+    );
+    fs::write(dir.path().join("accounts.toml"), legacy_accounts).unwrap();
+
+    // 1. Legacy workspace opens with zero errors and does not touch accounts.toml or create budgets/
+    let mgr = WorkspaceManager::open(dir.path()).unwrap();
+    assert!(mgr.is_valid());
+    assert!(!dir.path().join("budgets").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("accounts.toml")).unwrap(),
+        legacy_accounts
+    );
+    let snap0 = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 5, 15)).unwrap())
+        .unwrap();
+    assert!(snap0.on_budget_accounts.is_empty());
+    assert!(snap0.pools.is_empty());
+
+    // 2. set_accounts_on_budget writes `on_budget = true` ONLY on enabled accounts and supports undo/redo
+    assert!(mgr
+        .set_accounts_on_budget(vec![("Expenses:Food".into(), true)])
+        .is_err());
+    mgr.set_accounts_on_budget(vec![
+        ("Assets:Checking".into(), true),
+        ("Liabilities:Card".into(), true),
+    ])
+    .unwrap();
+    let acc_toml = fs::read_to_string(dir.path().join("accounts.toml")).unwrap();
+    assert!(acc_toml.contains("on_budget = true"));
+    let parsed_acc = parse_accounts_file(&acc_toml).unwrap();
+    assert_eq!(parsed_acc.accounts.iter().filter(|a| a.on_budget).count(), 2);
+
+    mgr.undo().unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("accounts.toml")).unwrap(),
+        legacy_accounts
+    );
+    mgr.redo().unwrap();
+
+    // 3. Project + Cap + Envelope + Allocations CRUD & cross-year move
+    mgr.upsert_project(RawProject {
+        name: "Japan 2026".into(),
+        status: ProjectStatus::Active,
+        start_date: Some(d(2026, 4, 1)),
+        end_date: Some(d(2026, 4, 15)),
+        description: Some("Cherry blossoms".into()),
+    })
+    .unwrap();
+    mgr.upsert_project_budget_cap(RawProjectBudgetCap {
+        project: "Japan 2026".into(),
+        currency: "CNY".into(),
+        target: dec("15000.00"),
+    })
+    .unwrap();
+
+    let env_res = mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Food".into(),
+            project: None,
+            currency: "CNY".into(),
+            categories: vec!["Expenses:Food".into()],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Months {
+                count: 1,
+                anchor: d(2026, 1, 1),
+            },
+            target: dec("2000.00"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap();
+    let food_id = eid(env_res.entity_id.unwrap());
+
+    let env_toml = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    let parsed_env = parse_budget_envelopes_file(&env_toml).unwrap();
+    assert_eq!(format_budget_envelopes_file(&parsed_env), env_toml);
+    assert_eq!(parsed_env.project_caps.len(), 1);
+    assert_eq!(parsed_env.envelopes.len(), 1);
+
+    let alloc_res = mgr
+        .upsert_budget_allocation(RawBudgetAllocation {
+            id: EntityId::UNASSIGNED,
+            date: d(2025, 12, 31),
+            currency: "CNY".into(),
+            from_envelope: None,
+            to_envelope: Some(food_id),
+            amount: dec("800.00"),
+            memo: Some("Initial seed".into()),
+        })
+        .unwrap();
+    let alloc_id = eid(alloc_res.entity_id.unwrap());
+    assert!(dir.path().join("budgets/allocations/2025.toml").exists());
+
+    // Delete envelope while referenced by allocation MUST fail with clear archive guidance!
+    let del_err = mgr.delete_budget_envelope(food_id).unwrap_err().to_string();
+    assert!(
+        del_err.to_lowercase().contains("archive"),
+        "expected archive hint, got: {del_err}"
+    );
+
+    // Move allocation across year boundary (2025 -> 2026) atomically
+    mgr.upsert_budget_allocation(RawBudgetAllocation {
+        id: alloc_id,
+        date: d(2026, 1, 2),
+        currency: "CNY".into(),
+        from_envelope: None,
+        to_envelope: Some(food_id),
+        amount: dec("950.00"),
+        memo: Some("Moved to 2026".into()),
+    })
+    .unwrap();
+    let af_2025 = parse_budget_allocations_file(
+        &fs::read_to_string(dir.path().join("budgets/allocations/2025.toml")).unwrap(),
+        "budgets/allocations/2025.toml",
+    )
+    .unwrap();
+    let af_2026 = parse_budget_allocations_file(
+        &fs::read_to_string(dir.path().join("budgets/allocations/2026.toml")).unwrap(),
+        "budgets/allocations/2026.toml",
+    )
+    .unwrap();
+    assert!(af_2025.allocations.is_empty());
+    assert_eq!(af_2026.allocations.len(), 1);
+    assert_eq!(af_2026.allocations[0].amount, dec("950.00"));
+
+    // Undo cross-year move restores 2025.toml and removes 2026.toml!
+    mgr.undo().unwrap();
+    assert!(!dir.path().join("budgets/allocations/2026.toml").exists());
+    let af_2025_restored = parse_budget_allocations_file(
+        &fs::read_to_string(dir.path().join("budgets/allocations/2025.toml")).unwrap(),
+        "budgets/allocations/2025.toml",
+    )
+    .unwrap();
+    assert_eq!(af_2025_restored.allocations.len(), 1);
+    assert_eq!(af_2025_restored.allocations[0].amount, dec("800.00"));
+
+    // Delete allocation, then delete envelope succeeds cleanly
+    mgr.delete_budget_allocation(alloc_id).unwrap();
+    mgr.delete_budget_envelope(food_id).unwrap();
+    mgr.delete_project_budget_cap("Japan 2026", "CNY").unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_envelopes().len()).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn misplaced_budget_allocation_year_migrates_on_writable_open_and_stays_readonly_safe() {
+    assert_eq!(
+        budget_allocations_rel_path_for_date(d(2026, 5, 1)),
+        "budgets/allocations/2026.toml"
+    );
+    assert_eq!(
+        parse_canonical_budget_allocations_year("budgets/allocations/2026.toml"),
+        Some(2026)
+    );
+    assert_eq!(
+        parse_canonical_budget_allocations_year("budgets/allocations/notes.toml"),
+        None
+    );
+
+    let dir = TempDir::new().unwrap();
+    {
+        let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+        mgr.upsert_account(RawAccount {
+            name: "Assets:Checking".into(),
+            root_type: AccountType::Assets,
+            open_date: d(2025, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+            on_budget: true,
+        })
+        .unwrap();
+        mgr.upsert_budget_envelope(RawBudgetEnvelope {
+            id: eid(1),
+            name: "Savings".into(),
+            project: None,
+            currency: "CNY".into(),
+            categories: vec![],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: None,
+                end: None,
+            },
+            target: dec("1000"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap();
+    }
+
+    // Write a 2025 allocation inside `budgets/allocations/2026.toml`!
+    fs::create_dir_all(dir.path().join("budgets/allocations")).unwrap();
+    let misplaced = BudgetAllocationsFile {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        allocations: vec![RawBudgetAllocation {
+            id: eid(501),
+            date: d(2025, 11, 20),
+            currency: "CNY".into(),
+            from_envelope: None,
+            to_envelope: Some(eid(1)),
+            amount: dec("300.00"),
+            memo: Some("Misplaced in 2026 shard".into()),
+        }],
+    };
+    fs::write(
+        dir.path().join("budgets/allocations/2026.toml"),
+        format_budget_allocations_file(&misplaced),
+    )
+    .unwrap();
+
+    // Read-only open loads the allocation without modifying disk
+    {
+        let ro = WorkspaceManager::open_with_options(
+            dir.path(),
+            OpenOptions {
+                acquire_lock: false,
+                max_undo_depth: 10,
+            },
+        )
+        .unwrap();
+        assert!(ro.is_valid());
+        assert_eq!(ro.with_ledger(|l| l.budget_allocations().len()).unwrap(), 1);
+        assert!(!dir.path().join("budgets/allocations/2025.toml").exists());
+    }
+
+    // Writable open automatically relocates the 2025 allocation to `budgets/allocations/2025.toml`!
+    let rw = WorkspaceManager::open(dir.path()).unwrap();
+    assert!(rw.is_valid());
+    let af_2025 = parse_budget_allocations_file(
+        &fs::read_to_string(dir.path().join("budgets/allocations/2025.toml")).unwrap(),
+        "budgets/allocations/2025.toml",
+    )
+    .unwrap();
+    let af_2026 = parse_budget_allocations_file(
+        &fs::read_to_string(dir.path().join("budgets/allocations/2026.toml")).unwrap(),
+        "budgets/allocations/2026.toml",
+    )
+    .unwrap();
+    assert_eq!(af_2025.allocations.len(), 1);
+    assert_eq!(af_2025.allocations[0].id, eid(501));
+    assert!(af_2026.allocations.is_empty());
+}
+
+#[test]
+fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomically() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Checking".into(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: true,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Equity:Opening".into(),
+        root_type: AccountType::Equity,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Expenses:Travel:Hotel".into(),
+        root_type: AccountType::Expenses,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Expenses:Travel:Food".into(),
+        root_type: AccountType::Expenses,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+
+    // Deposit 10,000 CNY into on-budget checking
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2025, 12, 1),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: None,
+        tags: vec![],
+        memo: "Opening cash".into(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Checking".into(),
+                amount: pamt("10000.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Equity:Opening".into(),
+                amount: pamt("-10000.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+
+    mgr.upsert_project(RawProject {
+        name: "Hokkaido Trip".into(),
+        status: ProjectStatus::Active,
+        start_date: Some(d(2026, 1, 10)),
+        end_date: None,
+        description: Some("Winter ski trip".into()),
+    })
+    .unwrap();
+
+    let hotel_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Hotels".into(),
+            project: Some("Hokkaido Trip".into()),
+            currency: "CNY".into(),
+            categories: vec!["Expenses:Travel:Hotel".into()],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: None,
+                end: None,
+            },
+            target: dec("5000.00"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+
+    let dining_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Trip Dining".into(),
+            project: Some("Hokkaido Trip".into()),
+            currency: "CNY".into(),
+            categories: vec!["Expenses:Travel:Food".into()],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: None,
+                end: None,
+            },
+            target: dec("2000.00"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+
+    // Batch multi-year allocation (2025 + 2026) in a single atomic write & single Undo step
+    let batch_res = mgr
+        .create_budget_allocations_batch(vec![
+            RawBudgetAllocation {
+                id: EntityId::UNASSIGNED,
+                date: d(2025, 12, 20),
+                currency: "CNY".into(),
+                from_envelope: None,
+                to_envelope: Some(hotel_id),
+                amount: dec("5000.00"),
+                memo: Some("Fund hotels".into()),
+            },
+            RawBudgetAllocation {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 1, 5),
+                currency: "CNY".into(),
+                from_envelope: None,
+                to_envelope: Some(dining_id),
+                amount: dec("2000.00"),
+                memo: Some("Fund dining".into()),
+            },
+        ])
+        .unwrap();
+    assert_eq!(batch_res.entity_ids.len(), 2);
+
+    // Spend 4,200 on Hotels (leaving +800) and 2,000 on Dining (leaving 0)
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 1, 12),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: Some("Hokkaido Trip".into()),
+        tags: vec![],
+        memo: "Trip expenses".into(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Checking".into(),
+                amount: pamt("-6200.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Expenses:Travel:Hotel".into(),
+                amount: pamt("4200.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Expenses:Travel:Food".into(),
+                amount: pamt("2000.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+
+    // Before closing: CashPool = 3800, Hotels available = 800, Dining available = 0 -> ReadyToAssign = 3000
+    let before_close_snap = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 1, 20)).unwrap())
+        .unwrap();
+    assert_eq!(before_close_snap.pools["CNY"].ready_to_assign, dec("3000.00"));
+
+    let proj_bytes_before = fs::read(dir.path().join("metadata/projects.toml")).unwrap();
+    let env_bytes_before = fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    let alloc_2026_bytes_before =
+        fs::read(dir.path().join("budgets/allocations/2026.toml")).unwrap();
+
+    // Close project with sweep_remaining = true: sweeps +800 back to ReadyToAssign, archives both envelopes, sets Completed
+    mgr.close_project(
+        "Hokkaido Trip",
+        ProjectStatus::Completed,
+        Some(d(2026, 1, 18)),
+        d(2026, 1, 20),
+        true,
+    )
+    .unwrap();
+
+    let after_close_snap = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 1, 20)).unwrap())
+        .unwrap();
+    assert_eq!(after_close_snap.pools["CNY"].ready_to_assign, dec("3800.00"));
+    assert_eq!(after_close_snap.projects[0].status, ProjectStatus::Completed);
+    assert_eq!(after_close_snap.projects[0].end_date, Some(d(2026, 1, 18)));
+    assert!(after_close_snap.envelopes.iter().all(|e| e.envelope.archived));
+    assert!(after_close_snap
+        .envelopes
+        .iter()
+        .all(|e| e.available.is_zero()));
+
+    let proj_bytes_closed = fs::read(dir.path().join("metadata/projects.toml")).unwrap();
+    let env_bytes_closed = fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    let alloc_2026_bytes_closed =
+        fs::read(dir.path().join("budgets/allocations/2026.toml")).unwrap();
+
+    // Single-step Undo reverts projects.toml, envelopes.toml, and allocations/2026.toml byte-for-byte!
+    mgr.undo().unwrap();
+    assert_eq!(
+        fs::read(dir.path().join("metadata/projects.toml")).unwrap(),
+        proj_bytes_before
+    );
+    assert_eq!(
+        fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap(),
+        env_bytes_before
+    );
+    assert_eq!(
+        fs::read(dir.path().join("budgets/allocations/2026.toml")).unwrap(),
+        alloc_2026_bytes_before
+    );
+    let undone_snap = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 1, 20)).unwrap())
+        .unwrap();
+    assert_eq!(undone_snap, before_close_snap);
+
+    // Single-step Redo restores closed state byte-for-byte!
+    mgr.redo().unwrap();
+    assert_eq!(
+        fs::read(dir.path().join("metadata/projects.toml")).unwrap(),
+        proj_bytes_closed
+    );
+    assert_eq!(
+        fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap(),
+        env_bytes_closed
+    );
+    assert_eq!(
+        fs::read(dir.path().join("budgets/allocations/2026.toml")).unwrap(),
+        alloc_2026_bytes_closed
+    );
+    let redone_snap = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 1, 20)).unwrap())
+        .unwrap();
+    assert_eq!(redone_snap, after_close_snap);
+}
+
+#[test]
+fn external_budget_edits_trigger_reload_lkg_protection_and_atomic_rejection_rollback() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Checking".into(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: true,
+    })
+    .unwrap();
+
+    let env_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Groceries".into(),
+            project: None,
+            currency: "CNY".into(),
+            categories: vec![],
+            match_all_outflows: true,
+            cadence: BudgetCadence::Months {
+                count: 1,
+                anchor: d(2026, 5, 1),
+            },
+            target: dec("1500.00"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+
+    // Self-write filter ignores untouched managed files
+    assert_eq!(
+        mgr.on_watcher_quiescent(),
+        WatcherReloadOutcome::IgnoredSelfWrite
+    );
+
+    // Failed batch validation leaves version, undo stack, and disk untouched
+    let v_before = mgr.version();
+    let undo_label_before = mgr.undo_label();
+    assert!(mgr
+        .create_budget_allocations_batch(vec![
+            RawBudgetAllocation {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 1),
+                currency: "CNY".into(),
+                from_envelope: None,
+                to_envelope: Some(env_id),
+                amount: dec("500.00"),
+                memo: None,
+            },
+            // Invalid second item (currency mismatch USD vs CNY envelope)
+            RawBudgetAllocation {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 5, 2),
+                currency: "USD".into(),
+                from_envelope: None,
+                to_envelope: Some(env_id),
+                amount: dec("100.00"),
+                memo: None,
+            },
+        ])
+        .is_err());
+    assert_eq!(mgr.version(), v_before);
+    assert_eq!(mgr.undo_label(), undo_label_before);
+    assert!(!dir.path().join("budgets/allocations/2026.toml").exists());
+
+    // Valid external edit on `budgets/envelopes.toml` reloads cleanly
+    let valid_good_env = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML))
+        .unwrap()
+        .replace("1500.00", "1800.00");
+    fs::write(dir.path().join(BUDGET_ENVELOPES_TOML), &valid_good_env).unwrap();
+    assert!(matches!(
+        mgr.on_watcher_quiescent(),
+        WatcherReloadOutcome::ReloadedValid { .. }
+    ));
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_envelopes()[0].target).unwrap(),
+        dec("1800.00")
+    );
+
+    // Corrupt `budgets/envelopes.toml` externally -> triggers LKG protection, locks mutations, reports file
+    fs::write(
+        dir.path().join(BUDGET_ENVELOPES_TOML),
+        "schema_version = 1\n[[envelope]]\nid = \"bad\"\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        mgr.on_watcher_quiescent(),
+        WatcherReloadOutcome::ReloadedInvalid { .. }
+    ));
+    let status = mgr.status();
+    assert!(!status.is_valid);
+    assert!(status.using_lkg);
+    assert!(status.mutations_locked);
+    assert_eq!(
+        status.diagnostics[0].file.as_deref(),
+        Some(BUDGET_ENVELOPES_TOML)
+    );
+    // LKG still serves the 1800.00 target for reads, while mutations are locked!
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_envelopes()[0].target).unwrap(),
+        dec("1800.00")
+    );
+    assert!(mgr
+        .upsert_budget_allocation(RawBudgetAllocation {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 5, 1),
+            currency: "CNY".into(),
+            from_envelope: None,
+            to_envelope: Some(env_id),
+            amount: dec("100.00"),
+            memo: None,
+        })
+        .is_err());
+
+    // Fix external file -> workspace recovers back to Valid!
+    fs::write(dir.path().join(BUDGET_ENVELOPES_TOML), &valid_good_env).unwrap();
+    assert!(matches!(
+        mgr.on_watcher_quiescent(),
+        WatcherReloadOutcome::ReloadedValid { .. }
+    ));
+    assert!(mgr.is_valid());
+}
+
+#[test]
+fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_persists_archived_at() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Checking".into(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: true,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Equity:Opening".into(),
+        root_type: AccountType::Equity,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Expenses:Food".into(),
+        root_type: AccountType::Expenses,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 5, 1),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: None,
+        tags: vec![],
+        memo: "Seed cash".into(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Checking".into(),
+                amount: pamt("1000.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Equity:Opening".into(),
+                amount: pamt("-1000.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+
+    mgr.upsert_project(RawProject {
+        name: "Summit".into(),
+        status: ProjectStatus::Active,
+        start_date: Some(d(2026, 5, 1)),
+        end_date: None,
+        description: None,
+    })
+    .unwrap();
+
+    // Envelope 1: previously archived envelope with smaller ID sharing prefix `Expenses:Food`
+    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+        id: eid(1),
+        name: "Legacy Food".into(),
+        project: Some("Summit".into()),
+        currency: "CNY".into(),
+        categories: vec!["Expenses:Food".into()],
+        match_all_outflows: false,
+        cadence: BudgetCadence::Total {
+            start: None,
+            end: None,
+        },
+        target: dec("0"),
+        rollover: true,
+        archived: true,
+        archived_at: Some(d(2026, 5, 1)),
+    })
+    .unwrap();
+
+    // Envelope 2: active envelope with larger ID sharing prefix `Expenses:Food`
+    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+        id: eid(2),
+        name: "Active Food".into(),
+        project: Some("Summit".into()),
+        currency: "CNY".into(),
+        categories: vec!["Expenses:Food".into()],
+        match_all_outflows: false,
+        cadence: BudgetCadence::Total {
+            start: None,
+            end: None,
+        },
+        target: dec("100.00"),
+        rollover: true,
+        archived: false,
+        archived_at: None,
+    })
+    .unwrap();
+
+    // Assign 100 to envelope 2, spend 30 on May 10
+    mgr.upsert_budget_allocation(RawBudgetAllocation {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 5, 2),
+        currency: "CNY".into(),
+        from_envelope: None,
+        to_envelope: Some(eid(2)),
+        amount: dec("100.00"),
+        memo: None,
+    })
+    .unwrap();
+
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 5, 10),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: Some("Summit".into()),
+        tags: vec![],
+        memo: "Lunch".into(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Checking".into(),
+                amount: pamt("-30.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Expenses:Food".into(),
+                amount: pamt("30.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+
+    // Close project with sweep on May 15 -> sweeps +70, sets archived_at = 2026-05-15, final balances 0 & 0!
+    mgr.close_project(
+        "Summit",
+        ProjectStatus::Completed,
+        Some(d(2026, 5, 15)),
+        d(2026, 5, 15),
+        true,
+    )
+    .unwrap();
+
+    let env_toml = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    assert!(env_toml.contains("archived_at = 2026-05-15"));
+
+    let snap_close = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 5, 15)).unwrap())
+        .unwrap();
+    assert_eq!(snap_close.envelopes[0].available, dec("0"));
+    assert_eq!(snap_close.envelopes[1].available, dec("0"));
+    assert_eq!(
+        snap_close.envelopes[1].envelope.archived_at,
+        Some(d(2026, 5, 15))
+    );
+    assert_eq!(snap_close.pools["CNY"].overspent_total, dec("0"));
+    assert_eq!(snap_close.pools["CNY"].ready_to_assign, dec("970.00"));
+
+    // Late post-close expense on May 20 (> archived_at) must go to unbudgeted, NOT archived envelope!
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 5, 20),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: Some("Summit".into()),
+        tags: vec![],
+        memo: "Late receipt".into(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Checking".into(),
+                amount: pamt("-18.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Expenses:Food".into(),
+                amount: pamt("18.00"),
+                currency: "CNY".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+
+    let snap_late = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 5, 25)).unwrap())
+        .unwrap();
+    assert_eq!(snap_late.envelopes[0].available, dec("0"));
+    assert_eq!(snap_late.envelopes[1].available, dec("0"));
+    assert_eq!(snap_late.pools["CNY"].unbudgeted_outflow_total, dec("18.00"));
+}
+
+#[test]
+fn undo_status_only_close_project_preserves_external_envelope_edits() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Checking".into(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: true,
+    })
+    .unwrap();
+    mgr.upsert_project(RawProject {
+        name: "SideQuest".into(),
+        status: ProjectStatus::Active,
+        start_date: Some(d(2026, 4, 1)),
+        end_date: None,
+        description: None,
+    })
+    .unwrap();
+    let env_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Groceries".into(),
+            project: None,
+            currency: "CNY".into(),
+            categories: vec![],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: None,
+                end: None,
+            },
+            target: dec("500.00"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+
+    // Close project WITHOUT sweep (does not touch budgets/envelopes.toml)
+    mgr.close_project(
+        "SideQuest",
+        ProjectStatus::Completed,
+        Some(d(2026, 5, 10)),
+        d(2026, 5, 10),
+        false,
+    )
+    .unwrap();
+
+    // Externally rename the unrelated envelope in `budgets/envelopes.toml` and reload
+    let edited_env_toml = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML))
+        .unwrap()
+        .replace("\"Groceries\"", "\"Weekly Groceries\"");
+    fs::write(dir.path().join(BUDGET_ENVELOPES_TOML), &edited_env_toml).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_envelopes()[0].name.clone())
+            .unwrap(),
+        "Weekly Groceries"
+    );
+
+    // Undo the status-only project close -> MUST preserve "Weekly Groceries" in memory and on disk!
+    mgr.undo().unwrap();
+    mgr.with_ledger(|l| {
+        let p = l
+            .projects()
+            .iter()
+            .find(|p| p.name == "SideQuest")
+            .unwrap();
+        assert_eq!(p.status, ProjectStatus::Active);
+        assert_eq!(l.budget_envelopes().len(), 1);
+        assert_eq!(l.budget_envelopes()[0].id, env_id);
+        assert_eq!(l.budget_envelopes()[0].name, "Weekly Groceries");
+    })
+    .unwrap();
+
+    // Subsequent envelope save preserves "Weekly Groceries" too!
+    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+        id: EntityId::UNASSIGNED,
+        name: "Books".into(),
+        project: None,
+        currency: "CNY".into(),
+        categories: vec![],
+        match_all_outflows: false,
+        cadence: BudgetCadence::Total {
+            start: None,
+            end: None,
+        },
+        target: dec("100.00"),
+        rollover: true,
+        archived: false,
+        archived_at: None,
+    })
+    .unwrap();
+    let final_env_toml = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    assert!(final_env_toml.contains("\"Weekly Groceries\""));
+    assert!(final_env_toml.contains("\"Books\""));
+}
+
+#[test]
+fn undo_allocation_delete_rejects_id_collision_with_external_shard_edit() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Checking".into(),
+        root_type: AccountType::Assets,
+        open_date: d(2025, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: true,
+    })
+    .unwrap();
+    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+        id: eid(1),
+        name: "Savings".into(),
+        project: None,
+        currency: "CNY".into(),
+        categories: vec![],
+        match_all_outflows: false,
+        cadence: BudgetCadence::Total {
+            start: None,
+            end: None,
+        },
+        target: dec("1000.00"),
+        rollover: true,
+        archived: false,
+        archived_at: None,
+    })
+    .unwrap();
+
+    // Create allocation ID 42 in 2025, then delete it
+    mgr.upsert_budget_allocation(RawBudgetAllocation {
+        id: eid(42),
+        date: d(2025, 6, 15),
+        currency: "CNY".into(),
+        from_envelope: None,
+        to_envelope: Some(eid(1)),
+        amount: dec("200.00"),
+        memo: Some("2025 alloc".into()),
+    })
+    .unwrap();
+    mgr.delete_budget_allocation(eid(42)).unwrap();
+
+    let bytes_2025_after_delete = fs::read(dir.path().join("budgets/allocations/2025.toml")).unwrap();
+
+    // Externally add allocation ID 42 in 2026 shard and reload
+    let ext_2026 = BudgetAllocationsFile {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        allocations: vec![RawBudgetAllocation {
+            id: eid(42),
+            date: d(2026, 3, 10),
+            currency: "CNY".into(),
+            from_envelope: None,
+            to_envelope: Some(eid(1)),
+            amount: dec("350.00"),
+            memo: Some("External 2026 alloc".into()),
+        }],
+    };
+    let bytes_2026 = format_budget_allocations_file(&ext_2026).into_bytes();
+    fs::write(dir.path().join("budgets/allocations/2026.toml"), &bytes_2026).unwrap();
+
+    // Case A (P0 #4): Undo BEFORE watcher reload must STILL reject the external 2026 ID 42 collision!
+    let ver_before_prereload_undo = mgr.version();
+    let prereload_undo = mgr.undo();
+    assert!(
+        matches!(prereload_undo, Err(WorkspaceError::PreconditionFailed(ref msg)) if msg.contains("42")),
+        "expected PreconditionFailed before reload on colliding allocation ID 42, got: {prereload_undo:?}"
+    );
+    assert_eq!(mgr.version(), ver_before_prereload_undo);
+    assert_eq!(
+        fs::read(dir.path().join("budgets/allocations/2025.toml")).unwrap(),
+        bytes_2025_after_delete
+    );
+    assert_eq!(
+        fs::read(dir.path().join("budgets/allocations/2026.toml")).unwrap(),
+        bytes_2026
+    );
+
+    // Case B: After reload, undo must also reject the colliding ID cleanly.
+    assert!(mgr.reload_from_disk().is_valid);
+
+    let ver_before_undo = mgr.version();
+    let undo_res = mgr.undo();
+    assert!(
+        matches!(undo_res, Err(WorkspaceError::PreconditionFailed(ref msg)) if msg.contains("42")),
+        "expected PreconditionFailed on colliding allocation ID 42, got: {undo_res:?}"
+    );
+    assert!(mgr.is_valid());
+    assert_eq!(mgr.version(), ver_before_undo);
+    assert_eq!(
+        fs::read(dir.path().join("budgets/allocations/2025.toml")).unwrap(),
+        bytes_2025_after_delete
+    );
+    assert_eq!(
+        fs::read(dir.path().join("budgets/allocations/2026.toml")).unwrap(),
+        bytes_2026
+    );
+    mgr.with_ledger(|l| {
+        assert_eq!(l.budget_allocations().len(), 1);
+        assert_eq!(l.budget_allocations()[0].date, d(2026, 3, 10));
+        assert_eq!(l.budget_allocations()[0].amount, dec("350.00"));
+    })
+    .unwrap();
+}
+
+#[test]
+fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
+    // 1. parse_projects_file rejects end_date < start_date and year 0000
+    let inverted_proj_toml = concat!(
+        "schema_version = 1\n\n",
+        "[[project]]\n",
+        "name = \"BadTrip\"\n",
+        "start_date = 2026-06-10\n",
+        "end_date = 2026-06-01\n",
+    );
+    assert!(matches!(
+        ledger_workspace::parse_projects_file(inverted_proj_toml),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+
+    let year_zero_proj_toml = concat!(
+        "schema_version = 1\n\n",
+        "[[project]]\n",
+        "name = \"YearZero\"\n",
+        "start_date = 0000-01-01\n",
+    );
+    assert!(matches!(
+        ledger_workspace::parse_projects_file(year_zero_proj_toml),
+        Err(WorkspaceError::SchemaValidation { .. })
+    ));
+
+    // 2. WorkspaceManager rejects end_date < start_date, year 10000, and out-of-range cadence count
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+    assert!(mgr
+        .upsert_project(RawProject {
+            name: "Inverted".into(),
+            status: ProjectStatus::Active,
+            start_date: Some(d(2026, 5, 10)),
+            end_date: Some(d(2026, 5, 1)),
+            description: None,
+        })
+        .is_err());
+
+    let year_10000 = chrono::NaiveDate::from_ymd_opt(10_000, 1, 1).unwrap();
+    assert!(mgr
+        .upsert_project(RawProject {
+            name: "FarFuture".into(),
+            status: ProjectStatus::Active,
+            start_date: Some(year_10000),
+            end_date: None,
+            description: None,
+        })
+        .is_err());
+
+    let env_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Valid".into(),
+            project: None,
+            currency: "CNY".into(),
+            categories: vec![],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Months {
+                count: 1,
+                anchor: d(2026, 1, 1),
+            },
+            target: dec("100"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+
+    assert!(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "HugeYears".into(),
+            project: None,
+            currency: "CNY".into(),
+            categories: vec![],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Years {
+                count: 300_000,
+                anchor: d(2026, 1, 1),
+            },
+            target: dec("100"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .is_err());
+
+    assert!(mgr
+        .upsert_budget_allocation(RawBudgetAllocation {
+            id: EntityId::UNASSIGNED,
+            date: year_10000,
+            currency: "CNY".into(),
+            from_envelope: None,
+            to_envelope: Some(env_id),
+            amount: dec("10"),
+            memo: None,
+        })
+        .is_err());
+}
+
+#[test]
+fn upsert_project_with_caps_atomic_commit_single_undo_and_validation_rollback() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+
+    let published_versions: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+    let pv_clone = Arc::clone(&published_versions);
+    let _sub = mgr.subscribe(move |ev| {
+        if let WorkspaceEvent::SnapshotPublished { version } = ev {
+            pv_clone.lock().unwrap().push(version);
+        }
+    });
+
+    // 1. Create a new project with 2 caps in ONE atomic mutation -> 1 version bump, 1 event, 1 Undo step!
+    let v0 = mgr.version();
+    let create_out = mgr
+        .upsert_project_with_caps(
+            RawProject {
+                name: "Kyoto 2027".into(),
+                status: ProjectStatus::Active,
+                start_date: Some(d(2027, 4, 1)),
+                end_date: Some(d(2027, 9, 30)),
+                description: Some("Spring & summer residency".into()),
+            },
+            vec![
+                RawProjectBudgetCap {
+                    project: "Kyoto 2027".into(),
+                    currency: "USD".into(),
+                    target: dec("3000.00"),
+                },
+                RawProjectBudgetCap {
+                    project: "Kyoto 2027".into(),
+                    currency: "CNY".into(),
+                    target: dec("25000.00"),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(create_out.version, v0 + 1);
+    assert_eq!(*published_versions.lock().unwrap(), vec![v0 + 1]);
+
+    // Undo once removes both project AND both caps completely!
+    mgr.undo().unwrap();
+    assert!(!mgr.can_undo());
+    mgr.with_ledger(|l| {
+        assert!(l.projects().is_empty());
+        assert!(l.budget_project_caps().is_empty());
+    })
+    .unwrap();
+
+    // Redo once restores project AND both caps!
+    mgr.redo().unwrap();
+    mgr.with_ledger(|l| {
+        assert_eq!(l.projects().len(), 1);
+        assert_eq!(l.budget_project_caps().len(), 2);
+    })
+    .unwrap();
+
+    // 2. Validation failure on a cap (negative target, duplicate currency, or mismatched project)
+    // leaves project fields, caps, version, and disk 100% untouched!
+    let v_before_fail = mgr.version();
+    let proj_bytes_before_fail = fs::read(dir.path().join("metadata/projects.toml")).unwrap();
+    let env_bytes_before_fail = fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+
+    assert!(mgr
+        .upsert_project_with_caps(
+            RawProject {
+                name: "Kyoto 2027".into(),
+                status: ProjectStatus::Completed,
+                start_date: Some(d(2027, 4, 1)),
+                end_date: Some(d(2027, 8, 31)),
+                description: Some("Should NOT persist".into()),
+            },
+            vec![RawProjectBudgetCap {
+                project: "Kyoto 2027".into(),
+                currency: "CNY".into(),
+                target: dec("-10.00"),
+            }],
+        )
+        .is_err());
+    assert!(mgr
+        .upsert_project_with_caps(
+            RawProject {
+                name: "BrandNewUncreated".into(),
+                status: ProjectStatus::Active,
+                start_date: None,
+                end_date: None,
+                description: None,
+            },
+            vec![
+                RawProjectBudgetCap {
+                    project: "BrandNewUncreated".into(),
+                    currency: "CNY".into(),
+                    target: dec("100.00"),
+                },
+                RawProjectBudgetCap {
+                    project: "BrandNewUncreated".into(),
+                    currency: "cny".into(),
+                    target: dec("200.00"),
+                },
+            ],
+        )
+        .is_err());
+    assert_eq!(mgr.version(), v_before_fail);
+    assert_eq!(
+        fs::read(dir.path().join("metadata/projects.toml")).unwrap(),
+        proj_bytes_before_fail
+    );
+    assert_eq!(
+        fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap(),
+        env_bytes_before_fail
+    );
+
+    // 3. Edit project description + dates AND 2 caps (modify CNY, drop USD, add JPY) -> 1 version bump, 1 Undo step!
+    published_versions.lock().unwrap().clear();
+    let v1 = mgr.version();
+    let edit_out = mgr
+        .upsert_project_with_caps(
+            RawProject {
+                name: "Kyoto 2027".into(),
+                status: ProjectStatus::Active,
+                start_date: Some(d(2027, 4, 10)),
+                end_date: Some(d(2027, 10, 15)),
+                description: Some("Updated dates & caps".into()),
+            },
+            vec![
+                RawProjectBudgetCap {
+                    project: "Kyoto 2027".into(),
+                    currency: "CNY".into(),
+                    target: dec("32000.00"),
+                },
+                RawProjectBudgetCap {
+                    project: "Kyoto 2027".into(),
+                    currency: "JPY".into(),
+                    target: dec("450000"),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(edit_out.version, v1 + 1);
+    assert_eq!(*published_versions.lock().unwrap(), vec![v1 + 1]);
+
+    // Single Undo reverts BOTH project fields AND both cap changes atomically!
+    mgr.undo().unwrap();
+    mgr.with_ledger(|l| {
+        let p = &l.projects()[0];
+        assert_eq!(p.start_date, Some(d(2027, 4, 1)));
+        assert_eq!(p.end_date, Some(d(2027, 9, 30)));
+        assert_eq!(p.description.as_deref(), Some("Spring & summer residency"));
+        let caps: Vec<(&str, ExactDecimal)> = l
+            .budget_project_caps()
+            .iter()
+            .map(|c| (c.currency.as_str(), c.target))
+            .collect();
+        assert_eq!(caps, vec![("CNY", dec("25000.00")), ("USD", dec("3000.00"))]);
+    })
+    .unwrap();
+
+    mgr.redo().unwrap();
+    mgr.with_ledger(|l| {
+        let p = &l.projects()[0];
+        assert_eq!(p.end_date, Some(d(2027, 10, 15)));
+        let caps: Vec<(&str, ExactDecimal)> = l
+            .budget_project_caps()
+            .iter()
+            .map(|c| (c.currency.as_str(), c.target))
+            .collect();
+        assert_eq!(caps, vec![("CNY", dec("32000.00")), ("JPY", dec("450000"))]);
+    })
+    .unwrap();
+
+    // 4. Editing project fields WITHOUT changing caps records CatalogEdit::Project (does not touch envelopes.toml)
+    mgr.upsert_project_with_caps(
+        RawProject {
+            name: "Kyoto 2027".into(),
+            status: ProjectStatus::Active,
+            start_date: Some(d(2027, 4, 10)),
+            end_date: Some(d(2027, 10, 15)),
+            description: Some("Caps unchanged edit".into()),
+        },
+        vec![
+            RawProjectBudgetCap {
+                project: "Kyoto 2027".into(),
+                currency: "CNY".into(),
+                target: dec("32000.00"),
+            },
+            RawProjectBudgetCap {
+                project: "Kyoto 2027".into(),
+                currency: "JPY".into(),
+                target: dec("450000"),
+            },
+        ],
+    )
+    .unwrap();
+
+    // External edit to envelopes.toml + reload does NOT block undoing the project-only description edit!
+    let tweaked_env = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML))
+        .unwrap()
+        .replace("450000", "480000");
+    fs::write(dir.path().join(BUDGET_ENVELOPES_TOML), tweaked_env).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+
+    mgr.undo().unwrap();
+    mgr.with_ledger(|l| {
+        assert_eq!(
+            l.projects()[0].description.as_deref(),
+            Some("Updated dates & caps")
+        );
+        // External JPY cap edit 480000 is preserved!
+        assert_eq!(l.budget_project_caps()[1].target, dec("480000"));
+    })
+    .unwrap();
+}
+
+#[test]
+fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_mutations() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "CNY").unwrap();
+
+    mgr.upsert_project(RawProject {
+        name: "SummerBuild".into(),
+        status: ProjectStatus::Active,
+        start_date: Some(d(2026, 4, 1)),
+        end_date: Some(d(2026, 8, 31)),
+        description: None,
+    })
+    .unwrap();
+
+    // Reject Total envelope starting Sep 15 (blank end) on project ending Aug 31
+    let bad_env_err = mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "LateRoof".into(),
+            project: Some("SummerBuild".into()),
+            currency: "CNY".into(),
+            categories: vec![],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: Some(d(2026, 9, 15)),
+                end: None,
+            },
+            target: dec("4000.00"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap_err();
+    assert!(bad_env_err.to_string().contains("2026-09-15"));
+    assert!(bad_env_err.to_string().contains("2026-08-31"));
+
+    // Valid Total envelope starting July 1 (inherits end Aug 31) succeeds
+    let env_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Framing".into(),
+            project: Some("SummerBuild".into()),
+            currency: "CNY".into(),
+            categories: vec![],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: Some(d(2026, 7, 1)),
+                end: None,
+            },
+            target: dec("4000.00"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+
+    // Shortening project end_date to June 30 is rejected across upsert_project, upsert_project_with_caps, AND close_project!
+    assert!(mgr
+        .upsert_project(RawProject {
+            name: "SummerBuild".into(),
+            status: ProjectStatus::Active,
+            start_date: Some(d(2026, 4, 1)),
+            end_date: Some(d(2026, 6, 30)),
+            description: None,
+        })
+        .is_err());
+    assert!(mgr
+        .upsert_project_with_caps(
+            RawProject {
+                name: "SummerBuild".into(),
+                status: ProjectStatus::Active,
+                start_date: Some(d(2026, 4, 1)),
+                end_date: Some(d(2026, 6, 30)),
+                description: None,
+            },
+            vec![],
+        )
+        .is_err());
+    assert!(mgr
+        .close_project(
+            "SummerBuild",
+            ProjectStatus::Completed,
+            Some(d(2026, 6, 30)),
+            d(2026, 6, 30),
+            false,
+        )
+        .is_err());
+
+    // Compact delta undo/redo for envelope rename & cap edit
+    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+        id: env_id,
+        name: "Timber Framing".into(),
+        project: Some("SummerBuild".into()),
+        currency: "CNY".into(),
+        categories: vec![],
+        match_all_outflows: false,
+        cadence: BudgetCadence::Total {
+            start: Some(d(2026, 7, 1)),
+            end: None,
+        },
+        target: dec("4500.00"),
+        rollover: true,
+        archived: false,
+        archived_at: None,
+    })
+    .unwrap();
+    mgr.undo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_envelopes()[0].name.clone())
+            .unwrap(),
+        "Framing"
+    );
+    mgr.redo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_envelopes()[0].name.clone())
+            .unwrap(),
+        "Timber Framing"
+    );
+
+    mgr.upsert_project_budget_cap(RawProjectBudgetCap {
+        project: "SummerBuild".into(),
+        currency: "CNY".into(),
+        target: dec("10000.00"),
+    })
+    .unwrap();
+    mgr.upsert_project_budget_cap(RawProjectBudgetCap {
+        project: "SummerBuild".into(),
+        currency: "CNY".into(),
+        target: dec("12000.00"),
+    })
+    .unwrap();
+    mgr.undo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_project_caps()[0].target).unwrap(),
+        dec("10000.00")
+    );
+    mgr.redo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_project_caps()[0].target).unwrap(),
+        dec("12000.00")
+    );
+}
+
+#[test]
+fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
+    let dir = TempDir::new().unwrap();
+    let mgr = WorkspaceManager::init_empty(dir.path(), "AUD").unwrap();
+
+    mgr.upsert_account(RawAccount {
+        name: "Assets:Bank:AUD".into(),
+        root_type: AccountType::Assets,
+        open_date: d(2024, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Income:Salary".into(),
+        root_type: AccountType::Income,
+        open_date: d(2024, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+    mgr.upsert_account(RawAccount {
+        name: "Expenses:Food".into(),
+        root_type: AccountType::Expenses,
+        open_date: d(2024, 1, 1),
+        close_date: None,
+        allowed_currencies: None,
+        on_budget: false,
+    })
+    .unwrap();
+
+    // Multi-year history: +89,665.43 AUD salary, -72,467.00 AUD historical expenses -> 17,198.43 cash
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2024, 6, 15),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: None,
+        tags: vec![],
+        memo: "Historical salary".into(),
+        postings: vec![
+            RawPosting {
+                account: "Assets:Bank:AUD".into(),
+                amount: pamt("89665.43"),
+                currency: "AUD".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Income:Salary".into(),
+                amount: pamt("-89665.43"),
+                currency: "AUD".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 12, 5),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: None,
+        tags: vec![],
+        memo: "Early Dec food".into(),
+        postings: vec![
+            RawPosting {
+                account: "Expenses:Food".into(),
+                amount: pamt("72467.00"),
+                currency: "AUD".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Assets:Bank:AUD".into(),
+                amount: pamt("-72467.00"),
+                currency: "AUD".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+
+    // 1. Legacy state without budgets/envelopes.toml has budget_start_date == None
+    assert_eq!(mgr.with_ledger(|l| l.budget_start_date()).unwrap(), None);
+    let acc_bytes_before = fs::read(dir.path().join("accounts.toml")).unwrap();
+    assert!(!dir.path().join(BUDGET_ENVELOPES_TOML).exists());
+
+    let events: Arc<Mutex<Vec<WorkspaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_clone = Arc::clone(&events);
+    let _sub = mgr.subscribe(move |ev| {
+        events_clone.lock().unwrap().push(ev.clone());
+    });
+    let v_before = mgr.version();
+
+    // 2. Atomic onboarding: set_accounts_on_budget_with_start_date writes BOTH accounts.toml
+    //    and budgets/envelopes.toml in 1 commit, 1 version bump, 1 snapshot event, 1 undo entry.
+    let res = mgr
+        .set_accounts_on_budget_with_start_date(
+            vec![("Assets:Bank:AUD".into(), true)],
+            Some(Some(d(2026, 12, 11))),
+        )
+        .unwrap();
+    assert_eq!(res.version, v_before + 1);
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|ev| matches!(ev, WorkspaceEvent::SnapshotPublished { .. }))
+            .count(),
+        1
+    );
+
+    let env_toml_onboard = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    assert_eq!(env_toml_onboard, "schema_version = 1\nstart_date = 2026-12-11\n");
+    let snap_onboard = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 12, 11)).unwrap())
+        .unwrap();
+    assert_eq!(snap_onboard.budget_start_date, Some(d(2026, 12, 11)));
+    assert_eq!(snap_onboard.pools["AUD"].cash_pool, dec("17198.43"));
+    assert_eq!(snap_onboard.pools["AUD"].ready_to_assign, dec("17198.43"));
+    assert_eq!(snap_onboard.pools["AUD"].unbudgeted_outflow_total, ExactDecimal::ZERO);
+
+    // Single undo reverts BOTH accounts.toml and deletes budgets/envelopes.toml!
+    mgr.undo().unwrap();
+    assert_eq!(fs::read(dir.path().join("accounts.toml")).unwrap(), acc_bytes_before);
+    assert!(!dir.path().join(BUDGET_ENVELOPES_TOML).exists());
+    assert_eq!(mgr.with_ledger(|l| l.budget_start_date()).unwrap(), None);
+    assert!(mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 12, 11)).unwrap())
+        .unwrap()
+        .on_budget_accounts
+        .is_empty());
+
+    // Single redo restores BOTH!
+    mgr.redo().unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap(),
+        "schema_version = 1\nstart_date = 2026-12-11\n"
+    );
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_start_date()).unwrap(),
+        Some(d(2026, 12, 11))
+    );
+
+    // 3. Every writer of budgets/envelopes.toml and catalog-rebuilding transaction write preserves start_date!
+    mgr.upsert_project_with_caps(
+        RawProject {
+            name: "Trip".into(),
+            status: ProjectStatus::Active,
+            start_date: Some(d(2026, 12, 11)),
+            end_date: None,
+            description: None,
+        },
+        vec![RawProjectBudgetCap {
+            project: "Trip".into(),
+            currency: "AUD".into(),
+            target: dec("2000.00"),
+        }],
+    )
+    .unwrap();
+    assert!(fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML))
+        .unwrap()
+        .starts_with("schema_version = 1\nstart_date = 2026-12-11\n"));
+
+    mgr.upsert_project_budget_cap(RawProjectBudgetCap {
+        project: "Trip".into(),
+        currency: "AUD".into(),
+        target: dec("2500.00"),
+    })
+    .unwrap();
+    assert_eq!(
+        parse_budget_envelopes_file(
+            &fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap()
+        )
+        .unwrap()
+        .start_date,
+        Some(d(2026, 12, 11))
+    );
+
+    mgr.delete_project_budget_cap("Trip", "AUD").unwrap();
+    assert_eq!(
+        parse_budget_envelopes_file(
+            &fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap()
+        )
+        .unwrap()
+        .start_date,
+        Some(d(2026, 12, 11))
+    );
+
+    let temp_env_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Temp".into(),
+            project: None,
+            currency: "AUD".into(),
+            categories: vec![],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: None,
+                end: None,
+            },
+            target: dec("100"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+    mgr.delete_budget_envelope(temp_env_id).unwrap();
+
+    let trip_env_id = eid(mgr
+        .upsert_budget_envelope(RawBudgetEnvelope {
+            id: EntityId::UNASSIGNED,
+            name: "Trip Dining".into(),
+            project: Some("Trip".into()),
+            currency: "AUD".into(),
+            categories: vec!["Expenses:Food".into()],
+            match_all_outflows: false,
+            cadence: BudgetCadence::Total {
+                start: None,
+                end: None,
+            },
+            target: dec("500"),
+            rollover: true,
+            archived: false,
+            archived_at: None,
+        })
+        .unwrap()
+        .entity_id
+        .unwrap());
+    assert_ne!(temp_env_id, trip_env_id);
+
+    mgr.close_project(
+        "Trip",
+        ProjectStatus::Completed,
+        Some(d(2026, 12, 12)),
+        d(2026, 12, 12),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        parse_budget_envelopes_file(
+            &fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap()
+        )
+        .unwrap()
+        .start_date,
+        Some(d(2026, 12, 11))
+    );
+
+    // Transaction introducing a brand-new account triggers prepare_transaction_catalog_write rebuild:
+    // budget_start_date MUST remain intact in memory!
+    mgr.create_transaction(RawTransaction {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 12, 11),
+        kind: TransactionKind::Standard,
+        status: TransactionStatus::Cleared,
+        seq: None,
+        project: None,
+        tags: vec![],
+        memo: "New coffee category".into(),
+        postings: vec![
+            RawPosting {
+                account: "Expenses:Coffee".into(),
+                amount: pamt("6.50"),
+                currency: "AUD".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+            RawPosting {
+                account: "Assets:Bank:AUD".into(),
+                amount: pamt("-6.50"),
+                currency: "AUD".into(),
+                payee: None,
+                tags: vec![],
+                links: vec![],
+                memo: None,
+                auto_trading: false,
+            },
+        ],
+    })
+    .unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_start_date()).unwrap(),
+        Some(d(2026, 12, 11))
+    );
+
+    // 4. set_budget_start_date undo/redo + None omission + disk reopen + legacy file without start_date
+    let bytes_dec11 = fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    mgr.set_budget_start_date(Some(d(2026, 12, 1))).unwrap();
+    let snap_dec01 = mgr
+        .with_ledger(|l| evaluate_budgets(l, d(2026, 12, 11)).unwrap())
+        .unwrap();
+    assert_eq!(
+        snap_dec01.pools["AUD"].unbudgeted_outflow_total,
+        dec("72473.50")
+    );
+
+    mgr.set_budget_start_date(None).unwrap();
+    let cleared_toml = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
+    assert!(!cleared_toml.contains("start_date"));
+    assert_eq!(mgr.with_ledger(|l| l.budget_start_date()).unwrap(), None);
+
+    // Undo clear -> restores 2026-12-01; Undo again -> restores exact 2026-12-11 bytes
+    mgr.undo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_start_date()).unwrap(),
+        Some(d(2026, 12, 1))
+    );
+    mgr.undo().unwrap();
+    assert_eq!(
+        fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap(),
+        bytes_dec11
+    );
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_start_date()).unwrap(),
+        Some(d(2026, 12, 11))
+    );
+    mgr.redo().unwrap();
+    assert_eq!(
+        mgr.with_ledger(|l| l.budget_start_date()).unwrap(),
+        Some(d(2026, 12, 1))
+    );
+
+    drop(mgr);
+
+    // Reopen from disk preserves start_date = 2026-12-01
+    {
+        let reopened = WorkspaceManager::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened.with_ledger(|l| l.budget_start_date()).unwrap(),
+            Some(d(2026, 12, 1))
+        );
+    }
+
+    // Legacy envelopes.toml without start_date loads cleanly with None
+    fs::write(dir.path().join(BUDGET_ENVELOPES_TOML), &cleared_toml).unwrap();
+    let legacy_reopened = WorkspaceManager::open(dir.path()).unwrap();
+    assert!(legacy_reopened.is_valid());
+    assert_eq!(legacy_reopened.with_ledger(|l| l.budget_start_date()).unwrap(), None);
 }

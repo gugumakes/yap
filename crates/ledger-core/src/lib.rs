@@ -10,6 +10,7 @@
 //! - [`index`]: Euler-tour `AccountTree`, multi-dimensional inverted indexes (`RoaringBitmap`), monthly `Arc` checkpoints, `nucleo-matcher` fuzzy search.
 //! - [`display`]: Raw-to-display sign conversion (`NetWorth = Assets_raw + Liabilities_raw`), read-only display-currency FX valuation (`Complete | Stale | Partial | Unvalued`).
 
+pub mod budget;
 pub mod decimal;
 pub mod display;
 pub mod id;
@@ -17,6 +18,15 @@ pub mod index;
 pub mod ledger;
 pub mod model;
 
+pub use budget::{
+    cadence_period_at, evaluate_budgets, evaluate_budgets_with_overrides,
+    evaluate_project_close_sweep_snapshot, is_valid_persisted_date, periodic_index_and_bounds,
+    resolve_total_cadence_bounds, BudgetCadence, BudgetSnapshot, CurrencyBudgetPool,
+    EnvelopeEvaluation, ProjectBudgetCurrencySummary, ProjectBudgetEvaluation,
+    RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap, UnbudgetedOutflowItem,
+    MAX_CADENCE_DAYS, MAX_CADENCE_MONTHS, MAX_CADENCE_WEEKS, MAX_CADENCE_YEARS, MAX_PERSISTED_YEAR,
+    MIN_PERSISTED_YEAR,
+};
 pub use decimal::{DecimalError, ExactDecimal, PostingAmount, WireDecimal, MAX_SCALE};
 pub use display::{
     balance_to_display_sign, compute_net_worth, compute_overview, reconcile_difference_valuation,

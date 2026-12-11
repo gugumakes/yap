@@ -8,6 +8,7 @@
 
 import type { DemoHealthMode, DemoLedgerBackend } from './mockBackend';
 import type {
+  AccountOnBudgetUpdateDto,
   AccountRootType,
   AccountTreeNodeDto,
   ActivityAnalyticsDto,
@@ -16,7 +17,13 @@ import type {
   AutoBalanceRequest,
   AutocompleteCatalogDto,
   BatchMutationResultDto,
+  BudgetAllocationDto,
+  BudgetAllocationFilterDto,
+  BudgetCadence,
+  BudgetEnvelopeEvaluationDto,
+  BudgetOverviewDto,
   CashflowAnalyticsDto,
+  CloseProjectInputDto,
   CreateBalanceAssertionInput,
   CreateTransactionsBatchInput,
   EntityId,
@@ -31,6 +38,9 @@ import type {
   NetWorthAnalyticsDto,
   NetWorthGroupBy,
   OverviewDto,
+  PreviewCloseProjectInputDto,
+  ProjectBudgetCapDto,
+  RawProjectDto,
   RegisterArchiveIndexDto,
   RegisterArchiveIndexRequest,
   RegisterFilter,
@@ -40,6 +50,9 @@ import type {
   SnapshotPublishedEvent,
   SyncFxRatesResultDto,
   UndoRedoResultDto,
+  UpsertBudgetAllocationInput,
+  UpsertBudgetEnvelopeInput,
+  UpsertProjectWithCapsInputDto,
   UpsertTransactionInput,
   WorkspaceHealthDto,
   WorkspaceSummaryDto,
@@ -86,6 +99,21 @@ export const TAURI_IPC_COMMANDS = {
   resolveGitConflict: 'resolve_git_conflict',
   openWorkspaceInTerminal: 'open_workspace_in_terminal',
   openWorkspaceInFolder: 'open_workspace_in_folder',
+  getBudgetOverview: 'get_budget_overview',
+  getBudgetAllocations: 'get_budget_allocations',
+  upsertProject: 'upsert_project',
+  upsertProjectWithCaps: 'upsert_project_with_caps',
+  previewCloseProject: 'preview_close_project',
+  closeProject: 'close_project',
+  setAccountsOnBudget: 'set_accounts_on_budget',
+  setBudgetStartDate: 'set_budget_start_date',
+  upsertBudgetEnvelope: 'upsert_budget_envelope',
+  deleteBudgetEnvelope: 'delete_budget_envelope',
+  upsertProjectBudgetCap: 'upsert_project_budget_cap',
+  deleteProjectBudgetCap: 'delete_project_budget_cap',
+  upsertBudgetAllocation: 'upsert_budget_allocation',
+  deleteBudgetAllocation: 'delete_budget_allocation',
+  createBudgetAllocationsBatch: 'create_budget_allocations_batch',
 } as const;
 
 export const TAURI_IPC_EVENTS = {
@@ -289,6 +317,171 @@ export class TauriLedgerClient implements LedgerApi {
 
   openWorkspaceInFolder(): Promise<void> {
     return this.invokeCmd(TAURI_IPC_COMMANDS.openWorkspaceInFolder);
+  }
+
+  getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getBudgetOverview, {
+      asOfDate: params?.asOfDate ?? null,
+    });
+  }
+
+  getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getBudgetAllocations, {
+      filter: filter ?? null,
+    });
+  }
+
+  upsertProject(input: RawProjectDto): Promise<MutationResultDto> {
+    const cleanInput: RawProjectDto = {
+      name: input.name,
+      status: input.status,
+      startDate: input.startDate ?? null,
+      endDate: input.endDate ?? null,
+      description: input.description ?? null,
+    };
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProject, { input: cleanInput });
+  }
+
+  upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto> {
+    const cleanInput: UpsertProjectWithCapsInputDto = {
+      project: {
+        name: input.project.name,
+        status: input.project.status,
+        startDate: input.project.startDate ?? null,
+        endDate: input.project.endDate ?? null,
+        description: input.project.description ?? null,
+      },
+      caps: input.caps.map((c) => ({
+        project: c.project,
+        currency: c.currency,
+        target: c.target,
+      })),
+    };
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProjectWithCaps, { input: cleanInput });
+  }
+
+  previewCloseProject(input: PreviewCloseProjectInputDto): Promise<BudgetEnvelopeEvaluationDto[]> {
+    const cleanInput: PreviewCloseProjectInputDto = {
+      name: input.name,
+      closeDate: input.closeDate,
+      endDate: input.endDate ?? null,
+    };
+    return this.invokeCmd(TAURI_IPC_COMMANDS.previewCloseProject, { input: cleanInput });
+  }
+
+  closeProject(input: CloseProjectInputDto): Promise<MutationResultDto> {
+    const cleanInput: CloseProjectInputDto = {
+      name: input.name,
+      status: input.status,
+      endDate: input.endDate ?? null,
+      closeDate: input.closeDate,
+      sweepRemainingBalances: input.sweepRemainingBalances ?? false,
+    };
+    return this.invokeCmd(TAURI_IPC_COMMANDS.closeProject, { input: cleanInput });
+  }
+
+  setAccountsOnBudget(
+    updates: AccountOnBudgetUpdateDto[],
+    budgetStartDate?: IsoDate | null,
+  ): Promise<MutationResultDto> {
+    const cleanUpdates: AccountOnBudgetUpdateDto[] = updates.map((u) => ({
+      name: u.name,
+      onBudget: u.onBudget,
+    }));
+    return this.invokeCmd(TAURI_IPC_COMMANDS.setAccountsOnBudget, {
+      updates: cleanUpdates,
+      budgetStartDate: budgetStartDate ?? null,
+    });
+  }
+
+  setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.setBudgetStartDate, {
+      startDate: startDate ?? null,
+    });
+  }
+
+  upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto> {
+    const cleanCadence: BudgetCadence =
+      input.cadence.kind === 'total'
+        ? {
+            kind: 'total',
+            start: input.cadence.start ?? null,
+            end: input.cadence.end ?? null,
+          }
+        : {
+            kind: input.cadence.kind,
+            count: input.cadence.count,
+            anchor: input.cadence.anchor,
+          };
+    const cleanInput: UpsertBudgetEnvelopeInput = {
+      id: input.id ?? null,
+      name: input.name,
+      project: input.project ?? null,
+      currency: input.currency,
+      categories: [...input.categories],
+      matchAllOutflows: input.matchAllOutflows,
+      cadence: cleanCadence,
+      target: input.target,
+      rollover: input.rollover,
+      archived: input.archived,
+      ...(input.archivedAt !== undefined && input.archivedAt !== null
+        ? { archivedAt: input.archivedAt }
+        : {}),
+    };
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetEnvelope, { input: cleanInput });
+  }
+
+  deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteBudgetEnvelope, { id });
+  }
+
+  upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto> {
+    const cleanInput: ProjectBudgetCapDto = {
+      project: input.project,
+      currency: input.currency,
+      target: input.target,
+    };
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProjectBudgetCap, { input: cleanInput });
+  }
+
+  deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteProjectBudgetCap, { project, currency });
+  }
+
+  upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto> {
+    const cleanInput: UpsertBudgetAllocationInput = {
+      id: input.id ?? null,
+      date: input.date,
+      currency: input.currency,
+      fromEnvelope: input.fromEnvelope ?? null,
+      toEnvelope: input.toEnvelope ?? null,
+      amount: input.amount,
+      memo: input.memo ?? null,
+    };
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetAllocation, { input: cleanInput });
+  }
+
+  deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteBudgetAllocation, { id });
+  }
+
+  createBudgetAllocationsBatch(params: {
+    allocations: UpsertBudgetAllocationInput[];
+    description?: string | null;
+  }): Promise<BatchMutationResultDto> {
+    const cleanAllocations: UpsertBudgetAllocationInput[] = params.allocations.map((a) => ({
+      id: a.id ?? null,
+      date: a.date,
+      currency: a.currency,
+      fromEnvelope: a.fromEnvelope ?? null,
+      toEnvelope: a.toEnvelope ?? null,
+      amount: a.amount,
+      memo: a.memo ?? null,
+    }));
+    return this.invokeCmd(TAURI_IPC_COMMANDS.createBudgetAllocationsBatch, {
+      allocations: cleanAllocations,
+      description: params.description ?? null,
+    });
   }
 
   async subscribeEvents(handlers: {
@@ -526,6 +719,72 @@ export class LazyDemoLedgerClient implements LedgerApi {
 
   openWorkspaceInFolder(): Promise<void> {
     return this.call((b) => b.openWorkspaceInFolder());
+  }
+
+  getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
+    return this.call((b) => b.getBudgetOverview(params));
+  }
+
+  getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]> {
+    return this.call((b) => b.getBudgetAllocations(filter));
+  }
+
+  upsertProject(input: RawProjectDto): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertProject(input));
+  }
+
+  upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertProjectWithCaps(input));
+  }
+
+  previewCloseProject(input: PreviewCloseProjectInputDto): Promise<BudgetEnvelopeEvaluationDto[]> {
+    return this.call((b) => b.previewCloseProject(input));
+  }
+
+  closeProject(input: CloseProjectInputDto): Promise<MutationResultDto> {
+    return this.call((b) => b.closeProject(input));
+  }
+
+  setAccountsOnBudget(
+    updates: AccountOnBudgetUpdateDto[],
+    budgetStartDate?: IsoDate | null,
+  ): Promise<MutationResultDto> {
+    return this.call((b) => b.setAccountsOnBudget(updates, budgetStartDate));
+  }
+
+  setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto> {
+    return this.call((b) => b.setBudgetStartDate(startDate));
+  }
+
+  upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertBudgetEnvelope(input));
+  }
+
+  deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteBudgetEnvelope(id));
+  }
+
+  upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertProjectBudgetCap(input));
+  }
+
+  deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteProjectBudgetCap(project, currency));
+  }
+
+  upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertBudgetAllocation(input));
+  }
+
+  deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteBudgetAllocation(id));
+  }
+
+  createBudgetAllocationsBatch(params: {
+    allocations: UpsertBudgetAllocationInput[];
+    description?: string | null;
+  }): Promise<BatchMutationResultDto> {
+    return this.call((b) => b.createBudgetAllocationsBatch(params));
   }
 
   subscribeEvents(handlers: {

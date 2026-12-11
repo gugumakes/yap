@@ -5,6 +5,11 @@ use std::io;
 use std::path::Path;
 
 use chrono::NaiveDate;
+use ledger_core::budget::{
+    is_valid_persisted_date, BudgetCadence, RawBudgetAllocation, RawBudgetEnvelope,
+    RawProjectBudgetCap, MAX_CADENCE_DAYS, MAX_CADENCE_MONTHS, MAX_CADENCE_WEEKS,
+    MAX_CADENCE_YEARS,
+};
 use ledger_core::decimal::{ExactDecimal, PostingAmount};
 use ledger_core::id::{EntityId, MAX_SAFE_JS_INT};
 use ledger_core::model::{
@@ -19,15 +24,18 @@ use crate::atomic::sha256_bytes;
 use crate::conflict::resolve_contained_path;
 use crate::error::{WorkspaceError, WorkspaceResult};
 use crate::schema::{
-    journal_rel_path_for_date, parse_canonical_journal_month, parse_canonical_prices_year,
-    prices_rel_path_for_date, AccountsFile, JournalFile, LedgerData, PricesFile, ProjectsFile,
-    RawWorkspaceData, TagsFile, WorkspaceConfig, CURRENT_SCHEMA_VERSION,
+    budget_allocations_rel_path_for_date, journal_rel_path_for_date,
+    parse_canonical_budget_allocations_year, parse_canonical_journal_month,
+    parse_canonical_prices_year, prices_rel_path_for_date, AccountsFile, BudgetAllocationsFile,
+    BudgetEnvelopesFile, JournalFile, LedgerData, PricesFile, ProjectsFile, RawWorkspaceData,
+    TagsFile, WorkspaceConfig, CURRENT_SCHEMA_VERSION,
 };
 
 pub const WORKSPACE_TOML: &str = "workspace.toml";
 pub const ACCOUNTS_TOML: &str = "accounts.toml";
 pub const PROJECTS_TOML: &str = "metadata/projects.toml";
 pub const TAGS_TOML: &str = "metadata/tags.toml";
+pub const BUDGET_ENVELOPES_TOML: &str = "budgets/envelopes.toml";
 
 /// Validate an exact decimal string (`^-?\d+(\.\d{1,18})?$`) without any floating point parsing.
 pub fn validate_exact_decimal_str(s: &str, file: &str, field: &str) -> WorkspaceResult<()> {
@@ -223,6 +231,294 @@ pub fn validate_price_record_for_codec(pr: &RawFxRate, file: &str) -> WorkspaceR
     Ok(())
 }
 
+fn validate_persisted_date_for_codec(
+    d: NaiveDate,
+    file: &str,
+    field: &str,
+) -> WorkspaceResult<()> {
+    if !is_valid_persisted_date(d) {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("{field} `{d}` must have year in 0001..=9999"),
+        });
+    }
+    Ok(())
+}
+
+/// Validate a `RawProject` against canonical codec rules BEFORE committing to disk.
+pub fn validate_project_record_for_codec(proj: &RawProject, file: &str) -> WorkspaceResult<()> {
+    if proj.name.is_empty() || proj.name.trim() != proj.name {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("invalid project name `{}`", proj.name),
+        });
+    }
+    if let Some(sd) = proj.start_date {
+        validate_persisted_date_for_codec(sd, file, &format!("project[{}].start_date", proj.name))?;
+    }
+    if let Some(ed) = proj.end_date {
+        validate_persisted_date_for_codec(ed, file, &format!("project[{}].end_date", proj.name))?;
+    }
+    if let (Some(sd), Some(ed)) = (proj.start_date, proj.end_date) {
+        if ed < sd {
+            return Err(WorkspaceError::SchemaValidation {
+                file: file.to_string(),
+                message: format!(
+                    "project `{}` end_date ({ed}) must not be before start_date ({sd})",
+                    proj.name
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Validate a `RawProjectBudgetCap` against all canonical codec rules BEFORE committing to disk.
+pub fn validate_project_budget_cap_for_codec(
+    cap: &RawProjectBudgetCap,
+    file: &str,
+) -> WorkspaceResult<()> {
+    if cap.project.is_empty() || cap.project.trim() != cap.project {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "project_cap.project `{}` must be non-empty without surrounding whitespace",
+                cap.project
+            ),
+        });
+    }
+    validate_currency_for_codec(&cap.currency, file, "project_cap.currency")?;
+    if cap.target.is_negative() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "project_cap[{} / {}].target `{}` must be >= 0",
+                cap.project, cap.currency, cap.target
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Validate a `RawBudgetEnvelope` against all canonical codec rules BEFORE committing to disk.
+pub fn validate_budget_envelope_for_codec(
+    env: &RawBudgetEnvelope,
+    file: &str,
+) -> WorkspaceResult<()> {
+    validate_entity_id(env.id, file, "envelope")?;
+    if env.name.is_empty() || env.name.trim() != env.name {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "envelope[{}].name `{}` must be non-empty without surrounding whitespace",
+                env.id, env.name
+            ),
+        });
+    }
+    if let Some(ref proj) = env.project {
+        if proj.is_empty() || proj.trim() != proj {
+            return Err(WorkspaceError::SchemaValidation {
+                file: file.to_string(),
+                message: format!(
+                    "envelope[{}].project `{proj}` must be non-empty without surrounding whitespace",
+                    env.id
+                ),
+            });
+        }
+    }
+    validate_currency_for_codec(
+        &env.currency,
+        file,
+        &format!("envelope[{}].currency", env.id),
+    )?;
+    if env.target.is_negative() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "envelope[{}].target `{}` must be >= 0",
+                env.id, env.target
+            ),
+        });
+    }
+    if env.match_all_outflows && !env.categories.is_empty() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "envelope[{}] with match_all_outflows = true must have empty categories",
+                env.id
+            ),
+        });
+    }
+    for (i, cat) in env.categories.iter().enumerate() {
+        if cat.is_empty() || cat.trim() != cat || cat.split(':').any(|s| s.trim().is_empty()) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: file.to_string(),
+                message: format!(
+                    "envelope[{}].categories[{i}] `{cat}` is not a valid account prefix",
+                    env.id
+                ),
+            });
+        }
+    }
+    if !env.archived && env.archived_at.is_some() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "envelope[{}].archived_at cannot be set when archived = false",
+                env.id
+            ),
+        });
+    }
+    if let Some(ad) = env.archived_at {
+        validate_persisted_date_for_codec(ad, file, &format!("envelope[{}].archived_at", env.id))?;
+    }
+    match env.cadence {
+        BudgetCadence::Total { start, end } => {
+            if let Some(s) = start {
+                validate_persisted_date_for_codec(
+                    s,
+                    file,
+                    &format!("envelope[{}].cadence.start", env.id),
+                )?;
+            }
+            if let Some(e) = end {
+                validate_persisted_date_for_codec(
+                    e,
+                    file,
+                    &format!("envelope[{}].cadence.end", env.id),
+                )?;
+            }
+            if let (Some(s), Some(e)) = (start, end) {
+                if s > e {
+                    return Err(WorkspaceError::SchemaValidation {
+                        file: file.to_string(),
+                        message: format!(
+                            "envelope[{}].cadence start ({s}) must not be after end ({e})",
+                            env.id
+                        ),
+                    });
+                }
+            }
+        }
+        BudgetCadence::Days { count, anchor } => {
+            if !(1..=MAX_CADENCE_DAYS).contains(&count) {
+                return Err(WorkspaceError::SchemaValidation {
+                    file: file.to_string(),
+                    message: format!(
+                        "envelope[{}].cadence Days count must be in 1..={MAX_CADENCE_DAYS} (got {count})",
+                        env.id
+                    ),
+                });
+            }
+            validate_persisted_date_for_codec(
+                anchor,
+                file,
+                &format!("envelope[{}].cadence.anchor", env.id),
+            )?;
+        }
+        BudgetCadence::Weeks { count, anchor } => {
+            if !(1..=MAX_CADENCE_WEEKS).contains(&count) {
+                return Err(WorkspaceError::SchemaValidation {
+                    file: file.to_string(),
+                    message: format!(
+                        "envelope[{}].cadence Weeks count must be in 1..={MAX_CADENCE_WEEKS} (got {count})",
+                        env.id
+                    ),
+                });
+            }
+            validate_persisted_date_for_codec(
+                anchor,
+                file,
+                &format!("envelope[{}].cadence.anchor", env.id),
+            )?;
+        }
+        BudgetCadence::Months { count, anchor } => {
+            if !(1..=MAX_CADENCE_MONTHS).contains(&count) {
+                return Err(WorkspaceError::SchemaValidation {
+                    file: file.to_string(),
+                    message: format!(
+                        "envelope[{}].cadence Months count must be in 1..={MAX_CADENCE_MONTHS} (got {count})",
+                        env.id
+                    ),
+                });
+            }
+            validate_persisted_date_for_codec(
+                anchor,
+                file,
+                &format!("envelope[{}].cadence.anchor", env.id),
+            )?;
+        }
+        BudgetCadence::Years { count, anchor } => {
+            if !(1..=MAX_CADENCE_YEARS).contains(&count) {
+                return Err(WorkspaceError::SchemaValidation {
+                    file: file.to_string(),
+                    message: format!(
+                        "envelope[{}].cadence Years count must be in 1..={MAX_CADENCE_YEARS} (got {count})",
+                        env.id
+                    ),
+                });
+            }
+            validate_persisted_date_for_codec(
+                anchor,
+                file,
+                &format!("envelope[{}].cadence.anchor", env.id),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Validate a `RawBudgetAllocation` against all canonical codec rules BEFORE committing to disk.
+pub fn validate_budget_allocation_for_codec(
+    alloc: &RawBudgetAllocation,
+    file: &str,
+) -> WorkspaceResult<()> {
+    validate_entity_id(alloc.id, file, "allocation")?;
+    validate_persisted_date_for_codec(alloc.date, file, &format!("allocation[{}].date", alloc.id))?;
+    validate_currency_for_codec(
+        &alloc.currency,
+        file,
+        &format!("allocation[{}].currency", alloc.id),
+    )?;
+    if !alloc.amount.is_positive() {
+        return Err(WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!(
+                "allocation[{}].amount `{}` must be strictly positive",
+                alloc.id, alloc.amount
+            ),
+        });
+    }
+    match (alloc.from_envelope, alloc.to_envelope) {
+        (None, None) => {
+            return Err(WorkspaceError::SchemaValidation {
+                file: file.to_string(),
+                message: format!(
+                    "allocation[{}] must set at least one of from_envelope or to_envelope",
+                    alloc.id
+                ),
+            });
+        }
+        (Some(from_id), Some(to_id)) if from_id == to_id => {
+            return Err(WorkspaceError::SchemaValidation {
+                file: file.to_string(),
+                message: format!(
+                    "allocation[{}] from_envelope and to_envelope cannot both be {from_id}",
+                    alloc.id
+                ),
+            });
+        }
+        _ => {}
+    }
+    if let Some(from_id) = alloc.from_envelope {
+        validate_entity_id(from_id, file, "allocation.from_envelope")?;
+    }
+    if let Some(to_id) = alloc.to_envelope {
+        validate_entity_id(to_id, file, "allocation.to_envelope")?;
+    }
+    Ok(())
+}
+
 fn validate_schema_version(v: u32, file: &str) -> WorkspaceResult<()> {
     if v != CURRENT_SCHEMA_VERSION {
         return Err(WorkspaceError::SchemaValidation {
@@ -294,6 +590,18 @@ fn req_entity_id(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> Workspa
     })
 }
 
+fn opt_entity_id(
+    tbl: &toml::Table,
+    key: &str,
+    file: &str,
+    ctx: &str,
+) -> WorkspaceResult<Option<EntityId>> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(_) => req_entity_id(tbl, key, file, ctx).map(Some),
+    }
+}
+
 fn opt_i64(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<Option<i64>> {
     match tbl.get(key) {
         None => Ok(None),
@@ -308,8 +616,18 @@ fn opt_i64(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResu
 }
 
 fn opt_bool(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<bool> {
+    opt_bool_default(tbl, key, false, file, ctx)
+}
+
+fn opt_bool_default(
+    tbl: &toml::Table,
+    key: &str,
+    default: bool,
+    file: &str,
+    ctx: &str,
+) -> WorkspaceResult<bool> {
     match tbl.get(key) {
-        None => Ok(false),
+        None => Ok(default),
         Some(val) => val.as_bool().ok_or_else(|| WorkspaceError::TomlParse {
             file: file.to_string(),
             message: format!("expected boolean for `{key}` in {ctx}"),
@@ -386,12 +704,15 @@ fn parse_toml_local_date(val: &Value, file: &str, field: &str) -> WorkspaceResul
         file: file.to_string(),
         message: format!("missing date component in TOML datetime for `{field}`"),
     })?;
-    NaiveDate::from_ymd_opt(d.year as i32, d.month as u32, d.day as u32).ok_or_else(|| {
-        WorkspaceError::TomlParse {
-            file: file.to_string(),
-            message: format!("invalid calendar date `{d}` for `{field}`"),
-        }
-    })
+    let parsed =
+        NaiveDate::from_ymd_opt(d.year as i32, d.month as u32, d.day as u32).ok_or_else(|| {
+            WorkspaceError::TomlParse {
+                file: file.to_string(),
+                message: format!("invalid calendar date `{d}` for `{field}`"),
+            }
+        })?;
+    validate_persisted_date_for_codec(parsed, file, field)?;
+    Ok(parsed)
 }
 
 fn req_date(tbl: &toml::Table, key: &str, file: &str, ctx: &str) -> WorkspaceResult<NaiveDate> {
@@ -586,7 +907,7 @@ pub fn parse_accounts_file(content: &str) -> WorkspaceResult<AccountsFile> {
         let ctx = format!("account[{idx}]");
         reject_unknown_keys(
             tbl,
-            &["name", "type", "open", "close", "currencies"],
+            &["name", "type", "open", "close", "currencies", "on_budget"],
             ACCOUNTS_TOML,
             &ctx,
         )?;
@@ -622,12 +943,23 @@ pub fn parse_accounts_file(content: &str) -> WorkspaceResult<AccountsFile> {
                 validate_currency_for_codec(c, ACCOUNTS_TOML, &format!("{ctx}.currencies"))?;
             }
         }
+        let on_budget = opt_bool(tbl, "on_budget", ACCOUNTS_TOML, &ctx)?;
+        if on_budget && !matches!(root_type, AccountType::Assets | AccountType::Liabilities) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: ACCOUNTS_TOML.to_string(),
+                message: format!(
+                    "account `{name}` of type `{}` cannot set `on_budget = true` (only `assets` and `liabilities` may be on-budget)",
+                    root_type.as_str()
+                ),
+            });
+        }
         accounts.push(RawAccount {
             name,
             root_type,
             open_date,
             close_date,
             allowed_currencies,
+            on_budget,
         });
     }
     Ok(AccountsFile {
@@ -707,16 +1039,15 @@ fn parse_projects_with_legacy_names(
         let start_date = opt_date(tbl, "start_date", PROJECTS_TOML, &ctx)?;
         let end_date = opt_date(tbl, "end_date", PROJECTS_TOML, &ctx)?;
         let description = opt_str(tbl, "description", PROJECTS_TOML, &ctx)?;
-        entries.push((
-            slug,
-            RawProject {
-                name,
-                status,
-                start_date,
-                end_date,
-                description,
-            },
-        ));
+        let raw_proj = RawProject {
+            name,
+            status,
+            start_date,
+            end_date,
+            description,
+        };
+        validate_project_record_for_codec(&raw_proj, PROJECTS_TOML)?;
+        entries.push((slug, raw_proj));
     }
 
     let mut aliases = BTreeMap::new();
@@ -944,6 +1275,226 @@ pub fn parse_prices_file(content: &str, rel_path: &str) -> WorkspaceResult<Price
     })
 }
 
+fn parse_budget_cadence(
+    tbl: &toml::Table,
+    file: &str,
+    ctx: &str,
+) -> WorkspaceResult<BudgetCadence> {
+    let cval = tbl.get("cadence").ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("missing required field `cadence` in {ctx}"),
+    })?;
+    let ctbl = cval.as_table().ok_or_else(|| WorkspaceError::TomlParse {
+        file: file.to_string(),
+        message: format!("expected table for `{ctx}.cadence`"),
+    })?;
+    let cctx = format!("{ctx}.cadence");
+    let kind = req_str(ctbl, "kind", file, &cctx)?;
+    match kind.as_str() {
+        "total" => {
+            reject_unknown_keys(ctbl, &["kind", "start", "end"], file, &cctx)?;
+            Ok(BudgetCadence::Total {
+                start: opt_date(ctbl, "start", file, &cctx)?,
+                end: opt_date(ctbl, "end", file, &cctx)?,
+            })
+        }
+        "days" => {
+            reject_unknown_keys(ctbl, &["kind", "count", "anchor"], file, &cctx)?;
+            Ok(BudgetCadence::Days {
+                count: req_u32(ctbl, "count", file, &cctx)?,
+                anchor: req_date(ctbl, "anchor", file, &cctx)?,
+            })
+        }
+        "weeks" => {
+            reject_unknown_keys(ctbl, &["kind", "count", "anchor"], file, &cctx)?;
+            Ok(BudgetCadence::Weeks {
+                count: req_u32(ctbl, "count", file, &cctx)?,
+                anchor: req_date(ctbl, "anchor", file, &cctx)?,
+            })
+        }
+        "months" => {
+            reject_unknown_keys(ctbl, &["kind", "count", "anchor"], file, &cctx)?;
+            Ok(BudgetCadence::Months {
+                count: req_u32(ctbl, "count", file, &cctx)?,
+                anchor: req_date(ctbl, "anchor", file, &cctx)?,
+            })
+        }
+        "years" => {
+            reject_unknown_keys(ctbl, &["kind", "count", "anchor"], file, &cctx)?;
+            Ok(BudgetCadence::Years {
+                count: req_u32(ctbl, "count", file, &cctx)?,
+                anchor: req_date(ctbl, "anchor", file, &cctx)?,
+            })
+        }
+        other => Err(WorkspaceError::TomlParse {
+            file: file.to_string(),
+            message: format!(
+                "invalid cadence kind `{other}` in {cctx}, expected one of: total, days, weeks, months, years"
+            ),
+        }),
+    }
+}
+
+pub fn parse_budget_envelopes_file(content: &str) -> WorkspaceResult<BudgetEnvelopesFile> {
+    let root = parse_root_table(content, BUDGET_ENVELOPES_TOML)?;
+    reject_unknown_keys(
+        &root,
+        &["schema_version", "start_date", "project_cap", "envelope"],
+        BUDGET_ENVELOPES_TOML,
+        BUDGET_ENVELOPES_TOML,
+    )?;
+    let schema_version = req_u32(
+        &root,
+        "schema_version",
+        BUDGET_ENVELOPES_TOML,
+        BUDGET_ENVELOPES_TOML,
+    )?;
+    validate_schema_version(schema_version, BUDGET_ENVELOPES_TOML)?;
+    let start_date = opt_date(&root, "start_date", BUDGET_ENVELOPES_TOML, BUDGET_ENVELOPES_TOML)?;
+
+    let mut project_caps = Vec::new();
+    let mut seen_caps = BTreeSet::new();
+    for (idx, tbl) in opt_table_array(&root, "project_cap", BUDGET_ENVELOPES_TOML)?
+        .into_iter()
+        .enumerate()
+    {
+        let ctx = format!("project_cap[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &["project", "currency", "target"],
+            BUDGET_ENVELOPES_TOML,
+            &ctx,
+        )?;
+        let cap = RawProjectBudgetCap {
+            project: req_str(tbl, "project", BUDGET_ENVELOPES_TOML, &ctx)?,
+            currency: req_str(tbl, "currency", BUDGET_ENVELOPES_TOML, &ctx)?,
+            target: req_exact_decimal(tbl, "target", BUDGET_ENVELOPES_TOML, &ctx)?,
+        };
+        validate_project_budget_cap_for_codec(&cap, BUDGET_ENVELOPES_TOML)?;
+        if !seen_caps.insert((cap.project.clone(), cap.currency.clone())) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: BUDGET_ENVELOPES_TOML.to_string(),
+                message: format!(
+                    "duplicate project_cap for project `{}` and currency `{}`",
+                    cap.project, cap.currency
+                ),
+            });
+        }
+        project_caps.push(cap);
+    }
+
+    let mut envelopes = Vec::new();
+    let mut seen_ids = BTreeSet::new();
+    for (idx, tbl) in opt_table_array(&root, "envelope", BUDGET_ENVELOPES_TOML)?
+        .into_iter()
+        .enumerate()
+    {
+        let ctx = format!("envelope[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &[
+                "id",
+                "name",
+                "project",
+                "currency",
+                "categories",
+                "match_all_outflows",
+                "cadence",
+                "target",
+                "rollover",
+                "archived",
+                "archived_at",
+            ],
+            BUDGET_ENVELOPES_TOML,
+            &ctx,
+        )?;
+        let env = RawBudgetEnvelope {
+            id: req_entity_id(tbl, "id", BUDGET_ENVELOPES_TOML, &ctx)?,
+            name: req_str(tbl, "name", BUDGET_ENVELOPES_TOML, &ctx)?,
+            project: opt_str(tbl, "project", BUDGET_ENVELOPES_TOML, &ctx)?,
+            currency: req_str(tbl, "currency", BUDGET_ENVELOPES_TOML, &ctx)?,
+            categories: opt_str_vec(tbl, "categories", BUDGET_ENVELOPES_TOML, &ctx)?
+                .unwrap_or_default(),
+            match_all_outflows: opt_bool(tbl, "match_all_outflows", BUDGET_ENVELOPES_TOML, &ctx)?,
+            cadence: parse_budget_cadence(tbl, BUDGET_ENVELOPES_TOML, &ctx)?,
+            target: req_exact_decimal(tbl, "target", BUDGET_ENVELOPES_TOML, &ctx)?,
+            rollover: opt_bool_default(tbl, "rollover", true, BUDGET_ENVELOPES_TOML, &ctx)?,
+            archived: opt_bool(tbl, "archived", BUDGET_ENVELOPES_TOML, &ctx)?,
+            archived_at: opt_date(tbl, "archived_at", BUDGET_ENVELOPES_TOML, &ctx)?,
+        };
+        validate_budget_envelope_for_codec(&env, BUDGET_ENVELOPES_TOML)?;
+        if !seen_ids.insert(env.id) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: BUDGET_ENVELOPES_TOML.to_string(),
+                message: format!("duplicate envelope id `{}`", env.id),
+            });
+        }
+        envelopes.push(env);
+    }
+
+    Ok(BudgetEnvelopesFile {
+        schema_version,
+        start_date,
+        project_caps,
+        envelopes,
+    })
+}
+
+pub fn parse_budget_allocations_file(
+    content: &str,
+    rel_path: &str,
+) -> WorkspaceResult<BudgetAllocationsFile> {
+    let root = parse_root_table(content, rel_path)?;
+    reject_unknown_keys(&root, &["schema_version", "allocation"], rel_path, rel_path)?;
+    let schema_version = req_u32(&root, "schema_version", rel_path, rel_path)?;
+    validate_schema_version(schema_version, rel_path)?;
+
+    let mut allocations = Vec::new();
+    let mut seen_ids = BTreeSet::new();
+    for (idx, tbl) in opt_table_array(&root, "allocation", rel_path)?
+        .into_iter()
+        .enumerate()
+    {
+        let ctx = format!("allocation[{idx}]");
+        reject_unknown_keys(
+            tbl,
+            &[
+                "id",
+                "date",
+                "currency",
+                "from_envelope",
+                "to_envelope",
+                "amount",
+                "memo",
+            ],
+            rel_path,
+            &ctx,
+        )?;
+        let alloc = RawBudgetAllocation {
+            id: req_entity_id(tbl, "id", rel_path, &ctx)?,
+            date: req_date(tbl, "date", rel_path, &ctx)?,
+            currency: req_str(tbl, "currency", rel_path, &ctx)?,
+            from_envelope: opt_entity_id(tbl, "from_envelope", rel_path, &ctx)?,
+            to_envelope: opt_entity_id(tbl, "to_envelope", rel_path, &ctx)?,
+            amount: req_exact_decimal(tbl, "amount", rel_path, &ctx)?,
+            memo: opt_str(tbl, "memo", rel_path, &ctx)?,
+        };
+        validate_budget_allocation_for_codec(&alloc, rel_path)?;
+        if !seen_ids.insert(alloc.id) {
+            return Err(WorkspaceError::SchemaValidation {
+                file: rel_path.to_string(),
+                message: format!("duplicate allocation id `{}`", alloc.id),
+            });
+        }
+        allocations.push(alloc);
+    }
+
+    Ok(BudgetAllocationsFile {
+        schema_version,
+        allocations,
+    })
+}
+
 // ============================================================================
 // Canonical Deterministic TOML Serialization (minimal Git diffs)
 // ============================================================================
@@ -1038,6 +1589,9 @@ pub fn format_accounts_file(file: &AccountsFile) -> String {
             sorted.sort();
             sorted.dedup();
             let _ = writeln!(out, "currencies = {}", format_inline_str_array(&sorted));
+        }
+        if acc.on_budget {
+            out.push_str("on_budget = true\n");
         }
     }
     out
@@ -1239,6 +1793,152 @@ pub fn format_prices_file(file: &PricesFile) -> String {
     out
 }
 
+fn format_budget_cadence_inline(cadence: &BudgetCadence) -> String {
+    match cadence {
+        BudgetCadence::Total { start, end } => {
+            let mut out = String::from("{ kind = \"total\"");
+            if let Some(s) = start {
+                let _ = write!(out, ", start = {}", format_toml_date(*s));
+            }
+            if let Some(e) = end {
+                let _ = write!(out, ", end = {}", format_toml_date(*e));
+            }
+            out.push_str(" }");
+            out
+        }
+        BudgetCadence::Days { count, anchor } => {
+            format!(
+                "{{ kind = \"days\", count = {count}, anchor = {} }}",
+                format_toml_date(*anchor)
+            )
+        }
+        BudgetCadence::Weeks { count, anchor } => {
+            format!(
+                "{{ kind = \"weeks\", count = {count}, anchor = {} }}",
+                format_toml_date(*anchor)
+            )
+        }
+        BudgetCadence::Months { count, anchor } => {
+            format!(
+                "{{ kind = \"months\", count = {count}, anchor = {} }}",
+                format_toml_date(*anchor)
+            )
+        }
+        BudgetCadence::Years { count, anchor } => {
+            format!(
+                "{{ kind = \"years\", count = {count}, anchor = {} }}",
+                format_toml_date(*anchor)
+            )
+        }
+    }
+}
+
+/// Canonical deterministic TOML formatter for `budgets/envelopes.toml`:
+/// - `[[project_cap]]` sorted by `(project, currency)`
+/// - `[[envelope]]` sorted by `id`
+pub fn format_budget_envelopes_file(file: &BudgetEnvelopesFile) -> String {
+    format_budget_envelopes_slices(
+        file.schema_version,
+        file.start_date,
+        &file.project_caps,
+        &file.envelopes,
+    )
+}
+
+pub(crate) fn format_budget_envelopes_slices(
+    schema_version: u32,
+    start_date: Option<NaiveDate>,
+    project_caps: &[RawProjectBudgetCap],
+    envelopes_slice: &[RawBudgetEnvelope],
+) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "schema_version = {schema_version}");
+    if let Some(sd) = start_date {
+        let _ = writeln!(out, "start_date = {}", format_toml_date(sd));
+    }
+
+    let mut caps: Vec<&RawProjectBudgetCap> = project_caps.iter().collect();
+    caps.sort_by(|a, b| {
+        a.project
+            .cmp(&b.project)
+            .then_with(|| a.currency.cmp(&b.currency))
+    });
+    for cap in caps {
+        out.push('\n');
+        out.push_str("[[project_cap]]\n");
+        let _ = writeln!(out, "project = {}", escape_toml_str(&cap.project));
+        let _ = writeln!(out, "currency = {}", escape_toml_str(&cap.currency));
+        let _ = writeln!(out, "target = {}", escape_toml_str(&cap.target.to_string()));
+    }
+
+    let mut envelopes: Vec<&RawBudgetEnvelope> = envelopes_slice.iter().collect();
+    envelopes.sort_by_key(|e| e.id);
+    for env in envelopes {
+        out.push('\n');
+        out.push_str("[[envelope]]\n");
+        let _ = writeln!(out, "id = {}", env.id);
+        let _ = writeln!(out, "name = {}", escape_toml_str(&env.name));
+        if let Some(ref proj) = env.project {
+            if !proj.is_empty() {
+                let _ = writeln!(out, "project = {}", escape_toml_str(proj));
+            }
+        }
+        let _ = writeln!(out, "currency = {}", escape_toml_str(&env.currency));
+        if !env.categories.is_empty() {
+            let mut sorted = env.categories.clone();
+            sorted.sort();
+            sorted.dedup();
+            let _ = writeln!(out, "categories = {}", format_inline_str_array(&sorted));
+        }
+        if env.match_all_outflows {
+            out.push_str("match_all_outflows = true\n");
+        }
+        let _ = writeln!(out, "cadence = {}", format_budget_cadence_inline(&env.cadence));
+        let _ = writeln!(out, "target = {}", escape_toml_str(&env.target.to_string()));
+        let _ = writeln!(out, "rollover = {}", env.rollover);
+        if env.archived {
+            out.push_str("archived = true\n");
+            if let Some(ad) = env.archived_at {
+                let _ = writeln!(out, "archived_at = {}", format_toml_date(ad));
+            }
+        }
+    }
+
+    out
+}
+
+/// Canonical deterministic TOML formatter for `budgets/allocations/YYYY.toml`:
+/// - `[[allocation]]` sorted by `(date, id)`
+pub fn format_budget_allocations_file(file: &BudgetAllocationsFile) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "schema_version = {}", file.schema_version);
+
+    let mut allocations: Vec<&RawBudgetAllocation> = file.allocations.iter().collect();
+    allocations.sort_by_key(|a| (a.date, a.id));
+
+    for alloc in allocations {
+        out.push('\n');
+        out.push_str("[[allocation]]\n");
+        let _ = writeln!(out, "id = {}", alloc.id);
+        let _ = writeln!(out, "date = {}", format_toml_date(alloc.date));
+        let _ = writeln!(out, "currency = {}", escape_toml_str(&alloc.currency));
+        if let Some(from_id) = alloc.from_envelope {
+            let _ = writeln!(out, "from_envelope = {from_id}");
+        }
+        if let Some(to_id) = alloc.to_envelope {
+            let _ = writeln!(out, "to_envelope = {to_id}");
+        }
+        let _ = writeln!(out, "amount = {}", escape_toml_str(&alloc.amount.to_string()));
+        if let Some(ref memo) = alloc.memo {
+            if !memo.is_empty() {
+                let _ = writeln!(out, "memo = {}", escape_toml_str(memo));
+            }
+        }
+    }
+
+    out
+}
+
 // ============================================================================
 // Full Workspace Disk Loader (explicit manifest ONLY, parallel journal parsing)
 // ============================================================================
@@ -1311,6 +2011,58 @@ pub fn discover_canonical_prices(workspace_root: &Path) -> WorkspaceResult<Vec<S
         let name_str = name.to_string_lossy();
         let rel = format!("prices/{name_str}");
         if parse_canonical_prices_year(&rel).is_none() {
+            continue;
+        }
+        paths.push(rel);
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// Discover canonical annual budget allocation files (`budgets/allocations/YYYY.toml`) on disk.
+/// Any file not strictly matching `YYYY.toml` is ignored. Symlinked `budgets/` or `budgets/allocations/` is rejected.
+pub fn discover_canonical_budget_allocations(workspace_root: &Path) -> WorkspaceResult<Vec<String>> {
+    let budgets_dir = workspace_root.join("budgets");
+    match fs::symlink_metadata(&budgets_dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(WorkspaceError::UnsafePath {
+                path: "budgets".to_string(),
+                reason: "symlinked `budgets/` directory is forbidden".to_string(),
+            });
+        }
+        Ok(meta) if !meta.is_dir() => return Ok(Vec::new()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(WorkspaceError::io(&budgets_dir, e)),
+    }
+
+    let allocs_dir = budgets_dir.join("allocations");
+    match fs::symlink_metadata(&allocs_dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(WorkspaceError::UnsafePath {
+                path: "budgets/allocations".to_string(),
+                reason: "symlinked `budgets/allocations/` directory is forbidden".to_string(),
+            });
+        }
+        Ok(meta) if !meta.is_dir() => return Ok(Vec::new()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(WorkspaceError::io(&allocs_dir, e)),
+    }
+
+    let rd = match fs::read_dir(&allocs_dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(WorkspaceError::io(&allocs_dir, e)),
+    };
+
+    let mut paths = Vec::new();
+    for entry_res in rd {
+        let entry = entry_res.map_err(|e| WorkspaceError::io(&allocs_dir, e))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let rel = format!("budgets/allocations/{name_str}");
+        if parse_canonical_budget_allocations_year(&rel).is_none() {
             continue;
         }
         paths.push(rel);
@@ -1463,6 +2215,56 @@ pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspace
         fx_rates.append(&mut pf.prices);
     }
 
+    // 7. budgets/envelopes.toml (optional, symlink-checked)
+    let env_path = resolve_contained_path(workspace_root, BUDGET_ENVELOPES_TOML, None)?;
+    let envelopes_file = match fs::read(&env_path) {
+        Ok(bytes) => {
+            let s = std::str::from_utf8(&bytes).map_err(|e| WorkspaceError::TomlParse {
+                file: BUDGET_ENVELOPES_TOML.to_string(),
+                message: format!("invalid UTF-8: {e}"),
+            })?;
+            let parsed = parse_budget_envelopes_file(s)?;
+            file_hashes.insert(BUDGET_ENVELOPES_TOML.to_string(), sha256_bytes(&bytes));
+            parsed
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => BudgetEnvelopesFile::default(),
+        Err(e) => return Err(WorkspaceError::io(&env_path, e)),
+    };
+
+    // 8. Canonical annual budget allocations (`budgets/allocations/YYYY.toml`, symlink-checked & parsed in parallel)
+    let alloc_paths = discover_canonical_budget_allocations(workspace_root)?;
+    let alloc_results: WorkspaceResult<Vec<(String, String, BudgetAllocationsFile)>> = alloc_paths
+        .par_iter()
+        .map(|rel_path| {
+            let abs =
+                resolve_contained_path(workspace_root, rel_path, Some("budgets/allocations/"))?;
+            let bytes = fs::read(&abs).map_err(|e| WorkspaceError::io(&abs, e))?;
+            let hash = sha256_bytes(&bytes);
+            let s = std::str::from_utf8(&bytes).map_err(|e| WorkspaceError::TomlParse {
+                file: rel_path.clone(),
+                message: format!("invalid UTF-8: {e}"),
+            })?;
+            let af = parse_budget_allocations_file(s, rel_path)?;
+            Ok((rel_path.clone(), hash, af))
+        })
+        .collect();
+
+    let mut budget_allocations = Vec::new();
+    let mut dirty_budget_allocations = BTreeSet::new();
+    let mut misplaced_allocation_files = BTreeMap::new();
+    for (rel_path, hash, mut af) in alloc_results? {
+        file_hashes.insert(rel_path.clone(), hash);
+        for alloc in &af.allocations {
+            let expected = budget_allocations_rel_path_for_date(alloc.date);
+            if expected != rel_path {
+                dirty_budget_allocations.insert(rel_path.clone());
+                dirty_budget_allocations.insert(expected);
+                misplaced_allocation_files.insert(alloc.id, rel_path.clone());
+            }
+        }
+        budget_allocations.append(&mut af.allocations);
+    }
+
     Ok(RawWorkspaceData {
         config,
         data: LedgerData {
@@ -1472,13 +2274,19 @@ pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspace
             transactions,
             balance_assertions,
             fx_rates,
+            budget_start_date: envelopes_file.start_date,
+            budget_project_caps: envelopes_file.project_caps,
+            budget_envelopes: envelopes_file.envelopes,
+            budget_allocations,
         },
         file_hashes,
         rewrite_projects: !legacy_project_names.is_empty(),
         dirty_journals,
         dirty_prices,
+        dirty_budget_allocations,
         misplaced_entity_files,
         misplaced_price_files,
+        misplaced_allocation_files,
     })
 }
 
@@ -1497,7 +2305,7 @@ pub fn compute_managed_file_hashes(
     let _config = parse_workspace_config(ws_str)?;
     hashes.insert(WORKSPACE_TOML.to_string(), sha256_bytes(&ws_bytes));
 
-    for opt_rel in [ACCOUNTS_TOML, PROJECTS_TOML, TAGS_TOML] {
+    for opt_rel in [ACCOUNTS_TOML, PROJECTS_TOML, TAGS_TOML, BUDGET_ENVELOPES_TOML] {
         let p = resolve_contained_path(workspace_root, opt_rel, None)?;
         if let Some(h) = crate::atomic::sha256_file(&p)? {
             hashes.insert(opt_rel.to_string(), h);
@@ -1512,6 +2320,12 @@ pub fn compute_managed_file_hashes(
     }
     for rel in discover_canonical_prices(workspace_root)? {
         let p = resolve_contained_path(workspace_root, &rel, Some("prices/"))?;
+        if let Some(h) = crate::atomic::sha256_file(&p)? {
+            hashes.insert(rel, h);
+        }
+    }
+    for rel in discover_canonical_budget_allocations(workspace_root)? {
+        let p = resolve_contained_path(workspace_root, &rel, Some("budgets/allocations/"))?;
         if let Some(h) = crate::atomic::sha256_file(&p)? {
             hashes.insert(rel, h);
         }

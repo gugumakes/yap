@@ -18,13 +18,17 @@ pub use atomic::{
     sha256_bytes, sha256_file, sync_dir, sync_file,
 };
 pub use codec::{
-    compute_managed_file_hashes, format_accounts_file, format_journal_file, format_prices_file,
-    format_projects_file, format_tags_file, format_workspace_config, load_raw_workspace,
-    parse_accounts_file, parse_journal_file, parse_prices_file, parse_projects_file,
+    compute_managed_file_hashes, discover_canonical_budget_allocations, format_accounts_file,
+    format_budget_allocations_file, format_budget_envelopes_file, format_journal_file,
+    format_prices_file, format_projects_file, format_tags_file, format_workspace_config,
+    load_raw_workspace, parse_accounts_file, parse_budget_allocations_file,
+    parse_budget_envelopes_file, parse_journal_file, parse_prices_file, parse_projects_file,
     parse_tags_file, parse_workspace_config, validate_balance_record_for_codec,
+    validate_budget_allocation_for_codec, validate_budget_envelope_for_codec,
     validate_exact_decimal_str, validate_link_name, validate_posting_amount_str,
-    validate_price_record_for_codec, validate_tag_name, validate_tx_record_for_codec,
-    ACCOUNTS_TOML, PROJECTS_TOML, TAGS_TOML, WORKSPACE_TOML,
+    validate_price_record_for_codec, validate_project_budget_cap_for_codec,
+    validate_project_record_for_codec, validate_tag_name, validate_tx_record_for_codec,
+    ACCOUNTS_TOML, BUDGET_ENVELOPES_TOML, PROJECTS_TOML, TAGS_TOML, WORKSPACE_TOML,
 };
 pub use conflict::{
     classify_sync_conflict_name, ensure_contained_existing_path, resolve_contained_path,
@@ -38,11 +42,14 @@ pub use manager::{
     WorkspaceState, WorkspaceStatus,
 };
 pub use schema::{
-    journal_rel_path_for_date, parse_canonical_journal_month, parse_canonical_prices_year,
-    prices_rel_path_for_date, AccountType, AccountsFile, EntityId, JournalFile, LedgerData,
-    PricesFile, ProjectStatus, ProjectsFile, RawAccount, RawBalanceAssertion, RawFxRate,
-    RawPosting, RawProject, RawTagMeta, RawTransaction, RawWorkspaceData, TagsFile,
-    TransactionKind, TransactionStatus, WorkspaceConfig, CURRENT_SCHEMA_VERSION, MAX_SAFE_JS_INT,
+    budget_allocations_rel_path_for_date, journal_rel_path_for_date,
+    parse_canonical_budget_allocations_year, parse_canonical_journal_month,
+    parse_canonical_prices_year, prices_rel_path_for_date, AccountType, AccountsFile,
+    BudgetAllocationsFile, BudgetCadence, BudgetEnvelopesFile, EntityId, JournalFile, LedgerData,
+    PricesFile, ProjectStatus, ProjectsFile, RawAccount, RawBalanceAssertion, RawBudgetAllocation,
+    RawBudgetEnvelope, RawFxRate, RawPosting, RawProject, RawProjectBudgetCap, RawTagMeta,
+    RawTransaction, RawWorkspaceData, TagsFile, TransactionKind, TransactionStatus,
+    WorkspaceConfig, CURRENT_SCHEMA_VERSION, MAX_SAFE_JS_INT,
 };
 pub use synth::{generate_synthetic_workspace, SyntheticWorkspaceStats};
 pub use undo::{FileUndoSpec, MetaUndo, MetaUndoKind, TxUndo, UndoEntry, UndoOp, UndoStack};

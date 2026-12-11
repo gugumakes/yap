@@ -32,6 +32,7 @@ function makeNode(
     openDate: null,
     closeDate: null,
     allowedCurrencies: [],
+    onBudget: false,
     directBalances: toAmounts(direct),
     rollupBalances: toAmounts(rollup),
     displayRollupBalances: toAmounts(rollup, negate),

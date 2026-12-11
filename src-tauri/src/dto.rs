@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+pub use ledger_core::budget::{
+    BudgetCadence, RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap,
+};
 pub use ledger_core::decimal::WireDecimal;
 pub use ledger_core::display::{
     AccountTreeViewNode as AccountTreeNodeDto, CurrencyAmount as CurrencyAmountDto,
@@ -24,7 +27,8 @@ pub use ledger_core::ledger::{
 };
 pub use ledger_core::model::{
     AccountType as AccountRootTypeDto, ProjectStatus as ProjectStatusDto, RawBalanceAssertion,
-    RawPosting, RawTransaction, TransactionKind as TxKindDto, TransactionStatus as TxStatusDto,
+    RawPosting, RawProject, RawTransaction, TransactionKind as TxKindDto,
+    TransactionStatus as TxStatusDto,
 };
 pub use ledger_workspace::WorkspaceStatus;
 
@@ -469,6 +473,8 @@ pub struct AutocompleteAccountItemDto {
     pub root_type: AccountRootTypeDto,
     pub allowed_currencies: Vec<String>,
     pub autofill_currency: Option<String>,
+    #[serde(default)]
+    pub on_budget: bool,
     pub usage_count: u32,
     pub last_used_date: Option<IsoDate>,
 }
@@ -703,4 +709,216 @@ pub struct GitBackupStatusChangedEvent(pub GitBackupStatusDto);
 
 impl tauri_specta::Event for GitBackupStatusChangedEvent {
     const NAME: &'static str = "git-backup:status-changed";
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Currency Zero-Based Budgets & Project Lifecycle DTOs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccountOnBudgetUpdateDto {
+    pub name: String,
+    pub on_budget: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpsertProjectWithCapsInputDto {
+    pub project: RawProject,
+    #[serde(default)]
+    pub caps: Vec<RawProjectBudgetCap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloseProjectInputDto {
+    pub name: String,
+    pub status: ProjectStatusDto,
+    #[serde(default)]
+    pub end_date: Option<IsoDate>,
+    pub close_date: IsoDate,
+    #[serde(default)]
+    pub sweep_remaining_balances: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewCloseProjectInputDto {
+    pub name: String,
+    pub close_date: IsoDate,
+    #[serde(default)]
+    pub end_date: Option<IsoDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnbudgetedOutflowItemDto {
+    pub project: Option<String>,
+    pub account: String,
+    pub amount: WireDecimal,
+    pub tx_count: u32,
+    pub tx_ids: Vec<EntityIdDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrencyBudgetPoolDto {
+    pub currency: String,
+    pub cash_pool: WireDecimal,
+    pub assigned_available_total: WireDecimal,
+    pub ready_to_assign: WireDecimal,
+    pub overspent_total: WireDecimal,
+    pub safe_to_assign: WireDecimal,
+    pub swept_back_total: WireDecimal,
+    pub unbudgeted_outflow_total: WireDecimal,
+    pub unbudgeted_items: Vec<UnbudgetedOutflowItemDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetEnvelopeEvaluationDto {
+    pub id: EntityIdDto,
+    pub name: String,
+    pub project: Option<String>,
+    pub currency: String,
+    pub categories: Vec<String>,
+    pub match_all_outflows: bool,
+    pub cadence: BudgetCadence,
+    pub target: WireDecimal,
+    pub rollover: bool,
+    pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<IsoDate>,
+    pub period_start: Option<IsoDate>,
+    pub period_end: Option<IsoDate>,
+    pub carryover_in: WireDecimal,
+    pub period_assigned: WireDecimal,
+    pub period_activity: WireDecimal,
+    pub period_activity_tx_ids: Vec<EntityIdDto>,
+    pub cumulative_assigned: WireDecimal,
+    pub cumulative_activity: WireDecimal,
+    pub swept_back: WireDecimal,
+    pub scheduled_in_period: WireDecimal,
+    pub available: WireDecimal,
+    pub underfunded: WireDecimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectBudgetCurrencySummaryDto {
+    pub currency: String,
+    pub cap_target: Option<WireDecimal>,
+    pub envelopes_target_total: WireDecimal,
+    pub assigned_total: WireDecimal,
+    pub activity_total: WireDecimal,
+    pub scheduled_total: WireDecimal,
+    pub available_total: WireDecimal,
+    pub unbudgeted_outflow_total: WireDecimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectBudgetSummaryDto {
+    pub name: String,
+    pub status: ProjectStatusDto,
+    pub start_date: Option<IsoDate>,
+    pub end_date: Option<IsoDate>,
+    pub description: Option<String>,
+    pub currencies: Vec<ProjectBudgetCurrencySummaryDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetOverviewDto {
+    pub snapshot_version: u64,
+    pub as_of_date: IsoDate,
+    pub budget_start_date: Option<IsoDate>,
+    pub display_currency: String,
+    pub on_budget_accounts: Vec<String>,
+    pub pools: Vec<CurrencyBudgetPoolDto>,
+    pub projects: Vec<ProjectBudgetSummaryDto>,
+    pub project_caps: Vec<RawProjectBudgetCap>,
+    pub envelopes: Vec<BudgetEnvelopeEvaluationDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BudgetAllocationFilterDto {
+    #[serde(default)]
+    pub envelope_id: Option<EntityIdDto>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub general_only: bool,
+    #[serde(default)]
+    pub currency: Option<String>,
+    #[serde(default)]
+    pub date_from: Option<IsoDate>,
+    #[serde(default)]
+    pub date_to: Option<IsoDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetAllocationDto {
+    pub id: EntityIdDto,
+    pub date: IsoDate,
+    pub currency: String,
+    pub from_envelope: Option<EntityIdDto>,
+    pub from_envelope_name: Option<String>,
+    pub to_envelope: Option<EntityIdDto>,
+    pub to_envelope_name: Option<String>,
+    pub amount: WireDecimal,
+    pub memo: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_ipc_input_dtos_accept_valid_frontend_payloads_and_deny_unknown_fields() {
+        // 1. CloseProjectInputDto
+        let valid_close = r#"{"name":"Trip","status":"completed","endDate":"2026-05-20","closeDate":"2026-05-20","sweepRemainingBalances":true}"#;
+        let parsed_close: CloseProjectInputDto = serde_json::from_str(valid_close).unwrap();
+        assert!(parsed_close.sweep_remaining_balances);
+
+        let typo_close = r#"{"name":"Trip","status":"completed","closeDate":"2026-05-20","sweepRemainingBalance":true}"#;
+        assert!(serde_json::from_str::<CloseProjectInputDto>(typo_close).is_err());
+
+        // 2. BudgetAllocationFilterDto
+        let valid_filter =
+            r#"{"envelopeId":7,"project":"Trip","generalOnly":false,"currency":"CNY","dateFrom":"2026-01-01","dateTo":"2026-12-31"}"#;
+        let parsed_filter: BudgetAllocationFilterDto = serde_json::from_str(valid_filter).unwrap();
+        assert_eq!(parsed_filter.envelope_id, Some(7));
+
+        let typo_filter = r#"{"envelopeID":7}"#;
+        assert!(serde_json::from_str::<BudgetAllocationFilterDto>(typo_filter).is_err());
+
+        // 3. AccountOnBudgetUpdateDto
+        let valid_acc = r#"{"name":"Assets:Checking","onBudget":true}"#;
+        let parsed_acc: AccountOnBudgetUpdateDto = serde_json::from_str(valid_acc).unwrap();
+        assert!(parsed_acc.on_budget);
+
+        let typo_acc = r#"{"name":"Assets:Checking","on_budget":true}"#;
+        assert!(serde_json::from_str::<AccountOnBudgetUpdateDto>(typo_acc).is_err());
+
+        // 4. BudgetCadence
+        let valid_cadence = r#"{"kind":"months","count":1,"anchor":"2026-01-01"}"#;
+        assert!(serde_json::from_str::<BudgetCadence>(valid_cadence).is_ok());
+
+        let typo_cadence =
+            r#"{"kind":"months","count":1,"anchor":"2026-01-01","anchorDate":"2026-01-01"}"#;
+        assert!(serde_json::from_str::<BudgetCadence>(typo_cadence).is_err());
+
+        // 5. UpsertProjectWithCapsInputDto
+        let valid_proj_caps = r#"{"project":{"name":"Trip","status":"active","startDate":"2026-05-01","endDate":null,"description":null},"caps":[{"project":"Trip","currency":"CNY","target":"10000.00"}]}"#;
+        let parsed_proj_caps: UpsertProjectWithCapsInputDto =
+            serde_json::from_str(valid_proj_caps).unwrap();
+        assert_eq!(parsed_proj_caps.caps.len(), 1);
+
+        let typo_proj_caps = r#"{"project":{"name":"Trip","status":"active"},"budgetCaps":[]}"#;
+        assert!(serde_json::from_str::<UpsertProjectWithCapsInputDto>(typo_proj_caps).is_err());
+    }
 }

@@ -1,0 +1,1488 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { flushSync, mount, tick, unmount } from 'svelte';
+import { DemoLedgerBackend } from '../../api/mockBackend';
+import type { BudgetOverviewDto, LedgerApi } from '../../api/types';
+import App from '../../App.svelte';
+import { addWireDecimals, isZeroWire, negWireDecimal, subWireDecimals } from '../../lib/decimal';
+import { LedgerStore, ledger } from '../../state/ledger.svelte';
+import BudgetsPage from './BudgetsPage.svelte';
+
+const mountedApps: Record<string, unknown>[] = [];
+
+function mountTarget(): HTMLDivElement {
+  const el = document.createElement('div');
+  document.body.appendChild(el);
+  return el;
+}
+
+async function flushAsync(turns = 4): Promise<void> {
+  for (let i = 0; i < turns; i++) {
+    await tick();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  flushSync();
+}
+
+afterEach(async () => {
+  for (const inst of mountedApps.splice(0)) {
+    try {
+      await unmount(inst);
+    } catch {
+      // ignore already unmounted
+    }
+  }
+  ledger.closeCommandPalette(false);
+  ledger.closeShortcutsHelp(false);
+  ledger.closeGitBackupModal(false);
+  ledger.closeModal();
+  ledger.budgetModalOpen = false;
+  ledger.selectedBudgetProject = null;
+  ledger.selectedBudgetCurrency = null;
+  ledger.activePage = 'dashboard';
+  while ((await ledger.api.getWorkspaceSummary()).canUndo) {
+    await ledger.api.undoLastAction();
+  }
+  await ledger.refreshAll();
+  document.body.innerHTML = '';
+});
+
+describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
+  test('navigates via G B shortcut, switches between General and Project scopes, and drills Activity into Transactions', async () => {
+    const target = mountTarget();
+    const inst = mount(App, { target });
+    mountedApps.push(inst);
+    await flushAsync();
+
+    // Press G then B go-chord shortcut to navigate to Budgets
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));
+    await flushAsync();
+
+    expect(ledger.activePage).toBe('budgets');
+    const budgetsPage = target.querySelector('[data-testid="budgets-page"]');
+    expect(budgetsPage).toBeTruthy();
+
+    // General scope is active by default and displays seeded General envelopes
+    expect(ledger.selectedBudgetProject).toBeNull();
+    expect(target.textContent).toContain('Housing & Rent');
+    expect(target.textContent).toContain('Emergency Reserve');
+
+    // Switch to active project "Home Renovation 2026"
+    const projBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="scope-project-Home Renovation 2026"]',
+    );
+    expect(projBtn).toBeTruthy();
+    projBtn!.click();
+    flushSync();
+
+    expect(ledger.selectedBudgetProject).toBe('Home Renovation 2026');
+    const projHeader = target.querySelector('[data-testid="project-budget-header"]');
+    expect(projHeader).toBeTruthy();
+    expect(projHeader?.textContent).toContain('Home Renovation 2026');
+    expect(target.textContent).toContain('Materials & Furnishings');
+
+    // Click Activity link on Materials & Furnishings (id 2026090180000201) to drill into Transactions
+    const activityBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="envelope-activity-2026090180000201"]',
+    )!;
+    activityBtn.click();
+    await flushAsync();
+
+    expect(ledger.activePage).toBe('transactions');
+    expect(ledger.filter.project).toBe('Home Renovation 2026');
+    expect(ledger.filter.accountPrefix).toBe('Expenses:Home:Supplies');
+
+    // Switch back to General via nav-budgets and scope-general
+    target.querySelector<HTMLButtonElement>('[data-testid="nav-budgets"]')!.click();
+    await flushAsync();
+    target.querySelector<HTMLButtonElement>('[data-testid="scope-general"]')!.click();
+    flushSync();
+    expect(ledger.selectedBudgetProject).toBeNull();
+  });
+
+  test('creates a Project with cap, creates an Envelope, allocates funds, and closes Project with balance sweep', async () => {
+    await ledger.init();
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    await ledger.navigate('budgets');
+
+    const target = mountTarget();
+    const inst = mount(BudgetsPage, { target });
+    mountedApps.push(inst);
+    await flushAsync();
+
+    const cnyPoolBefore = ledger.budgetOverview!.pools.find((p) => p.currency === 'CNY')!;
+    const readyBefore = cnyPoolBefore.readyToAssign;
+
+    // 1. Create a new Project "Spring Retreat 2027" with a 10,000 CNY cap
+    target.querySelector<HTMLButtonElement>('[data-testid="new-project-btn"]')!.click();
+    flushSync();
+
+    const projNameInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-name-input"]',
+    )!;
+    projNameInput.value = 'Spring Retreat 2027';
+    projNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="add-project-cap-btn"]')!.click();
+    flushSync();
+    const capCcyInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-currency-0"]',
+    )!;
+    capCcyInput.value = 'CNY';
+    capCcyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const capTargetInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-target-0"]',
+    )!;
+    capTargetInput.value = '10000.00';
+    capTargetInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="save-project-btn"]')!.click();
+    await flushAsync();
+
+    expect(ledger.selectedBudgetProject).toBe('Spring Retreat 2027');
+    expect(target.querySelector('[data-testid="project-budget-header"]')?.textContent).toContain(
+      'Spring Retreat 2027',
+    );
+
+    // 2. Create a new Envelope inside "Spring Retreat 2027"
+    target.querySelector<HTMLButtonElement>('[data-testid="new-envelope-btn"]')!.click();
+    flushSync();
+
+    const envNameInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="envelope-name-input"]',
+    )!;
+    envNameInput.value = 'Retreat Lodging';
+    envNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="envelope-mode-catchall"]')!.click();
+    flushSync();
+
+    const envTargetInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="envelope-target-input"]',
+    )!;
+    envTargetInput.value = '6000.00';
+    envTargetInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="save-envelope-btn"]')!.click();
+    await flushAsync();
+
+    const createdEnv = ledger.budgetOverview!.envelopes.find(
+      (e) => e.project === 'Spring Retreat 2027' && e.name === 'Retreat Lodging',
+    );
+    expect(createdEnv).toBeTruthy();
+    expect(isZeroWire(createdEnv!.available)).toBe(true);
+
+    // 3. Record an Allocation of 4,500.00 CNY to Retreat Lodging and verify ReadyToAssign & Available update immediately
+    target
+      .querySelector<HTMLButtonElement>(`[data-testid="envelope-allocate-${createdEnv!.id}"]`)!
+      .click();
+    flushSync();
+
+    const allocAmtInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="allocation-amount-input"]',
+    )!;
+    allocAmtInput.value = '4500.00';
+    allocAmtInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="save-allocation-btn"]')!.click();
+    await flushAsync();
+
+    const updatedEnv = ledger.budgetOverview!.envelopes.find((e) => e.id === createdEnv!.id)!;
+    expect(updatedEnv.available).toBe('4500.00');
+    const cnyPoolAfterAlloc = ledger.budgetOverview!.pools.find((p) => p.currency === 'CNY')!;
+    expect(
+      isZeroWire(
+        subWireDecimals(cnyPoolAfterAlloc.readyToAssign, subWireDecimals(readyBefore, '4500.00')),
+      ),
+    ).toBe(true);
+
+    // Open Allocation History Drawer and confirm the recorded allocation appears
+    target
+      .querySelector<HTMLButtonElement>('[data-testid="toggle-allocation-history-btn"]')!
+      .click();
+    await flushAsync();
+    const drawer = target.querySelector('[data-testid="allocation-history-drawer"]');
+    expect(drawer).toBeTruthy();
+    expect(drawer?.textContent).toContain('Retreat Lodging');
+    expect(drawer?.textContent).toContain('4,500.00');
+
+    // 4. Close "Spring Retreat 2027" with balance sweep and verify 4,500.00 CNY returns to ReadyToAssign
+    target.querySelector<HTMLButtonElement>('[data-testid="close-project-btn"]')!.click();
+    await flushAsync();
+
+    const sweepCheckbox = document.querySelector<HTMLInputElement>(
+      '[data-testid="sweep-balances-checkbox"]',
+    )!;
+    expect(sweepCheckbox.checked).toBe(true);
+
+    document.querySelector<HTMLButtonElement>('[data-testid="confirm-close-project-btn"]')!.click();
+    await flushAsync();
+
+    const closedProj = ledger.budgetOverview!.projects.find(
+      (p) => p.name === 'Spring Retreat 2027',
+    )!;
+    expect(closedProj.status).toBe('completed');
+    const sweptEnv = ledger.budgetOverview!.envelopes.find((e) => e.id === createdEnv!.id)!;
+    expect(sweptEnv.archived).toBe(true);
+    expect(isZeroWire(sweptEnv.available)).toBe(true);
+
+    const cnyPoolAfterSweep = ledger.budgetOverview!.pools.find((p) => p.currency === 'CNY')!;
+    expect(
+      isZeroWire(
+        subWireDecimals(
+          cnyPoolAfterSweep.readyToAssign,
+          addWireDecimals(cnyPoolAfterAlloc.readyToAssign, '4500.00'),
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  test('opens OnBudgetAccountsModal, toggles an account on-budget, and updates currency pools', async () => {
+    const isolatedStore = new LedgerStore(new DemoLedgerBackend());
+    await isolatedStore.init();
+    expect(isolatedStore.budgetOverview).toBeNull();
+
+    // Also test global store + mounted OnBudgetAccountsModal flow
+    await ledger.init();
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    await ledger.navigate('budgets');
+
+    const target = mountTarget();
+    const inst = mount(BudgetsPage, { target });
+    mountedApps.push(inst);
+    await flushAsync();
+
+    expect(ledger.budgetOverview!.onBudgetAccounts).not.toContain('Assets:Cash:EUR');
+
+    target.querySelector<HTMLButtonElement>('[data-testid="open-on-budget-accounts-btn"]')!.click();
+    flushSync();
+
+    const modal = document.querySelector('[data-testid="on-budget-accounts-modal"]');
+    expect(modal).toBeTruthy();
+
+    const eurCheckbox = document.querySelector<HTMLInputElement>(
+      '[data-testid="on-budget-checkbox-Assets:Cash:EUR"]',
+    )!;
+    expect(eurCheckbox.checked).toBe(false);
+    eurCheckbox.click();
+    flushSync();
+
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="save-on-budget-accounts-btn"]')!
+      .click();
+    await flushAsync();
+
+    expect(ledger.budgetOverview!.onBudgetAccounts).toContain('Assets:Cash:EUR');
+    const eurPool = ledger.budgetOverview!.pools.find((p) => p.currency === 'EUR');
+    expect(eurPool).toBeTruthy();
+    expect(eurPool?.cashPool).toBe('620.00');
+  });
+
+  test('LedgerStore drops stale out-of-order getBudgetOverview responses by snapshotVersion', async () => {
+    const base = new DemoLedgerBackend();
+    let resolveStale!: (dto: BudgetOverviewDto) => void;
+    let callCount = 0;
+
+    const controlledApi: LedgerApi = {
+      mode: 'demo',
+      getWorkspaceSummary: () => base.getWorkspaceSummary(),
+      getOverview: (p) => base.getOverview(p),
+      getAccountTree: (p) => base.getAccountTree(p),
+      getCashflowAnalytics: (p) => base.getCashflowAnalytics(p),
+      getHierarchyBreakdown: (p) => base.getHierarchyBreakdown(p),
+      getNetWorthAnalytics: (p) => base.getNetWorthAnalytics(p),
+      getActivityAnalytics: (p) => base.getActivityAnalytics(p),
+      getFxHistory: (p) => base.getFxHistory(p),
+      queryRegister: (r) => base.queryRegister(r),
+      getRegisterArchiveIndex: (r) => base.getRegisterArchiveIndex(r),
+      getRegisterFilterOptions: (f, d) => base.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => base.getAutocompleteCatalog(),
+      upsertTransaction: (i) => base.upsertTransaction(i),
+      createTransactionsBatch: (i) => base.createTransactionsBatch(i),
+      deleteTransaction: (id) => base.deleteTransaction(id),
+      createBalanceAssertion: (i) => base.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => base.deleteBalanceAssertion(id),
+      undoLastAction: () => base.undoLastAction(),
+      redoLastAction: () => base.redoLastAction(),
+      reloadWorkspace: () => base.reloadWorkspace(),
+      autoBalancePostings: (r) => base.autoBalancePostings(r),
+      syncLatestFxRates: () => base.syncLatestFxRates(),
+      getGitBackupStatus: () => base.getGitBackupStatus(),
+      initGitBackup: (a) => base.initGitBackup(a),
+      updateGitBackupSettings: (s) => base.updateGitBackupSettings(s),
+      syncGitBackupNow: () => base.syncGitBackupNow(),
+      resolveGitConflict: (a) => base.resolveGitConflict(a),
+      openWorkspaceInTerminal: () => base.openWorkspaceInTerminal(),
+      openWorkspaceInFolder: () => base.openWorkspaceInFolder(),
+      getBudgetOverview: (p) => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise<BudgetOverviewDto>((resolve) => {
+            resolveStale = resolve;
+          });
+        }
+        return base.getBudgetOverview(p);
+      },
+      getBudgetAllocations: (f) => base.getBudgetAllocations(f),
+      upsertProject: (i) => base.upsertProject(i),
+      upsertProjectWithCaps: (i) => base.upsertProjectWithCaps(i),
+      previewCloseProject: (i) => base.previewCloseProject(i),
+      closeProject: (i) => base.closeProject(i),
+      setAccountsOnBudget: (u, d) => base.setAccountsOnBudget(u, d),
+      setBudgetStartDate: (d) => base.setBudgetStartDate(d),
+      upsertBudgetEnvelope: (i) => base.upsertBudgetEnvelope(i),
+      deleteBudgetEnvelope: (id) => base.deleteBudgetEnvelope(id),
+      upsertProjectBudgetCap: (i) => base.upsertProjectBudgetCap(i),
+      deleteProjectBudgetCap: (p, c) => base.deleteProjectBudgetCap(p, c),
+      upsertBudgetAllocation: (i) => base.upsertBudgetAllocation(i),
+      deleteBudgetAllocation: (id) => base.deleteBudgetAllocation(id),
+      createBudgetAllocationsBatch: (p) => base.createBudgetAllocationsBatch(p),
+      subscribeEvents: (h) => base.subscribeEvents(h),
+    };
+
+    const store = new LedgerStore(controlledApi);
+    await store.init();
+    const staleSnap = await base.getBudgetOverview({ asOfDate: store.budgetAsOfDate });
+
+    // Start slow initial load (callCount === 1)
+    const firstLoad = store.navigate('budgets');
+
+    // Mutate backend to bump snapshotVersion and trigger a newer refreshBudgetOverview (callCount === 2)
+    await base.upsertProject({
+      name: 'Version Guard Project',
+      status: 'active',
+      startDate: null,
+      endDate: null,
+      description: null,
+    });
+    await store.refreshBudgetOverview();
+    const newerVersion = store.budgetOverview!.snapshotVersion;
+    expect(newerVersion).toBeGreaterThan(staleSnap.snapshotVersion);
+
+    // Resolve delayed stale response; store must NOT regress to staleSnap
+    resolveStale(staleSnap);
+    await firstLoad;
+
+    expect(store.budgetOverview!.snapshotVersion).toBe(newerVersion);
+    expect(store.budgetOverview!.projects.some((p) => p.name === 'Version Guard Project')).toBe(
+      true,
+    );
+    store.destroy();
+  });
+
+  test('renders onboarding banner when zero on-budget accounts, covers overspent envelope with live warning, and triggers New Project from Command Palette', async () => {
+    const target = mountTarget();
+    const inst = mount(App, { target });
+    mountedApps.push(inst);
+    await flushAsync();
+
+    // Trigger Command Palette -> "New Project"
+    ledger.openCommandPalette();
+    flushSync();
+    const paletteInput = document.querySelector<HTMLInputElement>(
+      '[aria-label="Command Palette"] input',
+    )!;
+    paletteInput.value = 'New Project';
+    paletteInput.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    paletteInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flushAsync();
+
+    expect(ledger.activePage).toBe('budgets');
+    expect(document.querySelector('[data-testid="project-form-modal"]')).toBeTruthy();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    expect(document.querySelector('[data-testid="project-form-modal"]')).toBeNull();
+
+    // Create an overspent scenario by spending more than Food & Dining's available balance
+    await ledger.setBudgetAsOfDate('2026-12-10');
+    await ledger.saveTransaction({
+      id: null,
+      date: '2026-12-09',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Holiday banquet',
+      postings: [
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '6000.00',
+          currency: 'CNY',
+          payee: 'Banquet Hall',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Liabilities:Card:CMB',
+          amount: '-6000.00',
+          currency: 'CNY',
+          payee: 'Banquet Hall',
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+    await flushAsync();
+
+    // Food & Dining (2026090180000102) is now overspent and displays a "Cover" button
+    const overspentFood = ledger.budgetOverview!.envelopes.find((e) => e.id === 2026090180000102)!;
+    const expectedDeficit = negWireDecimal(overspentFood.available);
+    expect(expectedDeficit).toBe('1374.80');
+
+    const coverBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="envelope-allocate-2026090180000102"]',
+    )!;
+    expect(coverBtn.textContent?.trim()).toBe('Cover');
+    coverBtn.click();
+    flushSync();
+
+    const allocAmtInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="allocation-amount-input"]',
+    )!;
+    // Prefilled with exact positive deficit
+    expect(allocAmtInput.value).toBe(expectedDeficit);
+
+    // Typing an amount exceeding Safe to Assign shows live warning banner
+    allocAmtInput.value = '9999999.00';
+    allocAmtInput.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(document.querySelector('[data-testid="allocation-live-warning"]')).toBeTruthy();
+
+    // Click quick Cover Overspent button to restore exact deficit and save
+    document.querySelector<HTMLButtonElement>('[data-testid="quick-cover-overspent-btn"]')!.click();
+    flushSync();
+    expect(allocAmtInput.value).toBe(expectedDeficit);
+    document.querySelector<HTMLButtonElement>('[data-testid="save-allocation-btn"]')!.click();
+    await flushAsync();
+
+    const coveredFood = ledger.budgetOverview!.envelopes.find((e) => e.id === 2026090180000102)!;
+    expect(isZeroWire(coveredFood.available)).toBe(true);
+
+    // Clear all on-budget accounts via store action and verify onboarding banner appears
+    const allClear = ledger.budgetOverview!.onBudgetAccounts.map((name) => ({
+      name,
+      onBudget: false,
+    }));
+    await ledger.setAccountsOnBudget(allClear);
+    await flushAsync();
+    expect(target.querySelector('[data-testid="budgets-onboarding-banner"]')).toBeTruthy();
+
+    // Undo restores on-budget accounts cleanly
+    await ledger.undo();
+    await flushAsync();
+    expect(target.querySelector('[data-testid="budgets-onboarding-banner"]')).toBeNull();
+  });
+
+  test('P1 #6, P1 #8, P1 #9, P2 #15: periodic cadenceCount editing, exact txIds drill-down & FilterBar pill, Total lifetime sub-label, and offsetting unbudgeted inspector', async () => {
+    await ledger.init();
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    await ledger.navigate('budgets');
+
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await flushAsync();
+
+    // 1. P1 #6: Edit a periodic interval to 14 days without crashing on cadenceCount.trim()
+    // Pure savings envelope Emergency Reserve (id 2026090180000104) also verifies P1 #8 disabled Activity click!
+    const emergencyActBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="envelope-activity-2026090180000104"]',
+    )!;
+    expect(emergencyActBtn.disabled).toBe(true);
+
+    target.querySelector<HTMLButtonElement>('[data-testid="new-envelope-btn"]')!.click();
+    flushSync();
+
+    const nameInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="envelope-name-input"]',
+    )!;
+    nameInput.value = 'Biweekly Multi-Cat';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="envelope-mode-catchall"]')!.click();
+    flushSync();
+
+    const cadenceSelect = document.querySelector<HTMLSelectElement>('#env-cadence-kind')!;
+    cadenceSelect.value = 'days';
+    cadenceSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+
+    const countInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="envelope-cadence-count-input"]',
+    )!;
+    countInput.value = '7';
+    countInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const anchorInput = document.querySelector<HTMLInputElement>('#env-cadence-anchor')!;
+    anchorInput.value = '2026-11-17';
+    anchorInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="save-envelope-btn"]')!.click();
+    await flushAsync();
+
+    const createdEnv = ledger.budgetOverview!.envelopes.find(
+      (e) => e.name === 'Biweekly Multi-Cat',
+    )!;
+    expect(createdEnv).toBeTruthy();
+
+    // Re-open in edit mode and edit periodic interval to 14
+    target
+      .querySelector<HTMLButtonElement>(`[data-testid="envelope-edit-${createdEnv.id}"]`)!
+      .click();
+    flushSync();
+
+    const editCountInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="envelope-cadence-count-input"]',
+    )!;
+    editCountInput.value = '14';
+    editCountInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="save-envelope-btn"]')!.click();
+    await flushAsync();
+
+    const biweeklyEnv = ledger.budgetOverview!.envelopes.find(
+      (e) => e.name === 'Biweekly Multi-Cat',
+    )!;
+    expect(biweeklyEnv).toBeTruthy();
+    expect(biweeklyEnv.cadence).toEqual({ kind: 'days', count: 14, anchor: '2026-11-17' });
+
+    // Record an unmatched expenditure in the [2026-11-17, 2026-11-30] window so catch-all absorbs it
+    await ledger.saveTransaction({
+      id: null,
+      date: '2026-11-22',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Catchall biweekly spend',
+      postings: [
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-188.00',
+          currency: 'CNY',
+          payee: 'Store',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Travel:Hotels',
+          amount: '188.00',
+          currency: 'CNY',
+          payee: 'Store',
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+    await flushAsync();
+
+    const refreshedBiweekly = ledger.budgetOverview!.envelopes.find(
+      (e) => e.id === biweeklyEnv.id,
+    )!;
+    expect(refreshedBiweekly.periodActivityTxIds.length).toBeGreaterThan(0);
+
+    // 2. P1 #8: Drill catch-all Activity -> exact txIds filter & removable FilterBar pill
+    target
+      .querySelector<HTMLButtonElement>(`[data-testid="envelope-activity-${biweeklyEnv.id}"]`)!
+      .click();
+    await flushAsync();
+
+    expect(ledger.activePage).toBe('transactions');
+    expect(ledger.filter.txIds).toEqual(refreshedBiweekly.periodActivityTxIds);
+    const sliceChip = target.querySelector<HTMLButtonElement>(
+      '[data-testid="active-txids-filter-chip"]',
+    );
+    expect(sliceChip).toBeTruthy();
+    expect(sliceChip?.textContent).toContain('Budget slice');
+
+    // Clicking the chip clears txIds
+    sliceChip!.click();
+    await flushAsync();
+    expect(ledger.filter.txIds).toBeNull();
+    expect(target.querySelector('[data-testid="active-txids-filter-chip"]')).toBeNull();
+
+    // 3. P1 #9 & P2 #15: Switch back to Budgets, delete catch-all so unbudgeted items appear,
+    // verify offsetting unbudgeted items (+50 and -50 across two USD accounts) show inspector,
+    // and verify Total envelope evaluated after periodEnd renders lifetime sub-label!
+    await ledger.navigate('budgets');
+    await flushAsync();
+    await ledger.deleteBudgetEnvelope(biweeklyEnv.id, biweeklyEnv.name);
+
+    // Create a bounded Total envelope [2026-10-01..2026-10-31] with post-window November spend
+    await ledger.upsertBudgetEnvelope({
+      id: null,
+      name: 'Oct Promo Window',
+      project: null,
+      currency: 'USD',
+      categories: ['Expenses:Tech:Cloud'],
+      matchAllOutflows: false,
+      cadence: { kind: 'total', start: '2026-10-01', end: '2026-10-31' },
+      target: '200.00',
+      rollover: true,
+      archived: false,
+    });
+    await ledger.saveTransaction({
+      id: null,
+      date: '2026-10-15',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Oct cloud bill',
+      postings: [
+        {
+          account: 'Assets:Bank:USD',
+          amount: '-40.00',
+          currency: 'USD',
+          payee: 'CloudCo',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Tech:Cloud',
+          amount: '40.00',
+          currency: 'USD',
+          payee: 'CloudCo',
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+    await ledger.saveTransaction({
+      id: null,
+      date: '2026-11-15',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Nov post-window cloud bill',
+      postings: [
+        {
+          account: 'Assets:Bank:USD',
+          amount: '-25.00',
+          currency: 'USD',
+          payee: 'CloudCo',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Tech:Cloud',
+          amount: '25.00',
+          currency: 'USD',
+          payee: 'CloudCo',
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+
+    await flushAsync();
+
+    // Offsetting unbudgeted USD items on two distinct accounts so net USD unbudgetedOutflowTotal == 0!
+    const usdPoolBefore = ledger.budgetOverview!.pools.find((p) => p.currency === 'USD')!;
+    const existingNetUsdUnbudgeted = usdPoolBefore.unbudgetedOutflowTotal;
+    // Add +60 on Expenses:Travel:Lodging and -(60 + existingNetUsdUnbudgeted) on Expenses:Travel:Flights so net is 0.00
+    const offsetB = addWireDecimals('60.00', existingNetUsdUnbudgeted);
+    expect(
+      await ledger.saveTransaction({
+        id: null,
+        date: '2026-11-18',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Unbudgeted USD hotel spend',
+        postings: [
+          {
+            account: 'Expenses:Travel:Lodging',
+            amount: '60.00',
+            currency: 'USD',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:USD',
+            amount: '-60.00',
+            currency: 'USD',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      await ledger.saveTransaction({
+        id: null,
+        date: '2026-11-19',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Unbudgeted USD flight refund',
+        postings: [
+          {
+            account: 'Expenses:Travel:Flights',
+            amount: negWireDecimal(offsetB),
+            currency: 'USD',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:USD',
+            amount: offsetB,
+            currency: 'USD',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      }),
+    ).toBe(true);
+    await flushAsync();
+
+    const octEnv = ledger.budgetOverview!.envelopes.find((e) => e.name === 'Oct Promo Window')!;
+    const lifetimeEl = target.querySelector(
+      `[data-testid="envelope-lifetime-activity-${octEnv.id}"]`,
+    );
+    expect(lifetimeEl).toBeTruthy();
+    expect(lifetimeEl?.textContent).toContain('lifetime');
+
+    const usdPoolNow = ledger.budgetOverview!.pools.find((p) => p.currency === 'USD')!;
+    expect(isZeroWire(usdPoolNow.unbudgetedOutflowTotal)).toBe(true);
+    expect(usdPoolNow.unbudgetedItems.length).toBeGreaterThanOrEqual(2);
+
+    const usdUnbudgetedBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="pool-unbudgeted-btn-USD"]',
+    );
+    expect(usdUnbudgetedBtn).toBeTruthy();
+    expect(usdUnbudgetedBtn?.textContent).toContain(
+      `Unbudgeted Outflow (${usdPoolNow.unbudgetedItems.length})`,
+    );
+    usdUnbudgetedBtn!.click();
+    flushSync();
+    expect(target.querySelector('[data-testid="unbudgeted-outflow-inspector"]')).toBeTruthy();
+  });
+
+  test('P1 #7, P1 #10, P1 #11: CloseProjectModal live closeDate preview & future warning, stale snapshot safety & version guard, and ProjectFormModal duplicate/cap-failure handling', async () => {
+    await ledger.init();
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    await ledger.navigate('budgets');
+
+    // 1. P1 #7: Add a December allocation to Home Renovation 2026, open CloseProjectModal at 2026-11-30,
+    // verify future warning banner, then edit closeDate to 2026-08-15 (before Sep allocations) and verify preview updates!
+    const materialsEnv = ledger.budgetOverview!.envelopes.find((e) => e.id === 2026090180000201)!;
+    await ledger.upsertBudgetAllocation({
+      id: null,
+      date: '2026-12-20',
+      currency: 'CNY',
+      fromEnvelope: null,
+      toEnvelope: materialsEnv.id,
+      amount: '500.00',
+      memo: 'Future Dec top-up',
+    });
+
+    const target = mountTarget();
+    mountedApps.push(mount(BudgetsPage, { target }));
+    await flushAsync();
+
+    target
+      .querySelector<HTMLButtonElement>('[data-testid="scope-project-Home Renovation 2026"]')!
+      .click();
+    flushSync();
+
+    target.querySelector<HTMLButtonElement>('[data-testid="close-project-btn"]')!.click();
+    await flushAsync();
+
+    const futureWarn = document.querySelector('[data-testid="close-project-future-warning"]');
+    expect(futureWarn).toBeTruthy();
+    expect(futureWarn?.textContent).toContain('after 2026-11-30');
+    expect(
+      document.querySelector('[data-testid="close-project-sweep-preview"]')?.textContent,
+    ).toContain('13,970.00');
+
+    // Change closeDate inside modal to 2026-08-15 (before any project allocations)
+    const closeDateInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="close-project-date-input"]',
+    )!;
+    closeDateInput.value = '2026-08-15';
+    closeDateInput.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    // Confirm button is disabled while preview for edited closeDate is loading
+    expect(
+      document.querySelector<HTMLButtonElement>('[data-testid="confirm-close-project-btn"]')!
+        .disabled,
+    ).toBe(true);
+
+    await flushAsync();
+    expect(document.querySelector('[data-testid="close-project-sweep-preview"]')).toBeNull();
+    expect(document.body.textContent).toContain(
+      'No positive envelope balances remain in this project as of 2026-08-15.',
+    );
+
+    // Close modal
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+
+    // 2. ProjectFormModal duplicate rejection in create mode + atomic upsertProjectWithCaps rollback & retry
+    target.querySelector<HTMLButtonElement>('[data-testid="new-project-btn"]')!.click();
+    flushSync();
+
+    const projNameInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-name-input"]',
+    )!;
+    projNameInput.value = 'home renovation 2026';
+    projNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="save-project-btn"]')!.click();
+    await flushAsync();
+
+    // Rejected inline as duplicate; modal remains open in create mode
+    expect(document.querySelector('[data-testid="project-form-modal"]')).toBeTruthy();
+    expect(document.body.textContent).toContain('already exists');
+    expect(projNameInput.disabled).toBe(false);
+
+    // Enter a fresh project name with 2 caps, simulate transient atomic write failure once, then retry
+    projNameInput.value = 'Autumn Audit 2027';
+    projNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="add-project-cap-btn"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-testid="add-project-cap-btn"]')!.click();
+    flushSync();
+    const capCcy0 = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-currency-0"]',
+    )!;
+    capCcy0.value = 'CNY';
+    capCcy0.dispatchEvent(new Event('input', { bubbles: true }));
+    const capTarget0 = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-target-0"]',
+    )!;
+    capTarget0.value = '8800.00';
+    capTarget0.dispatchEvent(new Event('input', { bubbles: true }));
+    const capCcy1 = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-currency-1"]',
+    )!;
+    capCcy1.value = 'USD';
+    capCcy1.dispatchEvent(new Event('input', { bubbles: true }));
+    const capTarget1 = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-target-1"]',
+    )!;
+    capTarget1.value = '1200.00';
+    capTarget1.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const versionBeforeProjectCreate = ledger.summary!.snapshotVersion;
+    const origUpsertProjectWithCaps = ledger.api.upsertProjectWithCaps.bind(ledger.api);
+    let failOnce = true;
+    ledger.api.upsertProjectWithCaps = async (input) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('simulated disk busy on atomic project write');
+      }
+      return origUpsertProjectWithCaps(input);
+    };
+    try {
+      document.querySelector<HTMLButtonElement>('[data-testid="save-project-btn"]')!.click();
+      await flushAsync();
+
+      // Atomic rollback: project was NOT partially created, modal remains open in create mode!
+      expect(document.querySelector('[data-testid="project-form-modal"]')).toBeTruthy();
+      expect(projNameInput.disabled).toBe(false);
+      expect(ledger.summary!.snapshotVersion).toBe(versionBeforeProjectCreate);
+      expect(ledger.budgetOverview!.projects.some((p) => p.name === 'Autumn Audit 2027')).toBe(
+        false,
+      );
+
+      // Retry saving -> commits project + both caps in EXACTLY 1 snapshotVersion bump and closes modal!
+      document.querySelector<HTMLButtonElement>('[data-testid="save-project-btn"]')!.click();
+      await flushAsync();
+      expect(document.querySelector('[data-testid="project-form-modal"]')).toBeNull();
+      expect(ledger.summary!.snapshotVersion).toBe(versionBeforeProjectCreate + 1);
+      expect(
+        ledger.budgetOverview!.projectCaps.filter((c) => c.project === 'Autumn Audit 2027').length,
+      ).toBe(2);
+    } finally {
+      ledger.api.upsertProjectWithCaps = origUpsertProjectWithCaps;
+    }
+
+    // 3. P1 #10: Failed budget read keeps loaded asOfDate on pool header, shows stale banner,
+    // disables date-dependent mutations, and Reset Date recovers; plus older snapshotVersion is dropped across asOfDate change!
+    const origGetBudgetOverview = ledger.api.getBudgetOverview.bind(ledger.api);
+    try {
+      ledger.api.getBudgetOverview = async (params) => {
+        if (params?.asOfDate === '2026-12-01') {
+          throw new Error('simulated RPC read failure');
+        }
+        return origGetBudgetOverview(params);
+      };
+
+      await ledger.setBudgetAsOfDate('2026-12-01');
+      await flushAsync();
+
+      expect(ledger.budgetSnapshotStale).toBe(true);
+      expect(target.querySelector('[data-testid="pool-strip-loaded-asof"]')?.textContent).toContain(
+        '2026-11-30',
+      );
+      expect(target.querySelector('[data-testid="budget-stale-banner"]')).toBeTruthy();
+      expect(
+        target.querySelector<HTMLButtonElement>('[data-testid="open-allocate-btn"]')!.disabled,
+      ).toBe(true);
+
+      // Reset Date restores 2026-11-30 and re-enables mutations!
+      target
+        .querySelector<HTMLButtonElement>('[data-testid="budget-stale-reset-date-btn"]')!
+        .click();
+      await flushAsync();
+      expect(ledger.budgetSnapshotStale).toBe(false);
+      expect(ledger.budgetAsOfDate).toBe('2026-11-30');
+      expect(
+        target.querySelector<HTMLButtonElement>('[data-testid="open-allocate-btn"]')!.disabled,
+      ).toBe(false);
+    } finally {
+      ledger.api.getBudgetOverview = origGetBudgetOverview;
+    }
+
+    // Verify isolated LedgerStore drops older snapshotVersion unconditionally across asOfDate change
+    const demo = new DemoLedgerBackend();
+    const currentOv = await demo.getBudgetOverview({ asOfDate: '2026-11-30' });
+    let returnOlderVersion = false;
+    const wrappedApi: LedgerApi = {
+      ...demo,
+      mode: 'demo',
+      getWorkspaceSummary: () => demo.getWorkspaceSummary(),
+      getOverview: (p) => demo.getOverview(p),
+      getAccountTree: (p) => demo.getAccountTree(p),
+      getCashflowAnalytics: (p) => demo.getCashflowAnalytics(p),
+      getHierarchyBreakdown: (p) => demo.getHierarchyBreakdown(p),
+      getNetWorthAnalytics: (p) => demo.getNetWorthAnalytics(p),
+      getActivityAnalytics: (p) => demo.getActivityAnalytics(p),
+      getFxHistory: (p) => demo.getFxHistory(p),
+      queryRegister: (r) => demo.queryRegister(r),
+      getRegisterArchiveIndex: (r) => demo.getRegisterArchiveIndex(r),
+      getRegisterFilterOptions: (f, d) => demo.getRegisterFilterOptions(f, d),
+      getAutocompleteCatalog: () => demo.getAutocompleteCatalog(),
+      upsertTransaction: (i) => demo.upsertTransaction(i),
+      createTransactionsBatch: (i) => demo.createTransactionsBatch(i),
+      deleteTransaction: (id) => demo.deleteTransaction(id),
+      createBalanceAssertion: (i) => demo.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => demo.deleteBalanceAssertion(id),
+      undoLastAction: () => demo.undoLastAction(),
+      redoLastAction: () => demo.redoLastAction(),
+      reloadWorkspace: () => demo.reloadWorkspace(),
+      autoBalancePostings: (r) => demo.autoBalancePostings(r),
+      syncLatestFxRates: () => demo.syncLatestFxRates(),
+      getGitBackupStatus: () => demo.getGitBackupStatus(),
+      initGitBackup: (a) => demo.initGitBackup(a),
+      updateGitBackupSettings: (s) => demo.updateGitBackupSettings(s),
+      syncGitBackupNow: () => demo.syncGitBackupNow(),
+      resolveGitConflict: (a) => demo.resolveGitConflict(a),
+      openWorkspaceInTerminal: () => demo.openWorkspaceInTerminal(),
+      openWorkspaceInFolder: () => demo.openWorkspaceInFolder(),
+      getBudgetOverview: async (p) => {
+        const res = await demo.getBudgetOverview(p);
+        if (returnOlderVersion) {
+          return {
+            ...res,
+            snapshotVersion: Math.max(0, currentOv.snapshotVersion - 1),
+          } as BudgetOverviewDto;
+        }
+        return { ...res, snapshotVersion: currentOv.snapshotVersion + 5 };
+      },
+      getBudgetAllocations: (f) => demo.getBudgetAllocations(f),
+      upsertProject: (i) => demo.upsertProject(i),
+      upsertProjectWithCaps: (i) => demo.upsertProjectWithCaps(i),
+      previewCloseProject: (i) => demo.previewCloseProject(i),
+      closeProject: (i) => demo.closeProject(i),
+      setAccountsOnBudget: (u, d) => demo.setAccountsOnBudget(u, d),
+      setBudgetStartDate: (d) => demo.setBudgetStartDate(d),
+      upsertBudgetEnvelope: (i) => demo.upsertBudgetEnvelope(i),
+      deleteBudgetEnvelope: (id) => demo.deleteBudgetEnvelope(id),
+      upsertProjectBudgetCap: (i) => demo.upsertProjectBudgetCap(i),
+      deleteProjectBudgetCap: (p, c) => demo.deleteProjectBudgetCap(p, c),
+      upsertBudgetAllocation: (i) => demo.upsertBudgetAllocation(i),
+      deleteBudgetAllocation: (id) => demo.deleteBudgetAllocation(id),
+      createBudgetAllocationsBatch: (p) => demo.createBudgetAllocationsBatch(p),
+      subscribeEvents: (h) => demo.subscribeEvents(h),
+    };
+    const isolatedStore = new LedgerStore(wrappedApi);
+    await isolatedStore.init();
+    await isolatedStore.navigate('budgets');
+    await isolatedStore.setBudgetAsOfDate('2026-11-30');
+    expect(isolatedStore.budgetOverview?.snapshotVersion).toBe(currentOv.snapshotVersion + 5);
+    expect(isolatedStore.budgetOverview?.asOfDate).toBe('2026-11-30');
+
+    returnOlderVersion = true;
+    await isolatedStore.setBudgetAsOfDate('2026-12-05');
+    // Stale snapshotVersion response was rejected; budgetOverview retains newer version & marks snapshot stale!
+    expect(isolatedStore.budgetOverview?.snapshotVersion).toBe(currentOv.snapshotVersion + 5);
+    expect(isolatedStore.budgetOverview?.asOfDate).toBe('2026-11-30');
+    expect(isolatedStore.budgetSnapshotStale).toBe(true);
+
+    // P1 #10 recheck: Same-date budget snapshot lagging behind workspace summary.snapshotVersion is also stale!
+    const behindWorkspaceApi: LedgerApi = {
+      ...wrappedApi,
+      getWorkspaceSummary: async () => {
+        const s = await demo.getWorkspaceSummary();
+        return { ...s, snapshotVersion: currentOv.snapshotVersion + 10 };
+      },
+      getBudgetOverview: async (p) => {
+        const res = await demo.getBudgetOverview(p);
+        return { ...res, snapshotVersion: currentOv.snapshotVersion + 1 };
+      },
+    };
+    const behindStore = new LedgerStore(behindWorkspaceApi);
+    await behindStore.init();
+    await behindStore.navigate('budgets');
+    await behindStore.refreshBudgetOverview();
+    expect(behindStore.budgetOverview?.asOfDate).toBe(behindStore.budgetAsOfDate);
+    expect(behindStore.budgetLoading).toBe(false);
+    expect(behindStore.budgetSnapshotStale).toBe(true);
+  });
+
+  test('OnBudgetAccountsModal preserves untouched external edits and shows unfiltered balances at budget asOfDate even when global filter is active', async () => {
+    await ledger.init();
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    // Apply a restrictive global register filter (Home Renovation 2026) so ledger.accountTree is filtered!
+    await ledger.setFilter({ project: 'Home Renovation 2026' });
+    await ledger.navigate('budgets');
+
+    const target = mountTarget();
+    mountedApps.push(mount(BudgetsPage, { target }));
+    await flushAsync();
+
+    // Open OnBudgetAccountsModal while global project filter is active
+    target.querySelector<HTMLButtonElement>('[data-testid="open-on-budget-accounts-btn"]')!.click();
+    await flushAsync();
+
+    const modal = document.querySelector('[data-testid="on-budget-accounts-modal"]')!;
+    expect(modal).toBeTruthy();
+
+    // Item #2: Assets:Bank:CMB must display its true unfiltered balance at 2026-11-30 (228,005.00 CNY), NOT 0.00!
+    const cmbCheckbox = modal.querySelector<HTMLInputElement>(
+      '[data-testid="on-budget-checkbox-Assets:Bank:CMB"]',
+    )!;
+    const cmbRowText = cmbCheckbox.closest('label')?.textContent ?? '';
+    expect(cmbRowText).toContain('228,005.00 CNY');
+    expect(cmbRowText).not.toBe('Assets:Bank:CMB 0.00');
+
+    // Item #1: While modal is open, externally mark untouched `Assets:Cash:EUR` onBudget: true and publish catalog
+    expect(
+      modal.querySelector<HTMLInputElement>('[data-testid="on-budget-checkbox-Assets:Cash:EUR"]')!
+        .checked,
+    ).toBe(false);
+    await ledger.api.setAccountsOnBudget([{ name: 'Assets:Cash:EUR', onBudget: true }]);
+    await ledger.refreshAll();
+    await flushAsync();
+
+    // Live catalog update reflects immediately on untouched checkbox!
+    expect(
+      modal.querySelector<HTMLInputElement>('[data-testid="on-budget-checkbox-Assets:Cash:EUR"]')!
+        .checked,
+    ).toBe(true);
+
+    // Toggle a DIFFERENT account (`Assets:Cash:JPY`) on-budget and click Save
+    const jpyCheckbox = modal.querySelector<HTMLInputElement>(
+      '[data-testid="on-budget-checkbox-Assets:Cash:JPY"]',
+    )!;
+    expect(jpyCheckbox.checked).toBe(false);
+    jpyCheckbox.click();
+    flushSync();
+
+    modal.querySelector<HTMLButtonElement>('[data-testid="save-on-budget-accounts-btn"]')!.click();
+    await flushAsync();
+
+    // BOTH external edit (`Assets:Cash:EUR`) AND explicitly toggled account (`Assets:Cash:JPY`) are preserved!
+    expect(ledger.budgetOverview!.onBudgetAccounts).toContain('Assets:Cash:EUR');
+    expect(ledger.budgetOverview!.onBudgetAccounts).toContain('Assets:Cash:JPY');
+
+    // Also verify error fallback shows '—' instead of false '0.00' when getAccountTree fails
+    const origGetTree = ledger.api.getAccountTree.bind(ledger.api);
+    ledger.api.getAccountTree = async () => {
+      throw new Error('simulated tree RPC failure');
+    };
+    try {
+      target
+        .querySelector<HTMLButtonElement>('[data-testid="open-on-budget-accounts-btn"]')!
+        .click();
+      await flushAsync();
+      const errModal = document.querySelector('[data-testid="on-budget-accounts-modal"]')!;
+      const errCmbRow =
+        errModal
+          .querySelector<HTMLInputElement>('[data-testid="on-budget-checkbox-Assets:Bank:CMB"]')
+          ?.closest('label')?.textContent ?? '';
+      expect(errCmbRow).toContain('—');
+      expect(errCmbRow).not.toContain('0.00');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      flushSync();
+    } finally {
+      ledger.api.getAccountTree = origGetTree;
+    }
+
+    await ledger.setFilter({ project: null });
+  });
+
+  test('ProjectFormModal atomic 2-cap edit uses 1 Undo step and inline modals reject inverted effective Total cadence bounds', async () => {
+    await ledger.init();
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    await ledger.navigate('budgets');
+
+    const target = mountTarget();
+    mountedApps.push(mount(BudgetsPage, { target }));
+    await flushAsync();
+
+    // Select Home Renovation 2026 and edit project description + endDate + 2 caps in ONE save
+    target
+      .querySelector<HTMLButtonElement>('[data-testid="scope-project-Home Renovation 2026"]')!
+      .click();
+    flushSync();
+
+    const v0 = ledger.summary!.snapshotVersion;
+    target.querySelector<HTMLButtonElement>('[data-testid="edit-project-btn"]')!.click();
+    flushSync();
+
+    const endInput = document.querySelector<HTMLInputElement>('#proj-end-input')!;
+    endInput.value = '2026-12-31';
+    endInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const descInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-description-input"]',
+    )!;
+    descInput.value = 'Atomic 2-cap update';
+    descInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const cap0Target = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-target-0"]',
+    )!;
+    cap0Target.value = '40000.00';
+    cap0Target.dispatchEvent(new Event('input', { bubbles: true }));
+    const cap1Target = document.querySelector<HTMLInputElement>(
+      '[data-testid="project-cap-target-1"]',
+    )!;
+    cap1Target.value = '1500.00';
+    cap1Target.dispatchEvent(new Event('input', { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>('[data-testid="save-project-btn"]')!.click();
+    await flushAsync();
+
+    expect(document.querySelector('[data-testid="project-form-modal"]')).toBeNull();
+    // Exactly ONE snapshot version bump!
+    expect(ledger.summary!.snapshotVersion).toBe(v0 + 1);
+
+    // Single Undo reverts BOTH project fields AND both caps atomically!
+    await ledger.undo();
+    await flushAsync();
+    const revertedProj = ledger.budgetOverview!.projects.find(
+      (p) => p.name === 'Home Renovation 2026',
+    )!;
+    expect(revertedProj.endDate).toBeNull();
+    expect(revertedProj.description).not.toBe('Atomic 2-cap update');
+    expect(
+      ledger
+        .budgetOverview!.projectCaps.filter((c) => c.project === 'Home Renovation 2026')
+        .map((c) => `${c.currency}:${c.target}`),
+    ).toEqual(['CNY:30000.00', 'USD:1000.00']);
+
+    await ledger.redo();
+    await flushAsync();
+
+    // EnvelopeFormModal inline check: project ends 2026-12-31 -> Total envelope starting 2027-02-01 (blank end) is rejected inline!
+    target.querySelector<HTMLButtonElement>('[data-testid="new-envelope-btn"]')!.click();
+    flushSync();
+    const envName = document.querySelector<HTMLInputElement>(
+      '[data-testid="envelope-name-input"]',
+    )!;
+    envName.value = 'Post-End Phase';
+    envName.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="envelope-mode-savings"]')!.click();
+    flushSync();
+    const winStart = document.querySelector<HTMLInputElement>('#env-total-start')!;
+    winStart.value = '2027-02-01';
+    winStart.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="save-envelope-btn"]')!.click();
+    await flushAsync();
+
+    expect(document.querySelector('[data-testid="envelope-form-modal"]')).toBeTruthy();
+    expect(document.body.textContent).toContain('2027-02-01');
+    expect(document.body.textContent).toContain('2026-12-31');
+
+    // Change Window Start to 2026-12-01 (<= 2026-12-31) -> succeeds!
+    winStart.value = '2026-12-01';
+    winStart.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="save-envelope-btn"]')!.click();
+    await flushAsync();
+    expect(document.querySelector('[data-testid="envelope-form-modal"]')).toBeNull();
+
+    // ProjectFormModal inline check: shortening project endDate to 2026-11-15 (< 2026-12-01 envelope start) is rejected inline!
+    target.querySelector<HTMLButtonElement>('[data-testid="edit-project-btn"]')!.click();
+    flushSync();
+    const editEnd = document.querySelector<HTMLInputElement>('#proj-end-input')!;
+    editEnd.value = '2026-11-15';
+    editEnd.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="save-project-btn"]')!.click();
+    await flushAsync();
+
+    expect(document.querySelector('[data-testid="project-form-modal"]')).toBeTruthy();
+    expect(document.body.textContent).toContain('Post-End Phase');
+    expect(document.body.textContent).toContain('2026-12-01');
+    expect(document.body.textContent).toContain('2026-11-15');
+  });
+
+  test('Hunt review P1: ProjectFormModal preserves concurrent external cap additions when saving untouched caps', async () => {
+    await ledger.init();
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    await ledger.navigate('budgets');
+
+    // Create a project with CNY and USD caps
+    await ledger.upsertProjectWithCaps({
+      project: {
+        name: 'Concurrent Caps Trip',
+        status: 'active',
+        startDate: '2026-11-01',
+        endDate: '2026-12-31',
+        description: 'Initial note',
+      },
+      caps: [
+        { project: 'Concurrent Caps Trip', currency: 'CNY', target: '10000' },
+        { project: 'Concurrent Caps Trip', currency: 'USD', target: '1500' },
+      ],
+    });
+    await flushAsync();
+
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await flushAsync();
+
+    // Select the project and open Edit Project modal
+    target
+      .querySelector<HTMLButtonElement>('[data-testid="scope-project-Concurrent Caps Trip"]')!
+      .click();
+    await flushAsync();
+    target.querySelector<HTMLButtonElement>('[data-testid="edit-project-btn"]')!.click();
+    flushSync();
+
+    // While the modal is open, externally add an NZD cap and refresh budgetOverview
+    await ledger.api.upsertProjectBudgetCap({
+      project: 'Concurrent Caps Trip',
+      currency: 'NZD',
+      target: '800',
+    });
+    await ledger.refreshBudgetOverview();
+    await flushAsync();
+
+    // User edits only description and clicks Save
+    const descInput = document.querySelector<HTMLTextAreaElement>('#proj-desc-input')!;
+    descInput.value = 'Updated description only';
+    descInput.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('[data-testid="save-project-btn"]')!.click();
+    await flushAsync();
+
+    expect(document.querySelector('[data-testid="project-form-modal"]')).toBeNull();
+    const updatedProj = ledger.budgetOverview!.projects.find(
+      (p) => p.name === 'Concurrent Caps Trip',
+    )!;
+    expect(updatedProj.description).toBe('Updated description only');
+
+    const capsAfter = ledger
+      .budgetOverview!.projectCaps.filter((c) => c.project === 'Concurrent Caps Trip')
+      .map((c) => `${c.currency}:${c.target}`)
+      .sort();
+    expect(capsAfter).toEqual(['CNY:10000', 'NZD:800', 'USD:1500']);
+  });
+
+  test('onboarding defaults budgetStartDate to today atomically (Unbudgeted Outflow = 0), and CurrencyPoolStrip edits/clears budgetStartDate with Undo/Redo', async () => {
+    await ledger.init();
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    await ledger.setBudgetAsOfDate(todayStr);
+
+    // Prepare a clean pre-budget ledger that already has prior historical outflows on Assets:Cash:EUR
+    const initialOv = await ledger.api.getBudgetOverview({ asOfDate: todayStr });
+    for (const alloc of await ledger.api.getBudgetAllocations()) {
+      await ledger.api.deleteBudgetAllocation(alloc.id);
+    }
+    for (const env of initialOv.envelopes) {
+      await ledger.api.deleteBudgetEnvelope(env.id);
+    }
+    await ledger.api.setAccountsOnBudget(
+      initialOv.onBudgetAccounts.map((name) => ({ name, onBudget: false })),
+    );
+    // Record a prior historical EUR expense so Assets:Cash:EUR (initially 620.00 EUR) has 500.00 EUR remaining
+    await ledger.api.upsertTransaction({
+      id: null,
+      date: '2026-10-15',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Historical EUR cafe spend',
+      postings: [
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '120.00',
+          currency: 'EUR',
+          payee: 'Bistro',
+          tags: [],
+          memo: null,
+        },
+        {
+          account: 'Assets:Cash:EUR',
+          amount: '-120.00',
+          currency: 'EUR',
+          payee: 'Bistro',
+          tags: [],
+          memo: null,
+        },
+      ],
+    });
+    await ledger.refreshAll();
+    await ledger.navigate('budgets');
+
+    const target = mountTarget();
+    mountedApps.push(mount(BudgetsPage, { target }));
+    await flushAsync();
+
+    // 1. Onboarding banner appears; opening OnBudgetAccountsModal pre-fills Budget Start Date with todayIso()
+    expect(target.querySelector('[data-testid="budgets-onboarding-banner"]')).toBeTruthy();
+    target
+      .querySelector<HTMLButtonElement>('[data-testid="onboarding-choose-accounts-btn"]')!
+      .click();
+    await flushAsync();
+
+    const onboardingStartSection = document.querySelector(
+      '[data-testid="onboarding-budget-start-section"]',
+    );
+    expect(onboardingStartSection).toBeTruthy();
+    const initialStartInput = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Initial budget start date"]',
+    )!;
+    expect(initialStartInput.value).toBe(todayStr);
+
+    const versionBeforeSave = ledger.summary!.snapshotVersion;
+
+    // Enable Assets:Cash:EUR and save: submits BOTH account flag and budgetStartDate in ONE atomic commit!
+    document
+      .querySelector<HTMLInputElement>('[data-testid="on-budget-checkbox-Assets:Cash:EUR"]')!
+      .click();
+    flushSync();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="save-on-budget-accounts-btn"]')!
+      .click();
+    await flushAsync();
+
+    expect(ledger.summary!.snapshotVersion).toBe(versionBeforeSave + 1);
+    expect(ledger.budgetOverview!.budgetStartDate).toBe(todayStr);
+    expect(ledger.budgetOverview!.onBudgetAccounts).toEqual(['Assets:Cash:EUR']);
+    const eurPool0 = ledger.budgetOverview!.pools.find((p) => p.currency === 'EUR')!;
+    expect(eurPool0.cashPool).toBe('500.00');
+    expect(eurPool0.readyToAssign).toBe('500.00');
+    expect(eurPool0.unbudgetedOutflowTotal).toBe('0');
+    expect(target.querySelector('[data-testid="pool-unbudgeted-btn-EUR"]')).toBeNull();
+
+    // Single Undo reverts BOTH on-budget account flag AND budgetStartDate!
+    await ledger.undo();
+    await flushAsync();
+    expect(ledger.budgetOverview!.onBudgetAccounts).toEqual([]);
+    expect(ledger.budgetOverview!.budgetStartDate).toBeNull();
+
+    await ledger.redo();
+    await flushAsync();
+    expect(ledger.budgetOverview!.onBudgetAccounts).toEqual(['Assets:Cash:EUR']);
+    expect(ledger.budgetOverview!.budgetStartDate).toBe(todayStr);
+
+    // 2. Viewing an asOfDate earlier than budgetStartDate shows subtle info notice
+    await ledger.setBudgetAsOfDate('2026-11-01');
+    await flushAsync();
+    const notice = target.querySelector('[data-testid="budget-before-start-notice"]');
+    expect(notice).toBeTruthy();
+    expect(notice?.textContent).toContain(todayStr);
+
+    await ledger.setBudgetAsOfDate(todayStr);
+    await flushAsync();
+    expect(target.querySelector('[data-testid="budget-before-start-notice"]')).toBeNull();
+
+    // 3. Edit Start date in CurrencyPoolStrip earlier to 2026-10-01 -> historical 120 EUR outflow becomes Unbudgeted Outflow
+    const stripStartInput = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Budget start date"]',
+    )!;
+    expect(stripStartInput.value).toBe(todayStr);
+    stripStartInput.value = '2026-10-01';
+    stripStartInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushAsync();
+
+    expect(ledger.budgetOverview!.budgetStartDate).toBe('2026-10-01');
+    const eurPoolOct = ledger.budgetOverview!.pools.find((p) => p.currency === 'EUR')!;
+    expect(eurPoolOct.unbudgetedOutflowTotal).toBe('120.00');
+    expect(target.querySelector('[data-testid="pool-unbudgeted-btn-EUR"]')).toBeTruthy();
+
+    // Clear Start date via Clear button -> evaluates full history (placeholder "All history")
+    target.querySelector<HTMLButtonElement>('[data-testid="budget-start-clear-btn"]')!.click();
+    await flushAsync();
+    expect(ledger.budgetOverview!.budgetStartDate).toBeNull();
+    expect(target.querySelector('[data-testid="budget-start-control"]')?.textContent).toContain(
+      'All history',
+    );
+
+    // Undo restores 2026-10-01; Undo again restores todayStr (zero unbudgeted outflows); Redo reapplies 2026-10-01
+    await ledger.undo();
+    await flushAsync();
+    expect(ledger.budgetOverview!.budgetStartDate).toBe('2026-10-01');
+
+    await ledger.undo();
+    await flushAsync();
+    expect(ledger.budgetOverview!.budgetStartDate).toBe(todayStr);
+    expect(
+      ledger.budgetOverview!.pools.find((p) => p.currency === 'EUR')!.unbudgetedOutflowTotal,
+    ).toBe('0');
+
+    await ledger.redo();
+    await flushAsync();
+    expect(ledger.budgetOverview!.budgetStartDate).toBe('2026-10-01');
+    expect(
+      ledger.budgetOverview!.pools.find((p) => p.currency === 'EUR')!.unbudgetedOutflowTotal,
+    ).toBe('120.00');
+
+    // 4. Focusing an empty Start field in CurrencyPoolStrip must NOT silently persist Today
+    target.querySelector<HTMLButtonElement>('[data-testid="budget-start-clear-btn"]')!.click();
+    await flushAsync();
+    expect(ledger.budgetOverview!.budgetStartDate).toBeNull();
+    const emptyStartInput = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Budget start date"]',
+    )!;
+    emptyStartInput.dispatchEvent(new Event('focus', { bubbles: true }));
+    await flushAsync();
+    expect(ledger.budgetOverview!.budgetStartDate).toBeNull();
+
+    // 5. Onboarding modal preserves an external budgetStartDate edit made while the modal is open
+    await ledger.setAccountsOnBudget(
+      ledger.budgetOverview!.onBudgetAccounts.map((name) => ({ name, onBudget: false })),
+    );
+    await flushAsync();
+    expect(ledger.budgetOverview!.onBudgetAccounts).toEqual([]);
+    expect(ledger.budgetOverview!.budgetStartDate).toBeNull();
+
+    target
+      .querySelector<HTMLButtonElement>('[data-testid="onboarding-choose-accounts-btn"]')!
+      .click();
+    await flushAsync();
+    expect(document.querySelector('[data-testid="onboarding-budget-start-section"]')).toBeTruthy();
+
+    // Select an account, then externally set start_date and refresh while modal stays open
+    const cmbCheckbox = document.querySelector<HTMLInputElement>(
+      '[data-testid="on-budget-checkbox-Assets:Bank:CMB"]',
+    )!;
+    cmbCheckbox.click();
+    flushSync();
+
+    await ledger.api.setBudgetStartDate('2026-10-15');
+    await ledger.refreshBudgetOverview();
+    await flushAsync();
+
+    // Save without touching Start Date -> must preserve external 2026-10-15!
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="save-on-budget-accounts-btn"]')!
+      .click();
+    await flushAsync();
+    expect(document.querySelector('[data-testid="on-budget-accounts-modal"]')).toBeNull();
+    expect(ledger.budgetOverview!.onBudgetAccounts).toContain('Assets:Bank:CMB');
+    expect(ledger.budgetOverview!.budgetStartDate).toBe('2026-10-15');
+  });
+});

@@ -10,6 +10,9 @@
     ariaLabel,
     placeholder = 'YYYY-MM-DD',
     clearable = true,
+    showClearButton = true,
+    autoFillTodayOnFocus = true,
+    disabled = false,
     resetSeq = 0,
     inputClass = '',
     max = '9999-12-31',
@@ -19,6 +22,9 @@
     ariaLabel: string;
     placeholder?: string;
     clearable?: boolean;
+    showClearButton?: boolean;
+    autoFillTodayOnFocus?: boolean;
+    disabled?: boolean;
     resetSeq?: number;
     inputClass?: string;
     max?: IsoDate;
@@ -96,7 +102,13 @@
 
   function handleFocus() {
     focused = true;
-    if (!value && inputEl && !inputEl.value && !inputEl.validity?.badInput) {
+    if (
+      autoFillTodayOnFocus &&
+      !value &&
+      inputEl &&
+      !inputEl.value &&
+      !inputEl.validity?.badInput
+    ) {
       const today = todayIso();
       const initial = today > max ? max : today;
       inputEl.value = initial;
@@ -154,20 +166,21 @@
     type="date"
     min="1000-01-01"
     {max}
+    {disabled}
     aria-label={ariaLabel}
     data-empty={isEmptyMask ? 'true' : 'false'}
     onfocus={handleFocus}
     onblur={handleBlur}
     oninput={handleDateEvent}
     onchange={handleDateEvent}
-    class="num bg-transparent text-ink focus:outline-none {hasWidthClass
+    class="num bg-transparent text-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 {hasWidthClass
       ? ''
       : 'min-w-[92px]'} {hasTextSizeClass ? '' : 'text-[11.5px]'} {isEmptyMask
       ? 'opacity-0'
       : ''} {inputClass}"
   />
 
-  {#if clearable && Boolean(value)}
+  {#if clearable && showClearButton && !disabled && Boolean(value)}
     <button
       type="button"
       aria-label={`Clear ${ariaLabel}`}

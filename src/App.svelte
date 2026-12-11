@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import AccountsPage from './features/accounts/AccountsPage.svelte';
   import AnalyticsPage from './features/analytics/AnalyticsPage.svelte';
+  import BudgetsPage from './features/budgets/BudgetsPage.svelte';
   import CommandPaletteModal from './features/command-palette/CommandPaletteModal.svelte';
   import BalanceAssertionModal from './features/entry-form/BalanceAssertionModal.svelte';
   import InstallmentPlanModal from './features/entry-form/InstallmentPlanModal.svelte';
@@ -112,6 +113,7 @@
       ledger.commandPaletteOpen ||
       ledger.shortcutsHelpOpen ||
       ledger.gitBackupModalOpen ||
+      ledger.budgetModalOpen ||
       ledger.activeModal.kind !== 'none'
     ) {
       lastMainEscapeAt = 0;
@@ -159,7 +161,7 @@
         return;
       }
 
-      if (ledger.activeModal.kind !== 'none' || e.defaultPrevented) {
+      if (ledger.activeModal.kind !== 'none' || ledger.budgetModalOpen || e.defaultPrevented) {
         lastMainEscapeAt = 0;
         return;
       }
@@ -203,6 +205,7 @@
       if (
         key === 'n' &&
         ledger.activeModal.kind === 'none' &&
+        !ledger.budgetModalOpen &&
         !ledger.commandPaletteOpen &&
         !ledger.shortcutsHelpOpen &&
         !ledger.gitBackupModalOpen
@@ -218,6 +221,7 @@
       if (
         key === 'b' &&
         ledger.activeModal.kind === 'none' &&
+        !ledger.budgetModalOpen &&
         !ledger.commandPaletteOpen &&
         !ledger.shortcutsHelpOpen &&
         !ledger.gitBackupModalOpen
@@ -230,6 +234,7 @@
       if (
         key === 'z' &&
         ledger.activeModal.kind === 'none' &&
+        !ledger.budgetModalOpen &&
         !ledger.commandPaletteOpen &&
         !ledger.shortcutsHelpOpen &&
         !ledger.gitBackupModalOpen &&
@@ -262,6 +267,7 @@
     // Remaining shortcuts require no open modal/palette and focus outside editable controls
     if (
       ledger.activeModal.kind !== 'none' ||
+      ledger.budgetModalOpen ||
       ledger.commandPaletteOpen ||
       ledger.shortcutsHelpOpen ||
       ledger.gitBackupModalOpen ||
@@ -283,7 +289,7 @@
         return;
       }
 
-      // Two-key Go-to navigation chords: g d / g t / g a / g r
+      // Two-key Go-to navigation chords: g d / g t / g b / g a / g r
       const now = Date.now();
       if (lastGoKeyAt > 0 && now - lastGoKeyAt <= GO_CHORD_WINDOW_MS) {
         lastGoKeyAt = 0;
@@ -295,6 +301,11 @@
         if (key === 't') {
           e.preventDefault();
           void ledger.navigate('transactions');
+          return;
+        }
+        if (key === 'b') {
+          e.preventDefault();
+          void ledger.navigate('budgets');
           return;
         }
         if (key === 'a') {
@@ -398,8 +409,10 @@
   <!-- Top Horizontal Navigation Bar -->
   <TopNav />
 
-  <!-- Global Filter Bar (applies uniformly across Dashboard, Transactions, Accounts, and future pages) -->
-  <FilterBar />
+  <!-- Global Filter Bar (applies uniformly across Dashboard, Transactions, Accounts, and Analytics) -->
+  {#if ledger.activePage !== 'budgets'}
+    <FilterBar />
+  {/if}
 
   <!-- Split Workbench / Overlay Drawer Host -->
   <div class="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-desk">
@@ -409,6 +422,8 @@
         <DashboardPage />
       {:else if ledger.activePage === 'transactions'}
         <VirtualRegister />
+      {:else if ledger.activePage === 'budgets'}
+        <BudgetsPage />
       {:else if ledger.activePage === 'analytics'}
         <AnalyticsPage />
       {:else}

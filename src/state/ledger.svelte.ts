@@ -2,11 +2,17 @@ import { getLedgerClient, setDemoHealthMode } from '../api/client';
 import type { DemoHealthMode } from '../api/mockBackend';
 import {
   EMPTY_REGISTER_FILTER,
+  type AccountOnBudgetUpdateDto,
   type AccountTreeNodeDto,
   type ActivityAnalyticsDto,
   type ActivityDimension,
   type AutocompleteCatalogDto,
+  type BudgetAllocationDto,
+  type BudgetAllocationFilterDto,
+  type BudgetEnvelopeEvaluationDto,
+  type BudgetOverviewDto,
   type CashflowAnalyticsDto,
+  type CloseProjectInputDto,
   type CreateBalanceAssertionInput,
   type CreateTransactionsBatchInput,
   type CurrencyAmount,
@@ -20,6 +26,9 @@ import {
   type NetWorthAnalyticsDto,
   type NetWorthGroupBy,
   type OverviewDto,
+  type ProjectBudgetCapDto,
+  type ProjectBudgetSummaryDto,
+  type RawProjectDto,
   type RegisterArchiveIndexDto,
   type RegisterFilter,
   type RegisterFilterOptions,
@@ -28,6 +37,10 @@ import {
   type RegisterRowDto,
   type SyncFxRatesResultDto,
   type TransactionDto,
+  type UnbudgetedOutflowItemDto,
+  type UpsertBudgetAllocationInput,
+  type UpsertBudgetEnvelopeInput,
+  type UpsertProjectWithCapsInputDto,
   type UpsertTransactionInput,
   type WorkspaceHealthDto,
   type WorkspaceSummaryDto,
@@ -35,6 +48,7 @@ import {
 import { clampFilterToMonth } from '../features/register/registerLayout';
 import { currentMonthIso, isValidIsoDate, monthDateRange, todayIso } from '../lib/date';
 import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from '../lib/ledger/account';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { buildRefundDraft } from '../lib/ledger/links';
 
 export type ActiveModal =
@@ -54,7 +68,7 @@ export type ActiveModal =
   | { kind: 'installment'; seq: number; transaction: TransactionDto; postingIndex: number }
   | { kind: 'repeat'; seq: number; transaction: TransactionDto; postingIndex: number };
 
-export type AppPage = 'dashboard' | 'transactions' | 'accounts' | 'analytics';
+export type AppPage = 'dashboard' | 'transactions' | 'accounts' | 'analytics' | 'budgets';
 export type AnalyticsTab = 'cashflow' | 'breakdown' | 'networth' | 'activity';
 
 export interface ToastNotice {
@@ -131,6 +145,14 @@ export class LedgerStore {
   analyticsActivityDimension = $state<ActivityDimension>('project');
   analyticsSelectedProject = $state<string | null>(null);
   analyticsUpcomingMonths = $state<6 | 12>(6);
+  budgetOverview = $state.raw<BudgetOverviewDto | null>(null);
+  budgetLoading = $state<boolean>(false);
+  budgetError = $state<string | null>(null);
+  budgetAsOfDate = $state<IsoDate>(todayIso());
+  selectedBudgetProject = $state<string | null>(null);
+  selectedBudgetCurrency = $state<string | null>(null);
+  budgetProjectModalSignal = $state<number>(0);
+  budgetModalOpen = $state<boolean>(false);
   readonly ownerMode = $derived(this.summary?.ownerMode ?? false);
   readonly ownerEmojis = $derived(
     (this.ownerMode ? this.summary?.ownerEmojis : undefined) ?? EMPTY_OWNER_EMOJIS,
@@ -337,6 +359,10 @@ export class LedgerStore {
     'networth',
     'activity',
   ]);
+  private budgetGen = 0;
+  private budgetLoadedVersion = 0;
+  private budgetLoadedAsOf: IsoDate | null = null;
+  private budgetStale = $state<boolean>(true);
 
   readonly health = $derived<WorkspaceHealthDto | null>(
     this.summary?.health ?? this.pendingHealthEvent?.health ?? null,
@@ -344,6 +370,19 @@ export class LedgerStore {
   readonly isMutationsLocked = $derived(
     Boolean(this.health?.mutationsLocked || this.gitBackup?.mutationsLocked),
   );
+  readonly budgetSnapshotStale = $derived.by(() => {
+    if (this.budgetError) return true;
+    if (this.budgetOverview === null) return false;
+    if (this.budgetOverview.asOfDate !== this.budgetAsOfDate) return true;
+    const expectedVersion = Math.max(
+      this.appliedRefreshVersion,
+      this.summary?.snapshotVersion ?? 0,
+    );
+    if (expectedVersion > 0 && this.budgetOverview.snapshotVersion < expectedVersion) {
+      return true;
+    }
+    return this.budgetStale;
+  });
   readonly hasSliceFilter = $derived(
     Boolean(
       this.filter.accountPrefix ||
@@ -353,6 +392,7 @@ export class LedgerStore {
       this.filter.link ||
       this.filter.status ||
       this.filter.kind ||
+      (this.filter.txIds !== undefined && this.filter.txIds !== null) ||
       (this.filter.search && this.filter.search.trim()),
     ),
   );
@@ -536,6 +576,7 @@ export class LedgerStore {
 
   destroy(): void {
     this.markAllAnalyticsStale();
+    this.markBudgetStale();
     this.unsubEvents?.();
     this.unsubEvents = null;
     this.cancelDraftPreviewTimer();
@@ -1100,6 +1141,7 @@ export class LedgerStore {
     const wantArchive = this.needsArchiveIndex;
     const prevOwnerMode = this.ownerMode;
     this.markAllAnalyticsStale();
+    this.budgetStale = true;
     const overviewParams =
       this.dashboardRangeMonths === 6
         ? { asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }
@@ -1120,6 +1162,7 @@ export class LedgerStore {
           this.refreshFilterOptions(),
           wantArchive ? this.refreshArchiveState(true) : Promise.resolve(false),
           this.activePage === 'analytics' ? this.refreshActiveAnalytics() : Promise.resolve(),
+          this.activePage === 'budgets' ? this.refreshBudgetOverview() : Promise.resolve(),
         ]);
 
       const errors: unknown[] = [];
@@ -1229,6 +1272,13 @@ export class LedgerStore {
         if (wantFlat) {
           if (flatApplied) {
             displayedVersions.push(this.registerLoadedVersion);
+          } else {
+            activeRegisterConsistent = false;
+          }
+        }
+        if (this.activePage === 'budgets' && typeof this.api.getBudgetOverview === 'function') {
+          if (this.budgetLoadedVersion > 0) {
+            displayedVersions.push(this.budgetLoadedVersion);
           } else {
             activeRegisterConsistent = false;
           }
@@ -1651,6 +1701,10 @@ export class LedgerStore {
       this.analyticsGen++;
       this.analyticsLoading = false;
     }
+    if (changed && this.activePage === 'budgets') {
+      this.budgetGen++;
+      this.budgetLoading = false;
+    }
     this.activePage = page;
     if (page === 'analytics') {
       if (changed) {
@@ -1662,6 +1716,20 @@ export class LedgerStore {
         !this.isTabLoaded(this.analyticsTab)
       ) {
         await this.refreshActiveAnalytics();
+      }
+      return;
+    }
+    if (page === 'budgets') {
+      if (changed) {
+        await this.syncRegisterForActiveView();
+      }
+      if (
+        changed ||
+        this.budgetStale ||
+        this.budgetOverview === null ||
+        this.budgetLoadedAsOf !== this.budgetAsOfDate
+      ) {
+        await this.refreshBudgetOverview();
       }
       return;
     }
@@ -3002,6 +3070,7 @@ export class LedgerStore {
       !this.busy &&
       !this.fxSyncing &&
       !this.gitBackupBusy &&
+      !this.budgetModalOpen &&
       this.activeModal.kind === 'none'
     );
   }
@@ -3307,6 +3376,415 @@ export class LedgerStore {
       this.gitBackupError = msg;
       this.pushToast('error', msg);
     }
+  }
+
+  // ---- Zero-Based Multi-Currency Budgets & Project Lifecycle ----
+
+  private markBudgetStale(): void {
+    this.budgetGen++;
+    this.budgetLoading = false;
+    this.budgetStale = true;
+  }
+
+  async refreshBudgetOverview(): Promise<void> {
+    if (typeof this.api.getBudgetOverview !== 'function') return;
+    const gen = ++this.budgetGen;
+    const targetAsOf = this.budgetAsOfDate;
+    this.budgetLoading = true;
+    this.budgetError = null;
+
+    try {
+      const res = await this.api.getBudgetOverview({ asOfDate: targetAsOf });
+      if (gen !== this.budgetGen) return;
+      const expectedVersion = Math.max(
+        this.appliedRefreshVersion,
+        this.summary?.snapshotVersion ?? 0,
+      );
+      const minVersion = Math.max(
+        this.budgetLoadedVersion,
+        this.budgetOverview?.snapshotVersion ?? 0,
+      );
+      if (res.snapshotVersion < minVersion) {
+        this.budgetStale = true;
+        return;
+      }
+      this.budgetOverview = res;
+      this.budgetLoadedVersion = res.snapshotVersion;
+      this.budgetLoadedAsOf = res.asOfDate;
+      this.budgetStale = expectedVersion > 0 && res.snapshotVersion < expectedVersion;
+
+      if (
+        this.selectedBudgetProject !== null &&
+        !res.projects.some((p) => p.name === this.selectedBudgetProject)
+      ) {
+        this.selectedBudgetProject = null;
+      }
+      if (
+        this.selectedBudgetCurrency !== null &&
+        res.pools.length > 0 &&
+        !res.pools.some((p) => p.currency === this.selectedBudgetCurrency)
+      ) {
+        this.selectedBudgetCurrency = null;
+      }
+    } catch (err) {
+      if (gen === this.budgetGen) {
+        this.budgetError = this.errMsg(err);
+      }
+    } finally {
+      if (gen === this.budgetGen) {
+        this.budgetLoading = false;
+      }
+    }
+  }
+
+  async setBudgetAsOfDate(date: IsoDate): Promise<void> {
+    const trimmed = date.trim();
+    if (!isValidPersistedIsoDate(trimmed)) return;
+    if (
+      this.budgetOverview !== null &&
+      this.budgetOverview.asOfDate === trimmed &&
+      this.budgetOverview.snapshotVersion >=
+        Math.max(this.appliedRefreshVersion, this.summary?.snapshotVersion ?? 0)
+    ) {
+      this.budgetGen++;
+      this.budgetAsOfDate = trimmed;
+      this.budgetLoadedAsOf = trimmed;
+      this.budgetError = null;
+      this.budgetLoading = false;
+      this.budgetStale = false;
+      return;
+    }
+    this.budgetAsOfDate = trimmed;
+    this.budgetStale = true;
+    if (this.activePage === 'budgets') {
+      await this.refreshBudgetOverview();
+    }
+  }
+
+  async openNewProjectInBudgets(): Promise<void> {
+    await this.navigate('budgets');
+    this.budgetProjectModalSignal++;
+  }
+
+  getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]> {
+    if (typeof this.api.getBudgetAllocations !== 'function') {
+      return Promise.resolve([]);
+    }
+    return this.api.getBudgetAllocations(filter);
+  }
+
+  upsertProject(input: RawProjectDto, successMessage?: string): Promise<boolean> {
+    const cleanInput: RawProjectDto = {
+      name: input.name.trim(),
+      status: input.status,
+      startDate: input.startDate ?? null,
+      endDate: input.endDate ?? null,
+      description: input.description ?? null,
+    };
+    const existed = this.catalog.projects.some((p) => p.name === cleanInput.name);
+    return this.runMutation(
+      () => this.api.upsertProject(cleanInput),
+      'success',
+      () =>
+        successMessage ??
+        (existed ? `Updated project ${cleanInput.name}` : `Created project ${cleanInput.name}`),
+      'Project was saved, but view refresh failed',
+    );
+  }
+
+  upsertProjectWithCaps(
+    input: UpsertProjectWithCapsInputDto,
+    successMessage?: string,
+  ): Promise<boolean> {
+    const cleanName = input.project.name.trim();
+    const cleanInput: UpsertProjectWithCapsInputDto = {
+      project: {
+        name: cleanName,
+        status: input.project.status,
+        startDate: input.project.startDate ?? null,
+        endDate: input.project.endDate ?? null,
+        description: input.project.description ?? null,
+      },
+      caps: input.caps.map((c) => ({
+        project: c.project.trim(),
+        currency: c.currency.trim().toUpperCase(),
+        target: c.target,
+      })),
+    };
+    const existed = this.catalog.projects.some((p) => p.name === cleanName);
+    return this.runMutation(
+      () => this.api.upsertProjectWithCaps(cleanInput),
+      'success',
+      () =>
+        successMessage ??
+        (existed ? `Updated project ${cleanName}` : `Created project ${cleanName}`),
+      'Project was saved, but view refresh failed',
+    );
+  }
+
+  closeProject(input: CloseProjectInputDto): Promise<boolean> {
+    const cleanInput: CloseProjectInputDto = {
+      name: input.name.trim(),
+      status: input.status,
+      endDate: input.endDate ?? null,
+      closeDate: input.closeDate,
+      sweepRemainingBalances: Boolean(input.sweepRemainingBalances),
+    };
+    return this.runMutation(
+      () => this.api.closeProject(cleanInput),
+      'success',
+      () =>
+        cleanInput.status === 'archived'
+          ? `Archived project ${cleanInput.name}`
+          : `Completed project ${cleanInput.name}`,
+      'Project was closed, but view refresh failed',
+    );
+  }
+
+  reopenProject(
+    project: Pick<ProjectBudgetSummaryDto, 'name' | 'startDate' | 'endDate' | 'description'>,
+  ): Promise<boolean> {
+    return this.upsertProject(
+      {
+        name: project.name,
+        status: 'active',
+        startDate: project.startDate ?? null,
+        endDate: project.endDate ?? null,
+        description: project.description ?? null,
+      },
+      `Reopened project ${project.name}`,
+    );
+  }
+
+  setAccountsOnBudget(
+    updates: AccountOnBudgetUpdateDto[],
+    budgetStartDate?: IsoDate | null,
+  ): Promise<boolean> {
+    return this.runMutation(
+      () => this.api.setAccountsOnBudget(updates, budgetStartDate),
+      'success',
+      () =>
+        updates.length === 1
+          ? `Updated on-budget status for ${updates[0]!.name}`
+          : `Updated ${updates.length} on-budget accounts`,
+      'On-budget accounts saved, but view refresh failed',
+    );
+  }
+
+  setBudgetStartDate(startDate: IsoDate | null): Promise<boolean> {
+    const norm = startDate?.trim() || null;
+    return this.runMutation(
+      () => this.api.setBudgetStartDate(norm),
+      'success',
+      () => (norm ? `Budget start date set to ${norm}` : 'Cleared budget start date (all history)'),
+      'Budget start date saved, but view refresh failed',
+    );
+  }
+
+  upsertBudgetEnvelope(
+    input: UpsertBudgetEnvelopeInput,
+    successMessage?: string,
+  ): Promise<boolean> {
+    const isUpdate = Boolean(input.id && input.id > 0);
+    const archived = Boolean(input.archived);
+    const archivedAt = archived
+      ? (input.archivedAt ?? this.budgetOverview?.asOfDate ?? this.budgetAsOfDate)
+      : null;
+    const cleanInput: UpsertBudgetEnvelopeInput = {
+      id: isUpdate ? input.id! : null,
+      name: input.name.trim(),
+      project: input.project ?? null,
+      currency: input.currency.trim().toUpperCase(),
+      categories: [...input.categories],
+      matchAllOutflows: Boolean(input.matchAllOutflows),
+      cadence:
+        input.cadence.kind === 'total'
+          ? {
+              kind: 'total',
+              start: input.cadence.start ?? null,
+              end: input.cadence.end ?? null,
+            }
+          : {
+              kind: input.cadence.kind,
+              count: input.cadence.count,
+              anchor: input.cadence.anchor,
+            },
+      target: input.target,
+      rollover: Boolean(input.rollover),
+      archived,
+      ...(archivedAt !== null ? { archivedAt } : {}),
+    };
+    return this.runMutation(
+      () => this.api.upsertBudgetEnvelope(cleanInput),
+      'success',
+      () =>
+        successMessage ??
+        (isUpdate ? `Updated envelope ${cleanInput.name}` : `Created envelope ${cleanInput.name}`),
+      'Budget envelope saved, but view refresh failed',
+    );
+  }
+
+  deleteBudgetEnvelope(id: EntityId, name?: string): Promise<boolean> {
+    return this.runMutation(
+      () => this.api.deleteBudgetEnvelope(id),
+      'info',
+      () => (name ? `Deleted envelope ${name}` : 'Deleted budget envelope'),
+      'Budget envelope deleted, but view refresh failed',
+    );
+  }
+
+  archiveBudgetEnvelope(
+    env: Pick<
+      BudgetEnvelopeEvaluationDto,
+      | 'id'
+      | 'name'
+      | 'project'
+      | 'currency'
+      | 'categories'
+      | 'matchAllOutflows'
+      | 'cadence'
+      | 'target'
+      | 'rollover'
+      | 'archivedAt'
+    >,
+    archived = true,
+  ): Promise<boolean> {
+    const defaultArchiveDate = this.budgetOverview?.asOfDate ?? this.budgetAsOfDate;
+    return this.upsertBudgetEnvelope(
+      {
+        id: env.id,
+        name: env.name,
+        project: env.project,
+        currency: env.currency,
+        categories: [...env.categories],
+        matchAllOutflows: env.matchAllOutflows,
+        cadence: env.cadence,
+        target: env.target,
+        rollover: env.rollover,
+        archived,
+        archivedAt: archived ? (env.archivedAt ?? defaultArchiveDate) : null,
+      },
+      archived ? `Archived envelope ${env.name}` : `Unarchived envelope ${env.name}`,
+    );
+  }
+
+  upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<boolean> {
+    const cleanInput: ProjectBudgetCapDto = {
+      project: input.project.trim(),
+      currency: input.currency.trim().toUpperCase(),
+      target: input.target,
+    };
+    return this.runMutation(
+      () => this.api.upsertProjectBudgetCap(cleanInput),
+      'success',
+      () => `Saved ${cleanInput.currency} cap for ${cleanInput.project}`,
+      'Project budget cap saved, but view refresh failed',
+    );
+  }
+
+  deleteProjectBudgetCap(project: string, currency: string): Promise<boolean> {
+    return this.runMutation(
+      () => this.api.deleteProjectBudgetCap(project, currency),
+      'info',
+      () => `Removed ${currency} cap for ${project}`,
+      'Project budget cap removed, but view refresh failed',
+    );
+  }
+
+  upsertBudgetAllocation(
+    input: UpsertBudgetAllocationInput,
+    successMessage?: string,
+  ): Promise<boolean> {
+    const isUpdate = Boolean(input.id && input.id > 0);
+    const cleanInput: UpsertBudgetAllocationInput = {
+      id: isUpdate ? input.id! : null,
+      date: input.date,
+      currency: input.currency.trim().toUpperCase(),
+      fromEnvelope: input.fromEnvelope ?? null,
+      toEnvelope: input.toEnvelope ?? null,
+      amount: input.amount,
+      memo: input.memo ?? null,
+    };
+    return this.runMutation(
+      () => this.api.upsertBudgetAllocation(cleanInput),
+      'success',
+      () =>
+        successMessage ?? (isUpdate ? 'Budget allocation updated' : 'Budget allocation recorded'),
+      'Budget allocation saved, but view refresh failed',
+    );
+  }
+
+  deleteBudgetAllocation(id: EntityId): Promise<boolean> {
+    return this.runMutation(
+      () => this.api.deleteBudgetAllocation(id),
+      'info',
+      () => 'Budget allocation deleted',
+      'Budget allocation deleted, but view refresh failed',
+    );
+  }
+
+  createBudgetAllocationsBatch(
+    allocations: UpsertBudgetAllocationInput[],
+    description?: string | null,
+  ): Promise<boolean> {
+    const cleanAllocations: UpsertBudgetAllocationInput[] = allocations.map((a) => ({
+      id: null,
+      date: a.date,
+      currency: a.currency.trim().toUpperCase(),
+      fromEnvelope: a.fromEnvelope ?? null,
+      toEnvelope: a.toEnvelope ?? null,
+      amount: a.amount,
+      memo: a.memo ?? null,
+    }));
+    return this.runMutation(
+      () =>
+        this.api.createBudgetAllocationsBatch({
+          allocations: cleanAllocations,
+          description: description ?? null,
+        }),
+      'success',
+      (res) =>
+        description ??
+        (res.entityIds.length === 1
+          ? 'Budget allocation recorded'
+          : `${res.entityIds.length} budget allocations recorded`),
+      'Budget allocations saved, but view refresh failed',
+    );
+  }
+
+  async drillBudgetEnvelopeToTransactions(env: BudgetEnvelopeEvaluationDto): Promise<void> {
+    if (env.periodActivityTxIds.length === 0) return;
+    const loadedAsOf = this.budgetOverview?.asOfDate ?? this.budgetAsOfDate;
+    const effectiveTo = env.periodEnd && env.periodEnd < loadedAsOf ? env.periodEnd : loadedAsOf;
+    this.releaseCutoffForFutureDate(effectiveTo);
+    this.filterResetSeq++;
+    const accountPrefix =
+      !env.matchAllOutflows && env.categories.length === 1 ? env.categories[0]! : null;
+    await this.drillToTransactions({
+      ...EMPTY_REGISTER_FILTER,
+      project: env.project ?? null,
+      accountPrefix,
+      dateFrom: env.periodStart ?? null,
+      dateTo: effectiveTo,
+      txIds: [...env.periodActivityTxIds],
+    });
+  }
+
+  async drillUnbudgetedToTransactions(
+    item: UnbudgetedOutflowItemDto,
+    asOfDate: IsoDate,
+  ): Promise<void> {
+    if (item.txIds.length === 0) return;
+    this.releaseCutoffForFutureDate(asOfDate);
+    this.filterResetSeq++;
+    await this.drillToTransactions({
+      ...EMPTY_REGISTER_FILTER,
+      project: item.project ?? null,
+      accountPrefix: item.account,
+      dateFrom: null,
+      dateTo: asOfDate,
+      txIds: [...item.txIds],
+    });
   }
 
   private errMsg(err: unknown): string {

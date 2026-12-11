@@ -74,6 +74,9 @@ pub enum WorkspaceError {
         actual: Option<String>,
     },
 
+    #[error("Precondition failed: {0}")]
+    PreconditionFailed(String),
+
     #[error("Nothing to undo")]
     NothingToUndo,
 

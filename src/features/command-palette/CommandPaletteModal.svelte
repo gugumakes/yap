@@ -51,6 +51,19 @@
         },
       },
       {
+        id: 'nav:budgets',
+        value: 'Go to Budgets',
+        sublabel: 'Multi-currency zero-based envelopes and project lifecycle',
+        category: 'Page',
+        icon: 'chevron-right',
+        shortcut: 'G B',
+        usageCount: 33,
+        run: () => {
+          ledger.closeCommandPalette();
+          void ledger.navigate('budgets');
+        },
+      },
+      {
         id: 'nav:accounts',
         value: 'Go to Accounts',
         sublabel: 'Chart of accounts grouped by owner',
@@ -95,6 +108,18 @@
         shortcut: `${mod}B`,
         usageCount: 25,
         run: () => ledger.openNewBalanceAssertion(),
+      },
+      {
+        id: 'act:new-project',
+        value: 'New Project',
+        sublabel: 'Create a project with dates and optional budget caps',
+        category: 'Action',
+        icon: 'folder',
+        usageCount: 24,
+        run: () => {
+          ledger.closeCommandPalette();
+          void ledger.openNewProjectInBudgets();
+        },
       },
       {
         id: 'act:undo',

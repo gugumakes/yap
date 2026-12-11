@@ -4389,6 +4389,7 @@ mod tests {
             open_date: d(2020, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         })
         .unwrap();
         mgr.upsert_account(RawAccount {
@@ -4397,6 +4398,7 @@ mod tests {
             open_date: d(2020, 1, 1),
             close_date: None,
             allowed_currencies: None,
+            on_budget: false,
         })
         .unwrap();
 

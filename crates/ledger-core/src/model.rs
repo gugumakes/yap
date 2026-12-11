@@ -13,6 +13,7 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
+use crate::budget::{RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap};
 use crate::decimal::{DecimalError, ExactDecimal, PostingAmount};
 #[cfg(feature = "specta")]
 use crate::decimal::WireDecimal;
@@ -345,6 +346,7 @@ pub struct Account {
     pub open_date: NaiveDate,
     pub close_date: Option<NaiveDate>,
     pub allowed_currencies: Option<Vec<CurrencyId>>,
+    pub on_budget: bool,
     /// `true` for implicitly registered `Equity:Trading:<CCY>` accounts.
     pub is_system_trading: bool,
 }
@@ -738,6 +740,10 @@ impl<'a> Iterator for AccountBalanceIter<'a> {
 // Unified string-based models shared across ledger-core, workspace codecs, and IPC
 // ---------------------------------------------------------------------------
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -751,6 +757,8 @@ pub struct RawAccount {
     pub close_date: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_currencies: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_budget: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -894,6 +902,14 @@ pub struct LedgerData {
     pub balance_assertions: Vec<RawBalanceAssertion>,
     #[serde(default)]
     pub fx_rates: Vec<RawFxRate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_start_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub budget_project_caps: Vec<RawProjectBudgetCap>,
+    #[serde(default)]
+    pub budget_envelopes: Vec<RawBudgetEnvelope>,
+    #[serde(default)]
+    pub budget_allocations: Vec<RawBudgetAllocation>,
 }
 
 #[cfg(test)]

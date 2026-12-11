@@ -1,4 +1,6 @@
 import { describe, expect, mock, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   LazyDemoLedgerClient,
   TAURI_IPC_COMMANDS,
@@ -22,16 +24,23 @@ function assertCamelCaseKeys(value: unknown, path = '$'): void {
 }
 
 describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', () => {
-  test('declares exact snake_case Tauri commands and 3 event channels', () => {
-    expect(Object.values(TAURI_IPC_COMMANDS).sort()).toEqual([
+  test('declares exact snake_case Tauri commands matching src-tauri/src/lib.rs and 3 event channels', () => {
+    const expectedCommands = [
       'auto_balance_postings',
+      'close_project',
       'create_balance_assertion',
+      'create_budget_allocations_batch',
       'create_transactions_batch',
       'delete_balance_assertion',
+      'delete_budget_allocation',
+      'delete_budget_envelope',
+      'delete_project_budget_cap',
       'delete_transaction',
       'get_account_tree',
       'get_activity_analytics',
       'get_autocomplete_catalog',
+      'get_budget_allocations',
+      'get_budget_overview',
       'get_cashflow_analytics',
       'get_fx_history',
       'get_git_backup_status',
@@ -44,17 +53,34 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'init_git_backup',
       'open_workspace_in_folder',
       'open_workspace_in_terminal',
+      'preview_close_project',
       'query_register',
       'redo_last_action',
       'reload_workspace',
       'resolve_git_conflict',
+      'set_accounts_on_budget',
+      'set_budget_start_date',
       'switch_workspace',
       'sync_git_backup_now',
       'sync_latest_fx_rates',
       'undo_last_action',
       'update_git_backup_settings',
+      'upsert_budget_allocation',
+      'upsert_budget_envelope',
+      'upsert_project',
+      'upsert_project_budget_cap',
+      'upsert_project_with_caps',
       'upsert_transaction',
-    ]);
+    ];
+    expect(Object.values(TAURI_IPC_COMMANDS).sort()).toEqual(expectedCommands);
+
+    const rustLib = readFileSync(resolve(import.meta.dir, '../../src-tauri/src/lib.rs'), 'utf8');
+    const collectMatch = /collect_commands!\[([\s\S]*?)\]/.exec(rustLib);
+    expect(collectMatch).toBeTruthy();
+    const rustCommands = [...collectMatch![1]!.matchAll(/commands::([a-z0-9_]+)/g)]
+      .map((m) => m[1]!)
+      .sort();
+    expect(rustCommands).toEqual(expectedCommands);
 
     expect(TAURI_IPC_EVENTS).toEqual({
       snapshotPublished: 'ledger:snapshot-published',
@@ -196,6 +222,76 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     await client.resolveGitConflict('merge');
     await client.openWorkspaceInTerminal();
     await client.openWorkspaceInFolder();
+    await client.getBudgetOverview({ asOfDate: '2026-11-29' });
+    const allocFilter = { generalOnly: true, currency: 'CNY' };
+    await client.getBudgetAllocations(allocFilter);
+    const projectInput = {
+      name: 'Home Renovation 2026',
+      status: 'active' as const,
+      startDate: '2026-09-01',
+      endDate: null,
+      description: 'Kitchen & study upgrades',
+    };
+    await client.upsertProject(projectInput);
+    const projectWithCapsInput = {
+      project: projectInput,
+      caps: [{ project: 'Home Renovation 2026', currency: 'CNY', target: '25000.00' }],
+    };
+    await client.upsertProjectWithCaps(projectWithCapsInput);
+    const previewCloseProjectInput = {
+      name: 'Home Renovation 2026',
+      closeDate: '2026-11-30',
+      endDate: '2026-11-30',
+    };
+    await client.previewCloseProject(previewCloseProjectInput);
+    const closeProjectInput = {
+      name: 'Home Renovation 2026',
+      status: 'completed' as const,
+      endDate: '2026-11-30',
+      closeDate: '2026-11-30',
+      sweepRemainingBalances: true,
+    };
+    await client.closeProject(closeProjectInput);
+    const onBudgetUpdates = [{ name: 'Assets:Bank:CMB', onBudget: true }];
+    await client.setAccountsOnBudget(onBudgetUpdates);
+    await client.setAccountsOnBudget(onBudgetUpdates, '2026-12-11');
+    await client.setBudgetStartDate('2026-11-01');
+    const envelopeInput = {
+      id: null,
+      name: 'Dining Out',
+      project: null,
+      currency: 'CNY',
+      categories: ['Expenses:Food:Dining'],
+      matchAllOutflows: false,
+      cadence: { kind: 'months' as const, count: 1, anchor: '2026-11-01' },
+      target: '2000.00',
+      rollover: true,
+      archived: false,
+    };
+    await client.upsertBudgetEnvelope(envelopeInput);
+    await client.deleteBudgetEnvelope(2026112912345099);
+    const capInput = {
+      project: 'Home Renovation 2026',
+      currency: 'CNY',
+      target: '25000.00',
+    };
+    await client.upsertProjectBudgetCap(capInput);
+    await client.deleteProjectBudgetCap('Home Renovation 2026', 'CNY');
+    const allocInput = {
+      id: null,
+      date: '2026-11-01',
+      currency: 'CNY',
+      fromEnvelope: null,
+      toEnvelope: 2026110112345001,
+      amount: '2000.00',
+      memo: 'Monthly dining funding',
+    };
+    await client.upsertBudgetAllocation(allocInput);
+    await client.deleteBudgetAllocation(2026110112345002);
+    await client.createBudgetAllocationsBatch({
+      allocations: [allocInput],
+      description: 'Fund November targets',
+    });
 
     const unsub = await client.subscribeEvents({
       onSnapshotPublished: () => {},
@@ -279,6 +375,34 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       { cmd: 'resolve_git_conflict', args: { action: 'merge' } },
       { cmd: 'open_workspace_in_terminal', args: undefined },
       { cmd: 'open_workspace_in_folder', args: undefined },
+      { cmd: 'get_budget_overview', args: { asOfDate: '2026-11-29' } },
+      { cmd: 'get_budget_allocations', args: { filter: allocFilter } },
+      { cmd: 'upsert_project', args: { input: projectInput } },
+      { cmd: 'upsert_project_with_caps', args: { input: projectWithCapsInput } },
+      { cmd: 'preview_close_project', args: { input: previewCloseProjectInput } },
+      { cmd: 'close_project', args: { input: closeProjectInput } },
+      {
+        cmd: 'set_accounts_on_budget',
+        args: { updates: onBudgetUpdates, budgetStartDate: null },
+      },
+      {
+        cmd: 'set_accounts_on_budget',
+        args: { updates: onBudgetUpdates, budgetStartDate: '2026-12-11' },
+      },
+      { cmd: 'set_budget_start_date', args: { startDate: '2026-11-01' } },
+      { cmd: 'upsert_budget_envelope', args: { input: envelopeInput } },
+      { cmd: 'delete_budget_envelope', args: { id: 2026112912345099 } },
+      { cmd: 'upsert_project_budget_cap', args: { input: capInput } },
+      {
+        cmd: 'delete_project_budget_cap',
+        args: { project: 'Home Renovation 2026', currency: 'CNY' },
+      },
+      { cmd: 'upsert_budget_allocation', args: { input: allocInput } },
+      { cmd: 'delete_budget_allocation', args: { id: 2026110112345002 } },
+      {
+        cmd: 'create_budget_allocations_batch',
+        args: { allocations: [allocInput], description: 'Fund November targets' },
+      },
     ]);
 
     expect(listenCalls).toEqual([
@@ -390,6 +514,10 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     api.setDemoGitDivergence('diverged-mergeable');
     const gitDiverged = JSON.parse(JSON.stringify(await api.getGitBackupStatus()));
     const gitResolved = JSON.parse(JSON.stringify(await api.resolveGitConflict('merge')));
+    const budgetOverview = JSON.parse(
+      JSON.stringify(await api.getBudgetOverview({ asOfDate: '2026-11-29' })),
+    );
+    const budgetAllocations = JSON.parse(JSON.stringify(await api.getBudgetAllocations(null)));
 
     assertCamelCaseKeys(summary);
     assertCamelCaseKeys(overview);
@@ -410,6 +538,8 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     assertCamelCaseKeys(gitSynced);
     assertCamelCaseKeys(gitDiverged);
     assertCamelCaseKeys(gitResolved);
+    assertCamelCaseKeys(budgetOverview);
+    assertCamelCaseKeys(budgetAllocations);
 
     expect(gitInitial.phase).toBe('disabled');
     expect(Number.isSafeInteger(gitInitial.statusVersion)).toBe(true);
@@ -449,6 +579,14 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     expect(fxSyncRes.priceFile).toMatch(/^prices\/\d{4}\.toml$/);
     expect(abRes).toEqual({ kind: 'filled', currency: 'AUD', amount: '-44.7' });
     expect('autofillCurrency' in catalog.accounts[0]).toBe(true);
+    expect(typeof catalog.accounts[0].onBudget).toBe('boolean');
+    expect(typeof tree[0].onBudget).toBe('boolean');
+    expect(Number.isSafeInteger(budgetOverview.snapshotVersion)).toBe(true);
+    expect(Array.isArray(budgetOverview.pools)).toBe(true);
+    expect(budgetOverview.pools.length).toBeGreaterThan(0);
+    expect(typeof budgetOverview.pools[0].readyToAssign).toBe('string');
+    expect(Array.isArray(budgetOverview.envelopes)).toBe(true);
+    expect(Array.isArray(budgetAllocations)).toBe(true);
 
     expect(Number.isSafeInteger(summary.snapshotVersion)).toBe(true);
     expect(summary.ownerMode).toBe(false);

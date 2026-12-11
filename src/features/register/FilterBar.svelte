@@ -246,6 +246,22 @@
       </div>
     {/if}
 
+    {#if ledger.filter.txIds !== null && ledger.filter.txIds !== undefined}
+      <button
+        type="button"
+        data-testid="active-txids-filter-chip"
+        onclick={() => void ledger.setFilter({ txIds: null })}
+        title="Clear budget activity transaction slice"
+        class="num inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[1.5px] border border-accent/60 bg-accent-soft px-2 text-[10.5px] font-bold text-accent hover:border-accent"
+      >
+        <span>
+          Budget slice ({ledger.filter.txIds.length}
+          {ledger.filter.txIds.length === 1 ? 'tx' : 'txs'})
+        </span>
+        <Icon name="x" size={11} />
+      </button>
+    {/if}
+
     {#if ledger.hasActiveFilter}
       <button
         type="button"

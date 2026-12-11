@@ -5,27 +5,31 @@ use std::sync::Arc;
 
 use chrono::{Datelike, NaiveDate};
 use ledger_core::{
-    balance_to_display_sign, compute_net_worth, is_reserved_trading_account_name,
+    balance_to_display_sign, compute_net_worth, evaluate_budgets,
+    evaluate_project_close_sweep_snapshot, is_reserved_trading_account_name,
     is_valid_currency_code, month_end_date, reconcile_difference_valuation, to_display_sign,
-    AccountBalance, AccountBalances, AccountId, AccountType, BalanceMap, ExactDecimal,
-    FilteredPostingSummary, FxValuation, Ledger, Transaction, TransactionStatus, ValuationConfig,
-    ValuationStatus, ValuedAmount, YearMonth,
+    AccountBalance, AccountBalances, AccountId, AccountType, BalanceMap, EntityId,
+    EnvelopeEvaluation, ExactDecimal, FilteredPostingSummary, FxValuation, Ledger,
+    RawBudgetEnvelope, Transaction, TransactionStatus, ValuationConfig, ValuationStatus,
+    ValuedAmount, YearMonth,
 };
 
 use crate::dto::{
-    ActivityAnalyticsDto, ActivityDimensionDto, AutocompleteAccountItemDto, AutocompleteCatalogDto,
-    AutocompletePayeeItemDto, AutocompleteProjectItemDto, AutocompleteTagItemDto,
-    CashflowAnalyticsDto, CashflowMonthPointDto, CurrencyAmountDto, CurrencyExposureItemDto,
-    DailyActivityCellDto, DashboardCategoryItemDto, DashboardMonthPointDto,
-    DimensionBreakdownItemDto, FxHistoryDto, FxHistoryPointDto, FxQuoteDisplayDto,
-    HierarchyBreakdownDto, HierarchyBreakdownNodeDto, IsoDate, NetWorthAnalyticsDto,
-    NetWorthGroupByDto, NetWorthSeriesPointDto, OverviewDto, ProjectDayPointDto,
+    validate_safe_int, ActivityAnalyticsDto, ActivityDimensionDto, AutocompleteAccountItemDto,
+    AutocompleteCatalogDto, AutocompletePayeeItemDto, AutocompleteProjectItemDto,
+    AutocompleteTagItemDto, BudgetAllocationDto, BudgetAllocationFilterDto,
+    BudgetEnvelopeEvaluationDto, BudgetOverviewDto, CashflowAnalyticsDto, CashflowMonthPointDto,
+    CurrencyAmountDto, CurrencyBudgetPoolDto, CurrencyExposureItemDto, DailyActivityCellDto,
+    DashboardCategoryItemDto, DashboardMonthPointDto, DimensionBreakdownItemDto, FxHistoryDto,
+    FxHistoryPointDto, FxQuoteDisplayDto, HierarchyBreakdownDto, HierarchyBreakdownNodeDto,
+    IsoDate, NetWorthAnalyticsDto, NetWorthGroupByDto, NetWorthSeriesPointDto, OverviewDto,
+    ProjectBudgetCurrencySummaryDto, ProjectBudgetSummaryDto, ProjectDayPointDto,
     ProjectDetailSeriesDto, RegisterArchiveIndexDto, RegisterArchiveIndexRequestDto,
     RegisterFilter, RegisterFilterOptionsDto, RegisterMonthBucketDto, RegisterPageRequestDto,
     RegisterPageResponseDto, RegisterRowDto, RegisterRowKindDto, SankeyColumnDto, SankeyLinkDto,
     SankeyNodeDto, SeriesKeyDto, SeriesSliceDto, SortDirectionDto, TagFilterScope,
-    UpcomingCommitmentMonthDto, UpcomingExpenseItemDto, UpcomingExpenseKindDto, ValuationStatusDto,
-    ValuedTotalDto, WireDecimal,
+    UnbudgetedOutflowItemDto, UpcomingCommitmentMonthDto, UpcomingExpenseItemDto,
+    UpcomingExpenseKindDto, ValuationStatusDto, ValuedTotalDto, WireDecimal,
 };
 use crate::fx_sync::collect_workspace_fx_currencies;
 
@@ -1281,6 +1285,7 @@ pub fn build_autocomplete_catalog(
                     })
                     .unwrap_or_default(),
                 autofill_currency,
+                on_budget: a.on_budget,
                 usage_count: acc_usage.get(&a.id).copied().unwrap_or(0),
                 last_used_date: acc_last.get(&a.id).copied().map(format_iso_date),
             }
@@ -3737,4 +3742,262 @@ pub fn build_fx_history(
         max_rate,
         change_pct,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Currency Zero-Based Budgets & Project Lifecycle Mapping
+// ---------------------------------------------------------------------------
+
+fn map_envelope_evaluation(eval: EnvelopeEvaluation) -> Result<BudgetEnvelopeEvaluationDto, String> {
+    let id = validate_safe_int(eval.envelope.id.raw(), "envelope.id")?;
+    let mut period_activity_tx_ids = Vec::with_capacity(eval.period_activity_tx_ids.len());
+    for tid in eval.period_activity_tx_ids {
+        period_activity_tx_ids.push(validate_safe_int(tid.raw(), "envelope.periodActivityTxId")?);
+    }
+    Ok(BudgetEnvelopeEvaluationDto {
+        id,
+        name: eval.envelope.name,
+        project: eval.envelope.project,
+        currency: eval.envelope.currency,
+        categories: eval.envelope.categories,
+        match_all_outflows: eval.envelope.match_all_outflows,
+        cadence: eval.envelope.cadence,
+        target: eval.envelope.target.to_wire(),
+        rollover: eval.envelope.rollover,
+        archived: eval.envelope.archived,
+        archived_at: eval.envelope.archived_at.map(format_iso_date),
+        period_start: eval.period_start.map(format_iso_date),
+        period_end: eval.period_end.map(format_iso_date),
+        carryover_in: eval.carryover_in.to_wire(),
+        period_assigned: eval.period_assigned.to_wire(),
+        period_activity: eval.period_activity.to_wire(),
+        period_activity_tx_ids,
+        cumulative_assigned: eval.cumulative_assigned.to_wire(),
+        cumulative_activity: eval.cumulative_activity.to_wire(),
+        swept_back: eval.swept_back.to_wire(),
+        scheduled_in_period: eval.scheduled_in_period.to_wire(),
+        available: eval.available.to_wire(),
+        underfunded: eval.underfunded.to_wire(),
+    })
+}
+
+pub fn build_close_project_preview(
+    ledger: &Ledger,
+    project_name: &str,
+    close_date: NaiveDate,
+    end_date: Option<NaiveDate>,
+) -> Result<Vec<BudgetEnvelopeEvaluationDto>, String> {
+    let trimmed = project_name.trim();
+    let (_, _, snap) =
+        evaluate_project_close_sweep_snapshot(ledger, trimmed, close_date, end_date)?;
+    let mut out = Vec::new();
+    for eval in snap.envelopes {
+        if eval.envelope.project.as_deref() == Some(trimmed) {
+            out.push(map_envelope_evaluation(eval)?);
+        }
+    }
+    Ok(out)
+}
+
+pub fn build_budget_overview(
+    ledger: &Ledger,
+    snapshot_version: u64,
+    as_of_date: NaiveDate,
+    display_currency: &str,
+) -> Result<BudgetOverviewDto, String> {
+    validate_safe_int(snapshot_version, "snapshotVersion")?;
+    let snap = evaluate_budgets(ledger, as_of_date)
+        .map_err(|e| format!("failed to evaluate budgets at {as_of_date}: {e}"))?;
+
+    let mut pools: Vec<CurrencyBudgetPoolDto> = Vec::with_capacity(snap.pools.len());
+    for pool in snap.pools.into_values() {
+        let mut unbudgeted_items = Vec::with_capacity(pool.unbudgeted_items.len());
+        for item in pool.unbudgeted_items {
+            let mut tx_ids = Vec::with_capacity(item.tx_ids.len());
+            for tid in item.tx_ids {
+                tx_ids.push(validate_safe_int(tid.raw(), "unbudgetedItem.txId")?);
+            }
+            unbudgeted_items.push(UnbudgetedOutflowItemDto {
+                project: item.project,
+                account: item.account,
+                amount: item.amount.to_wire(),
+                tx_count: item.tx_count,
+                tx_ids,
+            });
+        }
+        pools.push(CurrencyBudgetPoolDto {
+            currency: pool.currency,
+            cash_pool: pool.cash_pool.to_wire(),
+            assigned_available_total: pool.assigned_available_total.to_wire(),
+            ready_to_assign: pool.ready_to_assign.to_wire(),
+            overspent_total: pool.overspent_total.to_wire(),
+            safe_to_assign: pool.safe_to_assign.to_wire(),
+            swept_back_total: pool.swept_back_total.to_wire(),
+            unbudgeted_outflow_total: pool.unbudgeted_outflow_total.to_wire(),
+            unbudgeted_items,
+        });
+    }
+
+    let projects: Vec<ProjectBudgetSummaryDto> = snap
+        .projects
+        .into_iter()
+        .map(|proj| ProjectBudgetSummaryDto {
+            name: proj.name,
+            status: proj.status,
+            start_date: proj.start_date.map(format_iso_date),
+            end_date: proj.end_date.map(format_iso_date),
+            description: proj.description,
+            currencies: proj
+                .currencies
+                .into_iter()
+                .map(|c| ProjectBudgetCurrencySummaryDto {
+                    currency: c.currency,
+                    cap_target: c.cap_target.map(ExactDecimal::to_wire),
+                    envelopes_target_total: c.envelopes_target_total.to_wire(),
+                    assigned_total: c.assigned_total.to_wire(),
+                    activity_total: c.activity_total.to_wire(),
+                    scheduled_total: c.scheduled_total.to_wire(),
+                    available_total: c.available_total.to_wire(),
+                    unbudgeted_outflow_total: c.unbudgeted_outflow_total.to_wire(),
+                })
+                .collect(),
+        })
+        .collect();
+
+    let mut envelopes: Vec<BudgetEnvelopeEvaluationDto> = Vec::with_capacity(snap.envelopes.len());
+    for eval in snap.envelopes {
+        envelopes.push(map_envelope_evaluation(eval)?);
+    }
+
+    Ok(BudgetOverviewDto {
+        snapshot_version,
+        as_of_date: format_iso_date(as_of_date),
+        budget_start_date: snap.budget_start_date.map(format_iso_date),
+        display_currency: display_currency.to_owned(),
+        on_budget_accounts: snap.on_budget_accounts,
+        pools,
+        projects,
+        project_caps: ledger.raw_budget_project_caps(),
+        envelopes,
+    })
+}
+
+pub fn query_budget_allocations(
+    ledger: &Ledger,
+    filter: Option<&BudgetAllocationFilterDto>,
+) -> Result<Vec<BudgetAllocationDto>, String> {
+    let date_from = filter
+        .and_then(|f| f.date_from.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_iso_date(s, "dateFrom"))
+        .transpose()?;
+    let date_to = filter
+        .and_then(|f| f.date_to.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_iso_date(s, "dateTo"))
+        .transpose()?;
+    let envelope_id = filter.and_then(|f| f.envelope_id);
+    if let Some(eid) = envelope_id {
+        validate_safe_int(eid, "envelopeId")?;
+    }
+    let project_filter = filter
+        .and_then(|f| f.project.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let general_only = filter.is_some_and(|f| f.general_only) && project_filter.is_none();
+    let currency_filter = filter
+        .and_then(|f| f.currency.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let env_map: HashMap<EntityId, &RawBudgetEnvelope> = ledger
+        .budget_envelopes()
+        .iter()
+        .map(|e| (e.id, e))
+        .collect();
+
+    let mut matched = Vec::new();
+    for alloc in ledger.budget_allocations() {
+        if date_from.is_some_and(|from| alloc.date < from)
+            || date_to.is_some_and(|to| alloc.date > to)
+        {
+            continue;
+        }
+        if let Some(ccy) = currency_filter {
+            if !alloc.currency.eq_ignore_ascii_case(ccy) {
+                continue;
+            }
+        }
+        if let Some(eid) = envelope_id {
+            let matches_from = alloc.from_envelope.map(EntityId::raw) == Some(eid);
+            let matches_to = alloc.to_envelope.map(EntityId::raw) == Some(eid);
+            if !matches_from && !matches_to {
+                continue;
+            }
+        }
+        if let Some(proj) = project_filter {
+            let from_proj = alloc
+                .from_envelope
+                .and_then(|id| env_map.get(&id))
+                .and_then(|e| e.project.as_deref());
+            let to_proj = alloc
+                .to_envelope
+                .and_then(|id| env_map.get(&id))
+                .and_then(|e| e.project.as_deref());
+            if from_proj != Some(proj) && to_proj != Some(proj) {
+                continue;
+            }
+        } else if general_only {
+            let from_is_general = alloc
+                .from_envelope
+                .and_then(|id| env_map.get(&id))
+                .is_some_and(|e| e.project.is_none());
+            let to_is_general = alloc
+                .to_envelope
+                .and_then(|id| env_map.get(&id))
+                .is_some_and(|e| e.project.is_none());
+            if !from_is_general && !to_is_general {
+                continue;
+            }
+        }
+        matched.push(alloc);
+    }
+
+    // Sort descending by (date, id)
+    matched.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
+
+    let mut out = Vec::with_capacity(matched.len());
+    for alloc in matched {
+        let id = validate_safe_int(alloc.id.raw(), "allocation.id")?;
+        let from_envelope = alloc
+            .from_envelope
+            .map(|e| validate_safe_int(e.raw(), "fromEnvelope"))
+            .transpose()?;
+        let to_envelope = alloc
+            .to_envelope
+            .map(|e| validate_safe_int(e.raw(), "toEnvelope"))
+            .transpose()?;
+        let from_envelope_name = alloc
+            .from_envelope
+            .and_then(|id| env_map.get(&id).map(|e| e.name.clone()));
+        let to_envelope_name = alloc
+            .to_envelope
+            .and_then(|id| env_map.get(&id).map(|e| e.name.clone()));
+
+        out.push(BudgetAllocationDto {
+            id,
+            date: format_iso_date(alloc.date),
+            currency: alloc.currency.clone(),
+            from_envelope,
+            from_envelope_name,
+            to_envelope,
+            to_envelope_name,
+            amount: alloc.amount.to_wire(),
+            memo: alloc.memo.clone(),
+        });
+    }
+
+    Ok(out)
 }

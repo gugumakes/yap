@@ -18,15 +18,18 @@ use tauri_plugin_dialog::DialogExt;
 use crate::AppState;
 use crate::desktop_workspace::{preference_path, DesktopWorkspaces};
 use crate::dto::{
-    validate_safe_int, AccountRootTypeDto, AccountTreeNodeDto, ActivityAnalyticsDto,
-    ActivityDimensionDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto, AutocompleteCatalogDto,
-    BatchMutationResultDto, CashflowAnalyticsDto, CreateTransactionsBatchInputDto, EntityIdDto,
+    validate_safe_int, AccountOnBudgetUpdateDto, AccountRootTypeDto, AccountTreeNodeDto,
+    ActivityAnalyticsDto, ActivityDimensionDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto,
+    AutocompleteCatalogDto, BatchMutationResultDto, BudgetAllocationDto,
+    BudgetAllocationFilterDto, BudgetEnvelopeEvaluationDto, BudgetOverviewDto,
+    CashflowAnalyticsDto, CloseProjectInputDto, CreateTransactionsBatchInputDto, EntityIdDto,
     FxHistoryDto, GitBackupSettingsDto, GitBackupStatusDto, GitResolutionActionDto,
     HierarchyBreakdownDto, IsoDate, MutationResultDto, NetWorthAnalyticsDto, NetWorthGroupByDto,
-    OverviewDto, RawBalanceAssertion, RawTransaction, RegisterArchiveIndexDto,
-    RegisterArchiveIndexRequestDto, RegisterFilter, RegisterFilterOptionsDto,
-    RegisterPageRequestDto, RegisterPageResponseDto, SyncFxRatesResultDto, UndoRedoResultDto,
-    WorkspaceSummaryDto,
+    OverviewDto, PreviewCloseProjectInputDto, RawBalanceAssertion, RawBudgetAllocation,
+    RawBudgetEnvelope, RawProject, RawProjectBudgetCap, RawTransaction,
+    RegisterArchiveIndexDto, RegisterArchiveIndexRequestDto, RegisterFilter,
+    RegisterFilterOptionsDto, RegisterPageRequestDto, RegisterPageResponseDto,
+    SyncFxRatesResultDto, UndoRedoResultDto, UpsertProjectWithCapsInputDto, WorkspaceSummaryDto,
 };
 use crate::git_backup::external::{
     open_workspace_in_folder as launch_workspace_folder,
@@ -34,10 +37,11 @@ use crate::git_backup::external::{
 };
 use crate::fx_sync::{collect_workspace_fx_currencies, fetch_latest_fx_rates, FetchedFxBatch};
 use crate::mapper::{
-    build_activity_analytics, build_autocomplete_catalog, build_cashflow_analytics,
-    build_fx_history, build_hierarchy_breakdown, build_net_worth_analytics,
-    build_overview_with_aggregation, compute_dashboard_aggregation, format_iso_date,
-    parse_iso_date, query_register_archive_index, query_register_page, DashboardAggregation,
+    build_activity_analytics, build_autocomplete_catalog, build_budget_overview,
+    build_cashflow_analytics, build_close_project_preview, build_fx_history,
+    build_hierarchy_breakdown, build_net_worth_analytics, build_overview_with_aggregation,
+    compute_dashboard_aggregation, format_iso_date, parse_iso_date, query_budget_allocations,
+    query_register_archive_index, query_register_page, DashboardAggregation,
 };
 
 pub const EVENT_SNAPSHOT_PUBLISHED: &str = "ledger:snapshot-published";
@@ -48,12 +52,12 @@ fn default_as_of_date() -> NaiveDate {
     Local::now().date_naive()
 }
 
-/// The overview and account tree are requested together. Keep their most recent
-/// shared aggregation and the workspace FX currencies for the current snapshot.
+/// The overview, account tree, and budget overview share snapshot-versioned caches.
 #[derive(Default)]
 pub(crate) struct DashboardCache {
     aggregation: Mutex<Option<Arc<CachedDashboardAggregation>>>,
     currencies: Mutex<Option<Arc<CachedFxCurrencies>>>,
+    budget_overviews: Mutex<(u64, BoundedSlotList<NaiveDate, BudgetOverviewDto>)>,
 }
 
 struct CachedDashboardAggregation {
@@ -154,6 +158,28 @@ impl DashboardCache {
                 Arc::from(collect_workspace_fx_currencies(ledger, display_currency))
             }),
         )
+    }
+
+    fn budget_overview(
+        &self,
+        version: u64,
+        ledger: &Ledger,
+        as_of: NaiveDate,
+        display_currency: &str,
+    ) -> Result<BudgetOverviewDto, String> {
+        let cell = {
+            let mut guard = self
+                .budget_overviews
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            if guard.0 != version {
+                guard.0 = version;
+                guard.1.clear();
+            }
+            guard.1.cell_for(as_of)
+        };
+        cell.get_or_init(|| build_budget_overview(ledger, version, as_of, display_currency))
+            .clone()
     }
 }
 
@@ -342,6 +368,7 @@ fn fx_currency_cache_is_scoped_to_snapshot_and_display_currency() {
                 open_date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
                 close_date: None,
                 allowed_currencies: Some(vec![currency.into()]),
+                on_budget: false,
             }],
             ..Default::default()
         })
@@ -861,6 +888,7 @@ pub fn undo(manager: &WorkspaceManager) -> Result<UndoRedoResultDto, String> {
         }),
         Err(
             err @ (WorkspaceError::UndoPreconditionFailed { .. }
+            | WorkspaceError::PreconditionFailed(_)
             | WorkspaceError::NothingToUndo
             | WorkspaceError::WorkspaceInvalid { .. }),
         ) => Ok(UndoRedoResultDto {
@@ -881,6 +909,7 @@ pub fn redo(manager: &WorkspaceManager) -> Result<UndoRedoResultDto, String> {
         }),
         Err(
             err @ (WorkspaceError::UndoPreconditionFailed { .. }
+            | WorkspaceError::PreconditionFailed(_)
             | WorkspaceError::NothingToRedo
             | WorkspaceError::WorkspaceInvalid { .. }),
         ) => Ok(UndoRedoResultDto {
@@ -1402,4 +1431,488 @@ pub async fn switch_workspace(window: tauri::WebviewWindow) -> Result<bool, Stri
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// ============================================================================
+// Multi-Currency Zero-Based Budgets & Project Lifecycle Commands
+// ============================================================================
+
+fn mutation_result_from_outcome(
+    manager: &WorkspaceManager,
+    outcome: ledger_workspace::MutationOutcome,
+) -> Result<MutationResultDto, String> {
+    validate_safe_int(outcome.version, "snapshotVersion")?;
+    if let Some(id) = outcome.entity_id {
+        validate_safe_int(id, "entityId")?;
+    }
+    Ok(MutationResultDto {
+        snapshot_version: outcome.version,
+        entity_id: outcome.entity_id,
+        summary: workspace_summary(manager),
+    })
+}
+
+pub(crate) fn budget_overview_with_cache(
+    manager: &WorkspaceManager,
+    as_of_date: Option<IsoDate>,
+    cache: Option<&DashboardCache>,
+) -> Result<BudgetOverviewDto, String> {
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        if let Some(cache) = cache {
+            cache.budget_overview(version, ledger, date, &cfg.display_currency)
+        } else {
+            build_budget_overview(ledger, version, date, &cfg.display_currency)
+        }
+    })
+}
+
+pub fn budget_allocations(
+    manager: &WorkspaceManager,
+    filter: Option<&BudgetAllocationFilterDto>,
+) -> Result<Vec<BudgetAllocationDto>, String> {
+    with_readable_ledger(manager, |_, ledger, _| {
+        query_budget_allocations(ledger, filter)
+    })
+}
+
+pub fn save_project(
+    manager: &WorkspaceManager,
+    mut input: RawProject,
+) -> Result<MutationResultDto, String> {
+    input.name = input.name.trim().to_owned();
+    input.description = input
+        .description
+        .take()
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty());
+    let outcome = manager.upsert_project(input).map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn save_project_with_caps(
+    manager: &WorkspaceManager,
+    mut input: UpsertProjectWithCapsInputDto,
+) -> Result<MutationResultDto, String> {
+    input.project.name = input.project.name.trim().to_owned();
+    input.project.description = input
+        .project
+        .description
+        .take()
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty());
+    for cap in &mut input.caps {
+        cap.project = cap.project.trim().to_owned();
+        cap.currency = cap.currency.trim().to_ascii_uppercase();
+    }
+    let outcome = manager
+        .upsert_project_with_caps(input.project, input.caps)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn close_project_preview(
+    manager: &WorkspaceManager,
+    input: PreviewCloseProjectInputDto,
+) -> Result<Vec<BudgetEnvelopeEvaluationDto>, String> {
+    let close_date = parse_iso_date(&input.close_date, "closeDate")?;
+    let end_date = input
+        .end_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_iso_date(s, "endDate"))
+        .transpose()?;
+    with_readable_ledger(manager, |_, ledger, _| {
+        build_close_project_preview(ledger, &input.name, close_date, end_date)
+    })
+}
+
+pub fn close_project_action(
+    manager: &WorkspaceManager,
+    input: CloseProjectInputDto,
+) -> Result<MutationResultDto, String> {
+    let end_date = input
+        .end_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_iso_date(s, "endDate"))
+        .transpose()?;
+    let close_date = parse_iso_date(&input.close_date, "closeDate")?;
+    let outcome = manager
+        .close_project(
+            &input.name,
+            input.status,
+            end_date,
+            close_date,
+            input.sweep_remaining_balances,
+        )
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn update_accounts_on_budget(
+    manager: &WorkspaceManager,
+    updates: Vec<AccountOnBudgetUpdateDto>,
+    budget_start_date: Option<IsoDate>,
+) -> Result<MutationResultDto, String> {
+    let pairs: Vec<(String, bool)> = updates
+        .into_iter()
+        .map(|u| (u.name, u.on_budget))
+        .collect();
+    let target_sd: Option<Option<NaiveDate>> = budget_start_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_iso_date(s, "budgetStartDate").map(Some))
+        .transpose()?;
+    let outcome = manager
+        .set_accounts_on_budget_with_start_date(pairs, target_sd)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn update_budget_start_date(
+    manager: &WorkspaceManager,
+    start_date: Option<IsoDate>,
+) -> Result<MutationResultDto, String> {
+    let parsed = start_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_iso_date(s, "startDate"))
+        .transpose()?;
+    let outcome = manager
+        .set_budget_start_date(parsed)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn save_budget_envelope(
+    manager: &WorkspaceManager,
+    input: RawBudgetEnvelope,
+) -> Result<MutationResultDto, String> {
+    let outcome = manager
+        .upsert_budget_envelope(input)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn remove_budget_envelope(
+    manager: &WorkspaceManager,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    validate_safe_int(id, "id")?;
+    let eid = EntityId::new(id).map_err(|e| e.to_string())?;
+    let outcome = manager
+        .delete_budget_envelope(eid)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn save_project_budget_cap(
+    manager: &WorkspaceManager,
+    input: RawProjectBudgetCap,
+) -> Result<MutationResultDto, String> {
+    let outcome = manager
+        .upsert_project_budget_cap(input)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn remove_project_budget_cap(
+    manager: &WorkspaceManager,
+    project: &str,
+    currency: &str,
+) -> Result<MutationResultDto, String> {
+    let outcome = manager
+        .delete_project_budget_cap(project, currency)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn save_budget_allocation(
+    manager: &WorkspaceManager,
+    input: RawBudgetAllocation,
+) -> Result<MutationResultDto, String> {
+    let outcome = manager
+        .upsert_budget_allocation(input)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn remove_budget_allocation(
+    manager: &WorkspaceManager,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    validate_safe_int(id, "id")?;
+    let eid = EntityId::new(id).map_err(|e| e.to_string())?;
+    let outcome = manager
+        .delete_budget_allocation(eid)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
+pub fn save_budget_allocations_batch(
+    manager: &WorkspaceManager,
+    mut allocations: Vec<RawBudgetAllocation>,
+    description: Option<String>,
+) -> Result<BatchMutationResultDto, String> {
+    for alloc in &mut allocations {
+        alloc.id = EntityId::UNASSIGNED;
+    }
+    let outcome = manager
+        .create_budget_allocations_batch_with_description(allocations, description)
+        .map_err(|e| e.to_string())?;
+    validate_safe_int(outcome.version, "snapshotVersion")?;
+    for &id in &outcome.entity_ids {
+        validate_safe_int(id, "entityId")?;
+    }
+    Ok(BatchMutationResultDto {
+        snapshot_version: outcome.version,
+        entity_ids: outcome.entity_ids,
+        updated_source_id: None,
+        summary: workspace_summary(manager),
+    })
+}
+
+pub fn upsert_project_in_state(
+    state: &AppState,
+    input: RawProject,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_project(&state.manager, input)
+}
+
+pub fn upsert_project_with_caps_in_state(
+    state: &AppState,
+    input: UpsertProjectWithCapsInputDto,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_project_with_caps(&state.manager, input)
+}
+
+pub fn close_project_in_state(
+    state: &AppState,
+    input: CloseProjectInputDto,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    close_project_action(&state.manager, input)
+}
+
+pub fn set_accounts_on_budget_in_state(
+    state: &AppState,
+    updates: Vec<AccountOnBudgetUpdateDto>,
+    budget_start_date: Option<IsoDate>,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    update_accounts_on_budget(&state.manager, updates, budget_start_date)
+}
+
+pub fn set_budget_start_date_in_state(
+    state: &AppState,
+    start_date: Option<IsoDate>,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    update_budget_start_date(&state.manager, start_date)
+}
+
+pub fn upsert_budget_envelope_in_state(
+    state: &AppState,
+    input: RawBudgetEnvelope,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_budget_envelope(&state.manager, input)
+}
+
+pub fn delete_budget_envelope_in_state(
+    state: &AppState,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    remove_budget_envelope(&state.manager, id)
+}
+
+pub fn upsert_project_budget_cap_in_state(
+    state: &AppState,
+    input: RawProjectBudgetCap,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_project_budget_cap(&state.manager, input)
+}
+
+pub fn delete_project_budget_cap_in_state(
+    state: &AppState,
+    project: &str,
+    currency: &str,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    remove_project_budget_cap(&state.manager, project, currency)
+}
+
+pub fn upsert_budget_allocation_in_state(
+    state: &AppState,
+    input: RawBudgetAllocation,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_budget_allocation(&state.manager, input)
+}
+
+pub fn delete_budget_allocation_in_state(
+    state: &AppState,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    remove_budget_allocation(&state.manager, id)
+}
+
+pub fn create_budget_allocations_batch_in_state(
+    state: &AppState,
+    allocations: Vec<RawBudgetAllocation>,
+    description: Option<String>,
+) -> Result<BatchMutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_budget_allocations_batch(&state.manager, allocations, description)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_budget_overview(
+    state: State<'_, DesktopWorkspaces>,
+    as_of_date: Option<IsoDate>,
+) -> Result<BudgetOverviewDto, String> {
+    let state = state.current()?;
+    budget_overview_with_cache(&state.manager, as_of_date, Some(&state.dashboard_cache))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_budget_allocations(
+    state: State<'_, DesktopWorkspaces>,
+    filter: Option<BudgetAllocationFilterDto>,
+) -> Result<Vec<BudgetAllocationDto>, String> {
+    let state = state.current()?;
+    budget_allocations(&state.manager, filter.as_ref())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn upsert_project(
+    state: State<'_, DesktopWorkspaces>,
+    input: RawProject,
+) -> Result<MutationResultDto, String> {
+    upsert_project_in_state(&*state.current()?, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn upsert_project_with_caps(
+    state: State<'_, DesktopWorkspaces>,
+    input: UpsertProjectWithCapsInputDto,
+) -> Result<MutationResultDto, String> {
+    upsert_project_with_caps_in_state(&*state.current()?, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn preview_close_project(
+    state: State<'_, DesktopWorkspaces>,
+    input: PreviewCloseProjectInputDto,
+) -> Result<Vec<BudgetEnvelopeEvaluationDto>, String> {
+    let state = state.current()?;
+    close_project_preview(&state.manager, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn close_project(
+    state: State<'_, DesktopWorkspaces>,
+    input: CloseProjectInputDto,
+) -> Result<MutationResultDto, String> {
+    close_project_in_state(&*state.current()?, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_accounts_on_budget(
+    state: State<'_, DesktopWorkspaces>,
+    updates: Vec<AccountOnBudgetUpdateDto>,
+    budget_start_date: Option<IsoDate>,
+) -> Result<MutationResultDto, String> {
+    set_accounts_on_budget_in_state(&*state.current()?, updates, budget_start_date)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_budget_start_date(
+    state: State<'_, DesktopWorkspaces>,
+    start_date: Option<IsoDate>,
+) -> Result<MutationResultDto, String> {
+    set_budget_start_date_in_state(&*state.current()?, start_date)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn upsert_budget_envelope(
+    state: State<'_, DesktopWorkspaces>,
+    input: RawBudgetEnvelope,
+) -> Result<MutationResultDto, String> {
+    upsert_budget_envelope_in_state(&*state.current()?, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn delete_budget_envelope(
+    state: State<'_, DesktopWorkspaces>,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    delete_budget_envelope_in_state(&*state.current()?, id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn upsert_project_budget_cap(
+    state: State<'_, DesktopWorkspaces>,
+    input: RawProjectBudgetCap,
+) -> Result<MutationResultDto, String> {
+    upsert_project_budget_cap_in_state(&*state.current()?, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn delete_project_budget_cap(
+    state: State<'_, DesktopWorkspaces>,
+    project: String,
+    currency: String,
+) -> Result<MutationResultDto, String> {
+    delete_project_budget_cap_in_state(&*state.current()?, &project, &currency)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn upsert_budget_allocation(
+    state: State<'_, DesktopWorkspaces>,
+    input: RawBudgetAllocation,
+) -> Result<MutationResultDto, String> {
+    upsert_budget_allocation_in_state(&*state.current()?, input)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn delete_budget_allocation(
+    state: State<'_, DesktopWorkspaces>,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    delete_budget_allocation_in_state(&*state.current()?, id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn create_budget_allocations_batch(
+    state: State<'_, DesktopWorkspaces>,
+    allocations: Vec<RawBudgetAllocation>,
+    description: Option<String>,
+) -> Result<BatchMutationResultDto, String> {
+    create_budget_allocations_batch_in_state(&*state.current()?, allocations, description)
 }

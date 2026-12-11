@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use chrono::NaiveDate;
+use ledger_core::budget::{RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap};
 use ledger_core::ledger::TransactionBatchSlots;
 use ledger_core::model::{
     RawAccount, RawBalanceAssertion, RawFxRate, RawProject, RawTagMeta, RawTransaction,
@@ -53,6 +55,39 @@ pub enum MetaUndoKind {
     PricesBatch {
         before: Vec<RawFxRate>,
         after: Vec<RawFxRate>,
+    },
+    AccountsOnBudget {
+        before: Vec<(String, bool)>,
+        after: Vec<(String, bool)>,
+        start_date_delta: Option<(Option<NaiveDate>, Option<NaiveDate>)>,
+    },
+    BudgetStartDate {
+        before: Option<NaiveDate>,
+        after: Option<NaiveDate>,
+    },
+    BudgetEnvelope {
+        before: Option<RawBudgetEnvelope>,
+        after: Option<RawBudgetEnvelope>,
+    },
+    ProjectBudgetCap {
+        before: Option<RawProjectBudgetCap>,
+        after: Option<RawProjectBudgetCap>,
+    },
+    ProjectWithCaps {
+        before_project: Option<RawProject>,
+        after_project: RawProject,
+        before_caps: Vec<RawProjectBudgetCap>,
+        after_caps: Vec<RawProjectBudgetCap>,
+    },
+    BudgetAllocationsBatch {
+        before: Vec<RawBudgetAllocation>,
+        after: Vec<RawBudgetAllocation>,
+    },
+    ProjectClose {
+        before_project: RawProject,
+        after_project: RawProject,
+        archived_envelopes: Option<Vec<(RawBudgetEnvelope, RawBudgetEnvelope)>>,
+        added_allocations: Vec<RawBudgetAllocation>,
     },
     Catalog(CatalogEdit),
     /// Account edits require recompiling transactions against the new account rules.
