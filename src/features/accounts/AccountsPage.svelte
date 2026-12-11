@@ -140,6 +140,10 @@
           <input
             type="text"
             bind:value={treeSearch}
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            writingsuggestions="false"
             placeholder="Filter accounts..."
             aria-label="Filter accounts"
             class="h-[26px] w-full rounded-[1.5px] border border-border bg-slip py-0.5 pl-7 pr-6 text-[11.5px] text-ink placeholder:text-ink-muted/75 focus:border-accent focus:outline-none"
