@@ -4,10 +4,11 @@ pub mod commands;
 mod desktop_workspace;
 pub mod dto;
 pub mod fx_sync;
+pub mod git_backup;
 pub mod mapper;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::NaiveDate;
@@ -18,9 +19,12 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_specta::{collect_commands, collect_events, Builder};
 
-use crate::commands::{EVENT_SNAPSHOT_PUBLISHED, EVENT_VALIDITY_CHANGED};
+use crate::commands::{
+    EVENT_GIT_BACKUP_STATUS_CHANGED, EVENT_SNAPSHOT_PUBLISHED, EVENT_VALIDITY_CHANGED,
+};
 use crate::desktop_workspace::{preference_path, restore_workspace, DesktopWorkspaces, WATCH_INTERVAL};
-use crate::dto::{SnapshotPublishedEvent, ValidityChangedEvent};
+use crate::dto::{GitBackupStatusChangedEvent, SnapshotPublishedEvent, ValidityChangedEvent};
+use crate::git_backup::GitBackupController;
 
 const STARTER_ACCOUNTS: &[(&str, AccountType)] = &[
     ("Assets:Bank:Checking", AccountType::Assets),
@@ -39,6 +43,8 @@ pub struct AppState {
     watcher: Mutex<Option<WorkspaceWatcher>>,
     /// Dropped BEFORE `manager` so subscriber closures drop any captured clones before `app.lock` teardown.
     subscriptions: Mutex<Vec<SubscriptionGuard>>,
+    /// Dropped BEFORE `manager` so Git backup worker exits and releases its `WorkspaceManager` clone.
+    pub git_backup: Arc<GitBackupController>,
     dashboard_cache: commands::DashboardCache,
     analytics_cache: commands::AnalyticsCache,
     pub manager: WorkspaceManager,
@@ -46,6 +52,8 @@ pub struct AppState {
 
 impl Drop for AppState {
     fn drop(&mut self) {
+        self.git_backup.stop();
+        self.git_backup.clear_listeners();
         if let Ok(mut w) = self.watcher.lock() {
             w.take();
         }
@@ -74,9 +82,11 @@ impl AppState {
     }
 
     pub fn from_manager(manager: WorkspaceManager) -> Self {
+        let git_backup = Arc::new(GitBackupController::new(manager.clone()));
         Self {
             watcher: Mutex::new(None),
             subscriptions: Mutex::new(Vec::new()),
+            git_backup,
             dashboard_cache: commands::DashboardCache::default(),
             analytics_cache: commands::AnalyticsCache::default(),
             manager,
@@ -131,10 +141,18 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::switch_workspace,
             commands::auto_balance_postings,
             commands::sync_latest_fx_rates,
+            commands::get_git_backup_status,
+            commands::init_git_backup,
+            commands::update_git_backup_settings,
+            commands::sync_git_backup_now,
+            commands::resolve_git_conflict,
+            commands::open_workspace_in_terminal,
+            commands::open_workspace_in_folder,
         ])
         .events(collect_events![
             SnapshotPublishedEvent,
             ValidityChangedEvent,
+            GitBackupStatusChangedEvent,
         ])
 }
 
@@ -180,10 +198,14 @@ fn fallback_workspace_dir(app: &tauri::App) -> std::io::Result<PathBuf> {
 }
 
 fn subscribe_workspace(state: &AppState, handle: &tauri::AppHandle) {
-    let handle = handle.clone();
+    let git_backup = Arc::downgrade(&state.git_backup);
+    let handle_ws = handle.clone();
     state.subscribe(move |ev| match ev {
         WorkspaceEvent::SnapshotPublished { version } => {
-            let _ = handle.emit(
+            if let Some(gb) = git_backup.upgrade() {
+                gb.notify_ledger_snapshot(version);
+            }
+            let _ = handle_ws.emit(
                 EVENT_SNAPSHOT_PUBLISHED,
                 &SnapshotPublishedEvent {
                     snapshot_version: version,
@@ -191,9 +213,15 @@ fn subscribe_workspace(state: &AppState, handle: &tauri::AppHandle) {
             );
         }
         WorkspaceEvent::ValidityChanged { status, .. } => {
-            let _ = handle.emit(EVENT_VALIDITY_CHANGED, &status);
+            let _ = handle_ws.emit(EVENT_VALIDITY_CHANGED, &status);
         }
     });
+
+    let handle_git = handle.clone();
+    state.git_backup.subscribe(move |status| {
+        let _ = handle_git.emit(EVENT_GIT_BACKUP_STATUS_CHANGED, &status);
+    });
+    state.git_backup.start();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -383,6 +411,13 @@ mod tests {
             "switch_workspace",
             "auto_balance_postings",
             "sync_latest_fx_rates",
+            "get_git_backup_status",
+            "init_git_backup",
+            "update_git_backup_settings",
+            "sync_git_backup_now",
+            "resolve_git_conflict",
+            "open_workspace_in_terminal",
+            "open_workspace_in_folder",
         ] {
             assert!(
                 ts.contains(cmd),
@@ -424,6 +459,10 @@ mod tests {
         assert!(
             ts.contains("\"ledger:validity-changed\""),
             "Specta event name must match runtime ledger:validity-changed:\n{ts}"
+        );
+        assert!(
+            ts.contains("\"git-backup:status-changed\""),
+            "Specta event name must match runtime git-backup:status-changed:\n{ts}"
         );
     }
 

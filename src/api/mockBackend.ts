@@ -68,6 +68,9 @@ import {
   type FxHistoryDto,
   type FxHistoryPointDto,
   type FxQuoteDisplayDto,
+  type GitBackupSettingsDto,
+  type GitBackupStatusDto,
+  type GitResolutionAction,
   type HierarchyBreakdownDto,
   type HierarchyBreakdownNodeDto,
   type IsoDate,
@@ -258,7 +261,39 @@ export class DemoLedgerBackend implements LedgerApi {
   private listeners = new Set<{
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
+    onGitBackupStatusChanged?: (status: GitBackupStatusDto) => void;
   }>();
+  private nextGitStatusVersion = 1;
+  private gitBackupState: GitBackupStatusDto = {
+    statusVersion: 1,
+    phase: 'disabled',
+    mutationsLocked: false,
+    settings: {
+      enabled: false,
+      autoCommitDebounceSeconds: 30,
+      autoSyncIntervalMinutes: 10,
+    },
+    gitAvailable: true,
+    gitVersion: 'git version 2.47.0 (Demo)',
+    repoInitialized: false,
+    nestedInParentRepo: false,
+    parentRepoRoot: null,
+    branch: null,
+    remoteName: null,
+    remoteUrl: null,
+    upstreamRef: null,
+    identityConfigured: true,
+    userName: 'Demo User',
+    userEmail: 'demo@yap.local',
+    hasUncommittedChanges: false,
+    ahead: 0,
+    behind: 0,
+    lastCommitAt: null,
+    lastSyncAt: null,
+    lastError: null,
+    lastBackupBranch: null,
+    divergence: null,
+  };
 
   setDemoHealthMode(mode: DemoHealthMode): void {
     this.healthMode = mode;
@@ -280,9 +315,43 @@ export class DemoLedgerBackend implements LedgerApi {
   }
 
   private emitSnapshot(): void {
+    if (this.gitBackupState.repoInitialized && !this.gitBackupState.hasUncommittedChanges) {
+      this.gitBackupState = {
+        ...this.gitBackupState,
+        hasUncommittedChanges: true,
+      };
+      this.emitGitBackupStatus();
+    }
     const evt: SnapshotPublishedEvent = { snapshotVersion: this.snapshotVersion };
     for (const l of this.listeners) {
       l.onSnapshotPublished?.(evt);
+    }
+  }
+
+  private cloneGitBackupStatus(): GitBackupStatusDto {
+    return {
+      ...this.gitBackupState,
+      settings: { ...this.gitBackupState.settings },
+      divergence: this.gitBackupState.divergence
+        ? {
+            ...this.gitBackupState.divergence,
+            localCommits: [...this.gitBackupState.divergence.localCommits],
+            remoteCommits: [...this.gitBackupState.divergence.remoteCommits],
+            conflictedFiles: [...this.gitBackupState.divergence.conflictedFiles],
+            validationErrors: [...this.gitBackupState.divergence.validationErrors],
+          }
+        : null,
+    };
+  }
+
+  private emitGitBackupStatus(): void {
+    this.gitBackupState = {
+      ...this.gitBackupState,
+      statusVersion: ++this.nextGitStatusVersion,
+    };
+    const snap = this.cloneGitBackupStatus();
+    for (const l of this.listeners) {
+      l.onGitBackupStatusChanged?.(snap);
     }
   }
 
@@ -1816,6 +1885,9 @@ export class DemoLedgerBackend implements LedgerApi {
   }
 
   private ensureMutable(): void {
+    if (this.gitBackupState.mutationsLocked) {
+      throw new Error('Ledger edits are locked until Git divergence is resolved.');
+    }
     const health = this.computeHealth();
     if (health.mutationsLocked) {
       throw new Error(
@@ -3988,9 +4060,221 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
+  setDemoGitDivergence(mode: 'none' | 'diverged-mergeable' | 'diverged-conflict'): void {
+    if (mode === 'none') {
+      const enabled = this.gitBackupState.settings.enabled;
+      this.gitBackupState = {
+        ...this.gitBackupState,
+        phase: !enabled
+          ? 'disabled'
+          : !this.gitBackupState.repoInitialized
+            ? 'not-initialized'
+            : this.gitBackupState.remoteName
+              ? this.gitBackupState.upstreamRef
+                ? 'idle'
+                : 'needs-upstream'
+              : 'local-only',
+        mutationsLocked: false,
+        ahead: 0,
+        behind: 0,
+        divergence: null,
+      };
+      this.emitGitBackupStatus();
+      return;
+    }
+
+    const canAutoMerge = mode === 'diverged-mergeable';
+    this.gitBackupState = {
+      ...this.gitBackupState,
+      settings: { ...this.gitBackupState.settings, enabled: true },
+      repoInitialized: true,
+      branch: this.gitBackupState.branch ?? 'main',
+      remoteName: this.gitBackupState.remoteName ?? 'origin',
+      remoteUrl: this.gitBackupState.remoteUrl ?? 'git@github.com:demo/personal-ledger.git',
+      upstreamRef: this.gitBackupState.upstreamRef ?? 'origin/main',
+      phase: mode,
+      mutationsLocked: true,
+      ahead: 1,
+      behind: 1,
+      divergence: {
+        localAhead: 1,
+        remoteBehind: 1,
+        localCommits: ['a1b2c3d YAP auto-backup 2026-11-29 10:15:00'],
+        remoteCommits: ['e4f5g6h YAP auto-backup 2026-11-29 09:50:00'],
+        canAutoMerge,
+        conflictKind: canAutoMerge ? null : 'git-conflict',
+        conflictedFiles: canAutoMerge ? [] : ['journals/2026-11.toml'],
+        validationErrors: [],
+      },
+    };
+    this.emitGitBackupStatus();
+  }
+
+  async getGitBackupStatus(): Promise<GitBackupStatusDto> {
+    return this.cloneGitBackupStatus();
+  }
+
+  async initGitBackup(allowNested = false): Promise<GitBackupStatusDto> {
+    if (
+      !this.gitBackupState.repoInitialized &&
+      this.gitBackupState.nestedInParentRepo &&
+      !allowNested
+    ) {
+      throw new Error(
+        'Workspace is nested inside an existing Git repository. Confirm nested initialization (allowNested) to proceed.',
+      );
+    }
+    const nextSettings: GitBackupSettingsDto = {
+      ...this.gitBackupState.settings,
+      enabled: true,
+    };
+    this.gitBackupState = {
+      ...this.gitBackupState,
+      settings: nextSettings,
+      repoInitialized: true,
+      nestedInParentRepo: false,
+      parentRepoRoot: null,
+      branch: this.gitBackupState.branch ?? 'main',
+      hasUncommittedChanges: true,
+      phase: !this.gitBackupState.identityConfigured
+        ? 'needs-identity'
+        : !this.gitBackupState.remoteName
+          ? 'local-only'
+          : !this.gitBackupState.upstreamRef
+            ? 'needs-upstream'
+            : 'idle',
+      lastError: null,
+    };
+    this.emitGitBackupStatus();
+    return this.cloneGitBackupStatus();
+  }
+
+  async updateGitBackupSettings(settings: GitBackupSettingsDto): Promise<GitBackupStatusDto> {
+    if (
+      settings.autoCommitDebounceSeconds !== 0 &&
+      (settings.autoCommitDebounceSeconds < 5 || settings.autoCommitDebounceSeconds > 3600)
+    ) {
+      throw new Error('autoCommitDebounceSeconds must be 0 (off) or between 5 and 3600 seconds.');
+    }
+    if (
+      settings.autoSyncIntervalMinutes !== 0 &&
+      (settings.autoSyncIntervalMinutes < 1 || settings.autoSyncIntervalMinutes > 1440)
+    ) {
+      throw new Error('autoSyncIntervalMinutes must be 0 (off) or between 1 and 1440 minutes.');
+    }
+
+    if (!settings.enabled) {
+      this.gitBackupState = {
+        ...this.gitBackupState,
+        settings: { ...settings },
+        phase: 'disabled',
+        mutationsLocked: false,
+        divergence: null,
+        lastError: null,
+      };
+    } else {
+      const divergedPhase =
+        this.gitBackupState.divergence !== null
+          ? this.gitBackupState.divergence.canAutoMerge
+            ? 'diverged-mergeable'
+            : 'diverged-conflict'
+          : null;
+      this.gitBackupState = {
+        ...this.gitBackupState,
+        settings: { ...settings },
+        phase:
+          divergedPhase ??
+          (!this.gitBackupState.gitAvailable
+            ? 'git-missing'
+            : !this.gitBackupState.repoInitialized
+              ? 'not-initialized'
+              : !this.gitBackupState.identityConfigured
+                ? 'needs-identity'
+                : !this.gitBackupState.remoteName
+                  ? 'local-only'
+                  : !this.gitBackupState.upstreamRef
+                    ? 'needs-upstream'
+                    : 'idle'),
+        mutationsLocked: divergedPhase !== null,
+      };
+    }
+    this.emitGitBackupStatus();
+    return this.cloneGitBackupStatus();
+  }
+
+  async syncGitBackupNow(): Promise<GitBackupStatusDto> {
+    if (!this.gitBackupState.settings.enabled) {
+      throw new Error('Git backup is disabled. Enable or initialize Git backup first.');
+    }
+    if (!this.gitBackupState.repoInitialized) {
+      throw new Error('Git repository is not initialized for this workspace.');
+    }
+    if (this.gitBackupState.divergence) {
+      return this.cloneGitBackupStatus();
+    }
+    const nowIso = new Date().toISOString();
+    const committed = this.gitBackupState.hasUncommittedChanges;
+    const hasRemoteAndUpstream = Boolean(
+      this.gitBackupState.remoteName && this.gitBackupState.upstreamRef,
+    );
+    this.gitBackupState = {
+      ...this.gitBackupState,
+      hasUncommittedChanges: false,
+      ahead: 0,
+      behind: 0,
+      lastCommitAt: committed ? nowIso : (this.gitBackupState.lastCommitAt ?? nowIso),
+      lastSyncAt: hasRemoteAndUpstream ? nowIso : this.gitBackupState.lastSyncAt,
+      phase: !this.gitBackupState.identityConfigured
+        ? 'needs-identity'
+        : !this.gitBackupState.remoteName
+          ? 'local-only'
+          : !this.gitBackupState.upstreamRef
+            ? 'needs-upstream'
+            : 'idle',
+      lastError: null,
+    };
+    this.emitGitBackupStatus();
+    return this.cloneGitBackupStatus();
+  }
+
+  async resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto> {
+    if (action === 'merge' && !this.gitBackupState.divergence?.canAutoMerge) {
+      throw new Error(
+        'One-click merge refused: conflicts or validation errors require manual resolution or choosing Keep Local / Use Remote.',
+      );
+    }
+    const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const prefix = action === 'keep-local' ? 'remote' : 'local';
+    const nowIso = new Date().toISOString();
+    this.gitBackupState = {
+      ...this.gitBackupState,
+      phase: this.gitBackupState.remoteName
+        ? this.gitBackupState.upstreamRef
+          ? 'idle'
+          : 'needs-upstream'
+        : 'local-only',
+      mutationsLocked: false,
+      hasUncommittedChanges: false,
+      ahead: 0,
+      behind: 0,
+      lastCommitAt: nowIso,
+      lastSyncAt: this.gitBackupState.remoteName ? nowIso : this.gitBackupState.lastSyncAt,
+      lastError: null,
+      lastBackupBranch: `yap-backup/${prefix}-${ts}`,
+      divergence: null,
+    };
+    this.emitGitBackupStatus();
+    return this.cloneGitBackupStatus();
+  }
+
+  async openWorkspaceInTerminal(): Promise<void> {}
+
+  async openWorkspaceInFolder(): Promise<void> {}
+
   async subscribeEvents(handlers: {
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
+    onGitBackupStatusChanged?: (status: GitBackupStatusDto) => void;
   }): Promise<() => void> {
     this.listeners.add(handlers);
     return () => {

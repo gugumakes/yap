@@ -3223,3 +3223,212 @@ fn name_only_project_registry_rejects_duplicate_names() {
             if message.contains("duplicate project name")
     ));
 }
+
+#[test]
+fn with_io_lock_and_reload_reloads_disk_even_on_err_and_releases_io_lock_before_emitting_events() {
+    let (dir, mgr) = setup_basic_workspace();
+    let seen_versions = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = Arc::clone(&seen_versions);
+    let hooked_versions = Arc::new(Mutex::new(Vec::new()));
+    let hooked_clone = Arc::clone(&hooked_versions);
+    let mgr_for_sub = mgr.clone();
+
+    // Subscriber re-enters `with_io_lock` during event emission to prove `io_lock` was released first,
+    // and checks `hooked_versions` already recorded `version` before `emit_all` fired.
+    let _guard = mgr.subscribe(move |ev| {
+        if let WorkspaceEvent::SnapshotPublished { version } = ev {
+            assert!(
+                hooked_clone.lock().unwrap().contains(&version),
+                "on_reloaded hook must run before SnapshotPublished is emitted"
+            );
+            let live_count = mgr_for_sub.with_io_lock(|| {
+                mgr_for_sub.with_ledger(|l| l.live_tx_count()).unwrap_or(0)
+            });
+            seen_clone.lock().unwrap().push((version, live_count));
+        }
+    });
+
+    // Even when `f` mutates disk and returns `Err`, reload MUST still synchronize in-memory state.
+    let (err_res, err_status) = mgr.with_io_lock_and_reload_hook(
+        || -> Result<(), &str> {
+            fs::create_dir_all(dir.path().join("journals")).unwrap();
+            let jf = JournalFile {
+                schema_version: CURRENT_SCHEMA_VERSION,
+                transactions: vec![sample_tx(777_000, d(2026, 5, 19), "19.00")],
+                balances: Vec::new(),
+            };
+            fs::write(
+                dir.path().join("journals/2026-05.toml"),
+                format_journal_file(&jf),
+            )
+            .unwrap();
+            Err("aborted after disk write")
+        },
+        |ver, _st| {
+            hooked_versions.lock().unwrap().push(ver);
+        },
+    );
+    assert_eq!(err_res.unwrap_err(), "aborted after disk write");
+    assert!(err_status.is_valid);
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()), Some(1));
+    assert_eq!(seen_versions.lock().unwrap().len(), 1);
+
+    let (ok_res, status) = mgr.with_io_lock_and_reload_hook(
+        || -> Result<u32, String> {
+            let jf = JournalFile {
+                schema_version: CURRENT_SCHEMA_VERSION,
+                transactions: vec![
+                    sample_tx(777_000, d(2026, 5, 19), "19.00"),
+                    sample_tx(777_001, d(2026, 5, 20), "42.00"),
+                ],
+                balances: Vec::new(),
+            };
+            fs::write(
+                dir.path().join("journals/2026-05.toml"),
+                format_journal_file(&jf),
+            )
+            .unwrap();
+            Ok(42)
+        },
+        |ver, _st| {
+            hooked_versions.lock().unwrap().push(ver);
+        },
+    );
+
+    assert_eq!(ok_res.unwrap(), 42);
+    assert!(status.is_valid);
+    assert_eq!(mgr.with_ledger(|l| l.live_tx_count()), Some(2));
+    let events = seen_versions.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].1, 2);
+}
+
+#[test]
+fn external_write_lock_blocks_all_workspace_manager_mutations_under_io_lock() {
+    let (_dir, mgr) = setup_basic_workspace();
+    mgr.create_transaction(sample_tx(888_001, d(2026, 5, 10), "15.00"))
+        .unwrap();
+    mgr.upsert_price(RawFxRate {
+        date: d(2026, 5, 10),
+        base: "USD".into(),
+        quote: "CNY".into(),
+        rate: dec("7.20"),
+        source: None,
+    })
+    .unwrap();
+    let bal_id = mgr
+        .upsert_balance_assertion(RawBalanceAssertion {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 5, 10),
+            account: "Assets:Cash".into(),
+            amount: dec("-15.00"),
+            currency: "USD".into(),
+        })
+        .unwrap()
+        .entity_id
+        .unwrap();
+
+    let reason = "Ledger edits are locked: Git sync conflict detected.".to_string();
+    mgr.set_external_write_lock(Some(reason.clone()));
+    assert_eq!(mgr.external_write_lock().as_deref(), Some(reason.as_str()));
+
+    fn assert_locked<T: std::fmt::Debug>(res: Result<T, WorkspaceError>, expected: &str) {
+        match res {
+            Err(WorkspaceError::ExternalWriteLocked(msg)) => assert_eq!(msg, expected),
+            other => panic!("expected ExternalWriteLocked, got {other:?}"),
+        }
+    }
+
+    assert_locked(
+        mgr.create_transaction(sample_tx(888_002, d(2026, 5, 11), "10.00")),
+        &reason,
+    );
+    assert_locked(
+        mgr.update_transaction(sample_tx(888_001, d(2026, 5, 10), "25.00")),
+        &reason,
+    );
+    assert_locked(
+        mgr.upsert_transaction(sample_tx(888_003, d(2026, 5, 12), "10.00")),
+        &reason,
+    );
+    assert_locked(mgr.delete_transaction(888_001), &reason);
+    assert_locked(
+        mgr.create_transactions_batch(
+            None,
+            vec![sample_tx(888_004, d(2026, 5, 12), "10.00")],
+            None,
+        ),
+        &reason,
+    );
+    assert_locked(
+        mgr.upsert_balance_assertion(RawBalanceAssertion {
+            id: EntityId::UNASSIGNED,
+            date: d(2026, 5, 12),
+            account: "Assets:Cash".into(),
+            amount: dec("-15.00"),
+            currency: "USD".into(),
+        }),
+        &reason,
+    );
+    assert_locked(mgr.delete_balance_assertion(bal_id), &reason);
+    assert_locked(
+        mgr.upsert_account(RawAccount {
+            name: "Assets:Savings".into(),
+            root_type: AccountType::Assets,
+            open_date: d(2020, 1, 1),
+            close_date: None,
+            allowed_currencies: None,
+        }),
+        &reason,
+    );
+    assert_locked(
+        mgr.upsert_project(RawProject {
+            name: "BlockedProj".into(),
+            status: ProjectStatus::Active,
+            start_date: None,
+            end_date: None,
+            description: None,
+        }),
+        &reason,
+    );
+    assert_locked(
+        mgr.upsert_tag(RawTagMeta {
+            name: "blocked-tag".into(),
+            color: None,
+            group: None,
+            description: None,
+        }),
+        &reason,
+    );
+    assert_locked(
+        mgr.upsert_price(RawFxRate {
+            date: d(2026, 5, 11),
+            base: "USD".into(),
+            quote: "CNY".into(),
+            rate: dec("7.25"),
+            source: None,
+        }),
+        &reason,
+    );
+    assert_locked(
+        mgr.upsert_prices(
+            vec![RawFxRate {
+                date: d(2026, 5, 11),
+                base: "USD".into(),
+                quote: "CNY".into(),
+                rate: dec("7.25"),
+                source: None,
+            }],
+            None,
+        ),
+        &reason,
+    );
+    assert_locked(mgr.delete_price(d(2026, 5, 10), "USD", "CNY"), &reason);
+    assert_locked(mgr.undo(), &reason);
+    assert_locked(mgr.redo(), &reason);
+
+    mgr.set_external_write_lock(None);
+    assert!(mgr.external_write_lock().is_none());
+    mgr.undo().unwrap();
+    mgr.redo().unwrap();
+}

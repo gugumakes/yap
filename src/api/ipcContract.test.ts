@@ -22,7 +22,7 @@ function assertCamelCaseKeys(value: unknown, path = '$'): void {
 }
 
 describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', () => {
-  test('declares exact snake_case Tauri commands and 2 event channels', () => {
+  test('declares exact snake_case Tauri commands and 3 event channels', () => {
     expect(Object.values(TAURI_IPC_COMMANDS).sort()).toEqual([
       'auto_balance_postings',
       'create_balance_assertion',
@@ -34,24 +34,32 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'get_autocomplete_catalog',
       'get_cashflow_analytics',
       'get_fx_history',
+      'get_git_backup_status',
       'get_hierarchy_breakdown',
       'get_net_worth_analytics',
       'get_overview',
       'get_register_archive_index',
       'get_register_filter_options',
       'get_workspace_summary',
+      'init_git_backup',
+      'open_workspace_in_folder',
+      'open_workspace_in_terminal',
       'query_register',
       'redo_last_action',
       'reload_workspace',
+      'resolve_git_conflict',
       'switch_workspace',
+      'sync_git_backup_now',
       'sync_latest_fx_rates',
       'undo_last_action',
+      'update_git_backup_settings',
       'upsert_transaction',
     ]);
 
     expect(TAURI_IPC_EVENTS).toEqual({
       snapshotPublished: 'ledger:snapshot-published',
       validityChanged: 'ledger:validity-changed',
+      gitBackupStatusChanged: 'git-backup:status-changed',
     });
   });
 
@@ -175,10 +183,24 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       asOfDate: '2026-11-29',
       rangeMonths: 12,
     });
+    await client.getGitBackupStatus();
+    await client.initGitBackup();
+    await client.initGitBackup(true);
+    const gitSettings = {
+      enabled: true,
+      autoCommitDebounceSeconds: 15,
+      autoSyncIntervalMinutes: 5,
+    };
+    await client.updateGitBackupSettings(gitSettings);
+    await client.syncGitBackupNow();
+    await client.resolveGitConflict('merge');
+    await client.openWorkspaceInTerminal();
+    await client.openWorkspaceInFolder();
 
     const unsub = await client.subscribeEvents({
       onSnapshotPublished: () => {},
       onValidityChanged: () => {},
+      onGitBackupStatusChanged: () => {},
     });
     unsub();
 
@@ -249,9 +271,21 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
           rangeMonths: 12,
         },
       },
+      { cmd: 'get_git_backup_status', args: undefined },
+      { cmd: 'init_git_backup', args: { allowNested: false } },
+      { cmd: 'init_git_backup', args: { allowNested: true } },
+      { cmd: 'update_git_backup_settings', args: { settings: gitSettings } },
+      { cmd: 'sync_git_backup_now', args: undefined },
+      { cmd: 'resolve_git_conflict', args: { action: 'merge' } },
+      { cmd: 'open_workspace_in_terminal', args: undefined },
+      { cmd: 'open_workspace_in_folder', args: undefined },
     ]);
 
-    expect(listenCalls).toEqual(['ledger:snapshot-published', 'ledger:validity-changed']);
+    expect(listenCalls).toEqual([
+      'ledger:snapshot-published',
+      'ledger:validity-changed',
+      'git-backup:status-changed',
+    ]);
   });
 
   test('serialized JSON payloads preserve camelCase keys, WireDecimal strings, and safe-int IDs', async () => {
@@ -341,6 +375,21 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
         }),
       ),
     );
+    const gitInitial = JSON.parse(JSON.stringify(await api.getGitBackupStatus()));
+    const gitInited = JSON.parse(JSON.stringify(await api.initGitBackup()));
+    const gitUpdated = JSON.parse(
+      JSON.stringify(
+        await api.updateGitBackupSettings({
+          enabled: true,
+          autoCommitDebounceSeconds: 45,
+          autoSyncIntervalMinutes: 15,
+        }),
+      ),
+    );
+    const gitSynced = JSON.parse(JSON.stringify(await api.syncGitBackupNow()));
+    api.setDemoGitDivergence('diverged-mergeable');
+    const gitDiverged = JSON.parse(JSON.stringify(await api.getGitBackupStatus()));
+    const gitResolved = JSON.parse(JSON.stringify(await api.resolveGitConflict('merge')));
 
     assertCamelCaseKeys(summary);
     assertCamelCaseKeys(overview);
@@ -355,6 +404,30 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     assertCamelCaseKeys(netWorthAnalytics);
     assertCamelCaseKeys(activityAnalytics);
     assertCamelCaseKeys(fxHistory);
+    assertCamelCaseKeys(gitInitial);
+    assertCamelCaseKeys(gitInited);
+    assertCamelCaseKeys(gitUpdated);
+    assertCamelCaseKeys(gitSynced);
+    assertCamelCaseKeys(gitDiverged);
+    assertCamelCaseKeys(gitResolved);
+
+    expect(gitInitial.phase).toBe('disabled');
+    expect(Number.isSafeInteger(gitInitial.statusVersion)).toBe(true);
+    expect(gitInitial.statusVersion).toBeGreaterThanOrEqual(1);
+    expect(gitInited.repoInitialized).toBe(true);
+    expect(gitInited.statusVersion).toBeGreaterThan(gitInitial.statusVersion);
+    expect(gitUpdated.settings.autoCommitDebounceSeconds).toBe(45);
+    expect(gitUpdated.settings.autoSyncIntervalMinutes).toBe(15);
+    expect(gitUpdated.statusVersion).toBeGreaterThan(gitInited.statusVersion);
+    expect(gitSynced.phase).toBe('local-only');
+    expect(gitSynced.statusVersion).toBeGreaterThan(gitUpdated.statusVersion);
+    expect(gitDiverged.phase).toBe('diverged-mergeable');
+    expect(gitDiverged.mutationsLocked).toBe(true);
+    expect(gitDiverged.divergence.canAutoMerge).toBe(true);
+    expect(gitDiverged.statusVersion).toBeGreaterThan(gitSynced.statusVersion);
+    expect(gitResolved.mutationsLocked).toBe(false);
+    expect(gitResolved.lastBackupBranch).toMatch(/^yap-backup\/local-/);
+    expect(gitResolved.statusVersion).toBeGreaterThan(gitDiverged.statusVersion);
 
     expect(typeof cashflowAnalytics.totalIncome.amount).toBe('string');
     expect(typeof cashflowAnalytics.totalExpenses.amount).toBe('string');

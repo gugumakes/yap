@@ -33,7 +33,11 @@
     | 'refund'
     | 'split'
     | 'repeat'
-    | 'scissors';
+    | 'scissors'
+    | 'git-branch'
+    | 'git-merge'
+    | 'terminal'
+    | 'external-link';
 
   let {
     name,
@@ -152,5 +156,19 @@
     <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path
       d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"
     />
+  {:else if name === 'git-branch'}
+    <line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle
+      cx="6"
+      cy="18"
+      r="3"
+    /><path d="M18 9a9 9 0 0 1-9 9" />
+  {:else if name === 'git-merge'}
+    <circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M6 21V9a9 9 0 0 0 9 9" />
+  {:else if name === 'terminal'}
+    <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
+  {:else if name === 'external-link'}
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline
+      points="15 3 21 3 21 9"
+    /><line x1="10" y1="14" x2="21" y2="3" />
   {/if}
 </svg>

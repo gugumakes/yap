@@ -4,6 +4,7 @@
   import { portalFloating } from '../../lib/floating';
   import { modKeyLabel } from '../../lib/shortcuts';
   import { ledger, type AppPage } from '../../state/ledger.svelte';
+  import GitBackupBadge from '../git-backup/GitBackupBadge.svelte';
   import DiagnosticsBanner from '../overview/DiagnosticsBanner.svelte';
 
   interface NavItem {
@@ -42,6 +43,24 @@
       ledger.refreshError,
     ),
   );
+
+  const gitMenuStatusLabel = $derived.by(() => {
+    const gb = ledger.gitBackup;
+    if (!gb || gb.phase === 'disabled') return 'Off';
+    if (gb.phase === 'diverged-conflict') return 'Conflict';
+    if (gb.phase === 'diverged-mergeable') return 'Mergeable';
+    if (gb.phase === 'local-only') return 'Local';
+    if (gb.phase === 'idle') {
+      const counts = [gb.ahead > 0 ? `↑${gb.ahead}` : '', gb.behind > 0 ? `↓${gb.behind}` : '']
+        .filter(Boolean)
+        .join(' ');
+      if (gb.hasUncommittedChanges) return counts ? `Pending ${counts}` : 'Pending';
+      if (counts) return counts;
+      return 'Synced';
+    }
+    if (gb.phase === 'syncing') return 'Syncing';
+    return 'Check';
+  });
 </script>
 
 <header
@@ -149,6 +168,32 @@
             <button
               type="button"
               role="menuitem"
+              data-testid="workspace-menu-git-backup"
+              onclick={() => {
+                workspaceMenuOpen = false;
+                ledger.openGitBackupModal();
+              }}
+              class="flex w-full items-center justify-between rounded-[1.5px] px-2.5 py-1.5 text-ink hover:bg-surface-hover"
+            >
+              <span class="flex items-center gap-2">
+                <Icon name="git-branch" size={13} class="text-ink-muted" />
+                <span>Git backup &amp; sync…</span>
+              </span>
+              <span
+                class="num text-[10px] font-bold uppercase tracking-[0.06em] {ledger.gitBackup
+                  ?.phase === 'diverged-conflict'
+                  ? 'text-negative'
+                  : ledger.gitBackup?.phase === 'diverged-mergeable'
+                    ? 'text-warning'
+                    : 'text-ink-muted'}"
+              >
+                {gitMenuStatusLabel}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
               disabled={ledger.isMutationsLocked}
               onclick={() => {
                 workspaceMenuOpen = false;
@@ -244,6 +289,7 @@
 
   <!-- Right Utility & Primary Action Cluster -->
   <div class="flex shrink-0 items-center gap-1.5">
+    <GitBackupBadge />
     <DiagnosticsBanner />
 
     {#if ledger.summary?.canUndo || ledger.summary?.canRedo}

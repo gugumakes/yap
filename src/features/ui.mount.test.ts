@@ -55,6 +55,7 @@ afterEach(async () => {
   }
   ledger.closeCommandPalette(false);
   ledger.closeShortcutsHelp(false);
+  ledger.closeGitBackupModal(false);
   ledger.closeModal();
   ledger.closeArchiveMonth();
   ledger.setRegisterViewPref('books');

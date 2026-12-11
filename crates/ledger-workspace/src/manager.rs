@@ -184,6 +184,7 @@ struct ManagerInner {
     read_only: bool,
     /// Serializes disk mutations and reloads through publication of the resulting state.
     io_lock: Mutex<()>,
+    external_write_lock: RwLock<Option<String>>,
     state: RwLock<WorkspaceState>,
     undo_stack: Mutex<UndoStack>,
     id_gen: Mutex<IdGenerator>,
@@ -358,6 +359,7 @@ impl WorkspaceManager {
                 root: root.to_path_buf(),
                 read_only,
                 io_lock: Mutex::new(()),
+                external_write_lock: RwLock::new(None),
                 state: RwLock::new(initial_state),
                 undo_stack: Mutex::new(UndoStack::new(options.max_undo_depth)),
                 id_gen: Mutex::new(IdGenerator::new()),
@@ -471,10 +473,36 @@ impl WorkspaceManager {
             .map(|e| e.description.clone())
     }
 
-    /// Force a full lock-coordinated reload from disk, updating state and emitting events.
-    pub fn reload_from_disk(&self) -> WorkspaceStatus {
+    /// Set or clear an external mutation lock (e.g. while Git Backup & Sync is paused on divergence).
+    /// Serialized with `io_lock` so lock activation/release cannot race with in-flight disk mutations.
+    pub fn set_external_write_lock(&self, reason: Option<String>) {
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        let loaded = load_workspace_from_disk(&self.inner.root, self.inner.read_only);
+        *self
+            .inner
+            .external_write_lock
+            .write()
+            .expect("external_write_lock poisoned") = reason;
+    }
+
+    /// Return the active external mutation lock reason, if any.
+    pub fn external_write_lock(&self) -> Option<String> {
+        self.inner
+            .external_write_lock
+            .read()
+            .expect("external_write_lock poisoned")
+            .clone()
+    }
+
+    /// Reload workspace files while the caller already holds `self.inner.io_lock`.
+    fn reload_from_disk_locked(&self) -> (u64, WorkspaceStatus, Vec<WorkspaceEvent>) {
+        let effective_read_only = self.inner.read_only
+            || self
+                .inner
+                .external_write_lock
+                .read()
+                .expect("external_write_lock poisoned")
+                .is_some();
+        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only);
 
         let mut guard = self.inner.state.write().expect("state poisoned");
         let (next_version, now_valid, _diag_count, _conflict_count) =
@@ -482,10 +510,52 @@ impl WorkspaceManager {
         let status = guard.status.clone();
         let events =
             self.take_transition_events(&guard, now_valid.then_some(next_version));
-        drop(guard);
+        (next_version, status, events)
+    }
+
+    /// Force a full lock-coordinated reload from disk, updating state and emitting events.
+    pub fn reload_from_disk(&self) -> WorkspaceStatus {
+        let io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        let (_version, status, events) = self.reload_from_disk_locked();
+        drop(io);
 
         self.emit_all(events);
         status
+    }
+
+    /// Execute `f` while holding the workspace's exclusive in-process `io_lock`.
+    pub fn with_io_lock<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        f()
+    }
+
+    /// Execute `f` while holding `io_lock`, ALWAYS reload the workspace from disk afterwards
+    /// (including when `f` returns `Err`, so partial disk changes or rollbacks never leave
+    /// in-memory state out of sync with disk), invoke `on_reloaded(version, &status)` while still
+    /// holding `io_lock` (before events are emitted), and emit transition events after releasing `io_lock`.
+    pub fn with_io_lock_and_reload_hook<T, E>(
+        &self,
+        f: impl FnOnce() -> Result<T, E>,
+        on_reloaded: impl FnOnce(u64, &WorkspaceStatus),
+    ) -> (Result<T, E>, WorkspaceStatus) {
+        let io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        let out = f();
+        let (version, status, events) = self.reload_from_disk_locked();
+        on_reloaded(version, &status);
+        drop(io);
+
+        self.emit_all(events);
+        (out, status)
+    }
+
+    /// Execute `f` while holding `io_lock`, ALWAYS reload the workspace from disk afterwards
+    /// (even on `Err`), and emit any resulting transition events after releasing `io_lock`.
+    pub fn with_io_lock_and_reload<T, E>(
+        &self,
+        f: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(T, WorkspaceStatus), E> {
+        let (res, status) = self.with_io_lock_and_reload_hook(f, |_, _| {});
+        res.map(|out| (out, status))
     }
 
     /// Entry point called by `WorkspaceWatcher` once filesystem events reach quiescence.
@@ -507,7 +577,14 @@ impl WorkspaceManager {
             }
         }
 
-        let loaded = load_workspace_from_disk(&self.inner.root, self.inner.read_only);
+        let effective_read_only = self.inner.read_only
+            || self
+                .inner
+                .external_write_lock
+                .read()
+                .expect("external_write_lock poisoned")
+                .is_some();
+        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only);
 
         let mut guard = self.inner.state.write().expect("state poisoned");
 
@@ -586,6 +663,7 @@ impl WorkspaceManager {
         description: Option<String>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
         if new_transactions.is_empty() {
+            let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
             self.require_writable()?;
             return Err(WorkspaceError::ValidationFailed(
                 "batch must contain at least one new transaction".to_string(),
@@ -609,6 +687,7 @@ impl WorkspaceManager {
     ) -> WorkspaceResult<BatchMutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         let (before, updated_id, created_count, catalog, generation, prepared, plan) = {
             let st = self.inner.state.read().expect("state poisoned");
@@ -783,6 +862,7 @@ impl WorkspaceManager {
     ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         let (is_update, before_bal, prepared, plan) = {
             let st = self.inner.state.read().expect("state poisoned");
@@ -894,6 +974,7 @@ impl WorkspaceManager {
     pub fn delete_balance_assertion(&self, id: u64) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         let eid = EntityId::new(id)
             .map_err(|e| WorkspaceError::ValidationFailed(e.to_string()))?;
@@ -967,6 +1048,7 @@ impl WorkspaceManager {
     pub fn upsert_account(&self, account: RawAccount) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         if account.name.trim().is_empty() {
             return Err(WorkspaceError::SchemaValidation {
@@ -1037,6 +1119,7 @@ impl WorkspaceManager {
     pub fn upsert_project(&self, project: RawProject) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         if project.name.trim().is_empty() || project.name.trim() != project.name {
             return Err(WorkspaceError::SchemaValidation {
@@ -1071,6 +1154,7 @@ impl WorkspaceManager {
     pub fn upsert_tag(&self, tag: RawTagMeta) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         validate_tag_name(&tag.name, TAGS_TOML, "tag.name")?;
 
@@ -1097,6 +1181,7 @@ impl WorkspaceManager {
     pub fn upsert_price(&self, price: RawFxRate) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         let rel_path = prices_rel_path_for_date(price.date);
         validate_price_record_for_codec(&price, &rel_path)?;
@@ -1181,14 +1266,15 @@ impl WorkspaceManager {
         prices: Vec<RawFxRate>,
         description: Option<String>,
     ) -> WorkspaceResult<MutationOutcome> {
+        self.require_writable()?;
+        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
+
         if prices.is_empty() {
             return Err(WorkspaceError::ValidationFailed(
                 "at least one FX price quote is required".to_string(),
             ));
         }
-
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
 
         // Deduplicate by (date, base, quote) with last-write-wins semantics and validate upfront.
         let mut deduped_map: BTreeMap<(NaiveDate, String, String), RawFxRate> = BTreeMap::new();
@@ -1295,6 +1381,7 @@ impl WorkspaceManager {
     ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         let rel_path = prices_rel_path_for_date(date);
         let (before_rate, all_fx_raw, plan) = {
@@ -1381,6 +1468,7 @@ impl WorkspaceManager {
     fn apply_undo_or_redo(&self, is_undo: bool) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
 
         {
             let st = self.inner.state.read().expect("state poisoned");
@@ -1732,6 +1820,15 @@ impl WorkspaceManager {
     fn require_writable(&self) -> WorkspaceResult<()> {
         if self.inner.read_only {
             return Err(WorkspaceError::ReadOnlyMode);
+        }
+        if let Some(reason) = self
+            .inner
+            .external_write_lock
+            .read()
+            .expect("external_write_lock poisoned")
+            .clone()
+        {
+            return Err(WorkspaceError::ExternalWriteLocked(reason));
         }
         Ok(())
     }

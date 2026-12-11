@@ -580,3 +580,105 @@ pub struct ValidityChangedEvent(pub WorkspaceStatus);
 impl tauri_specta::Event for ValidityChangedEvent {
     const NAME: &'static str = "ledger:validity-changed";
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitBackupPhaseDto {
+    Disabled,
+    GitMissing,
+    NotInitialized,
+    NeedsIdentity,
+    LocalOnly,
+    NeedsUpstream,
+    Idle,
+    Syncing,
+    DivergedMergeable,
+    DivergedConflict,
+    AuthRequired,
+    SyncError,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitConflictKindDto {
+    GitConflict,
+    LedgerValidation,
+    InProgressMerge,
+    UnsupportedGit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitResolutionActionDto {
+    Merge,
+    KeepLocal,
+    UseRemote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBackupSettingsDto {
+    pub enabled: bool,
+    pub auto_commit_debounce_seconds: u32,
+    pub auto_sync_interval_minutes: u32,
+}
+
+impl Default for GitBackupSettingsDto {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_commit_debounce_seconds: 30,
+            auto_sync_interval_minutes: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitDivergenceInfoDto {
+    pub local_ahead: u32,
+    pub remote_behind: u32,
+    pub local_commits: Vec<String>,
+    pub remote_commits: Vec<String>,
+    pub can_auto_merge: bool,
+    pub conflict_kind: Option<GitConflictKindDto>,
+    pub conflicted_files: Vec<String>,
+    pub validation_errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBackupStatusDto {
+    pub status_version: u64,
+    pub phase: GitBackupPhaseDto,
+    pub mutations_locked: bool,
+    pub settings: GitBackupSettingsDto,
+    pub git_available: bool,
+    pub git_version: Option<String>,
+    pub repo_initialized: bool,
+    pub nested_in_parent_repo: bool,
+    pub parent_repo_root: Option<String>,
+    pub branch: Option<String>,
+    pub remote_name: Option<String>,
+    pub remote_url: Option<String>,
+    pub upstream_ref: Option<String>,
+    pub identity_configured: bool,
+    pub user_name: Option<String>,
+    pub user_email: Option<String>,
+    pub has_uncommitted_changes: bool,
+    pub ahead: u32,
+    pub behind: u32,
+    pub last_commit_at: Option<String>,
+    pub last_sync_at: Option<String>,
+    pub last_error: Option<String>,
+    pub last_backup_branch: Option<String>,
+    pub divergence: Option<GitDivergenceInfoDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct GitBackupStatusChangedEvent(pub GitBackupStatusDto);
+
+impl tauri_specta::Event for GitBackupStatusChangedEvent {
+    const NAME: &'static str = "git-backup:status-changed";
+}

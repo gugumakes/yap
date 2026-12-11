@@ -21,6 +21,9 @@ import type {
   CreateTransactionsBatchInput,
   EntityId,
   FxHistoryDto,
+  GitBackupSettingsDto,
+  GitBackupStatusDto,
+  GitResolutionAction,
   HierarchyBreakdownDto,
   IsoDate,
   LedgerApi,
@@ -76,11 +79,19 @@ export const TAURI_IPC_COMMANDS = {
   switchWorkspace: 'switch_workspace',
   autoBalancePostings: 'auto_balance_postings',
   syncLatestFxRates: 'sync_latest_fx_rates',
+  getGitBackupStatus: 'get_git_backup_status',
+  initGitBackup: 'init_git_backup',
+  updateGitBackupSettings: 'update_git_backup_settings',
+  syncGitBackupNow: 'sync_git_backup_now',
+  resolveGitConflict: 'resolve_git_conflict',
+  openWorkspaceInTerminal: 'open_workspace_in_terminal',
+  openWorkspaceInFolder: 'open_workspace_in_folder',
 } as const;
 
 export const TAURI_IPC_EVENTS = {
   snapshotPublished: 'ledger:snapshot-published',
   validityChanged: 'ledger:validity-changed',
+  gitBackupStatusChanged: 'git-backup:status-changed',
 } as const;
 
 export class TauriLedgerClient implements LedgerApi {
@@ -252,9 +263,38 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.syncLatestFxRates);
   }
 
+  getGitBackupStatus(): Promise<GitBackupStatusDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getGitBackupStatus);
+  }
+
+  initGitBackup(allowNested = false): Promise<GitBackupStatusDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.initGitBackup, { allowNested });
+  }
+
+  updateGitBackupSettings(settings: GitBackupSettingsDto): Promise<GitBackupStatusDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.updateGitBackupSettings, { settings });
+  }
+
+  syncGitBackupNow(): Promise<GitBackupStatusDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.syncGitBackupNow);
+  }
+
+  resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.resolveGitConflict, { action });
+  }
+
+  openWorkspaceInTerminal(): Promise<void> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.openWorkspaceInTerminal);
+  }
+
+  openWorkspaceInFolder(): Promise<void> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.openWorkspaceInFolder);
+  }
+
   async subscribeEvents(handlers: {
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
+    onGitBackupStatusChanged?: (status: GitBackupStatusDto) => void;
   }): Promise<() => void> {
     const { listen } = await import('@tauri-apps/api/event');
     const unsubs: (() => void)[] = [];
@@ -269,6 +309,13 @@ export class TauriLedgerClient implements LedgerApi {
     if (handlers.onValidityChanged) {
       const u = await listen<WorkspaceHealthDto>(TAURI_IPC_EVENTS.validityChanged, (ev) => {
         handlers.onValidityChanged?.(ev.payload);
+      });
+      unsubs.push(u);
+    }
+
+    if (handlers.onGitBackupStatusChanged) {
+      const u = await listen<GitBackupStatusDto>(TAURI_IPC_EVENTS.gitBackupStatusChanged, (ev) => {
+        handlers.onGitBackupStatusChanged?.(ev.payload);
       });
       unsubs.push(u);
     }
@@ -453,9 +500,38 @@ export class LazyDemoLedgerClient implements LedgerApi {
     return this.call((b) => b.syncLatestFxRates());
   }
 
+  getGitBackupStatus(): Promise<GitBackupStatusDto> {
+    return this.call((b) => b.getGitBackupStatus());
+  }
+
+  initGitBackup(allowNested = false): Promise<GitBackupStatusDto> {
+    return this.call((b) => b.initGitBackup(allowNested));
+  }
+
+  updateGitBackupSettings(settings: GitBackupSettingsDto): Promise<GitBackupStatusDto> {
+    return this.call((b) => b.updateGitBackupSettings(settings));
+  }
+
+  syncGitBackupNow(): Promise<GitBackupStatusDto> {
+    return this.call((b) => b.syncGitBackupNow());
+  }
+
+  resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto> {
+    return this.call((b) => b.resolveGitConflict(action));
+  }
+
+  openWorkspaceInTerminal(): Promise<void> {
+    return this.call((b) => b.openWorkspaceInTerminal());
+  }
+
+  openWorkspaceInFolder(): Promise<void> {
+    return this.call((b) => b.openWorkspaceInFolder());
+  }
+
   subscribeEvents(handlers: {
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
+    onGitBackupStatusChanged?: (status: GitBackupStatusDto) => void;
   }): Promise<() => void> {
     return this.call((b) => b.subscribeEvents(handlers));
   }

@@ -171,6 +171,18 @@
         },
       },
       {
+        id: 'act:git-backup',
+        value: 'Git Backup & Sync…',
+        sublabel: 'Configure Git auto-commit, periodic sync, or resolve divergence',
+        category: 'Action',
+        icon: 'git-branch',
+        usageCount: 11,
+        run: () => {
+          ledger.closeCommandPalette(false);
+          ledger.openGitBackupModal();
+        },
+      },
+      {
         id: 'act:reload',
         value: 'Reload Workspace from Disk',
         sublabel: 'Re-read workspace files',

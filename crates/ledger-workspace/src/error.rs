@@ -64,6 +64,9 @@ pub enum WorkspaceError {
     #[error("Workspace opened in read-only mode (acquire_lock = false); mutations are forbidden")]
     ReadOnlyMode,
 
+    #[error("{0}")]
+    ExternalWriteLocked(String),
+
     #[error("Undo/Redo refused because `{rel_path}` changed externally (expected hash {expected:?}, actual {actual:?})")]
     UndoPreconditionFailed {
         rel_path: String,

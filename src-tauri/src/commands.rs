@@ -15,16 +15,22 @@ use ledger_workspace::{
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::AppState;
 use crate::desktop_workspace::{preference_path, DesktopWorkspaces};
 use crate::dto::{
     validate_safe_int, AccountRootTypeDto, AccountTreeNodeDto, ActivityAnalyticsDto,
     ActivityDimensionDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto, AutocompleteCatalogDto,
     BatchMutationResultDto, CashflowAnalyticsDto, CreateTransactionsBatchInputDto, EntityIdDto,
-    FxHistoryDto, HierarchyBreakdownDto, IsoDate, MutationResultDto, NetWorthAnalyticsDto,
-    NetWorthGroupByDto, OverviewDto, RawBalanceAssertion, RawTransaction, RegisterArchiveIndexDto,
+    FxHistoryDto, GitBackupSettingsDto, GitBackupStatusDto, GitResolutionActionDto,
+    HierarchyBreakdownDto, IsoDate, MutationResultDto, NetWorthAnalyticsDto, NetWorthGroupByDto,
+    OverviewDto, RawBalanceAssertion, RawTransaction, RegisterArchiveIndexDto,
     RegisterArchiveIndexRequestDto, RegisterFilter, RegisterFilterOptionsDto,
     RegisterPageRequestDto, RegisterPageResponseDto, SyncFxRatesResultDto, UndoRedoResultDto,
     WorkspaceSummaryDto,
+};
+use crate::git_backup::external::{
+    open_workspace_in_folder as launch_workspace_folder,
+    open_workspace_in_terminal as launch_workspace_terminal,
 };
 use crate::fx_sync::{collect_workspace_fx_currencies, fetch_latest_fx_rates, FetchedFxBatch};
 use crate::mapper::{
@@ -36,6 +42,7 @@ use crate::mapper::{
 
 pub const EVENT_SNAPSHOT_PUBLISHED: &str = "ledger:snapshot-published";
 pub const EVENT_VALIDITY_CHANGED: &str = "ledger:validity-changed";
+pub const EVENT_GIT_BACKUP_STATUS_CHANGED: &str = "git-backup:status-changed";
 
 fn default_as_of_date() -> NaiveDate {
     Local::now().date_naive()
@@ -1131,13 +1138,90 @@ pub fn get_autocomplete_catalog(
     autocomplete_catalog(&state.current()?.manager)
 }
 
+pub fn upsert_transaction_in_state(
+    state: &AppState,
+    input: RawTransaction,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_transaction(&state.manager, input)
+}
+
+pub fn create_transactions_batch_in_state(
+    state: &AppState,
+    input: CreateTransactionsBatchInputDto,
+) -> Result<BatchMutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    save_transactions_batch(&state.manager, input)
+}
+
+pub fn delete_transaction_in_state(
+    state: &AppState,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    remove_transaction(&state.manager, id)
+}
+
+pub fn create_balance_assertion_in_state(
+    state: &AppState,
+    input: RawBalanceAssertion,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    add_balance_assertion(&state.manager, input)
+}
+
+pub fn delete_balance_assertion_in_state(
+    state: &AppState,
+    id: EntityIdDto,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    remove_balance_assertion(&state.manager, id)
+}
+
+pub fn undo_in_state(state: &AppState) -> Result<UndoRedoResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    undo(&state.manager)
+}
+
+pub fn redo_in_state(state: &AppState) -> Result<UndoRedoResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    redo(&state.manager)
+}
+
+pub fn reload_in_state(state: &AppState) -> Result<WorkspaceSummaryDto, String> {
+    let summary = reload(&state.manager)?;
+    let _ = state.git_backup.refresh_status();
+    Ok(summary)
+}
+
+pub async fn sync_fx_rates_in_state(state: &AppState) -> Result<SyncFxRatesResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    let (display_currency, target_currencies) = state.manager.with_state(|ws| {
+        if !ws.status.is_valid {
+            return Err("workspace is invalid; mutations are locked".to_string());
+        }
+        let (ledger, config) = match (ws.ledger.as_ref(), ws.config.as_ref()) {
+            (Some(l), Some(c)) => (l, c),
+            _ => return Err("workspace has no readable ledger".to_string()),
+        };
+        let display_currency = config.display_currency.clone();
+        let currencies = collect_workspace_fx_currencies(ledger, &display_currency);
+        Ok((display_currency, currencies))
+    })?;
+
+    let today = default_as_of_date();
+    let batch = fetch_latest_fx_rates(&display_currency, &target_currencies, today).await?;
+    state.git_backup.ensure_writable()?;
+    apply_synced_fx_batch(&state.manager, today, &display_currency, batch)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn upsert_transaction(
     state: State<'_, DesktopWorkspaces>,
     input: RawTransaction,
 ) -> Result<MutationResultDto, String> {
-    save_transaction(&state.current()?.manager, input)
+    upsert_transaction_in_state(&*state.current()?, input)
 }
 
 #[tauri::command]
@@ -1146,7 +1230,7 @@ pub fn create_transactions_batch(
     state: State<'_, DesktopWorkspaces>,
     input: CreateTransactionsBatchInputDto,
 ) -> Result<BatchMutationResultDto, String> {
-    save_transactions_batch(&state.current()?.manager, input)
+    create_transactions_batch_in_state(&*state.current()?, input)
 }
 
 #[tauri::command]
@@ -1155,7 +1239,7 @@ pub fn delete_transaction(
     state: State<'_, DesktopWorkspaces>,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    remove_transaction(&state.current()?.manager, id)
+    delete_transaction_in_state(&*state.current()?, id)
 }
 
 #[tauri::command]
@@ -1164,7 +1248,7 @@ pub fn create_balance_assertion(
     state: State<'_, DesktopWorkspaces>,
     input: RawBalanceAssertion,
 ) -> Result<MutationResultDto, String> {
-    add_balance_assertion(&state.current()?.manager, input)
+    create_balance_assertion_in_state(&*state.current()?, input)
 }
 
 #[tauri::command]
@@ -1173,19 +1257,19 @@ pub fn delete_balance_assertion(
     state: State<'_, DesktopWorkspaces>,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    remove_balance_assertion(&state.current()?.manager, id)
+    delete_balance_assertion_in_state(&*state.current()?, id)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn undo_last_action(state: State<'_, DesktopWorkspaces>) -> Result<UndoRedoResultDto, String> {
-    undo(&state.current()?.manager)
+    undo_in_state(&*state.current()?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn redo_last_action(state: State<'_, DesktopWorkspaces>) -> Result<UndoRedoResultDto, String> {
-    redo(&state.current()?.manager)
+    redo_in_state(&*state.current()?)
 }
 
 #[tauri::command]
@@ -1193,7 +1277,7 @@ pub fn redo_last_action(state: State<'_, DesktopWorkspaces>) -> Result<UndoRedoR
 pub fn reload_workspace(
     state: State<'_, DesktopWorkspaces>,
 ) -> Result<WorkspaceSummaryDto, String> {
-    reload(&state.current()?.manager)
+    reload_in_state(&*state.current()?)
 }
 
 #[tauri::command]
@@ -1209,7 +1293,85 @@ pub fn auto_balance_postings(
 pub async fn sync_latest_fx_rates(
     state: State<'_, DesktopWorkspaces>,
 ) -> Result<SyncFxRatesResultDto, String> {
-    sync_fx_rates(&state.current()?.manager).await
+    let current = state.current()?;
+    sync_fx_rates_in_state(&current).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_git_backup_status(
+    state: State<'_, DesktopWorkspaces>,
+) -> Result<GitBackupStatusDto, String> {
+    let current = state.current()?;
+    let git_backup = Arc::clone(&current.git_backup);
+    tauri::async_runtime::spawn_blocking(move || git_backup.refresh_status())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn init_git_backup(
+    state: State<'_, DesktopWorkspaces>,
+    allow_nested: bool,
+) -> Result<GitBackupStatusDto, String> {
+    let current = state.current()?;
+    let git_backup = Arc::clone(&current.git_backup);
+    tauri::async_runtime::spawn_blocking(move || git_backup.init_backup(allow_nested))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_git_backup_settings(
+    state: State<'_, DesktopWorkspaces>,
+    settings: GitBackupSettingsDto,
+) -> Result<GitBackupStatusDto, String> {
+    let current = state.current()?;
+    let git_backup = Arc::clone(&current.git_backup);
+    tauri::async_runtime::spawn_blocking(move || git_backup.update_settings(settings))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_git_backup_now(
+    state: State<'_, DesktopWorkspaces>,
+) -> Result<GitBackupStatusDto, String> {
+    let current = state.current()?;
+    let git_backup = Arc::clone(&current.git_backup);
+    tauri::async_runtime::spawn_blocking(move || git_backup.sync_now())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_git_conflict(
+    state: State<'_, DesktopWorkspaces>,
+    action: GitResolutionActionDto,
+) -> Result<GitBackupStatusDto, String> {
+    let current = state.current()?;
+    let git_backup = Arc::clone(&current.git_backup);
+    tauri::async_runtime::spawn_blocking(move || git_backup.resolve_conflict(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn open_workspace_in_terminal(state: State<'_, DesktopWorkspaces>) -> Result<(), String> {
+    let current = state.current()?;
+    launch_workspace_terminal(current.manager.root())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn open_workspace_in_folder(state: State<'_, DesktopWorkspaces>) -> Result<(), String> {
+    let current = state.current()?;
+    launch_workspace_folder(current.manager.root())
 }
 
 #[tauri::command]

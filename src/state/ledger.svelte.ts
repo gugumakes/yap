@@ -11,6 +11,9 @@ import {
   type CreateTransactionsBatchInput,
   type CurrencyAmount,
   type EntityId,
+  type GitBackupSettingsDto,
+  type GitBackupStatusDto,
+  type GitResolutionAction,
   type HierarchyBreakdownDto,
   type IsoDate,
   type LedgerApi,
@@ -252,6 +255,10 @@ export class LedgerStore {
   activeModal = $state<ActiveModal>({ kind: 'none' });
   commandPaletteOpen = $state<boolean>(false);
   shortcutsHelpOpen = $state<boolean>(false);
+  gitBackup = $state.raw<GitBackupStatusDto | null>(null);
+  gitBackupBusy = $state<boolean>(false);
+  gitBackupModalOpen = $state<boolean>(false);
+  gitBackupError = $state<string | null>(null);
 
   /** Live POS printer -> horizontal day-column ledger synchronization state (one-way, zero filter mutation) */
   activeDraftDate = $state<IsoDate | null>(null);
@@ -293,6 +300,9 @@ export class LedgerStore {
   private unsubEvents: (() => void) | null = null;
   private focusBeforePalette: HTMLElement | null = null;
   private focusBeforeShortcutsHelp: HTMLElement | null = null;
+  private focusBeforeGitBackup: HTMLElement | null = null;
+  private gitBackupGen = 0;
+  private appliedGitStatusVersion = 0;
   /** Highest snapshotVersion completely and consistently applied across all views */
   private appliedRefreshVersion = 0;
   /** Active in-flight refresh targets keyed by summaryGen so failures roll back cleanly */
@@ -331,7 +341,9 @@ export class LedgerStore {
   readonly health = $derived<WorkspaceHealthDto | null>(
     this.summary?.health ?? this.pendingHealthEvent?.health ?? null,
   );
-  readonly isMutationsLocked = $derived(this.health?.mutationsLocked ?? false);
+  readonly isMutationsLocked = $derived(
+    Boolean(this.health?.mutationsLocked || this.gitBackup?.mutationsLocked),
+  );
   readonly hasSliceFilter = $derived(
     Boolean(
       this.filter.accountPrefix ||
@@ -480,6 +492,8 @@ export class LedgerStore {
 
   async init(): Promise<void> {
     this.loading = true;
+    this.appliedGitStatusVersion = 0;
+    this.gitBackup = null;
     const errGen = ++this.refreshErrGen;
     try {
       this.unsubEvents = await this.api.subscribeEvents({
@@ -503,9 +517,14 @@ export class LedgerStore {
             this.summary = { ...this.summary, health };
           }
         },
+        onGitBackupStatusChanged: (status) => {
+          if (this.applyGitBackupStatus(status, true)) {
+            this.gitBackupGen++;
+          }
+        },
       });
       // Pass errGen so initial read failures are NOT discarded by double-incrementing refreshErrGen (P2)
-      await this.refreshAll(errGen);
+      await Promise.all([this.refreshAll(errGen), this.loadInitialGitBackupStatus()]);
     } catch (err) {
       const msg = this.errMsg(err);
       this.setRefreshErrorGuarded(errGen, `Failed to load workspace: ${msg}`);
@@ -2594,18 +2613,26 @@ export class LedgerStore {
 
   // ---- Modals & Command Palette (P1.1 keyed seq, P1.7 palette never unmounts forms) ----
 
+  private resolveLockToastMessage(lkgFallback: string): string {
+    if (this.gitBackup?.mutationsLocked && !this.health?.mutationsLocked) {
+      return 'Ledger edits are locked until Git divergence is resolved. Open Git Backup & Sync.';
+    }
+    return lkgFallback;
+  }
+
   private openGuardedModal(
     buildModal: (seq: number) => ActiveModal,
     lockedMessage = 'Writes are locked while viewing LKG snapshot.',
     force = false,
   ): boolean {
     if (this.isMutationsLocked) {
-      this.pushToast('warning', lockedMessage);
+      this.pushToast('warning', this.resolveLockToastMessage(lockedMessage));
       return false;
     }
     if (!force && this.activeModal.kind === 'transaction' && this.isDraftDirty) {
       this.commandPaletteOpen = false;
       this.shortcutsHelpOpen = false;
+      this.gitBackupModalOpen = false;
       this.pendingGuardedAction = () => {
         this.openGuardedModal(buildModal, lockedMessage, true);
       };
@@ -2617,6 +2644,7 @@ export class LedgerStore {
     this.isDraftDirty = false;
     this.commandPaletteOpen = false;
     this.shortcutsHelpOpen = false;
+    this.gitBackupModalOpen = false;
     const nextModal = buildModal(this.nextModalSeq++);
     if (nextModal.kind === 'transaction') {
       this.cancelExitingPrinterRetract();
@@ -2678,7 +2706,10 @@ export class LedgerStore {
 
   openRefundTransaction(tx: TransactionDto, businessPostingIndex: number): void {
     if (this.isMutationsLocked) {
-      this.pushToast('warning', 'Writes are locked while viewing LKG snapshot.');
+      this.pushToast(
+        'warning',
+        this.resolveLockToastMessage('Writes are locked while viewing LKG snapshot.'),
+      );
       return;
     }
     try {
@@ -2744,6 +2775,7 @@ export class LedgerStore {
 
   openCommandPalette(): void {
     this.shortcutsHelpOpen = false;
+    this.gitBackupModalOpen = false;
     this.focusBeforePalette = this.captureActiveElement();
     this.commandPaletteOpen = true;
   }
@@ -2757,6 +2789,7 @@ export class LedgerStore {
 
   openShortcutsHelp(): void {
     this.commandPaletteOpen = false;
+    this.gitBackupModalOpen = false;
     this.focusBeforeShortcutsHelp = this.captureActiveElement();
     this.shortcutsHelpOpen = true;
   }
@@ -2765,6 +2798,25 @@ export class LedgerStore {
     this.shortcutsHelpOpen = false;
     const target = this.focusBeforeShortcutsHelp;
     this.focusBeforeShortcutsHelp = null;
+    this.restoreFocusTo(target, restoreFocus);
+  }
+
+  openGitBackupModal(): void {
+    this.commandPaletteOpen = false;
+    this.shortcutsHelpOpen = false;
+    this.focusBeforeGitBackup = this.captureActiveElement();
+    this.gitBackupError = null;
+    this.gitBackupModalOpen = true;
+    if (!this.gitBackupBusy && typeof this.api.getGitBackupStatus === 'function') {
+      void this.refreshGitBackupStatus();
+    }
+  }
+
+  closeGitBackupModal(restoreFocus = true): void {
+    this.gitBackupModalOpen = false;
+    this.gitBackupError = null;
+    const target = this.focusBeforeGitBackup;
+    this.focusBeforeGitBackup = null;
     this.restoreFocusTo(target, restoreFocus);
   }
 
@@ -2896,7 +2948,10 @@ export class LedgerStore {
   private async runHistoryAction(direction: 'undo' | 'redo'): Promise<void> {
     const label = direction === 'undo' ? 'Undo' : 'Redo';
     if (this.isMutationsLocked) {
-      this.pushToast('warning', `${label} is locked while workspace is invalid.`);
+      this.pushToast(
+        'warning',
+        this.resolveLockToastMessage(`${label} is locked while workspace is invalid.`),
+      );
       return;
     }
     this.busy = true;
@@ -2935,6 +2990,7 @@ export class LedgerStore {
       !this.switchingWorkspace &&
       !this.busy &&
       !this.fxSyncing &&
+      !this.gitBackupBusy &&
       this.activeModal.kind === 'none'
     );
   }
@@ -2973,6 +3029,9 @@ export class LedgerStore {
         this.demoHealthMode = 'healthy';
       }
       await this.refreshAll(errGen, summary.snapshotVersion);
+      if (typeof this.api.getGitBackupStatus === 'function') {
+        void this.refreshGitBackupStatus();
+      }
       this.pushToast('info', 'Workspace reloaded');
     } catch (err) {
       this.setRefreshErrorGuarded(errGen, `Reload failed: ${this.errMsg(err)}`);
@@ -2993,7 +3052,9 @@ export class LedgerStore {
     if (this.isMutationsLocked) {
       this.pushToast(
         'warning',
-        'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
+        this.resolveLockToastMessage(
+          'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
+        ),
       );
       return null;
     }
@@ -3040,6 +3101,201 @@ export class LedgerStore {
     this.demoHealthMode = mode;
     this.healthGen++;
     setDemoHealthMode(mode);
+  }
+
+  private applyGitBackupStatus(next: GitBackupStatusDto, announceLockTransition = true): boolean {
+    const minAcceptedVersion = Math.max(
+      this.appliedGitStatusVersion,
+      this.gitBackup?.statusVersion ?? 0,
+    );
+    if (next.statusVersion < minAcceptedVersion) {
+      return false;
+    }
+    this.appliedGitStatusVersion = next.statusVersion;
+
+    const prevPhase = this.gitBackup?.phase ?? null;
+    this.gitBackup = next;
+    if (announceLockTransition && next.mutationsLocked && next.phase !== prevPhase) {
+      if (next.phase === 'diverged-mergeable') {
+        this.pushToast(
+          'warning',
+          'Git history diverged from remote (clean merge available). Editing is locked until resolved.',
+        );
+      } else if (next.phase === 'diverged-conflict') {
+        this.pushToast('error', 'Git sync conflict detected. Editing is locked until resolved.');
+      }
+    }
+    return true;
+  }
+
+  private async loadInitialGitBackupStatus(): Promise<void> {
+    if (typeof this.api.getGitBackupStatus !== 'function') return;
+    const gen = ++this.gitBackupGen;
+    try {
+      const status = await this.api.getGitBackupStatus();
+      if (gen === this.gitBackupGen) {
+        this.applyGitBackupStatus(status, true);
+      }
+    } catch (err) {
+      if (gen === this.gitBackupGen) {
+        this.gitBackupError = this.errMsg(err);
+      }
+    }
+  }
+
+  async refreshGitBackupStatus(): Promise<GitBackupStatusDto | null> {
+    if (typeof this.api.getGitBackupStatus !== 'function') return null;
+    const gen = ++this.gitBackupGen;
+    try {
+      const status = await this.api.getGitBackupStatus();
+      if (this.applyGitBackupStatus(status, true) && gen === this.gitBackupGen) {
+        this.gitBackupError = null;
+      }
+      return this.gitBackup;
+    } catch (err) {
+      const msg = this.errMsg(err);
+      if (gen === this.gitBackupGen) {
+        this.gitBackupError = msg;
+      }
+      return null;
+    }
+  }
+
+  async initGitBackup(allowNested = false): Promise<GitBackupStatusDto | null> {
+    if (this.gitBackupBusy) return null;
+    this.gitBackupBusy = true;
+    this.gitBackupError = null;
+    this.gitBackupGen++;
+    try {
+      const status = await this.api.initGitBackup(allowNested);
+      this.gitBackupGen++;
+      this.applyGitBackupStatus(status, true);
+      this.pushToast('success', 'Git backup initialized for workspace');
+      return status;
+    } catch (err) {
+      const msg = this.errMsg(err);
+      this.gitBackupError = msg;
+      this.pushToast('error', msg);
+      return null;
+    } finally {
+      this.gitBackupBusy = false;
+    }
+  }
+
+  async updateGitBackupSettings(
+    settings: GitBackupSettingsDto,
+  ): Promise<GitBackupStatusDto | null> {
+    if (this.gitBackupBusy) return null;
+    this.gitBackupBusy = true;
+    this.gitBackupError = null;
+    this.gitBackupGen++;
+    try {
+      const status = await this.api.updateGitBackupSettings(settings);
+      this.gitBackupGen++;
+      this.applyGitBackupStatus(status, true);
+      this.pushToast('success', 'Git backup settings saved');
+      return status;
+    } catch (err) {
+      const msg = this.errMsg(err);
+      this.gitBackupError = msg;
+      this.pushToast('error', msg);
+      return null;
+    } finally {
+      this.gitBackupBusy = false;
+    }
+  }
+
+  async syncGitBackupNow(): Promise<GitBackupStatusDto | null> {
+    if (this.gitBackupBusy) return null;
+    this.gitBackupBusy = true;
+    this.gitBackupError = null;
+    this.gitBackupGen++;
+    try {
+      const status = await this.api.syncGitBackupNow();
+      this.gitBackupGen++;
+      const applied = this.applyGitBackupStatus(status, true);
+      if (applied && !status.mutationsLocked) {
+        if (status.phase === 'local-only') {
+          this.pushToast('success', 'Committed workspace changes locally');
+        } else if (status.phase === 'idle') {
+          this.pushToast('success', 'Git backup synced');
+        } else if (status.lastError) {
+          this.pushToast('warning', status.lastError);
+        }
+      }
+      return applied ? status : this.gitBackup;
+    } catch (err) {
+      const msg = this.errMsg(err);
+      this.gitBackupError = msg;
+      this.pushToast('error', msg);
+      return null;
+    } finally {
+      this.gitBackupBusy = false;
+    }
+  }
+
+  async resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto | null> {
+    if (this.gitBackupBusy) return null;
+    this.gitBackupBusy = true;
+    this.gitBackupError = null;
+    this.gitBackupGen++;
+    try {
+      const status = await this.api.resolveGitConflict(action);
+      this.gitBackupGen++;
+      const applied = this.applyGitBackupStatus(status, false);
+      if (applied) {
+        if (status.phase === 'idle') {
+          const label =
+            action === 'merge'
+              ? 'Merged remote changes cleanly'
+              : action === 'keep-local'
+                ? 'Kept local ledger and archived remote backup branch'
+                : 'Switched to remote ledger and archived local backup branch';
+          this.pushToast('success', label);
+        } else if (status.phase === 'auth-required' || status.phase === 'sync-error') {
+          const detail = status.lastError ? ` (${status.lastError})` : '';
+          const warningMsg =
+            action === 'use-remote'
+              ? `Switched to remote branch locally, but workspace check reported an error${detail}`
+              : `Resolved Git conflict locally, but pushing to remote failed${detail}`;
+          this.pushToast('warning', warningMsg);
+        } else if (status.phase === 'local-only' || status.phase === 'needs-upstream') {
+          this.pushToast(
+            'info',
+            'Resolved Git conflict locally (remote upstream is not configured)',
+          );
+        }
+      }
+      void this.refreshAllSafe('Git resolution succeeded, but view refresh failed');
+      return applied ? status : this.gitBackup;
+    } catch (err) {
+      const msg = this.errMsg(err);
+      this.gitBackupError = msg;
+      this.pushToast('error', msg);
+      return null;
+    } finally {
+      this.gitBackupBusy = false;
+    }
+  }
+
+  async openWorkspaceInTerminal(): Promise<void> {
+    try {
+      await this.api.openWorkspaceInTerminal();
+    } catch (err) {
+      const msg = this.errMsg(err);
+      this.gitBackupError = msg;
+      this.pushToast('error', msg);
+    }
+  }
+
+  async openWorkspaceInFolder(): Promise<void> {
+    try {
+      await this.api.openWorkspaceInFolder();
+    } catch (err) {
+      const msg = this.errMsg(err);
+      this.gitBackupError = msg;
+      this.pushToast('error', msg);
+    }
   }
 
   private errMsg(err: unknown): string {

@@ -579,6 +579,72 @@ export type AutoBalanceOutcome =
   | { kind: 'noop' }
   | { kind: 'error'; message: string };
 
+export type GitBackupPhase =
+  | 'disabled'
+  | 'git-missing'
+  | 'not-initialized'
+  | 'needs-identity'
+  | 'local-only'
+  | 'needs-upstream'
+  | 'idle'
+  | 'syncing'
+  | 'diverged-mergeable'
+  | 'diverged-conflict'
+  | 'auth-required'
+  | 'sync-error';
+
+export type GitConflictKind =
+  | 'git-conflict'
+  | 'ledger-validation'
+  | 'in-progress-merge'
+  | 'unsupported-git';
+
+export type GitResolutionAction = 'merge' | 'keep-local' | 'use-remote';
+
+export interface GitBackupSettingsDto {
+  enabled: boolean;
+  autoCommitDebounceSeconds: number;
+  autoSyncIntervalMinutes: number;
+}
+
+export interface GitDivergenceInfoDto {
+  localAhead: number;
+  remoteBehind: number;
+  localCommits: string[];
+  remoteCommits: string[];
+  canAutoMerge: boolean;
+  conflictKind: GitConflictKind | null;
+  conflictedFiles: string[];
+  validationErrors: string[];
+}
+
+export interface GitBackupStatusDto {
+  statusVersion: number;
+  phase: GitBackupPhase;
+  mutationsLocked: boolean;
+  settings: GitBackupSettingsDto;
+  gitAvailable: boolean;
+  gitVersion: string | null;
+  repoInitialized: boolean;
+  nestedInParentRepo: boolean;
+  parentRepoRoot: string | null;
+  branch: string | null;
+  remoteName: string | null;
+  remoteUrl: string | null;
+  upstreamRef: string | null;
+  identityConfigured: boolean;
+  userName: string | null;
+  userEmail: string | null;
+  hasUncommittedChanges: boolean;
+  ahead: number;
+  behind: number;
+  lastCommitAt: string | null;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  lastBackupBranch: string | null;
+  divergence: GitDivergenceInfoDto | null;
+}
+
 export interface LedgerApi {
   readonly mode: 'tauri' | 'demo';
   getWorkspaceSummary(): Promise<WorkspaceSummaryDto>;
@@ -641,9 +707,17 @@ export interface LedgerApi {
   switchWorkspace?(): Promise<boolean>;
   autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome>;
   syncLatestFxRates(): Promise<SyncFxRatesResultDto>;
+  getGitBackupStatus(): Promise<GitBackupStatusDto>;
+  initGitBackup(allowNested?: boolean): Promise<GitBackupStatusDto>;
+  updateGitBackupSettings(settings: GitBackupSettingsDto): Promise<GitBackupStatusDto>;
+  syncGitBackupNow(): Promise<GitBackupStatusDto>;
+  resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto>;
+  openWorkspaceInTerminal(): Promise<void>;
+  openWorkspaceInFolder(): Promise<void>;
   subscribeEvents(handlers: {
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
+    onGitBackupStatusChanged?: (status: GitBackupStatusDto) => void;
   }): Promise<() => void>;
 }
 

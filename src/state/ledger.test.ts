@@ -2761,4 +2761,234 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
 
     store.destroy();
   });
+
+  test('Git Backup state, event propagation, mutation lock guard, and resolution actions', async () => {
+    const inner = new DemoLedgerBackend();
+    let terminalOpened = 0;
+    let folderOpened = 0;
+    const origTerm = inner.openWorkspaceInTerminal.bind(inner);
+    const origFolder = inner.openWorkspaceInFolder.bind(inner);
+    inner.openWorkspaceInTerminal = async () => {
+      terminalOpened += 1;
+      return origTerm();
+    };
+    inner.openWorkspaceInFolder = async () => {
+      folderOpened += 1;
+      return origFolder();
+    };
+
+    const store = new LedgerStore(inner);
+    await store.init();
+
+    expect(store.gitBackup?.phase).toBe('disabled');
+    expect(store.isMutationsLocked).toBe(false);
+
+    // Initialize Git backup and update adjustable timers
+    const inited = await store.initGitBackup(false);
+    expect(inited?.repoInitialized).toBe(true);
+    expect(store.gitBackup?.settings.enabled).toBe(true);
+
+    const updated = await store.updateGitBackupSettings({
+      enabled: true,
+      autoCommitDebounceSeconds: 15,
+      autoSyncIntervalMinutes: 5,
+    });
+    expect(updated?.settings.autoCommitDebounceSeconds).toBe(15);
+    expect(updated?.settings.autoSyncIntervalMinutes).toBe(5);
+
+    const synced = await store.syncGitBackupNow();
+    expect(synced?.phase).toBe('local-only');
+    expect(store.isMutationsLocked).toBe(false);
+
+    // Event transition into diverged-mergeable locks mutations and notifies user
+    inner.setDemoGitDivergence('diverged-mergeable');
+    expect(store.gitBackup?.phase).toBe('diverged-mergeable');
+    expect(store.isMutationsLocked).toBe(true);
+    expect(store.toasts.at(-1)?.tone).toBe('warning');
+    expect(store.toasts.at(-1)?.message).toContain('Git history diverged');
+
+    // Guarded actions are blocked while Git divergence lock is active
+    store.openNewTransaction();
+    expect(store.activeModal.kind).toBe('none');
+    expect(store.toasts.at(-1)?.message).toContain('Git divergence');
+
+    // One-Click Merge resolves divergence and unlocks mutations
+    const resolved = await store.resolveGitConflict('merge');
+    expect(resolved?.mutationsLocked).toBe(false);
+    expect(store.isMutationsLocked).toBe(false);
+    expect(store.gitBackup?.lastBackupBranch).toMatch(/^yap-backup\/local-/);
+
+    // Event transition into diverged-conflict refuses merge and unlocks on keep-local
+    inner.setDemoGitDivergence('diverged-conflict');
+    expect(store.gitBackup?.phase).toBe('diverged-conflict');
+    expect(store.isMutationsLocked).toBe(true);
+    expect(store.toasts.at(-1)?.tone).toBe('error');
+
+    const refusedMerge = await store.resolveGitConflict('merge');
+    expect(refusedMerge).toBeNull();
+    expect(store.isMutationsLocked).toBe(true);
+    expect(store.gitBackupError).toContain('refused');
+
+    const keptLocal = await store.resolveGitConflict('keep-local');
+    expect(keptLocal?.mutationsLocked).toBe(false);
+    expect(store.isMutationsLocked).toBe(false);
+    expect(store.gitBackup?.lastBackupBranch).toMatch(/^yap-backup\/remote-/);
+
+    await store.openWorkspaceInTerminal();
+    await store.openWorkspaceInFolder();
+    expect(terminalOpened).toBe(1);
+    expect(folderOpened).toBe(1);
+
+    store.destroy();
+  });
+
+  test('Git Backup ignores out-of-order statusVersion updates, resets on init, and warns when push fails after conflict resolution', async () => {
+    const base = new DemoLedgerBackend();
+    let emitGitEvent: ((s: NonNullable<typeof store.gitBackup>) => void) | undefined;
+    let nextStatusOverride: NonNullable<typeof store.gitBackup> | null = null;
+    let resolveOverride: NonNullable<typeof store.gitBackup> | null = null;
+
+    const api: LedgerApi = {
+      mode: 'tauri',
+      getWorkspaceSummary: () => base.getWorkspaceSummary(),
+      getOverview: (p) => base.getOverview(p),
+      getAccountTree: (p) => base.getAccountTree(p),
+      getCashflowAnalytics: (p) => base.getCashflowAnalytics(p),
+      getHierarchyBreakdown: (p) => base.getHierarchyBreakdown(p),
+      getNetWorthAnalytics: (p) => base.getNetWorthAnalytics(p),
+      getActivityAnalytics: (p) => base.getActivityAnalytics(p),
+      getFxHistory: (p) => base.getFxHistory(p),
+      queryRegister: (r) => base.queryRegister(r),
+      getRegisterArchiveIndex: (r) => base.getRegisterArchiveIndex(r),
+      getRegisterFilterOptions: (f, a) => base.getRegisterFilterOptions(f, a),
+      getAutocompleteCatalog: () => base.getAutocompleteCatalog(),
+      upsertTransaction: (i) => base.upsertTransaction(i),
+      createTransactionsBatch: (i) => base.createTransactionsBatch(i),
+      deleteTransaction: (id) => base.deleteTransaction(id),
+      createBalanceAssertion: (i) => base.createBalanceAssertion(i),
+      deleteBalanceAssertion: (id) => base.deleteBalanceAssertion(id),
+      undoLastAction: () => base.undoLastAction(),
+      redoLastAction: () => base.redoLastAction(),
+      reloadWorkspace: () => base.reloadWorkspace(),
+      autoBalancePostings: (r) => base.autoBalancePostings(r),
+      syncLatestFxRates: () => base.syncLatestFxRates(),
+      getGitBackupStatus: async () => nextStatusOverride ?? base.getGitBackupStatus(),
+      initGitBackup: (n) => base.initGitBackup(n),
+      updateGitBackupSettings: (s) => base.updateGitBackupSettings(s),
+      syncGitBackupNow: () => base.syncGitBackupNow(),
+      resolveGitConflict: async (a) => resolveOverride ?? base.resolveGitConflict(a),
+      openWorkspaceInTerminal: () => base.openWorkspaceInTerminal(),
+      openWorkspaceInFolder: () => base.openWorkspaceInFolder(),
+      subscribeEvents: async (handlers) => {
+        emitGitEvent = handlers.onGitBackupStatusChanged;
+        return base.subscribeEvents(handlers);
+      },
+    };
+
+    const store = new LedgerStore(api);
+    await store.init();
+    await store.initGitBackup(false);
+    const baseline = store.gitBackup!;
+
+    // Apply newer statusVersion = 10 (`idle`, unlocked)
+    const newerIdle = {
+      ...baseline,
+      statusVersion: 10,
+      phase: 'idle' as const,
+      mutationsLocked: false,
+      remoteName: 'origin',
+      upstreamRef: 'origin/main',
+    };
+    emitGitEvent?.(newerIdle);
+    expect(store.gitBackup?.statusVersion).toBe(10);
+    expect(store.isMutationsLocked).toBe(false);
+
+    // Out-of-order stale event (`statusVersion: 7`, locked) MUST be ignored!
+    emitGitEvent?.({
+      ...newerIdle,
+      statusVersion: 7,
+      phase: 'diverged-conflict',
+      mutationsLocked: true,
+    });
+    expect(store.gitBackup?.statusVersion).toBe(10);
+    expect(store.gitBackup?.phase).toBe('idle');
+    expect(store.isMutationsLocked).toBe(false);
+
+    // Out-of-order stale RPC response (`statusVersion: 8`, locked) MUST ALSO be ignored!
+    nextStatusOverride = {
+      ...newerIdle,
+      statusVersion: 8,
+      phase: 'diverged-conflict',
+      mutationsLocked: true,
+    };
+    await store.refreshGitBackupStatus();
+    expect(store.gitBackup?.statusVersion).toBe(10);
+    expect(store.isMutationsLocked).toBe(false);
+    nextStatusOverride = null;
+
+    // Post-resolution failed push (`auth-required` / `sync-error`) emits a warning toast, NOT success!
+    emitGitEvent?.({
+      ...newerIdle,
+      statusVersion: 11,
+      phase: 'diverged-mergeable',
+      mutationsLocked: true,
+    });
+    expect(store.isMutationsLocked).toBe(true);
+
+    resolveOverride = {
+      ...newerIdle,
+      statusVersion: 12,
+      phase: 'auth-required',
+      mutationsLocked: false,
+      ahead: 2,
+      behind: 0,
+      lastError: 'Permission denied (publickey).',
+      lastBackupBranch: 'yap-backup/local-20261211-120000',
+      divergence: null,
+    };
+    store.toasts = [];
+    const postResolve = await store.resolveGitConflict('merge');
+    expect(postResolve?.phase).toBe('auth-required');
+    expect(store.isMutationsLocked).toBe(false);
+    expect(store.toasts).toHaveLength(1);
+    expect(store.toasts[0]?.tone).toBe('warning');
+    expect(store.toasts[0]?.message).toContain('Resolved Git conflict locally');
+    expect(store.toasts[0]?.message).toContain('pushing to remote failed');
+
+    // Stale resolution response (older statusVersion than an already-arrived newer conflict event)
+    // MUST NOT emit a misleading success toast!
+    emitGitEvent?.({
+      ...newerIdle,
+      statusVersion: 20,
+      phase: 'diverged-conflict',
+      mutationsLocked: true,
+    });
+    resolveOverride = {
+      ...newerIdle,
+      statusVersion: 15,
+      phase: 'idle',
+      mutationsLocked: false,
+    };
+    store.toasts = [];
+    const staleResolve = await store.resolveGitConflict('merge');
+    expect(staleResolve?.statusVersion).toBe(20);
+    expect(store.gitBackup?.phase).toBe('diverged-conflict');
+    expect(store.isMutationsLocked).toBe(true);
+    expect(store.toasts).toHaveLength(0);
+
+    // Re-initializing workspace resets `appliedGitStatusVersion` so a fresh session's version 1 is accepted
+    resolveOverride = null;
+    nextStatusOverride = {
+      ...baseline,
+      statusVersion: 1,
+      phase: 'disabled',
+      mutationsLocked: false,
+    };
+    store.destroy();
+    await store.init();
+    expect(store.gitBackup?.statusVersion).toBe(1);
+    expect(store.gitBackup?.phase).toBe('disabled');
+
+    store.destroy();
+  });
 });

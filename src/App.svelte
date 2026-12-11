@@ -8,6 +8,7 @@
   import PostingActionsModal from './features/entry-form/PostingActionsModal.svelte';
   import RepeatTransactionModal from './features/entry-form/RepeatTransactionModal.svelte';
   import TransactionFormModal from './features/entry-form/TransactionFormModal.svelte';
+  import GitBackupModal from './features/git-backup/GitBackupModal.svelte';
   import DashboardPage from './features/overview/DashboardPage.svelte';
   import FilterBar from './features/register/FilterBar.svelte';
   import VirtualRegister from './features/register/VirtualRegister.svelte';
@@ -110,6 +111,7 @@
     if (
       ledger.commandPaletteOpen ||
       ledger.shortcutsHelpOpen ||
+      ledger.gitBackupModalOpen ||
       ledger.activeModal.kind !== 'none'
     ) {
       lastMainEscapeAt = 0;
@@ -140,6 +142,13 @@
         lastMainEscapeAt = 0;
         e.preventDefault();
         ledger.closeShortcutsHelp(true);
+        return;
+      }
+
+      if (ledger.gitBackupModalOpen) {
+        lastMainEscapeAt = 0;
+        e.preventDefault();
+        ledger.closeGitBackupModal(true);
         return;
       }
 
@@ -195,7 +204,8 @@
         key === 'n' &&
         ledger.activeModal.kind === 'none' &&
         !ledger.commandPaletteOpen &&
-        !ledger.shortcutsHelpOpen
+        !ledger.shortcutsHelpOpen &&
+        !ledger.gitBackupModalOpen
       ) {
         e.preventDefault();
         ledger.openNewTransaction(
@@ -209,7 +219,8 @@
         key === 'b' &&
         ledger.activeModal.kind === 'none' &&
         !ledger.commandPaletteOpen &&
-        !ledger.shortcutsHelpOpen
+        !ledger.shortcutsHelpOpen &&
+        !ledger.gitBackupModalOpen
       ) {
         e.preventDefault();
         ledger.openNewBalanceAssertion();
@@ -221,6 +232,7 @@
         ledger.activeModal.kind === 'none' &&
         !ledger.commandPaletteOpen &&
         !ledger.shortcutsHelpOpen &&
+        !ledger.gitBackupModalOpen &&
         !isEditableTarget(e.target)
       ) {
         e.preventDefault();
@@ -252,6 +264,7 @@
       ledger.activeModal.kind !== 'none' ||
       ledger.commandPaletteOpen ||
       ledger.shortcutsHelpOpen ||
+      ledger.gitBackupModalOpen ||
       isEditableTarget(e.target)
     ) {
       return;
@@ -564,6 +577,11 @@
   <!-- Command Palette layered independently on top (z-60) -->
   {#if ledger.commandPaletteOpen}
     <CommandPaletteModal />
+  {/if}
+
+  <!-- Git Backup & Sync Modal layered independently on top (z-[62]) -->
+  {#if ledger.gitBackupModalOpen}
+    <GitBackupModal />
   {/if}
 
   <!-- Keyboard Shortcuts Help layered independently on top (z-[65]) -->
