@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { DemoHealthMode } from '../../api/mockBackend';
   import Icon from '../../lib/components/Icon.svelte';
+  import YapLogo from '../../lib/components/YapLogo.svelte';
   import { portalFloating } from '../../lib/floating';
   import { modKeyLabel } from '../../lib/shortcuts';
   import { ledger, type AppPage } from '../../state/ledger.svelte';
@@ -69,7 +70,7 @@
   data-testid="top-nav"
 >
   <div class="flex h-full min-w-0 items-center gap-2.5">
-    <!-- Double-framed YAP Stamp + Workspace Switcher -->
+    <!-- YAP Logo + Workspace Switcher -->
     <div class="relative flex min-w-0 items-center">
       <button
         bind:this={brandBtnEl}
@@ -81,13 +82,7 @@
         class="flex min-w-0 items-center gap-2 rounded-[3px] px-1.5 py-1 text-left hover:bg-surface-hover"
         title={ledger.summary?.workspacePath ?? 'Workspace menu'}
       >
-        <span class="inline-flex shrink-0 border border-ink bg-slip p-[1.5px]" aria-hidden="true">
-          <span
-            class="ink-display border border-ink px-1.5 py-[1px] text-[12px] leading-none tracking-[0.06em] text-ink"
-          >
-            YAP
-          </span>
-        </span>
+        <YapLogo size={24} class="text-ink" />
         <span class="truncate text-[12.5px] font-bold text-ink">
           {ledger.switchingWorkspace ? 'Switching workspace…' : workspaceName}
         </span>
