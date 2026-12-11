@@ -1,6 +1,6 @@
 //! Pure mapping functions between `ledger_core::Ledger` domain models and Tauri IPC DTOs.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{Datelike, NaiveDate};
@@ -24,7 +24,8 @@ use crate::dto::{
     RegisterFilter, RegisterFilterOptionsDto, RegisterMonthBucketDto, RegisterPageRequestDto,
     RegisterPageResponseDto, RegisterRowDto, RegisterRowKindDto, SankeyColumnDto, SankeyLinkDto,
     SankeyNodeDto, SeriesKeyDto, SeriesSliceDto, SortDirectionDto, TagFilterScope,
-    UpcomingCommitmentMonthDto, ValuationStatusDto, ValuedTotalDto, WireDecimal,
+    UpcomingCommitmentMonthDto, UpcomingExpenseItemDto, UpcomingExpenseKindDto, ValuationStatusDto,
+    ValuedTotalDto, WireDecimal,
 };
 use crate::fx_sync::collect_workspace_fx_currencies;
 
@@ -738,6 +739,100 @@ pub(crate) fn build_overview_with_aggregation(
             .collect(),
     };
 
+    const UPCOMING_HORIZON_MONTHS: u32 = 6;
+    const UPCOMING_EXPENSES_LIMIT: usize = 12;
+
+    struct UpcomingPreviewCandidate {
+        key: (NaiveDate, i64, u64),
+        label: String,
+        account: String,
+        kind: UpcomingExpenseKindDto,
+        expenses: AccountBalance,
+    }
+
+    impl PartialEq for UpcomingPreviewCandidate {
+        fn eq(&self, other: &Self) -> bool {
+            self.key == other.key
+        }
+    }
+    impl Eq for UpcomingPreviewCandidate {}
+    impl PartialOrd for UpcomingPreviewCandidate {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for UpcomingPreviewCandidate {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.key.cmp(&other.key)
+        }
+    }
+
+    let mut upcoming_total_balance = AccountBalance::empty();
+    let mut upcoming_expenses_count: u32 = 0;
+    let mut nearest_upcoming: BinaryHeap<UpcomingPreviewCandidate> =
+        BinaryHeap::with_capacity(UPCOMING_EXPENSES_LIMIT + 1);
+
+    visit_future_expenses(
+        ledger,
+        effective_as_of,
+        UPCOMING_HORIZON_MONTHS,
+        filter,
+        |entry| {
+            upcoming_expenses_count += 1;
+            upcoming_total_balance.merge(&entry.expenses)?;
+
+            let key = (
+                entry.tx.date,
+                entry.tx.seq.unwrap_or(0),
+                entry.tx.id.raw(),
+            );
+            let should_keep = nearest_upcoming.len() < UPCOMING_EXPENSES_LIMIT
+                || nearest_upcoming.peek().is_some_and(|worst| key < worst.key);
+            if should_keep {
+                let account = entry.primary_account.unwrap_or("Expenses").to_owned();
+                let memo_trimmed = entry.tx.memo.trim();
+                let label = if !memo_trimmed.is_empty() {
+                    memo_trimmed.to_owned()
+                } else if let Some(payee) = entry.primary_payee {
+                    payee.to_owned()
+                } else {
+                    strip_root_prefix(&account)
+                };
+                nearest_upcoming.push(UpcomingPreviewCandidate {
+                    key,
+                    label,
+                    account,
+                    kind: entry.kind,
+                    expenses: entry.expenses,
+                });
+                if nearest_upcoming.len() > UPCOMING_EXPENSES_LIMIT {
+                    nearest_upcoming.pop();
+                }
+            }
+            Ok(())
+        },
+    )
+    .map_err(valuation_error)?;
+
+    let mut upcoming_expenses = Vec::with_capacity(nearest_upcoming.len());
+    for item in nearest_upcoming.into_sorted_vec() {
+        upcoming_expenses.push(UpcomingExpenseItemDto {
+            id: item.key.2,
+            date: format_iso_date(item.key.0),
+            label: item.label,
+            account: item.account,
+            kind: item.kind,
+            total: map_valued_total(
+                fx.value_balance(&item.expenses, effective_as_of)
+                    .map_err(valuation_error)?,
+            ),
+        });
+    }
+    let upcoming_expenses_total = map_valued_total(
+        fx.value_balance(&upcoming_total_balance, effective_as_of)
+            .map_err(valuation_error)?,
+    );
+
     Ok(OverviewDto {
         as_of_date: format_iso_date(effective_as_of),
         month: month_label,
@@ -762,6 +857,9 @@ pub(crate) fn build_overview_with_aggregation(
         asset_allocation,
         pending_tx_count,
         failed_assertions,
+        upcoming_expenses,
+        upcoming_expenses_total,
+        upcoming_expenses_count,
     })
 }
 
@@ -1407,6 +1505,107 @@ fn compute_savings_rate_pct(income: &ValuedTotalDto, net_savings: &ValuedTotalDt
 fn scale_exact_to_display(val: ExactDecimal, display_scale: u8) -> Result<ExactDecimal, String> {
     let zero_scaled = ExactDecimal::new(0, display_scale).map_err(|e| e.to_string())?;
     val.checked_add(zero_scaled).map_err(|e| e.to_string())
+}
+
+struct FutureExpenseEntry<'a> {
+    tx: &'a Transaction,
+    kind: UpcomingExpenseKindDto,
+    expenses: AccountBalance,
+    primary_account: Option<&'a str>,
+    primary_payee: Option<&'a str>,
+}
+
+fn visit_future_expenses<'a, F>(
+    ledger: &'a Ledger,
+    effective_as_of: NaiveDate,
+    horizon_months: u32,
+    filter: Option<&RegisterFilter>,
+    mut on_entry: F,
+) -> Result<(), ledger_core::DecimalError>
+where
+    F: FnMut(FutureExpenseEntry<'a>) -> Result<(), ledger_core::DecimalError>,
+{
+    let future_end = effective_as_of
+        .checked_add_months(chrono::Months::new(horizon_months))
+        .map(|d| YearMonth::from_date(d).end_date())
+        .unwrap_or(NaiveDate::MAX);
+    let Some(future_start) = effective_as_of.succ_opt().filter(|&s| s <= future_end) else {
+        return Ok(());
+    };
+    let future_filter = RegisterFilter {
+        date_from: Some(future_start),
+        date_to: Some(future_end),
+        ..filter.cloned().unwrap_or_default()
+    };
+    let future_matcher = PostingSliceMatcher::new(ledger, Some(&future_filter));
+
+    for tx_idx in ledger.query_transactions(&future_filter) {
+        let Some(tx) = ledger.transaction(tx_idx) else {
+            continue;
+        };
+        let mut tx_exp = AccountBalance::empty();
+        let mut has_inst = false;
+        let mut has_rep = false;
+        let mut primary_account: Option<&'a str> = None;
+        let mut primary_payee: Option<&'a str> = None;
+
+        for p in &tx.postings {
+            if !p.auto_trading {
+                for &lid in &p.link_ids {
+                    if let Some(lname) = ledger.symbols.link_name(lid) {
+                        let norm = lname.trim().trim_start_matches('^');
+                        if norm.starts_with("inst-") {
+                            has_inst = true;
+                        } else if norm.starts_with("rep-") {
+                            has_rep = true;
+                        }
+                    }
+                }
+            }
+            if !future_matcher.matches(tx, p) {
+                continue;
+            }
+            if let Some(account) = ledger
+                .account(p.account_id)
+                .filter(|a| a.root_type == AccountType::Expenses)
+            {
+                let sum = p.amount.sum();
+                if !sum.is_positive() {
+                    continue;
+                }
+                tx_exp.add_amount(p.currency_id, sum)?;
+                if primary_account.is_none() {
+                    primary_account = Some(&account.name);
+                    primary_payee = p
+                        .payee_id
+                        .and_then(|pid| ledger.symbols.payee_name(pid))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                }
+            }
+        }
+
+        if tx_exp.is_empty() {
+            continue;
+        }
+
+        let kind = if has_inst {
+            UpcomingExpenseKindDto::Installment
+        } else if has_rep {
+            UpcomingExpenseKindDto::Recurring
+        } else {
+            UpcomingExpenseKindDto::Scheduled
+        };
+
+        on_entry(FutureExpenseEntry {
+            tx,
+            kind,
+            expenses: tx_exp,
+            primary_account,
+            primary_payee,
+        })?;
+    }
+    Ok(())
 }
 
 struct PostingSliceMatcher<'a> {
@@ -3330,103 +3529,53 @@ pub fn build_activity_analytics(
     };
 
     // 4. Upcoming commitments beyond effective_as_of (ignoring dateFrom/dateTo, honoring slice predicates)
-    let horizon = upcoming_months.unwrap_or(6).clamp(1, 24) as i32;
-    let future_end = effective_as_of
-        .checked_add_months(chrono::Months::new(horizon as u32))
-        .map(|d| YearMonth::from_date(d).end_date())
-        .unwrap_or(NaiveDate::MAX);
-    let mut upcoming_commitments = Vec::new();
-    if let Some(future_start) = effective_as_of.succ_opt().filter(|&s| s <= future_end) {
-        let future_filter = RegisterFilter {
-            date_from: Some(future_start),
-            date_to: Some(future_end),
-            ..filter.cloned().unwrap_or_default()
-        };
-        let future_matcher = PostingSliceMatcher::new(ledger, Some(&future_filter));
+    let horizon = upcoming_months.unwrap_or(6).clamp(1, 24);
+    #[derive(Default)]
+    struct FutureMonthBucket {
+        installment: AccountBalance,
+        recurring: AccountBalance,
+        other: AccountBalance,
+        total: AccountBalance,
+        tx_count: u32,
+    }
 
-        #[derive(Default)]
-        struct FutureMonthBucket {
-            installment: AccountBalance,
-            recurring: AccountBalance,
-            other: AccountBalance,
-            total: AccountBalance,
-            tx_count: u32,
+    let mut future_by_month: BTreeMap<YearMonth, FutureMonthBucket> = BTreeMap::new();
+    visit_future_expenses(ledger, effective_as_of, horizon, filter, |entry| {
+        let ym = YearMonth::from_date(entry.tx.date);
+        let bucket = future_by_month.entry(ym).or_default();
+        bucket.tx_count += 1;
+        bucket.total.merge(&entry.expenses)?;
+        match entry.kind {
+            UpcomingExpenseKindDto::Installment => bucket.installment.merge(&entry.expenses)?,
+            UpcomingExpenseKindDto::Recurring => bucket.recurring.merge(&entry.expenses)?,
+            UpcomingExpenseKindDto::Scheduled => bucket.other.merge(&entry.expenses)?,
         }
+        Ok(())
+    })
+    .map_err(valuation_error)?;
 
-        let mut future_by_month: BTreeMap<YearMonth, FutureMonthBucket> = BTreeMap::new();
-        for tx_idx in ledger.query_transactions(&future_filter) {
-            let Some(tx) = ledger.transaction(tx_idx) else {
-                continue;
-            };
-            let mut tx_exp = AccountBalance::empty();
-            let mut has_inst = false;
-            let mut has_rep = false;
-
-            for p in &tx.postings {
-                if !p.auto_trading {
-                    for &lid in &p.link_ids {
-                        if let Some(lname) = ledger.symbols.link_name(lid) {
-                            let norm = lname.trim().trim_start_matches('^');
-                            if norm.starts_with("inst-") {
-                                has_inst = true;
-                            } else if norm.starts_with("rep-") {
-                                has_rep = true;
-                            }
-                        }
-                    }
-                }
-                if !future_matcher.matches(tx, p) {
-                    continue;
-                }
-                if ledger
-                    .account(p.account_id)
-                    .is_some_and(|a| a.root_type == AccountType::Expenses)
-                {
-                    tx_exp
-                        .add_amount(p.currency_id, p.amount.sum())
-                        .map_err(valuation_error)?;
-                }
-            }
-
-            if tx_exp.is_empty() || !tx_exp.iter().any(|(_, amt)| amt.is_positive()) {
-                continue;
-            }
-
-            let ym = YearMonth::from_date(tx.date);
-            let bucket = future_by_month.entry(ym).or_default();
-            bucket.tx_count += 1;
-            bucket.total.merge(&tx_exp).map_err(valuation_error)?;
-            if has_inst {
-                bucket.installment.merge(&tx_exp).map_err(valuation_error)?;
-            } else if has_rep {
-                bucket.recurring.merge(&tx_exp).map_err(valuation_error)?;
-            } else {
-                bucket.other.merge(&tx_exp).map_err(valuation_error)?;
-            }
-        }
-
-        for (ym, bucket) in future_by_month {
-            upcoming_commitments.push(UpcomingCommitmentMonthDto {
-                month: format!("{:04}-{:02}", ym.year, ym.month),
-                installment: map_valued_total(
-                    fx.value_balance(&bucket.installment, effective_as_of)
-                        .map_err(valuation_error)?,
-                ),
-                recurring: map_valued_total(
-                    fx.value_balance(&bucket.recurring, effective_as_of)
-                        .map_err(valuation_error)?,
-                ),
-                other: map_valued_total(
-                    fx.value_balance(&bucket.other, effective_as_of)
-                        .map_err(valuation_error)?,
-                ),
-                total: map_valued_total(
-                    fx.value_balance(&bucket.total, effective_as_of)
-                        .map_err(valuation_error)?,
-                ),
-                tx_count: bucket.tx_count,
-            });
-        }
+    let mut upcoming_commitments = Vec::with_capacity(future_by_month.len());
+    for (ym, bucket) in future_by_month {
+        upcoming_commitments.push(UpcomingCommitmentMonthDto {
+            month: format!("{:04}-{:02}", ym.year, ym.month),
+            installment: map_valued_total(
+                fx.value_balance(&bucket.installment, effective_as_of)
+                    .map_err(valuation_error)?,
+            ),
+            recurring: map_valued_total(
+                fx.value_balance(&bucket.recurring, effective_as_of)
+                    .map_err(valuation_error)?,
+            ),
+            other: map_valued_total(
+                fx.value_balance(&bucket.other, effective_as_of)
+                    .map_err(valuation_error)?,
+            ),
+            total: map_valued_total(
+                fx.value_balance(&bucket.total, effective_as_of)
+                    .map_err(valuation_error)?,
+            ),
+            tx_count: bucket.tx_count,
+        });
     }
 
     Ok(ActivityAnalyticsDto {

@@ -1618,15 +1618,26 @@ export class LedgerStore {
     }
   }
 
-  async drillToFutureMonth(ym: string): Promise<void> {
-    const { from, to } = monthDateRange(ym);
-    if (this.registerCutoff && to > this.registerCutoff) {
+  private releaseCutoffForFutureDate(targetDate: IsoDate): void {
+    if (this.registerCutoff && targetDate > this.registerCutoff) {
       this.asOfDate = todayIso();
       this.overviewMonth = currentMonthIso(this.asOfDate);
     }
+  }
+
+  async drillToFutureMonth(ym: string): Promise<void> {
+    const { from, to } = monthDateRange(ym);
+    this.releaseCutoffForFutureDate(to);
     this.activePage = 'transactions';
     this.filterResetSeq++;
     await this.setFilter({ ...EMPTY_REGISTER_FILTER, dateFrom: from, dateTo: to });
+  }
+
+  async drillToFutureDate(date: IsoDate): Promise<void> {
+    this.releaseCutoffForFutureDate(date);
+    this.activePage = 'transactions';
+    this.filterResetSeq++;
+    await this.setFilter({ dateFrom: date, dateTo: date });
   }
 
   async drillToSingleDate(date: IsoDate): Promise<void> {

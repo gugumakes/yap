@@ -245,6 +245,17 @@ export interface DashboardCategoryItemDto {
   total: ValuedTotalDto;
 }
 
+export type UpcomingExpenseKind = 'installment' | 'recurring' | 'scheduled';
+
+export interface UpcomingExpenseItemDto {
+  id: EntityId;
+  date: IsoDate;
+  label: string;
+  account: string;
+  kind: UpcomingExpenseKind;
+  total: ValuedTotalDto;
+}
+
 export interface OverviewDto {
   asOfDate: IsoDate;
   month: string; // YYYY-MM
@@ -269,6 +280,9 @@ export interface OverviewDto {
   assetAllocation: DashboardCategoryItemDto[];
   pendingTxCount: number;
   failedAssertions: BalanceAssertionStatusDto[];
+  upcomingExpenses: UpcomingExpenseItemDto[];
+  upcomingExpensesTotal: ValuedTotalDto;
+  upcomingExpensesCount: number;
 }
 
 export type SankeyColumn = 'income' | 'hub' | 'expense' | 'savings';

@@ -102,6 +102,9 @@
   --semantic-exchange: #1d4e85;
   --semantic-exchange-soft: #e6eff9;
   --ink-bleed: 0 0 0.55px rgba(28, 25, 22, 0.34);
+  --paperclip-wire: #7b7367;
+  --paperclip-hi: #c8c1b4;
+  --paperclip-shadow: rgba(28, 25, 22, 0.22);
 }
 
 :root[data-theme='dark'] {
@@ -138,6 +141,9 @@
   --semantic-exchange: #6aa8eb;
   --semantic-exchange-soft: rgba(106, 168, 235, 0.13);
   --ink-bleed: 0 0 0.45px rgba(239, 233, 220, 0.16);
+  --paperclip-wire: #9e9688;
+  --paperclip-hi: #d6cfc2;
+  --paperclip-shadow: rgba(0, 0, 0, 0.5);
 }
 
 html,
@@ -262,6 +268,37 @@ textarea:focus-visible {
   background-position: 0 0;
   background-size: 8px 6px;
   background-repeat: repeat-x;
+}
+
+.memo-slip-card {
+  position: relative;
+  border-radius: 2px;
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-slip);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 23px,
+    var(--paper-ruled) 23px,
+    var(--paper-ruled) 24px
+  );
+  box-shadow: 0 1px 2px rgba(28, 25, 22, 0.08);
+}
+
+.memo-paperclip {
+  position: absolute;
+  top: -10px;
+  right: 14px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1.25px var(--paperclip-shadow));
+}
+
+.audit-alert-marker {
+  position: absolute;
+  top: -9px;
+  right: 14px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(28, 25, 22, 0.22));
 }
 
 .book-spine-surface {

@@ -3966,4 +3966,135 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       await ledger.navigate('dashboard');
     }
   });
+
+  test('Dashboard wraps multi-currency native breakdown without truncation and renders clipped Upcoming Expenses with partial FX stamps, accurate expansion, and filter-preserving drill-down', async () => {
+    await ledger.init();
+    await ledger.navigate('dashboard');
+
+    // Add 14 future expenses (13 CNY + 1 unpriced XYZ -> partial FX, 12 loaded, 5 visible, +7 more)
+    const baseDate = ledger.asOfDate;
+    const [y, m, d] = baseDate.split('-').map(Number);
+    const addDays = (delta: number) => {
+      const dt = new Date(Date.UTC(y!, m! - 1, d! + delta));
+      return dt.toISOString().slice(0, 10);
+    };
+
+    const futureEntries = [
+      { days: 2, memo: 'Fiber broadband', amount: '199.00', currency: 'CNY', link: 'rep-isp' },
+      { days: 5, memo: 'Mac Studio #3/12', amount: '1250.00', currency: 'CNY', link: 'inst-mac' },
+      { days: 8, memo: 'Unpriced SaaS', amount: '10.00', currency: 'XYZ', link: null },
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        days: 10 + idx * 3,
+        memo: `Scheduled bill #${idx + 4}`,
+        amount: '100.00',
+        currency: 'CNY',
+        link: idx % 2 === 0 ? 'rep-util' : null,
+      })),
+    ];
+
+    for (const entry of futureEntries) {
+      await ledger.saveTransaction({
+        id: null,
+        date: addDays(entry.days),
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: entry.memo,
+        postings: [
+          {
+            account: 'Expenses:Tech:Cloud',
+            amount: entry.amount,
+            currency: entry.currency,
+            payee: entry.memo,
+            tags: [],
+            links: entry.link ? [entry.link] : [],
+            memo: null,
+          },
+          {
+            account: entry.currency === 'XYZ' ? 'Assets:Wallet:Cash' : 'Assets:Bank:CMB',
+            amount: `-${entry.amount}`,
+            currency: entry.currency,
+            payee: entry.memo,
+            tags: [],
+            links: [],
+            memo: null,
+          },
+        ],
+      });
+    }
+
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    flushSync();
+    await tick();
+
+    // 1. Multi-currency native breakdown uses flex-wrap instead of single-line truncate
+    const nativeEl = target.querySelector<HTMLElement>(
+      '[data-testid="dashboard-hero-native-breakdown"]',
+    );
+    expect(nativeEl).toBeTruthy();
+    expect(nativeEl!.className).toContain('flex-wrap');
+    expect(nativeEl!.className).not.toContain('truncate');
+    expect(nativeEl!.textContent).toContain('CNY');
+    expect(nativeEl!.textContent).toContain('USD');
+
+    // 2. Clipped Upcoming Expenses memo slip, partial FX valuation stamp, & unified Audit Stamps alert badge
+    const board = target.querySelector<HTMLElement>('[data-testid="upcoming-expenses-board"]');
+    expect(board).toBeTruthy();
+    const note = target.querySelector<HTMLElement>('[data-testid="upcoming-expenses-note"]');
+    expect(note).toBeTruthy();
+    expect(target.querySelector('[data-testid="upcoming-paperclip"]')).toBeTruthy();
+    expect(
+      target.querySelector('[data-testid="upcoming-valuation-stamp"]')?.textContent?.trim(),
+    ).toBe('PARTIAL');
+    expect(target.querySelector('[data-testid="upcoming-missing-fx"]')?.textContent).toContain(
+      'Excluding unpriced: XYZ',
+    );
+    expect(note!.textContent).toContain('Fiber broadband');
+    expect(note!.textContent).toContain('Mac Studio #3/12');
+    expect(note!.textContent).not.toContain('Scheduled bill #12');
+
+    const auditCard = target.querySelector<HTMLElement>('[data-testid="dashboard-audit-stamps"]');
+    expect(auditCard).toBeTruthy();
+    expect(auditCard!.className).toContain('bg-slip');
+    expect(target.querySelector('[data-testid="audit-alert-badge"]')).toBeTruthy();
+
+    // 3. Expansion count matches loaded hidden items (+7 more, not +9 more), and expanded shows "12 of 14" + Monthly runway
+    const toggleBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="upcoming-toggle-more"]',
+    );
+    expect(toggleBtn).toBeTruthy();
+    expect(toggleBtn!.textContent?.trim()).toBe('+7 more');
+    toggleBtn!.click();
+    flushSync();
+    await tick();
+    expect(target.querySelectorAll('[data-testid="upcoming-expenses-list"] button').length).toBe(
+      12,
+    );
+    expect(
+      target.querySelector('[data-testid="upcoming-loaded-summary"]')?.textContent?.trim(),
+    ).toBe('12 of 14');
+    expect(
+      target.querySelector('[data-testid="upcoming-monthly-runway-link"]')?.textContent,
+    ).toContain('Monthly runway');
+
+    // 4. Clicking an upcoming item while filtered preserves active slice predicates
+    await ledger.setFilter({ payee: 'Fiber broadband' });
+    flushSync();
+    await tick();
+    const firstItemBtn = target.querySelector<HTMLButtonElement>(
+      '[data-testid="upcoming-expenses-list"] button',
+    );
+    expect(firstItemBtn).toBeTruthy();
+    firstItemBtn!.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await tick();
+    flushSync();
+    expect(ledger.activePage).toBe('transactions');
+    expect(ledger.filter.dateFrom).toBe(addDays(2));
+    expect(ledger.filter.dateTo).toBe(addDays(2));
+    expect(ledger.filter.payee).toBe('Fiber broadband');
+    await ledger.resetFilter();
+  });
 });

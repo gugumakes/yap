@@ -3185,4 +3185,265 @@ mod tests {
         .unwrap();
         assert_eq!(ov_12.monthly_series.len(), 12);
     }
+
+    #[test]
+    fn overview_upcoming_expenses_orders_classifies_and_honors_slice_filters() {
+        let (_dir, state) = sample_disk_state();
+
+        // Installment (6 days ahead)
+        let mut p_inst = posting(
+            "Expenses:Food:Groceries",
+            "300.00",
+            "CNY",
+            Some("Apple"),
+            &[],
+        );
+        p_inst.links = vec!["inst-laptop".into()];
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 6, 6),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Laptop installment #2".into(),
+                postings: vec![
+                    p_inst,
+                    posting("Assets:Bank:CNY", "-300.00", "CNY", Some("Apple"), &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Recurring (3 days ahead -> should sort BEFORE installment)
+        let mut p_rep = posting(
+            "Expenses:Food:Groceries",
+            "120.00",
+            "CNY",
+            Some("Gym"),
+            &[],
+        );
+        p_rep.links = vec!["rep-gym".into()];
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 6, 3),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "".into(),
+                postings: vec![
+                    p_rep,
+                    posting("Assets:Bank:CNY", "-120.00", "CNY", Some("Gym"), &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Future refund (negative expense -> MUST be excluded from upcoming expenses)
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 6, 4),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Store refund".into(),
+                postings: vec![
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "-50.00",
+                        "CNY",
+                        Some("Apple"),
+                        &[],
+                    ),
+                    posting("Assets:Bank:CNY", "50.00", "CNY", Some("Apple"), &[]),
+                ],
+            },
+        )
+        .unwrap();
+
+        // Mixed-sign multi-currency future tx: +1 CNY positive expense + -10 USD refund leg.
+        // Only the positive +1 CNY obligation must be accumulated (never net negative).
+        commands::save_transaction(
+            &state.manager,
+            RawTransaction {
+                id: EntityId::UNASSIGNED,
+                date: d(2026, 6, 5),
+                kind: TransactionKind::Standard,
+                status: TransactionStatus::Cleared,
+                seq: None,
+                project: None,
+                tags: vec![],
+                memo: "Mixed-sign adjustment".into(),
+                postings: vec![
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "1.00",
+                        "CNY",
+                        Some("Adjuster"),
+                        &[],
+                    ),
+                    posting(
+                        "Assets:Bank:CNY",
+                        "-1.00",
+                        "CNY",
+                        Some("Adjuster"),
+                        &[],
+                    ),
+                    posting(
+                        "Expenses:Food:Groceries",
+                        "-10.00",
+                        "USD",
+                        Some("Adjuster"),
+                        &[],
+                    ),
+                    posting(
+                        "Assets:Bank:USD",
+                        "10.00",
+                        "USD",
+                        Some("Adjuster"),
+                        &[],
+                    ),
+                ],
+            },
+        )
+        .unwrap();
+
+        let ov = commands::overview_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            None,
+            None,
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_no_underscore_keys(&serde_json::to_value(&ov).unwrap(), "$");
+        assert_eq!(ov.upcoming_expenses_count, 3);
+        assert_eq!(ov.upcoming_expenses.len(), 3);
+        assert_eq!(
+            ov.upcoming_expenses_total.amount.as_ref().unwrap().0,
+            "421.00"
+        );
+        assert_eq!(ov.upcoming_expenses[0].date, "2026-06-03");
+        assert_eq!(ov.upcoming_expenses[0].label, "Gym");
+        assert_eq!(
+            ov.upcoming_expenses[0].kind,
+            crate::dto::UpcomingExpenseKindDto::Recurring
+        );
+        assert_eq!(ov.upcoming_expenses[1].date, "2026-06-05");
+        assert_eq!(ov.upcoming_expenses[1].label, "Mixed-sign adjustment");
+        assert_eq!(
+            ov.upcoming_expenses[1].total.amount.as_ref().unwrap().0,
+            "1.00"
+        );
+        assert_eq!(ov.upcoming_expenses[2].date, "2026-06-06");
+        assert_eq!(ov.upcoming_expenses[2].label, "Laptop installment #2");
+        assert_eq!(
+            ov.upcoming_expenses[2].kind,
+            crate::dto::UpcomingExpenseKindDto::Installment
+        );
+
+        // Activity Runway shares the exact same positive-leg future traversal
+        let act = commands::activity_analytics_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            None,
+            crate::dto::ActivityDimensionDto::Payee,
+            None,
+            Some(6),
+            Some(&state.analytics_cache),
+        )
+        .unwrap();
+        assert_eq!(act.upcoming_commitments.len(), 1);
+        assert_eq!(act.upcoming_commitments[0].tx_count, 3);
+        assert_eq!(
+            act.upcoming_commitments[0].total.amount.as_ref().unwrap().0,
+            "421.00"
+        );
+
+        let sliced = commands::overview_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            Some(&RegisterFilter {
+                payee: Some("Gym".into()),
+                date_to: Some(d(2026, 5, 31)),
+                ..Default::default()
+            }),
+            None,
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_eq!(sliced.upcoming_expenses_count, 1);
+        assert_eq!(sliced.upcoming_expenses[0].label, "Gym");
+        assert_eq!(
+            sliced.upcoming_expenses_total.amount.as_ref().unwrap().0,
+            "120.00"
+        );
+
+        // Bounded top-12 retention with same-day seq ordering across 14 total future expenses
+        for i in 1..=11u32 {
+            let day = 7 + (i / 2);
+            let seq = if i % 2 == 0 { Some(1) } else { Some(5) };
+            commands::save_transaction(
+                &state.manager,
+                RawTransaction {
+                    id: EntityId::UNASSIGNED,
+                    date: d(2026, 6, day),
+                    kind: TransactionKind::Standard,
+                    status: TransactionStatus::Cleared,
+                    seq,
+                    project: None,
+                    tags: vec![],
+                    memo: format!("Future #{i:02}"),
+                    postings: vec![
+                        posting(
+                            "Expenses:Food:Groceries",
+                            "10.00",
+                            "CNY",
+                            Some("Vendor"),
+                            &[],
+                        ),
+                        posting("Assets:Bank:CNY", "-10.00", "CNY", Some("Vendor"), &[]),
+                    ],
+                },
+            )
+            .unwrap();
+        }
+        let bounded = commands::overview_with_cache(
+            &state.manager,
+            Some("2026-05-31".into()),
+            None,
+            None,
+            None,
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        assert_eq!(bounded.upcoming_expenses_count, 14);
+        assert_eq!(bounded.upcoming_expenses.len(), 12);
+        assert_eq!(
+            bounded.upcoming_expenses_total.amount.as_ref().unwrap().0,
+            "531.00"
+        );
+        // Same-day items on 2026-06-08: Future #02 (seq 1) must precede Future #03 (seq 5)
+        let jun8: Vec<&str> = bounded
+            .upcoming_expenses
+            .iter()
+            .filter(|e| e.date == "2026-06-08")
+            .map(|e| e.label.as_str())
+            .collect();
+        assert_eq!(jun8, vec!["Future #02", "Future #03"]);
+    }
 }

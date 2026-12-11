@@ -2731,13 +2731,26 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     await inflightAnalytics;
     expect(store.cashflowAnalytics).toBe(baselineCashflow);
 
-    // 3. drillToFutureMonth bumps filterResetSeq
+    // 3. drillToFutureMonth bumps filterResetSeq; drillToFutureDate preserves active slice filters while releasing historical cutoff
     const seqBefore = store.filterResetSeq;
     await store.drillToFutureMonth('2027-02');
     expect(store.filterResetSeq).toBe(seqBefore + 1);
     expect(store.activePage).toBe('transactions');
     expect(store.filter.dateFrom).toBe('2027-02-01');
     expect(store.filter.dateTo).toBe('2027-02-28');
+
+    await store.setAsOfDate('2026-10-15');
+    await store.setFilter({ payee: 'Landlord Chen', project: 'Home Renovation 2026' });
+    const seqBeforeDateDrill = store.filterResetSeq;
+    await store.drillToFutureDate('2027-01-05');
+    expect(store.filterResetSeq).toBe(seqBeforeDateDrill + 1);
+    expect(store.activePage).toBe('transactions');
+    expect(store.registerCutoff).toBeNull();
+    expect(store.filter.dateFrom).toBe('2027-01-05');
+    expect(store.filter.dateTo).toBe('2027-01-05');
+    expect(store.filter.payee).toBe('Landlord Chen');
+    expect(store.filter.project).toBe('Home Renovation 2026');
+    await store.resetFilter();
 
     // 4. analyticsActivityYear is clamped when asOfDate moves to an earlier year
     await store.navigate('analytics');

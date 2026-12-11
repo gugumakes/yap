@@ -929,4 +929,209 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(unvaluedOv.fxCoverageStatus).toBe('unvalued');
     expect(unvaluedOv.missingFxCurrencies).toEqual(['XYZ']);
   });
+
+  test('getOverview collects upcoming expenses within 6M horizon, classifies links, skips refunds, and honors slice filters', async () => {
+    const api = new DemoLedgerBackend();
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-12-18',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Studio monitor installment',
+      postings: [
+        {
+          account: 'Expenses:Tech:Cloud',
+          amount: '600.00',
+          currency: 'CNY',
+          payee: 'Apple Store',
+          tags: [],
+          links: ['inst-monitor'],
+          memo: null,
+        },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-600.00',
+          currency: 'CNY',
+          payee: 'Apple Store',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+      ],
+    });
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-12-14',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: '',
+      postings: [
+        {
+          account: 'Expenses:Housing:Rent',
+          amount: '9200.00',
+          currency: 'CNY',
+          payee: 'Landlord Chen',
+          tags: [],
+          links: ['rep-rent'],
+          memo: null,
+        },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-9200.00',
+          currency: 'CNY',
+          payee: 'Landlord Chen',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+      ],
+    });
+    // Negative future expense (refund) should be skipped
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-12-15',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Refund credit',
+      postings: [
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '-80.00',
+          currency: 'CNY',
+          payee: 'Cafe',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '80.00',
+          currency: 'CNY',
+          payee: 'Cafe',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+      ],
+    });
+
+    // Mixed-sign multi-currency future tx: +1 CNY expense + -10 USD refund leg -> only +1 CNY
+    await api.upsertTransaction({
+      id: null,
+      date: '2026-12-16',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Mixed-sign adjustment',
+      postings: [
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '1.00',
+          currency: 'CNY',
+          payee: 'Adjuster',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+        {
+          account: 'Assets:Bank:CMB',
+          amount: '-1.00',
+          currency: 'CNY',
+          payee: 'Adjuster',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+        {
+          account: 'Expenses:Food:Dining',
+          amount: '-10.00',
+          currency: 'USD',
+          payee: 'Adjuster',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+        {
+          account: 'Assets:Bank:USD',
+          amount: '10.00',
+          currency: 'USD',
+          payee: 'Adjuster',
+          tags: [],
+          links: [],
+          memo: null,
+        },
+      ],
+    });
+
+    const ov = await api.getOverview({ asOfDate: '2026-12-11', month: '2026-12' });
+    expect(ov.upcomingExpensesCount).toBe(3);
+    expect(ov.upcomingExpensesTotal.amount).toBe('9801.00');
+    expect(ov.upcomingExpenses.map((e) => [e.date, e.label, e.kind, e.total.amount])).toEqual([
+      ['2026-12-14', 'Landlord Chen', 'recurring', '9200.00'],
+      ['2026-12-16', 'Mixed-sign adjustment', 'scheduled', '1.00'],
+      ['2026-12-18', 'Studio monitor installment', 'installment', '600.00'],
+    ]);
+
+    const act = await api.getActivityAnalytics({
+      asOfDate: '2026-12-11',
+      dimension: 'payee',
+      upcomingMonths: 6,
+    });
+    expect(act.upcomingCommitments).toHaveLength(1);
+    expect(act.upcomingCommitments[0]?.txCount).toBe(3);
+    expect(act.upcomingCommitments[0]?.total.amount).toBe('9801.00');
+
+    const sliced = await api.getOverview({
+      asOfDate: '2026-12-11',
+      filter: { ...EMPTY_REGISTER_FILTER, payee: 'Apple Store', dateTo: '2026-12-11' },
+    });
+    expect(sliced.upcomingExpensesCount).toBe(1);
+    expect(sliced.upcomingExpenses[0]?.label).toBe('Studio monitor installment');
+    expect(sliced.upcomingExpensesTotal.amount).toBe('600.00');
+
+    // Bounded top-12 retention across 14 total future items
+    for (let i = 1; i <= 11; i++) {
+      const day = String(19 + Math.floor(i / 2)).padStart(2, '0');
+      await api.upsertTransaction({
+        id: null,
+        date: `2026-12-${day}`,
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: `Scheduled #${String(i).padStart(2, '0')}`,
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '10.00',
+            currency: 'CNY',
+            payee: 'Vendor',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-10.00',
+            currency: 'CNY',
+            payee: 'Vendor',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+        ],
+      });
+    }
+    const bounded = await api.getOverview({ asOfDate: '2026-12-11', month: '2026-12' });
+    expect(bounded.upcomingExpensesCount).toBe(14);
+    expect(bounded.upcomingExpenses).toHaveLength(12);
+    expect(bounded.upcomingExpensesTotal.amount).toBe('9911.00');
+  });
 });

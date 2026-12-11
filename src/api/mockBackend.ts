@@ -41,6 +41,7 @@ import {
 } from '../lib/ledger/account';
 import { evaluateAutoBalanceDraft } from '../lib/ledger/autoBalance';
 import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
+import { classifyPostingLink } from '../lib/ledger/links';
 import {
   EMPTY_REGISTER_FILTER,
   type AccountDto,
@@ -103,6 +104,8 @@ import {
   type TransactionDto,
   type UndoRedoResultDto,
   type UpcomingCommitmentMonthDto,
+  type UpcomingExpenseItemDto,
+  type UpcomingExpenseKind,
   type UpsertTransactionInput,
   type ValuedTotalDto,
   type ValuationStatus,
@@ -1167,6 +1170,71 @@ export class DemoLedgerBackend implements LedgerApi {
       },
     );
 
+    // Upcoming scheduled expenses beyond asOfDate (6M horizon, honoring slice predicates)
+    const UPCOMING_HORIZON_MONTHS = 6;
+    const UPCOMING_EXPENSES_LIMIT = 12;
+    const upcomingTotalRaw = new Map<string, ExactDecimal>();
+    let upcomingExpensesCount = 0;
+    const nearestUpcoming: {
+      date: IsoDate;
+      seq: number;
+      id: EntityId;
+      label: string;
+      account: string;
+      kind: UpcomingExpenseKind;
+      txExp: Map<string, ExactDecimal>;
+    }[] = [];
+
+    const compareUpcomingKey = (
+      a: { date: IsoDate; seq: number; id: EntityId },
+      b: { date: IsoDate; seq: number; id: EntityId },
+    ) => a.date.localeCompare(b.date) || a.seq - b.seq || a.id - b.id;
+
+    this.visitFutureExpenses(asOfDate, UPCOMING_HORIZON_MONTHS, filter, (entry) => {
+      upcomingExpensesCount += 1;
+      for (const [c, v] of entry.txExp.entries()) {
+        addBalanceMap(upcomingTotalRaw, c, v);
+      }
+
+      const key = { date: entry.tx.date, seq: entry.tx.seq ?? 0, id: entry.tx.id };
+      const shouldKeep =
+        nearestUpcoming.length < UPCOMING_EXPENSES_LIMIT ||
+        compareUpcomingKey(key, nearestUpcoming[nearestUpcoming.length - 1]!) < 0;
+      if (!shouldKeep) return;
+
+      const account = entry.primaryAccount ?? 'Expenses';
+      const strippedAccount = account.includes(':')
+        ? account.slice(account.indexOf(':') + 1)
+        : account;
+      const label = entry.tx.memo.trim() || entry.primaryPayee || strippedAccount;
+
+      const candidate = {
+        ...key,
+        label,
+        account,
+        kind: entry.kind,
+        txExp: entry.txExp,
+      };
+      let insertAt = nearestUpcoming.length;
+      while (insertAt > 0 && compareUpcomingKey(candidate, nearestUpcoming[insertAt - 1]!) < 0) {
+        insertAt--;
+      }
+      nearestUpcoming.splice(insertAt, 0, candidate);
+      if (nearestUpcoming.length > UPCOMING_EXPENSES_LIMIT) {
+        nearestUpcoming.pop();
+      }
+    });
+
+    const upcomingExpenses: UpcomingExpenseItemDto[] = nearestUpcoming.map((item) => ({
+      id: item.id,
+      date: item.date,
+      label: item.label,
+      account: item.account,
+      kind: item.kind,
+      total: this.valueCurrencyMap(item.txExp, asOfDate, false),
+    }));
+    const upcomingExpensesTotal = this.valueCurrencyMap(upcomingTotalRaw, asOfDate, false);
+
     return {
       asOfDate,
       month,
@@ -1191,7 +1259,75 @@ export class DemoLedgerBackend implements LedgerApi {
       assetAllocation,
       pendingTxCount,
       failedAssertions,
+      upcomingExpenses,
+      upcomingExpensesTotal,
+      upcomingExpensesCount,
     };
+  }
+
+  private visitFutureExpenses(
+    asOfDate: IsoDate,
+    horizonMonths: number,
+    filter: RegisterFilter | null,
+    onEntry: (entry: {
+      tx: TransactionDto;
+      kind: UpcomingExpenseKind;
+      txExp: Map<string, ExactDecimal>;
+      primaryAccount: string | null;
+      primaryPayee: string | null;
+    }) => void,
+  ): void {
+    const [asOfY, asOfM] = asOfDate.split('-').map(Number);
+    const futureEndYm = this.stepYearMonth(asOfY!, asOfM!, horizonMonths);
+    const futureEnd = this.monthEndIso(futureEndYm.year, futureEndYm.month);
+    const hasSlice = this.hasSlicePredicates(filter);
+    const futureSliceFilter: RegisterFilter = {
+      ...(filter ?? EMPTY_REGISTER_FILTER),
+      dateFrom: null,
+      dateTo: null,
+    };
+
+    for (const tx of this.transactions) {
+      if (tx.date <= asOfDate || tx.date > futureEnd) continue;
+      if (!this.matchesTxFilter(tx, futureSliceFilter)) continue;
+
+      const txExp = new Map<string, ExactDecimal>();
+      let hasInst = false;
+      let hasRep = false;
+      let primaryAccount: string | null = null;
+      let primaryPayee: string | null = null;
+
+      for (const p of tx.postings) {
+        if (!p.autoTrading) {
+          for (const rawLink of p.links ?? []) {
+            const linkKind = classifyPostingLink(rawLink);
+            if (linkKind === 'inst') hasInst = true;
+            else if (linkKind === 'rep') hasRep = true;
+          }
+        }
+        if (hasSlice && !this.matchesPostingFilter(tx, p, futureSliceFilter)) continue;
+        if (rootFromAccountName(p.account) === 'expenses') {
+          const parsed = parsePostingAmount(p.amount);
+          if (parsed && isPositiveExact(parsed.sum)) {
+            addBalanceMap(txExp, p.currency, parsed.sum);
+            if (primaryAccount === null) {
+              primaryAccount = p.account;
+              const trimmedPayee = p.payee?.trim();
+              if (trimmedPayee) primaryPayee = trimmedPayee;
+            }
+          }
+        }
+      }
+
+      if (txExp.size === 0) continue;
+
+      const kind: UpcomingExpenseKind = hasInst
+        ? 'installment'
+        : hasRep
+          ? 'recurring'
+          : 'scheduled';
+      onEntry({ tx, kind, txExp, primaryAccount, primaryPayee });
+    }
   }
 
   private collectWorkspaceForeignCurrencies(): string[] {
@@ -3873,15 +4009,6 @@ export class DemoLedgerBackend implements LedgerApi {
 
     // Upcoming commitments beyond asOfDate
     const horizon = Math.max(1, Math.min(24, Math.floor(params.upcomingMonths ?? 6)));
-    const [asOfY, asOfM] = asOfDate.split('-').map(Number);
-    const futureEndYm = this.stepYearMonth(asOfY!, asOfM!, horizon);
-    const futureEnd = this.monthEndIso(futureEndYm.year, futureEndYm.month);
-    const futureSliceFilter: RegisterFilter = {
-      ...(filter ?? EMPTY_REGISTER_FILTER),
-      dateFrom: null,
-      dateTo: null,
-    };
-
     const futureBuckets = new Map<
       string,
       {
@@ -3893,50 +4020,21 @@ export class DemoLedgerBackend implements LedgerApi {
       }
     >();
 
-    for (const tx of this.transactions) {
-      if (tx.date <= asOfDate || tx.date > futureEnd) continue;
-      if (!this.matchesTxFilter(tx, futureSliceFilter)) continue;
-
-      const txExp = new Map<string, ExactDecimal>();
-      let hasInst = false;
-      let hasRep = false;
-      for (const p of tx.postings) {
-        if (!p.autoTrading) {
-          for (const rawLink of p.links ?? []) {
-            const norm = rawLink.trim().replace(/^\^+/, '');
-            if (norm.startsWith('inst-')) hasInst = true;
-            else if (norm.startsWith('rep-')) hasRep = true;
-          }
-        }
-        if (hasSlice && !this.matchesPostingFilter(tx, p, futureSliceFilter)) continue;
-        if (rootFromAccountName(p.account) === 'expenses') {
-          const parsed = parsePostingAmount(p.amount);
-          if (parsed) addBalanceMap(txExp, p.currency, parsed.sum);
-        }
-      }
-
-      let anyPos = false;
-      for (const [, amt] of txExp.entries()) {
-        if (isPositiveExact(amt)) {
-          anyPos = true;
-          break;
-        }
-      }
-      if (!anyPos) continue;
-
-      const ym = tx.date.slice(0, 7);
+    this.visitFutureExpenses(asOfDate, horizon, filter, (entry) => {
+      const ym = entry.tx.date.slice(0, 7);
       let b = futureBuckets.get(ym);
       if (!b) {
         b = { inst: new Map(), rep: new Map(), other: new Map(), total: new Map(), txCount: 0 };
         futureBuckets.set(ym, b);
       }
       b.txCount += 1;
-      const targetSub = hasInst ? b.inst : hasRep ? b.rep : b.other;
-      for (const [c, v] of txExp.entries()) {
+      const targetSub =
+        entry.kind === 'installment' ? b.inst : entry.kind === 'recurring' ? b.rep : b.other;
+      for (const [c, v] of entry.txExp.entries()) {
         addBalanceMap(targetSub, c, v);
         addBalanceMap(b.total, c, v);
       }
-    }
+    });
 
     const upcomingCommitments: UpcomingCommitmentMonthDto[] = [...futureBuckets.entries()]
       .sort(([a], [b]) => a.localeCompare(b))

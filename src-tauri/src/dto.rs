@@ -171,6 +171,25 @@ pub struct DashboardCategoryItemDto {
     pub total: ValuedTotalDto,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum UpcomingExpenseKindDto {
+    Installment,
+    Recurring,
+    Scheduled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpcomingExpenseItemDto {
+    pub id: EntityIdDto,
+    pub date: IsoDate,
+    pub label: String,
+    pub account: String,
+    pub kind: UpcomingExpenseKindDto,
+    pub total: ValuedTotalDto,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OverviewDto {
@@ -197,6 +216,9 @@ pub struct OverviewDto {
     pub asset_allocation: Vec<DashboardCategoryItemDto>,
     pub pending_tx_count: u32,
     pub failed_assertions: Vec<BalanceAssertionResult>,
+    pub upcoming_expenses: Vec<UpcomingExpenseItemDto>,
+    pub upcoming_expenses_total: ValuedTotalDto,
+    pub upcoming_expenses_count: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]

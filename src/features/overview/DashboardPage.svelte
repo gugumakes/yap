@@ -13,6 +13,7 @@
     isNegativeWire,
   } from '../../lib/decimal';
   import { ledger } from '../../state/ledger.svelte';
+  import UpcomingExpensesNote from './UpcomingExpensesNote.svelte';
 
   const dashPatterns = getInkPatterns(nextChartUid('dashboard-cf'));
   const legendHatchId = `${dashPatterns.uid}-legend-hatch`;
@@ -378,9 +379,26 @@
                 <div class="num mt-1.5 text-[10.5px] font-bold text-negative">
                   Excluding unpriced: {heroTotal.missingCurrencies.join(', ')}
                 </div>
-              {:else if formatNativeList(heroTotal)}
-                <div class="num mt-1.5 truncate text-[10.5px] text-ink-muted">
-                  {formatNativeList(heroTotal)}
+              {/if}
+              {#if heroTotal && heroTotal.nativeBreakdown.length > 0}
+                <div
+                  data-testid="dashboard-hero-native-breakdown"
+                  class="num mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[10.5px] leading-[1.35] text-ink-muted"
+                >
+                  {#each heroTotal.nativeBreakdown as leg (leg.currency)}
+                    <span
+                      class="inline-flex items-baseline gap-1 whitespace-nowrap rounded-[1.5px] bg-surface-subtle/80 px-1.5 py-[1px]"
+                    >
+                      <span class="text-ink-secondary">
+                        {formatAmountDisplay(leg.amount, {
+                          minDecimals: defaultDisplayDecimals(leg.currency),
+                        })}
+                      </span>
+                      <span class="text-[9.5px] tracking-[0.03em] text-ink-muted">
+                        {leg.currency}
+                      </span>
+                    </span>
+                  {/each}
                 </div>
               {/if}
             </div>
@@ -800,211 +818,258 @@
           </div>
         </div>
 
-        <!-- Right Column: FX Quote Tape & Audit Stamps -->
+        <!-- Right Column: Upcoming Expenses Board, FX Quote Tape & Audit Stamps -->
         <aside class="flex min-w-0 flex-col gap-3.5">
-          {#if hasFxSection}
-            <div class="drop-shadow-[0_1px_2px_rgba(28,25,22,0.08)]">
-              <div
-                class="rounded-t-[2px] border-x border-t-2 border-x-border border-t-ink bg-slip px-3.5 pt-3 pb-3"
-              >
-                <div
-                  class="mb-2 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5"
-                >
-                  <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink">
-                    FX QUOTE TAPE · {ov.displayCurrency}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="fx-sync-btn"
-                    disabled={ledger.fxSyncing || ledger.isMutationsLocked}
-                    onclick={() => void ledger.syncLatestFxRates()}
-                    class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
-                  >
-                    <Icon
-                      name="refresh"
-                      size={10.5}
-                      class={ledger.fxSyncing ? 'animate-spin' : ''}
-                    />
-                    <span>{ledger.fxSyncing ? 'Syncing…' : 'Sync rates'}</span>
-                  </button>
-                </div>
+          <UpcomingExpensesNote
+            items={ov.upcomingExpenses}
+            total={ov.upcomingExpensesTotal}
+            totalCount={ov.upcomingExpensesCount}
+            asOfDate={ov.asOfDate}
+            mutationsLocked={ledger.isMutationsLocked}
+            onSelectDate={(date) => void ledger.drillToFutureDate(date)}
+            onOpenRunway={() => void ledger.openAnalytics('activity')}
+            onScheduleNew={(initialDate) => ledger.openNewTransaction(initialDate)}
+          />
 
-                {#if ledger.lastFxSync}
-                  <div
-                    data-testid="fx-sync-status"
-                    class="mb-2 rounded-[1.5px] border border-dashed border-border bg-paper px-2 py-1.5 text-[10.5px] text-ink-secondary"
-                  >
-                    <div class="num flex items-center justify-between gap-2">
-                      <span>
-                        {ledger.lastFxSync.syncedCount > 0
-                          ? `Synced ${ledger.lastFxSync.syncedCount} → ${ledger.lastFxSync.priceFile}`
-                          : `No rates written (${ledger.lastFxSync.date})`}
-                      </span>
-                      {#if ledger.lastFxSync.provider}
-                        <span class="text-ink-muted">{ledger.lastFxSync.provider}</span>
-                      {/if}
-                    </div>
-                    {#if ledger.lastFxSync.missingCurrencies.length > 0}
-                      <div class="num mt-0.5 font-bold text-warning">
-                        Unmatched: {ledger.lastFxSync.missingCurrencies.join(', ')}
-                      </div>
+          {#if hasFxSection}
+            <div
+              data-testid="dashboard-fx-quotes"
+              class="rounded-[2px] border border-border bg-slip px-3.5 pt-3 pb-3 shadow-[0_1px_2px_rgba(28,25,22,0.08)]"
+            >
+              <div
+                class="mb-2 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5"
+              >
+                <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink">
+                  FX QUOTE TAPE · {ov.displayCurrency}
+                </span>
+                <button
+                  type="button"
+                  data-testid="fx-sync-btn"
+                  disabled={ledger.fxSyncing || ledger.isMutationsLocked}
+                  onclick={() => void ledger.syncLatestFxRates()}
+                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+                >
+                  <Icon name="refresh" size={10.5} class={ledger.fxSyncing ? 'animate-spin' : ''} />
+                  <span>{ledger.fxSyncing ? 'Syncing…' : 'Sync rates'}</span>
+                </button>
+              </div>
+
+              {#if ledger.lastFxSync}
+                <div
+                  data-testid="fx-sync-status"
+                  class="mb-2 rounded-[1.5px] border border-dashed border-border bg-paper px-2 py-1.5 text-[10.5px] text-ink-secondary"
+                >
+                  <div class="num flex items-center justify-between gap-2">
+                    <span>
+                      {ledger.lastFxSync.syncedCount > 0
+                        ? `Synced ${ledger.lastFxSync.syncedCount} → ${ledger.lastFxSync.priceFile}`
+                        : `No rates written (${ledger.lastFxSync.date})`}
+                    </span>
+                    {#if ledger.lastFxSync.provider}
+                      <span class="text-ink-muted">{ledger.lastFxSync.provider}</span>
                     {/if}
                   </div>
-                {/if}
+                  {#if ledger.lastFxSync.missingCurrencies.length > 0}
+                    <div class="num mt-0.5 font-bold text-warning">
+                      Unmatched: {ledger.lastFxSync.missingCurrencies.join(', ')}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
 
-                {#if ov.fxQuotes.length > 0}
-                  <table
-                    class="w-full table-fixed border-collapse text-[11px]"
-                    data-testid="fx-quotes-table"
-                  >
-                    <thead>
+              {#if ov.fxQuotes.length > 0}
+                <table
+                  class="w-full table-fixed border-collapse text-[11px]"
+                  data-testid="fx-quotes-table"
+                >
+                  <thead>
+                    <tr
+                      class="border-b border-dashed border-border text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                    >
+                      <th class="w-[74px] pb-1.5 text-left">CCY</th>
+                      <th class="pb-1.5 text-right">Rate</th>
+                      <th class="w-[106px] pb-1.5 text-right">Quote Date</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-dashed divide-border/75">
+                    {#each ov.fxQuotes as q (q.currency)}
+                      {@const isExpanded = expandedFxCurrency === q.currency}
                       <tr
-                        class="border-b border-dashed border-border text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                        data-testid={`fx-quote-row-${q.currency}`}
+                        data-fx-empty={q.rate === null ? 'true' : 'false'}
+                        onclick={() => toggleFxRow(q.currency)}
+                        class="num group cursor-pointer {isExpanded
+                          ? 'bg-surface-selected'
+                          : 'hover:bg-surface-hover/55'}"
                       >
-                        <th class="w-[74px] pb-1.5 text-left">CCY</th>
-                        <th class="pb-1.5 text-right">Rate</th>
-                        <th class="w-[106px] pb-1.5 text-right">Quote Date</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-dashed divide-border/75">
-                      {#each ov.fxQuotes as q (q.currency)}
-                        {@const isExpanded = expandedFxCurrency === q.currency}
-                        <tr
-                          data-testid={`fx-quote-row-${q.currency}`}
-                          data-fx-empty={q.rate === null ? 'true' : 'false'}
-                          onclick={() => toggleFxRow(q.currency)}
-                          class="num group cursor-pointer {isExpanded
-                            ? 'bg-surface-selected'
-                            : 'hover:bg-surface-hover/55'}"
+                        <td class="py-1.5 font-bold text-ink">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-label="Toggle {q.currency} FX quote history"
+                            onclick={(e) => {
+                              e.stopPropagation();
+                              toggleFxRow(q.currency);
+                            }}
+                            class="inline-flex items-center gap-1 text-left font-bold text-ink group-hover:underline"
+                          >
+                            <span>{q.currency}</span>
+                            {#if q.isStale}
+                              <span
+                                class="rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-1 text-[9.5px] font-bold uppercase text-warning"
+                                title="Stale FX quote"
+                              >
+                                STALE
+                              </span>
+                            {/if}
+                          </button>
+                        </td>
+                        <td
+                          class="ink-display py-1.5 text-right text-[13px] {q.rate === null
+                            ? 'text-ink-muted'
+                            : 'text-ink'}"
+                          aria-label={q.rate === null ? `No rate for ${q.currency}` : undefined}
                         >
-                          <td class="py-1.5 font-bold text-ink">
-                            <button
-                              type="button"
-                              aria-expanded={isExpanded}
-                              aria-label="Toggle {q.currency} FX quote history"
-                              onclick={(e) => {
-                                e.stopPropagation();
-                                toggleFxRow(q.currency);
-                              }}
-                              class="inline-flex items-center gap-1 text-left font-bold text-ink group-hover:underline"
-                            >
-                              <span>{q.currency}</span>
-                              {#if q.isStale}
-                                <span
-                                  class="rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-1 text-[9.5px] font-bold uppercase text-warning"
-                                  title="Stale FX quote"
-                                >
-                                  STALE
-                                </span>
-                              {/if}
-                            </button>
-                          </td>
-                          <td
-                            class="ink-display py-1.5 text-right text-[13px] {q.rate === null
-                              ? 'text-ink-muted'
-                              : 'text-ink'}"
-                            aria-label={q.rate === null ? `No rate for ${q.currency}` : undefined}
-                          >
-                            {q.rate ?? ''}
-                          </td>
-                          <td
-                            class="py-1.5 text-right text-[10.5px] {q.isStale
-                              ? 'font-bold text-warning'
-                              : 'text-ink-muted'}"
-                            title={q.isStale ? 'Stale quote' : undefined}
-                          >
-                            {q.quoteDate ?? ''}
+                          {q.rate ?? ''}
+                        </td>
+                        <td
+                          class="py-1.5 text-right text-[10.5px] {q.isStale
+                            ? 'font-bold text-warning'
+                            : 'text-ink-muted'}"
+                          title={q.isStale ? 'Stale quote' : undefined}
+                        >
+                          {q.quoteDate ?? ''}
+                        </td>
+                      </tr>
+                      {#if isExpanded}
+                        <tr data-testid={`fx-history-drawer-${q.currency}`}>
+                          <td colspan="3" class="pt-1 pb-2.5">
+                            {#if fxHistoryError}
+                              <div
+                                class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1.5 text-[10px] text-negative"
+                              >
+                                {fxHistoryError}
+                              </div>
+                            {:else if activeFxHistory && activeFxHistory.baseCurrency === q.currency}
+                              <FxHistoryChart history={activeFxHistory} />
+                            {:else if fxHistoryLoading}
+                              <div
+                                class="rounded-[3px] border border-dashed border-border bg-paper px-2.5 py-4 text-center text-[10px] text-ink-muted"
+                              >
+                                Loading {q.currency} history…
+                              </div>
+                            {/if}
                           </td>
                         </tr>
-                        {#if isExpanded}
-                          <tr data-testid={`fx-history-drawer-${q.currency}`}>
-                            <td colspan="3" class="pt-1 pb-2.5">
-                              {#if fxHistoryError}
-                                <div
-                                  class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1.5 text-[10px] text-negative"
-                                >
-                                  {fxHistoryError}
-                                </div>
-                              {:else if activeFxHistory && activeFxHistory.baseCurrency === q.currency}
-                                <FxHistoryChart history={activeFxHistory} />
-                              {:else if fxHistoryLoading}
-                                <div
-                                  class="rounded-[3px] border border-dashed border-border bg-paper px-2.5 py-4 text-center text-[10px] text-ink-muted"
-                                >
-                                  Loading {q.currency} history…
-                                </div>
-                              {/if}
-                            </td>
-                          </tr>
-                        {/if}
-                      {/each}
-                    </tbody>
-                  </table>
-                {/if}
+                      {/if}
+                    {/each}
+                  </tbody>
+                </table>
+              {/if}
 
-                {#if ov.missingFxCurrencies.length > 0}
-                  <div
-                    class="num mt-2 border-t border-dashed border-border pt-1.5 text-[10.5px] font-bold text-negative"
-                  >
-                    Unpriced currencies excluded from totals: {ov.missingFxCurrencies.join(', ')}
-                  </div>
-                {/if}
-              </div>
-              <div class="serrated-edge" aria-hidden="true"></div>
+              {#if ov.missingFxCurrencies.length > 0}
+                <div
+                  class="num mt-2 border-t border-dashed border-border pt-1.5 text-[10.5px] font-bold text-negative"
+                >
+                  Unpriced currencies excluded from totals: {ov.missingFxCurrencies.join(', ')}
+                </div>
+              {/if}
             </div>
           {/if}
 
           {#if hasAttention}
-            <div
-              class="rounded-[3px] border border-border bg-paper p-3 shadow-[0_1px_2px_rgba(28,25,22,0.06)]"
-            >
-              <div class="mb-2 text-[9.5px] font-bold uppercase tracking-[0.08em] text-ink-muted">
-                Audit Stamps
-              </div>
-              <div class="flex flex-col gap-2">
-                {#if ov.pendingTxCount > 0}
-                  <button
-                    type="button"
-                    data-testid="dashboard-pending-attention"
-                    onclick={() => void ledger.drillToTransactions({ status: 'pending' })}
-                    class="group flex w-full items-center justify-between gap-2 rounded-[1.5px] border border-dashed border-warning/65 bg-warning-soft px-2.5 py-2 text-left text-[11.5px] text-ink"
-                  >
-                    <span class="flex items-center gap-2">
-                      <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-warning"></span>
-                      <span class="font-bold text-warning">
-                        {ov.pendingTxCount} pending {ov.pendingTxCount === 1
-                          ? 'transaction'
-                          : 'transactions'}
-                      </span>
-                    </span>
-                    <span
-                      class="num text-[10px] font-bold uppercase text-warning group-hover:underline"
-                      >Review →</span
-                    >
-                  </button>
-                {/if}
+            {@const attentionCount = (ov.pendingTxCount > 0 ? 1 : 0) + ov.failedAssertions.length}
+            <div class="pt-1">
+              <div
+                data-testid="dashboard-audit-stamps"
+                class="relative rounded-[2px] border border-border bg-slip px-3.5 pt-3 pb-2.5 shadow-[0_1px_2px_rgba(28,25,22,0.08)]"
+              >
+                <!-- Subtle crimson warning triangle badge perched on top-right edge -->
+                <svg
+                  class="audit-alert-marker"
+                  data-testid="audit-alert-badge"
+                  width="20"
+                  height="18"
+                  viewBox="0 0 20 18"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M8.7 1.85a1.5 1.5 0 0 1 2.6 0l7.15 12.6A1.5 1.5 0 0 1 17.15 16.7H2.85a1.5 1.5 0 0 1-1.3-2.25L8.7 1.85Z"
+                    fill="var(--semantic-negative)"
+                    stroke="var(--bg-slip)"
+                    stroke-width="1.35"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M10 6.2v4.3"
+                    stroke="var(--bg-slip)"
+                    stroke-width="1.65"
+                    stroke-linecap="round"
+                  />
+                  <circle cx="10" cy="13.2" r="0.95" fill="var(--bg-slip)" />
+                </svg>
 
-                {#each ov.failedAssertions as a (a.id)}
-                  <button
-                    type="button"
-                    onclick={() => void ledger.openAccountView(a.account)}
-                    class="group flex w-full flex-col gap-0.5 rounded-[1.5px] border border-dashed border-negative/65 bg-negative-soft px-2.5 py-2 text-left text-[11px] text-ink"
-                  >
-                    <div class="flex w-full items-center justify-between gap-2">
-                      <span class="flex min-w-0 items-center gap-1.5 font-bold text-negative">
-                        <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-negative"></span>
-                        <span>EOD MISMATCH</span>
+                <div
+                  class="mb-1.5 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5 pr-6"
+                >
+                  <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink">
+                    Audit Stamps
+                  </span>
+                  <span class="num text-[10px] text-ink-muted">
+                    {attentionCount}
+                    {attentionCount === 1 ? 'notice' : 'notices'}
+                  </span>
+                </div>
+
+                <div class="divide-y divide-dashed divide-border/75">
+                  {#if ov.pendingTxCount > 0}
+                    <button
+                      type="button"
+                      data-testid="dashboard-pending-attention"
+                      onclick={() => void ledger.drillToTransactions({ status: 'pending' })}
+                      class="group flex w-full items-center justify-between gap-2 rounded-[1.5px] px-1 py-2 text-left text-[11.5px] text-ink hover:bg-surface-hover/55"
+                    >
+                      <span class="flex items-center gap-2">
+                        <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-warning"></span>
+                        <span class="font-bold text-ink">
+                          {ov.pendingTxCount} pending {ov.pendingTxCount === 1
+                            ? 'transaction'
+                            : 'transactions'}
+                        </span>
                       </span>
-                      <span class="num shrink-0 font-bold text-negative group-hover:underline">
-                        Δ {formatAmountDisplay(a.difference, { showPlus: true })}
-                        {a.currency}
-                      </span>
-                    </div>
-                    <div class="truncate text-[10.5px] text-ink-secondary">
-                      {a.account} <span class="num text-ink-muted">({a.date})</span>
-                    </div>
-                  </button>
-                {/each}
+                      <span
+                        class="num text-[10px] font-bold uppercase text-ink-muted group-hover:text-ink group-hover:underline"
+                        >Review →</span
+                      >
+                    </button>
+                  {/if}
+
+                  {#each ov.failedAssertions as a (a.id)}
+                    <button
+                      type="button"
+                      onclick={() => void ledger.openAccountView(a.account)}
+                      class="group flex w-full flex-col gap-0.5 rounded-[1.5px] px-1 py-2 text-left text-[11px] text-ink hover:bg-surface-hover/55"
+                    >
+                      <div class="flex w-full items-center justify-between gap-2">
+                        <span
+                          class="flex min-w-0 items-center gap-1.5 text-[10.5px] font-bold text-ink-secondary"
+                        >
+                          <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-negative/80"
+                          ></span>
+                          <span>EOD MISMATCH</span>
+                        </span>
+                        <span class="num shrink-0 font-bold text-negative/85 group-hover:underline">
+                          Δ {formatAmountDisplay(a.difference, { showPlus: true })}
+                          {a.currency}
+                        </span>
+                      </div>
+                      <div class="truncate pl-[11px] text-[10.5px] text-ink-muted">
+                        {a.account} <span class="num">({a.date})</span>
+                      </div>
+                    </button>
+                  {/each}
+                </div>
               </div>
             </div>
           {/if}
