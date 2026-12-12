@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
-  import type { TagFilterScope, TxKind, TxStatus } from "../../api/types";
-  import DateInput from "../../lib/components/DateInput.svelte";
-  import Icon from "../../lib/components/Icon.svelte";
-  import LinkBadge from "../../lib/components/LinkBadge.svelte";
-  import { ledger } from "../../state/ledger.svelte";
+  import { onDestroy } from 'svelte';
+  import type { TagFilterScope, TxKind, TxStatus } from '../../api/types';
+  import DateInput from '../../lib/components/DateInput.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
+  import LinkBadge from '../../lib/components/LinkBadge.svelte';
+  import { ledger } from '../../state/ledger.svelte';
 
-  let searchDraft = $state(ledger.filter.search ?? "");
-  let lastExternalSearch = ledger.filter.search ?? "";
+  let searchDraft = $state(ledger.filter.search ?? '');
+  let lastExternalSearch = ledger.filter.search ?? '';
   let lastResetSeq = ledger.filterResetSeq;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -25,7 +25,7 @@
   // Cancel any pending debounce if filter.search changes externally OR resetFilter() is invoked
   // even when committed filter.search was already null (P2)
   $effect(() => {
-    const external = ledger.filter.search ?? "";
+    const external = ledger.filter.search ?? '';
     const resetSeq = ledger.filterResetSeq;
     if (resetSeq !== lastResetSeq || external !== lastExternalSearch) {
       lastResetSeq = resetSeq;
@@ -48,15 +48,15 @@
 
   function clearSearchImmediate() {
     cancelDebounce();
-    searchDraft = "";
-    lastExternalSearch = "";
+    searchDraft = '';
+    lastExternalSearch = '';
     void ledger.setFilter({ search: null });
   }
 
   function clearAllFiltersImmediate() {
     cancelDebounce();
-    searchDraft = "";
-    lastExternalSearch = "";
+    searchDraft = '';
+    lastExternalSearch = '';
     void ledger.resetFilter();
   }
 </script>
@@ -66,9 +66,7 @@
   data-testid="register-filter-bar"
   aria-label="Global filter bar"
 >
-  <div
-    class="day-col-scroll flex flex-nowrap items-center gap-1 overflow-x-auto xl:gap-1.5"
-  >
+  <div class="day-col-scroll flex flex-nowrap items-center gap-1 overflow-x-auto xl:gap-1.5">
     <!-- Search -->
     <div class="relative min-w-[116px] flex-1">
       <Icon
@@ -120,7 +118,7 @@
         value={ledger.filter.dateTo}
         max={ledger.registerCutoff ?? undefined}
         resetSeq={ledger.filterResetSeq}
-        placeholder={ledger.registerCutoff ?? "YYYY-MM-DD"}
+        placeholder={ledger.registerCutoff ?? 'YYYY-MM-DD'}
         clearable={true}
         inputClass="w-[100px] text-[11px]"
         onChange={(val) => void ledger.setFilter({ dateTo: val })}
@@ -130,9 +128,8 @@
     <!-- Account (Subtree-level) -->
     <select
       aria-label="Filter by Account"
-      value={ledger.filter.accountPrefix ?? ""}
-      onchange={(e) =>
-        void ledger.setFilter({ accountPrefix: e.currentTarget.value || null })}
+      value={ledger.filter.accountPrefix ?? ''}
+      onchange={(e) => void ledger.setFilter({ accountPrefix: e.currentTarget.value || null })}
       class="h-[26px] min-w-0 max-w-[106px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-40 xl:px-1.5 xl:text-[11.5px]"
     >
       <option value="">All Accounts</option>
@@ -149,9 +146,8 @@
     <!-- Project (Tx-level) -->
     <select
       aria-label="Filter by Project"
-      value={ledger.filter.project ?? ""}
-      onchange={(e) =>
-        void ledger.setFilter({ project: e.currentTarget.value || null })}
+      value={ledger.filter.project ?? ''}
+      onchange={(e) => void ledger.setFilter({ project: e.currentTarget.value || null })}
       class="h-[26px] min-w-0 max-w-[96px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-36 xl:px-1.5 xl:text-[11.5px]"
     >
       <option value="">All Projects</option>
@@ -171,13 +167,11 @@
     >
       <select
         aria-label="Filter by Tag"
-        value={ledger.filter.tag ?? ""}
+        value={ledger.filter.tag ?? ''}
         onchange={(e) =>
           void ledger.setFilter({
             tag: e.currentTarget.value || null,
-            tagScope: e.currentTarget.value
-              ? ledger.filter.tagScope
-              : "effective",
+            tagScope: e.currentTarget.value ? ledger.filter.tagScope : 'effective',
           })}
         class="h-full min-w-0 max-w-[82px] bg-transparent px-1 text-[11px] text-ink focus:outline-none xl:max-w-32 xl:px-1.5 xl:text-[11.5px]"
       >
@@ -212,9 +206,8 @@
     <!-- Payee (Posting-level) -->
     <select
       aria-label="Filter by Payee"
-      value={ledger.filter.payee ?? ""}
-      onchange={(e) =>
-        void ledger.setFilter({ payee: e.currentTarget.value || null })}
+      value={ledger.filter.payee ?? ''}
+      onchange={(e) => void ledger.setFilter({ payee: e.currentTarget.value || null })}
       class="h-[26px] min-w-0 max-w-[88px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-32 xl:px-1.5 xl:text-[11.5px]"
     >
       <option value="">All Payees</option>
@@ -231,7 +224,7 @@
     <!-- Status -->
     <select
       aria-label="Filter by Status"
-      value={ledger.filter.status ?? ""}
+      value={ledger.filter.status ?? ''}
       onchange={(e) =>
         void ledger.setFilter({
           status: (e.currentTarget.value || null) as TxStatus | null,
@@ -246,7 +239,7 @@
     <!-- Kind -->
     <select
       aria-label="Filter by Kind"
-      value={ledger.filter.kind ?? ""}
+      value={ledger.filter.kind ?? ''}
       onchange={(e) =>
         void ledger.setFilter({
           kind: (e.currentTarget.value || null) as TxKind | null,
@@ -281,7 +274,7 @@
       >
         <span>
           Budget slice ({ledger.filter.txIds.length}
-          {ledger.filter.txIds.length === 1 ? "tx" : "txs"})
+          {ledger.filter.txIds.length === 1 ? 'tx' : 'txs'})
         </span>
         <Icon name="x" size={11} />
       </button>
