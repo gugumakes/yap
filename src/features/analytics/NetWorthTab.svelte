@@ -98,30 +98,30 @@
         data-testid="networth-summary-strip"
       >
         <div>
-          <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+          <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
             Opening ({periodDelta.first.month})
           </div>
-          <div class="ink-display num mt-1 text-[17px] leading-[1.1] text-ink">
+          <div class="ink-display num mt-1 text-title leading-[1.1] text-ink">
             {formatValuedFull(periodDelta.first.netWorth)}
           </div>
         </div>
 
         <div>
-          <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+          <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
             Closing ({periodDelta.last.month})
           </div>
-          <div class="ink-display num mt-1 text-[17px] leading-[1.1] text-ink">
+          <div class="ink-display num mt-1 text-title leading-[1.1] text-ink">
             {formatValuedFull(periodDelta.last.netWorth)}
           </div>
         </div>
 
         <div>
-          <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+          <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
             Window Change
           </div>
           <div class="mt-1 flex items-baseline gap-2">
             <span
-              class="ink-display num text-[17px] leading-[1.1] {periodDelta.isNeg
+              class="ink-display num text-title leading-[1.1] {periodDelta.isNeg
                 ? 'text-negative'
                 : 'text-positive'}"
             >
@@ -129,7 +129,7 @@
             </span>
             {#if periodDelta.pct !== null}
               <span
-                class="num text-[10.5px] font-bold {periodDelta.pct < 0
+                class="num text-note font-bold {periodDelta.pct < 0
                   ? 'text-negative'
                   : 'text-positive'}"
               >
@@ -140,10 +140,10 @@
         </div>
 
         <div>
-          <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+          <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
             Assets / Liabilities
           </div>
-          <div class="num mt-1 flex flex-wrap items-baseline gap-1.5 text-[12px]">
+          <div class="num mt-1 flex flex-wrap items-baseline gap-1.5 text-body">
             <strong class="text-accent">{formatValuedFull(periodDelta.last.assetsTotal)}</strong>
             <span class="text-ink-muted">/</span>
             <strong class="text-negative">
@@ -169,7 +169,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <!-- Group By Switcher -->
           <div
-            class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+            class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
             role="group"
             aria-label="Group net worth by"
           >
@@ -190,7 +190,7 @@
 
           {#if !ledger.filter.dateFrom}
             <div
-              class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+              class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
               role="group"
               aria-label="Net worth range"
             >
@@ -225,7 +225,7 @@
         <!-- Series Keys Legend -->
         {#if nw.assetSeriesKeys.length > 0 || nw.liabilitySeriesKeys.length > 0}
           <div
-            class="relative mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-dashed border-border pt-2.5 text-[10.5px]"
+            class="relative mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-dashed border-border pt-2.5 text-note"
             data-testid="networth-series-legend"
           >
             <svg

@@ -219,7 +219,7 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="scale" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-[15px] text-ink">On-Budget Cash &amp; Card Boundary</h2>
+      <h2 class="ink-display text-amount text-ink">On-Budget Cash &amp; Card Boundary</h2>
     </div>
     <button
       type="button"
@@ -233,7 +233,7 @@
 
   <div class="space-y-3 overflow-y-auto bg-slip px-4 py-3.5">
     <p
-      class="rounded-[1.5px] border border-dashed border-border bg-paper px-3 py-2 text-[11.5px] text-ink-secondary"
+      class="rounded-[1.5px] border border-dashed border-border bg-paper px-3 py-2 text-compact text-ink-secondary"
     >
       Select liquid <strong>Assets</strong> (checking, cash, wallets) and everyday
       <strong>Liabilities</strong> (credit cards) that form your spendable cash pool. Keep long-term brokerage,
@@ -246,7 +246,7 @@
         class="rounded-[2px] border border-border bg-paper px-3 py-2.5"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-[10.5px] font-bold uppercase tracking-[0.07em] text-ink">
+          <span class="text-note font-bold uppercase tracking-[0.07em] text-ink">
             Budget Start Date
           </span>
           <div class="inline-flex items-center gap-1.5">
@@ -264,7 +264,6 @@
                   chosenStartDate = next;
                   startDateEditedByUser = true;
                 }}
-                inputClass="w-[108px] text-[11.5px]"
               />
             </div>
             {#if displayedStartDate !== today}
@@ -275,7 +274,7 @@
                   chosenStartDate = today;
                   startDateEditedByUser = true;
                 }}
-                class="num h-[27px] rounded-[2px] border border-border-strong bg-slip px-2 text-[10px] font-bold uppercase text-ink-secondary hover:text-ink"
+                class="num h-[27px] rounded-[2px] border border-border-strong bg-slip px-2 text-caption font-bold uppercase text-ink-secondary hover:text-ink"
               >
                 Today
               </button>
@@ -288,39 +287,39 @@
                   chosenStartDate = null;
                   startDateEditedByUser = true;
                 }}
-                class="num h-[27px] rounded-[2px] border border-border bg-slip px-2 text-[10px] font-bold uppercase text-ink-muted hover:border-border-strong hover:text-ink"
+                class="num h-[27px] rounded-[2px] border border-border bg-slip px-2 text-caption font-bold uppercase text-ink-muted hover:border-border-strong hover:text-ink"
               >
                 Clear
               </button>
             {/if}
           </div>
         </div>
-        <p class="mt-1.5 text-[11px] text-ink-secondary">
+        <p class="mt-1.5 text-note text-ink-secondary">
           Earlier transactions remain settled in your starting cash balances instead of counting as
           unbudgeted outflows.
         </p>
       </div>
     {/if}
 
-    <div class="flex items-center justify-between text-[11px] text-ink-muted">
+    <div class="flex items-center justify-between text-note text-ink-muted">
       <span>{selectedCount} of {candidateAccounts.length} accounts included in budget pools</span>
     </div>
 
     <!-- Assets Group -->
     <div class="rounded-[2px] border border-border bg-paper">
       <div
-        class="border-b border-dashed border-border px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted"
+        class="border-b border-dashed border-border px-3 py-1.5 text-caption font-bold uppercase tracking-[0.08em] text-ink-muted"
       >
         Assets ({assetAccounts.length})
       </div>
       {#if assetAccounts.length === 0}
-        <div class="px-3 py-2 text-[11.5px] text-ink-muted">No asset accounts declared.</div>
+        <div class="px-3 py-2 text-compact text-ink-muted">No asset accounts declared.</div>
       {:else}
         <div class="divide-y divide-dashed divide-border">
           {#each assetAccounts as acc (acc.name)}
             {@const checked = isChecked(acc)}
             <label
-              class="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-[12px] hover:bg-surface-hover/55"
+              class="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-body hover:bg-surface-hover/55"
             >
               <span class="flex min-w-0 items-center gap-2.5">
                 <input
@@ -332,7 +331,7 @@
                 />
                 <span class="truncate font-bold text-ink">{acc.name}</span>
               </span>
-              <span class="num shrink-0 text-[11px] text-ink-secondary">
+              <span class="num shrink-0 text-note text-ink-secondary">
                 {formatBalances(acc.balances)}
               </span>
             </label>
@@ -344,18 +343,18 @@
     <!-- Liabilities Group -->
     <div class="rounded-[2px] border border-border bg-paper">
       <div
-        class="border-b border-dashed border-border px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted"
+        class="border-b border-dashed border-border px-3 py-1.5 text-caption font-bold uppercase tracking-[0.08em] text-ink-muted"
       >
         Liabilities ({liabilityAccounts.length})
       </div>
       {#if liabilityAccounts.length === 0}
-        <div class="px-3 py-2 text-[11.5px] text-ink-muted">No liability accounts declared.</div>
+        <div class="px-3 py-2 text-compact text-ink-muted">No liability accounts declared.</div>
       {:else}
         <div class="divide-y divide-dashed divide-border">
           {#each liabilityAccounts as acc (acc.name)}
             {@const checked = isChecked(acc)}
             <label
-              class="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-[12px] hover:bg-surface-hover/55"
+              class="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-body hover:bg-surface-hover/55"
             >
               <span class="flex min-w-0 items-center gap-2.5">
                 <input
@@ -367,7 +366,7 @@
                 />
                 <span class="truncate font-bold text-ink">{acc.name}</span>
               </span>
-              <span class="num shrink-0 text-[11px] text-ink-secondary">
+              <span class="num shrink-0 text-note text-ink-secondary">
                 {formatBalances(acc.balances)}
               </span>
             </label>
@@ -378,7 +377,7 @@
 
     {#if error}
       <div
-        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={14} />
@@ -393,7 +392,7 @@
     <button
       type="button"
       onclick={onClose}
-      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -402,10 +401,10 @@
       disabled={saving}
       data-testid="save-on-budget-accounts-btn"
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
       {saving ? 'Saving...' : 'Save Account Boundary'}
-      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[9.5px] opacity-85">
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85">
         {mod}↵
       </span>
     </button>

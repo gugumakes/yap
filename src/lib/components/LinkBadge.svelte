@@ -28,10 +28,10 @@
 
   const sizeClass = $derived(
     size === 'xs'
-      ? 'gap-0.5 rounded-[1.5px] px-1 py-0 text-[9.5px] leading-[1.3]'
+      ? 'gap-0.5 rounded-[1.5px] px-1 py-0 text-caption leading-[1.3]'
       : size === 'md'
-        ? 'h-[26px] gap-1 rounded-[1.5px] px-2 text-[10.5px]'
-        : 'gap-0.5 rounded-[1.5px] px-1 py-[1px] text-[9.5px]',
+        ? 'h-[26px] gap-1 rounded-[1.5px] px-2 text-note'
+        : 'gap-0.5 rounded-[1.5px] px-1 py-[1px] text-caption',
   );
   const iconSize = $derived(size === 'md' ? 11 : 9);
 </script>

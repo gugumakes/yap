@@ -14,7 +14,7 @@
     autoFillTodayOnFocus = true,
     disabled = false,
     resetSeq = 0,
-    inputClass = '',
+    sizeClass = 'text-compact',
     max = '9999-12-31',
   }: {
     value: IsoDate | null;
@@ -26,7 +26,7 @@
     autoFillTodayOnFocus?: boolean;
     disabled?: boolean;
     resetSeq?: number;
-    inputClass?: string;
+    sizeClass?: 'text-note' | 'text-compact';
     max?: IsoDate;
   } = $props();
 
@@ -70,8 +70,6 @@
   });
 
   const isEmptyMask = $derived(!value && !focused);
-  const hasTextSizeClass = $derived(/\btext-\[|\btext-(xs|sm|base|lg)\b/.test(inputClass));
-  const hasWidthClass = $derived(/\b(min-)?w-/.test(inputClass));
 
   function commitIfChanged(next: IsoDate | null) {
     if (next !== lastCommitted) {
@@ -147,13 +145,11 @@
   }
 </script>
 
-<div class="relative inline-flex items-center gap-0.5">
+<div class="relative inline-flex items-center gap-0.5 {sizeClass}">
   {#if isEmptyMask}
     <span
       aria-hidden="true"
-      class="num pointer-events-none absolute inset-0 flex items-center justify-between gap-1 whitespace-nowrap select-none text-ink-muted/65 {hasTextSizeClass
-        ? ''
-        : 'text-[11.5px]'}"
+      class="num pointer-events-none absolute inset-0 flex items-center justify-between gap-1 whitespace-nowrap select-none text-ink-muted"
     >
       <span class="whitespace-nowrap">{placeholder}</span>
       <Icon name="calendar" size={12} class="shrink-0 text-ink-muted/70" />
@@ -173,11 +169,9 @@
     onblur={handleBlur}
     oninput={handleDateEvent}
     onchange={handleDateEvent}
-    class="num bg-transparent text-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 {hasWidthClass
-      ? ''
-      : 'min-w-[92px]'} {hasTextSizeClass ? '' : 'text-[11.5px]'} {isEmptyMask
+    class="num w-[14ch] bg-transparent text-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 {isEmptyMask
       ? 'opacity-0'
-      : ''} {inputClass}"
+      : ''}"
   />
 
   {#if clearable && showClearButton && !disabled && Boolean(value)}

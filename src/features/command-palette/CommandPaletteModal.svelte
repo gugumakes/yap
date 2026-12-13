@@ -384,10 +384,10 @@
         spellcheck="false"
         writingsuggestions="false"
         placeholder="Jump to account, filter project/tag/payee, or run command..."
-        class="w-full bg-transparent text-[13px] text-ink placeholder:text-ink-muted focus:outline-none"
+        class="w-full bg-transparent text-lead text-ink placeholder:text-ink-muted focus:outline-none"
       />
       <span
-        class="num inline-flex min-w-5 items-center justify-center rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-[10px] font-bold leading-[1.2] text-ink-secondary"
+        class="num inline-flex min-w-5 items-center justify-center rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold leading-[1.2] text-ink-secondary"
       >
         ESC
       </span>
@@ -395,7 +395,7 @@
 
     <div class="max-h-96 overflow-y-auto p-1.5">
       {#if ranked.length === 0}
-        <div class="py-8 text-center text-[12px] text-ink-muted">No matching commands</div>
+        <div class="py-8 text-center text-body text-ink-muted">No matching commands</div>
       {:else}
         {#each ranked as entry, idx (entry.item.id)}
           {@const cmd = entry.item}
@@ -420,11 +420,11 @@
                 />
               {/if}
               <div class="min-w-0">
-                <div class="truncate text-[12px]">
+                <div class="truncate text-body">
                   {cmd.label ?? cmd.value}
                 </div>
                 {#if cmd.sublabel}
-                  <div class="truncate text-[10.5px] font-normal text-ink-muted">
+                  <div class="truncate text-note font-normal text-ink-muted">
                     {cmd.sublabel}
                   </div>
                 {/if}
@@ -433,13 +433,13 @@
 
             <div class="flex shrink-0 items-center gap-2">
               <span
-                class="rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.04em] text-ink-muted"
+                class="rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.04em] text-ink-muted"
               >
                 {cmd.category}
               </span>
               {#if cmd.shortcut}
                 <span
-                  class="num inline-flex min-w-5 items-center justify-center rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-[10px] font-bold leading-[1.2] text-ink-secondary"
+                  class="num inline-flex min-w-5 items-center justify-center rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold leading-[1.2] text-ink-secondary"
                 >
                   {cmd.shortcut}
                 </span>

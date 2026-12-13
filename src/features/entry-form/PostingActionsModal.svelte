@@ -37,15 +37,15 @@
   >
     <div class="flex min-w-0 items-center gap-2">
       <span
-        class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         POSTINGS
       </span>
-      <span class="ink-display shrink-0 text-[14px] text-ink-secondary">
+      <span class="ink-display shrink-0 text-section text-ink-secondary">
         {transaction.date}
       </span>
       {#if transaction.memo}
-        <span class="ink-display truncate text-[14px] text-ink" title={transaction.memo}>
+        <span class="ink-display truncate text-section text-ink" title={transaction.memo}>
           {transaction.memo}
         </span>
       {/if}
@@ -79,7 +79,7 @@
 
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
           <div class="flex min-w-0 items-center gap-1.5">
-            <span class="num truncate text-[12px] font-bold text-ink" title={p.account}>
+            <span class="num truncate text-body font-bold text-ink" title={p.account}>
               {p.account}
             </span>
             {#each p.links ?? [] as link (link)}
@@ -87,12 +87,12 @@
             {/each}
           </div>
           {#if p.payee || p.memo || p.tags.length > 0}
-            <div class="flex min-w-0 items-center gap-1.5 text-[10.5px] text-ink-muted">
+            <div class="flex min-w-0 items-center gap-1.5 text-note text-ink-muted">
               {#if p.payee}
                 <span class="shrink-0 text-ink-secondary">@{p.payee}</span>
               {/if}
               {#each p.tags as tag (tag)}
-                <span class="num shrink-0 rounded-[1.5px] bg-surface-subtle px-1 text-[9.5px]"
+                <span class="num shrink-0 rounded-[1.5px] bg-surface-subtle px-1 text-caption"
                   >#{tag}</span
                 >
               {/each}
@@ -105,14 +105,14 @@
 
         <!-- Amount -->
         <div
-          class="ink-display num shrink-0 text-right text-[14.5px] {hero.tone === 'positive'
+          class="ink-display num shrink-0 text-right text-section {hero.tone === 'positive'
             ? 'text-positive'
             : hero.tone === 'negative'
               ? 'text-negative'
               : 'text-ink-muted'}"
         >
           {hero.sign}{hero.intPart}{hero.fracPart}
-          <span class="num ml-0.5 text-[9.5px] font-bold uppercase text-ink-muted"
+          <span class="num ml-0.5 text-caption font-bold uppercase text-ink-muted"
             >{p.currency}</span
           >
         </div>
@@ -123,7 +123,7 @@
             type="button"
             data-testid="posting-refund-btn-{idx}"
             onclick={() => ledger.openRefundTransaction(transaction, idx)}
-            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-[11px] font-bold text-ink hover:border-exchange/60 hover:bg-exchange-soft hover:text-exchange"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-note font-bold text-ink hover:border-exchange/60 hover:bg-exchange-soft hover:text-exchange"
           >
             <Icon name="refund" size={11.5} />
             <span>Refund</span>
@@ -132,7 +132,7 @@
             type="button"
             data-testid="posting-installment-btn-{idx}"
             onclick={() => ledger.openInstallmentPlan(transaction, idx)}
-            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-[11px] font-bold text-ink hover:border-accent/60 hover:bg-accent-soft hover:text-accent"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-note font-bold text-ink hover:border-accent/60 hover:bg-accent-soft hover:text-accent"
           >
             <Icon name="calendar" size={11.5} />
             <span>Installment</span>
@@ -141,7 +141,7 @@
             type="button"
             data-testid="posting-repeat-btn-{idx}"
             onclick={() => ledger.openRepeatTransaction(transaction, idx)}
-            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-[11px] font-bold text-ink hover:border-positive/60 hover:bg-positive-soft hover:text-positive"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-note font-bold text-ink hover:border-positive/60 hover:bg-positive-soft hover:text-positive"
           >
             <Icon name="repeat" size={11.5} />
             <span>Repeat</span>

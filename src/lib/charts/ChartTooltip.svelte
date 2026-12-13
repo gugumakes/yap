@@ -170,9 +170,9 @@
     <div
       class="flex items-baseline justify-between gap-2 border-b border-dashed border-border pb-1"
     >
-      <span class="truncate text-[11px] font-bold text-ink">{title}</span>
+      <span class="truncate text-note font-bold text-ink">{title}</span>
       {#if subtitle}
-        <span class="num shrink-0 text-[9.5px] uppercase tracking-[0.06em] text-ink-muted">
+        <span class="num shrink-0 text-caption uppercase tracking-[0.06em] text-ink-muted">
           {subtitle}
         </span>
       {/if}
@@ -181,10 +181,10 @@
     {#if resolvedPrimary !== null}
       <div class="mt-1.5 flex items-baseline justify-between gap-2">
         {#if primaryLabel}
-          <span class="text-[10.5px] text-ink-muted">{primaryLabel}</span>
+          <span class="text-note text-ink-muted">{primaryLabel}</span>
         {/if}
         <span
-          class="ink-display num ml-auto text-[15px] leading-[1.1] {total?.status === 'unvalued'
+          class="ink-display num ml-auto text-amount leading-[1.1] {total?.status === 'unvalued'
             ? 'text-negative'
             : toneClass(primaryTone)}"
         >
@@ -194,7 +194,7 @@
     {/if}
 
     {#if rows.length > 0}
-      <div class="mt-1.5 space-y-1 text-[10.5px]">
+      <div class="mt-1.5 space-y-1 text-note">
         {#each rows as row, i (`${row.label}-${i}`)}
           <div class="flex items-baseline gap-1.5">
             {#if row.dotClass}
@@ -209,7 +209,7 @@
     {/if}
 
     {#if nativeLines.length > 0}
-      <div class="mt-1.5 border-t border-dashed border-border pt-1 text-[10px]">
+      <div class="mt-1.5 border-t border-dashed border-border pt-1 text-caption">
         {#each nativeLines as line (line.currency)}
           <div class="flex items-baseline gap-1.5 text-ink-muted">
             <span class="num font-bold">{line.currency}</span>
@@ -223,7 +223,7 @@
     {#if stamp}
       <div
         data-testid="chart-tooltip-stamp"
-        class="num mt-1.5 rounded-[1.5px] border border-dashed px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.06em] {stamp.tone ===
+        class="num mt-1.5 rounded-[1.5px] border border-dashed px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.06em] {stamp.tone ===
         'negative'
           ? 'border-negative/65 bg-negative-soft text-negative'
           : 'border-warning/65 bg-warning-soft text-warning'}"
@@ -236,7 +236,7 @@
     {/if}
 
     {#if footerNote}
-      <div class="mt-1 text-[9.5px] text-ink-muted">{footerNote}</div>
+      <div class="mt-1 text-caption text-ink-muted">{footerNote}</div>
     {/if}
   </div>
 {/if}

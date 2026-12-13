@@ -49,10 +49,10 @@
       <div class="mb-4 border-b border-border pb-0">
         <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <div class="flex flex-wrap items-baseline gap-2.5">
-            <h1 class="ink-display text-[19px] leading-[1.15] tracking-[0.01em] text-ink">
+            <h1 class="ink-display text-title leading-[1.15] tracking-[0.01em] text-ink">
               Analytics & Plotter Reports
             </h1>
-            <span class="num text-[10.5px] uppercase tracking-[0.06em] text-ink-muted">
+            <span class="num text-note uppercase tracking-[0.06em] text-ink-muted">
               {ledger.summary?.displayCurrency ?? 'CNY'} · as of {ledger.effectiveAsOfDate}
             </span>
           </div>
@@ -60,7 +60,7 @@
           <div class="flex items-center gap-2">
             {#if ledger.hasActiveFilter}
               <span
-                class="num rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-accent"
+                class="num rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-accent"
               >
                 FILTERED SCOPE
               </span>
@@ -68,7 +68,7 @@
             {#if ledger.analyticsLoading}
               <span
                 data-testid="analytics-loading-stamp"
-                class="num rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                class="num rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
                 COMPUTING…
               </span>
@@ -87,7 +87,7 @@
               data-testid={`analytics-tab-${tab.id}`}
               onclick={() => void ledger.setAnalyticsTab(tab.id)}
               onkeydown={(e) => handleTabKeyDown(e, idx)}
-              class="relative -mb-px rounded-t-[3px] px-3 py-1.5 text-[12px] {active
+              class="relative -mb-px rounded-t-[3px] px-3 py-1.5 text-body {active
                 ? 'border border-border border-t-2 border-b-paper border-t-ink bg-paper font-bold text-ink'
                 : 'border border-transparent text-ink-secondary hover:border-border/80 hover:bg-surface-hover/65 hover:text-ink'}"
             >
@@ -100,13 +100,13 @@
       {#if ledger.analyticsError}
         <div
           data-testid="analytics-error-banner"
-          class="mb-4 flex items-center justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+          class="mb-4 flex items-center justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2 text-compact text-negative"
         >
           <span>Failed to compute analytics report: {ledger.analyticsError}</span>
           <button
             type="button"
             onclick={() => void ledger.refreshActiveAnalytics()}
-            class="num shrink-0 rounded-[1.5px] border border-negative/55 bg-slip px-2 py-0.5 text-[10px] font-bold uppercase text-negative hover:bg-paper"
+            class="num shrink-0 rounded-[1.5px] border border-negative/55 bg-slip px-2 py-0.5 text-caption font-bold uppercase text-negative hover:bg-paper"
           >
             Retry
           </button>

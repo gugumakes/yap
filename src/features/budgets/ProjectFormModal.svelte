@@ -230,7 +230,7 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="folder" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-[15px] text-ink">
+      <h2 class="ink-display text-amount text-ink">
         {isEdit ? 'Edit Project & Budget Caps' : 'New Project'}
       </h2>
     </div>
@@ -249,7 +249,7 @@
       <div class="sm:col-span-2">
         <label
           for="proj-name-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Project Name
         </label>
@@ -261,14 +261,14 @@
           disabled={isEdit}
           data-testid="project-name-input"
           placeholder="e.g. Kyoto Autumn 2027"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12.5px] text-ink focus:border-accent focus:outline-none disabled:bg-surface-subtle disabled:text-ink-secondary"
+          class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none disabled:bg-surface-subtle disabled:text-ink-secondary"
         />
       </div>
 
       <div>
         <label
           for="proj-status-select"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Status
         </label>
@@ -276,7 +276,7 @@
           id="proj-status-select"
           bind:value={status}
           data-testid="project-status-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         >
           <option value="active">Active</option>
           <option value="completed">Completed</option>
@@ -289,7 +289,7 @@
       <div>
         <label
           for="proj-start-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Start Date (Optional)
         </label>
@@ -298,14 +298,14 @@
           type="text"
           bind:value={startDate}
           placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         />
       </div>
 
       <div>
         <label
           for="proj-end-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           End Date (Optional)
         </label>
@@ -314,7 +314,7 @@
           type="text"
           bind:value={endDate}
           placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         />
       </div>
     </div>
@@ -322,7 +322,7 @@
     <div>
       <label
         for="proj-desc-input"
-        class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         Description (Optional)
       </label>
@@ -332,7 +332,7 @@
         bind:value={description}
         data-testid="project-description-input"
         placeholder="Scope notes or deliverable summary"
-        class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+        class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
       />
     </div>
 
@@ -340,10 +340,10 @@
     <div class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <div class="text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink">
+          <div class="text-note font-bold uppercase tracking-[0.06em] text-ink">
             Overall Project Budget Caps (Optional)
           </div>
-          <p class="text-[10.5px] text-ink-muted">
+          <p class="text-note text-ink-muted">
             Tracks aggregate envelope assignments against an overall ceiling without double-counting
             cash.
           </p>
@@ -352,7 +352,7 @@
           type="button"
           data-testid="add-project-cap-btn"
           onclick={addCapRow}
-          class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2 py-1 text-[10.5px] font-bold text-ink hover:border-ink"
+          class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2 py-1 text-note font-bold text-ink hover:border-ink"
         >
           <Icon name="plus" size={11} />
           <span>Add Cap</span>
@@ -369,7 +369,7 @@
                 placeholder={displayCurrency}
                 aria-label={`Cap currency ${idx + 1}`}
                 data-testid={`project-cap-currency-${idx}`}
-                class="num w-20 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-center text-[12px] uppercase text-ink focus:border-accent focus:outline-none"
+                class="num w-20 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-center text-body uppercase text-ink focus:border-accent focus:outline-none"
               />
               <input
                 type="text"
@@ -378,7 +378,7 @@
                 inputmode="decimal"
                 aria-label={`Cap target amount ${idx + 1}`}
                 data-testid={`project-cap-target-${idx}`}
-                class="ink-display-input num flex-1 rounded-[1.5px] border border-border bg-slip px-2.5 py-1 text-right text-[13px] text-ink focus:border-accent focus:outline-none"
+                class="ink-display-input num flex-1 rounded-[1.5px] border border-border bg-slip px-2.5 py-1 text-right text-lead text-ink focus:border-accent focus:outline-none"
               />
               <button
                 type="button"
@@ -396,7 +396,7 @@
 
     {#if error}
       <div
-        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={14} />
@@ -411,7 +411,7 @@
     <button
       type="button"
       onclick={onClose}
-      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -420,10 +420,10 @@
       disabled={saving}
       data-testid="save-project-btn"
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
       {saving ? 'Saving...' : isEdit ? 'Save Project' : 'Create Project'}
-      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[9.5px] opacity-85">
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85">
         {mod}↵
       </span>
     </button>

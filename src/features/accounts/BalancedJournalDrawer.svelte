@@ -39,7 +39,7 @@
     )}
   <div class="rounded-[2px] border border-border bg-slip p-2">
     <div
-      class="mb-1 flex items-center justify-between border-b border-dashed border-border pb-1 font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+      class="mb-1 flex items-center justify-between border-b border-dashed border-border pb-1 font-mono text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
     >
       <span>{title}</span>
       <span>{formatCompactCurrencyList(totals, { showPlus: isAllocation })}</span>
@@ -48,7 +48,7 @@
       {#each legs as leg, lIdx (lIdx)}
         {@const lInfo = parsePostingAccountDisplay(leg.posting.account, knownOwners, ownerEmojis)}
         <div
-          class="flex items-center justify-between gap-2 rounded-[1.5px] border px-1.5 py-1 text-[11px] {leg.isSelf
+          class="flex items-center justify-between gap-2 rounded-[1.5px] border px-1.5 py-1 text-note {leg.isSelf
             ? 'border-accent/55 bg-accent-soft'
             : 'border-transparent'}"
         >
@@ -56,7 +56,7 @@
             <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(lInfo.rootType)}"
             ></span>
             {#if lInfo.ownerEmoji}
-              <span class="shrink-0 text-[12px] leading-none">{lInfo.ownerEmoji}</span>
+              <span class="shrink-0 text-body leading-none">{lInfo.ownerEmoji}</span>
             {/if}
             <button
               type="button"
@@ -70,22 +70,22 @@
             </button>
             {#if leg.isSelf}
               <span
-                class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/60 bg-slip px-1 text-[9.5px] font-bold text-accent"
+                class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/60 bg-slip px-1 text-caption font-bold text-accent"
               >
                 THIS
               </span>
             {:else if showCoBadge}
               <span
-                class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-paper px-1 text-[9.5px] font-bold text-ink-muted"
+                class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-paper px-1 text-caption font-bold text-ink-muted"
               >
                 {isAllocation ? 'CO-LEG' : 'CO-PAYER'}
               </span>
             {/if}
             {#if leg.posting.payee}
-              <span class="truncate text-[10px] text-ink-muted">@{leg.posting.payee}</span>
+              <span class="truncate text-caption text-ink-muted">@{leg.posting.payee}</span>
             {/if}
             {#if isAllocation && leg.posting.memo}
-              <span class="truncate text-[10px] text-ink-muted">· {leg.posting.memo}</span>
+              <span class="truncate text-caption text-ink-muted">· {leg.posting.memo}</span>
             {/if}
           </div>
           <span class="num shrink-0 font-bold {isAllocation ? 'text-positive' : 'text-negative'}">
@@ -93,7 +93,7 @@
               showPlus: isAllocation,
               minDecimals: defaultDisplayDecimals(leg.posting.currency),
             })}
-            <span class="ml-0.5 text-[9.5px] text-ink-muted">{leg.posting.currency}</span>
+            <span class="ml-0.5 text-caption text-ink-muted">{leg.posting.currency}</span>
           </span>
         </div>
       {/each}
@@ -107,7 +107,7 @@
       class="rounded-[2px] border border-dashed border-exchange/65 bg-exchange-soft/45 px-3 py-2.5"
     >
       <div
-        class="mb-2 flex items-center justify-between border-b border-dashed border-exchange/40 pb-1 font-mono text-[10px] text-exchange"
+        class="mb-2 flex items-center justify-between border-b border-dashed border-exchange/40 pb-1 font-mono text-caption text-exchange"
       >
         <span class="font-bold">
           COMPLETE BALANCED JOURNAL · tx #{tx.id}

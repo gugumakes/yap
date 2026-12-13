@@ -278,7 +278,7 @@
           y={g.y + 3.5}
           text-anchor="end"
           fill="var(--text-muted)"
-          font-size="10"
+          font-size="var(--text-caption)"
           class="num"
         >
           {g.label}
@@ -382,7 +382,7 @@
               x={pt.x}
               y={geom.zeroY}
               text-anchor="middle"
-              font-size="10"
+              font-size="var(--text-caption)"
               fill="var(--semantic-negative)"
               class="num font-bold"
               aria-label="Unvalued"
@@ -397,7 +397,7 @@
               y={geom.H - 7}
               text-anchor="middle"
               fill={isHovered ? 'var(--text-primary)' : 'var(--text-muted)'}
-              font-size="10"
+              font-size="var(--text-caption)"
               class="num"
             >
               {pt.label}

@@ -180,7 +180,7 @@
 
 {#if (isFlow && flowChartGeom) || (!isFlow && stepChartGeom)}
   <div class="border-b border-dashed border-border bg-paper px-4 py-2">
-    <div class="mb-1 flex items-center justify-between text-[10px] text-ink-muted">
+    <div class="mb-1 flex items-center justify-between text-caption text-ink-muted">
       <span class="font-bold uppercase tracking-[0.06em] text-ink">
         {#if isFlow}
           Monthly {rootType === 'expenses' ? 'Spend' : 'Income'} Plot · {metrics.primaryCurrency}
@@ -188,7 +188,7 @@
           Running Balance Step Plot · {metrics.primaryCurrency}
         {/if}
       </span>
-      <div class="num flex items-center gap-3 text-[10px]">
+      <div class="num flex items-center gap-3 text-caption">
         {#if isFlow}
           <span class="font-bold text-warning"
             >- - Avg {metrics.monthlyAvgFormatted} {metrics.primaryCurrency}/mo</span
@@ -207,7 +207,7 @@
         <button
           type="button"
           onclick={onHide}
-          class="rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-[9.5px] font-bold uppercase text-ink-muted hover:text-ink"
+          class="rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-caption font-bold uppercase text-ink-muted hover:text-ink"
           title="Hide chart"
         >
           Hide
@@ -271,7 +271,7 @@
             text-anchor="end"
             fill="var(--text-muted)"
             class="num"
-            font-size="10"
+            font-size="var(--text-caption)"
           >
             {flowChartGeom.topLabel}
           </text>
@@ -282,7 +282,7 @@
               text-anchor="end"
               fill="var(--semantic-warning)"
               class="num"
-              font-size="10"
+              font-size="var(--text-caption)"
             >
               {flowChartGeom.avgLabel}
             </text>
@@ -293,7 +293,7 @@
             text-anchor="end"
             fill="var(--text-muted)"
             class="num"
-            font-size="10"
+            font-size="var(--text-caption)"
           >
             0
           </text>
@@ -364,7 +364,7 @@
                 text-anchor="middle"
                 fill="var(--text-secondary)"
                 class="num"
-                font-size="9.5"
+                font-size="var(--text-caption)"
               >
                 {bar.formatted}
               </text>
@@ -374,7 +374,7 @@
                 text-anchor="middle"
                 fill="var(--text-muted)"
                 class="num"
-                font-size="10"
+                font-size="var(--text-caption)"
               >
                 {bar.month}
               </text>
@@ -405,7 +405,7 @@
               text-anchor="end"
               fill="var(--text-muted)"
               class="num"
-              font-size="10"
+              font-size="var(--text-caption)"
             >
               {gl.label}
             </text>
@@ -495,7 +495,7 @@
                 text-anchor="middle"
                 fill="var(--text-muted)"
                 class="num"
-                font-size="10"
+                font-size="var(--text-caption)"
               >
                 {pt.date.slice(5)}
               </text>

@@ -98,7 +98,7 @@
   <div
     class="flex items-center justify-between gap-2 border-b border-dashed border-border px-3 py-2.5"
   >
-    <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">
+    <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink-muted">
       Budget Scopes
     </span>
     <button
@@ -106,7 +106,7 @@
       disabled={mutationsLocked}
       onclick={onNewProject}
       data-testid="new-project-btn"
-      class="inline-flex h-[24px] items-center gap-1 rounded-[2px] border border-border-strong bg-slip px-2 text-[10.5px] font-bold text-ink hover:border-ink hover:bg-surface-hover disabled:opacity-40"
+      class="inline-flex h-[24px] items-center gap-1 rounded-[2px] border border-border-strong bg-slip px-2 text-note font-bold text-ink hover:border-ink hover:bg-surface-hover disabled:opacity-40"
     >
       <Icon name="plus" size={11} />
       <span>New Project</span>
@@ -131,24 +131,26 @@
             <span
               class="h-[6px] w-[6px] shrink-0 rounded-[1px] {healthDotClass(generalStats.health)}"
             ></span>
-            <span class="ink-display text-[13.5px] text-ink">General</span>
+            <span class="ink-display text-lead text-ink">General</span>
           </span>
-          <span class="num text-[10px] font-bold text-ink-muted">
+          <span class="num text-caption font-bold text-ink-muted">
             {generalStats.activeCount}
             {generalStats.activeCount === 1 ? 'env' : 'envs'}
           </span>
         </div>
-        <div class="flex items-center justify-between gap-1.5 pl-3.5 text-[10.5px] text-ink-muted">
+        <div
+          class="flex flex-wrap items-center justify-between gap-1.5 pl-3.5 text-note text-ink-muted"
+        >
           <span>Everyday &amp; savings</span>
           {#if generalStats.overspentCount > 0}
             <span
-              class="num rounded-[1.5px] bg-negative-soft px-1 py-[0.5px] text-[9.5px] font-bold text-negative"
+              class="num rounded-[1.5px] bg-negative-soft px-1 py-[0.5px] text-caption font-bold text-negative"
             >
               {generalStats.overspentCount} overspent
             </span>
           {:else if generalStats.underfundedCount > 0}
             <span
-              class="num rounded-[1.5px] bg-warning-soft px-1 py-[0.5px] text-[9.5px] font-bold text-warning"
+              class="num rounded-[1.5px] bg-warning-soft px-1 py-[0.5px] text-caption font-bold text-warning"
             >
               {generalStats.underfundedCount} underfunded
             </span>
@@ -160,7 +162,7 @@
     <!-- Active Projects -->
     <div>
       <div
-        class="mb-1 flex items-center justify-between px-1.5 text-[9.5px] font-bold uppercase tracking-[0.08em] text-ink-muted"
+        class="mb-1 flex items-center justify-between px-1.5 text-caption font-bold uppercase tracking-[0.08em] text-ink-muted"
       >
         <span>Active Projects</span>
         <span class="num">{activeProjects.length}</span>
@@ -168,7 +170,7 @@
 
       {#if activeProjects.length === 0}
         <div
-          class="rounded-[2px] border border-dashed border-border px-2.5 py-2 text-[11px] text-ink-muted"
+          class="rounded-[2px] border border-dashed border-border px-2.5 py-2 text-note text-ink-muted"
         >
           No active projects.
         </div>
@@ -192,19 +194,19 @@
                   <span
                     class="h-[6px] w-[6px] shrink-0 rounded-[1px] {healthDotClass(stats.health)}"
                   ></span>
-                  <span class="truncate text-[12px] font-bold text-ink">{proj.name}</span>
+                  <span class="wrap-anywhere text-body font-bold text-ink">{proj.name}</span>
                 </span>
                 <span
-                  class="num shrink-0 rounded-[1.5px] border border-positive/40 bg-positive-soft px-1 py-[0.5px] text-[9px] font-bold uppercase tracking-[0.05em] text-positive"
+                  class="num shrink-0 rounded-[1.5px] border border-positive/40 bg-positive-soft px-1 py-[0.5px] text-stamp font-bold uppercase tracking-[0.05em] text-positive"
                 >
                   Active
                 </span>
               </div>
 
               <div
-                class="flex items-center justify-between gap-1.5 pl-3.5 text-[10px] text-ink-muted"
+                class="flex flex-wrap items-center justify-between gap-1.5 pl-3.5 text-caption text-ink-muted"
               >
-                <span class="num truncate">{dateLabel ?? 'Open dates'}</span>
+                <span class="num">{dateLabel ?? 'Open dates'}</span>
                 {#if stats.overspentCount > 0}
                   <span class="num shrink-0 font-bold text-negative">
                     {stats.overspentCount} over
@@ -233,7 +235,7 @@
           data-testid="toggle-closed-projects"
           aria-expanded={showClosedList}
           onclick={() => (closedExpanded = !showClosedList)}
-          class="flex w-full items-center justify-between rounded-[1.5px] px-1.5 py-1 text-[9.5px] font-bold uppercase tracking-[0.08em] text-ink-muted hover:bg-surface-hover hover:text-ink"
+          class="flex w-full items-center justify-between rounded-[1.5px] px-1.5 py-1 text-caption font-bold uppercase tracking-[0.08em] text-ink-muted hover:bg-surface-hover hover:text-ink"
         >
           <span class="flex items-center gap-1">
             <Icon
@@ -266,18 +268,18 @@
                     <span
                       class="h-[6px] w-[6px] shrink-0 rounded-[1px] {healthDotClass(stats.health)}"
                     ></span>
-                    <span class="truncate text-[11.5px] font-bold text-ink-secondary">
+                    <span class="wrap-anywhere text-compact font-bold text-ink-secondary">
                       {proj.name}
                     </span>
                   </span>
                   <span
-                    class="num shrink-0 rounded-[1.5px] border border-border-strong bg-surface-subtle px-1 py-[0.5px] text-[8.5px] font-bold uppercase tracking-[0.05em] text-ink-muted"
+                    class="num shrink-0 rounded-[1.5px] border border-border-strong bg-surface-subtle px-1 py-[0.5px] text-stamp font-bold uppercase tracking-[0.05em] text-ink-muted"
                   >
                     {proj.status}
                   </span>
                 </div>
                 {#if dateLabel}
-                  <div class="num truncate pl-3.5 text-[10px] text-ink-muted">
+                  <div class="num pl-3.5 text-caption text-ink-muted">
                     {dateLabel}
                   </div>
                 {/if}

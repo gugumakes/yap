@@ -191,11 +191,11 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="git-branch" size={15} class="text-accent" />
-      <h2 class="ink-display text-[15px] text-ink">Git Backup &amp; Sync</h2>
+      <h2 class="ink-display text-amount text-ink">Git Backup &amp; Sync</h2>
       {#if status}
         <span
           data-testid="git-phase-pill"
-          class="num rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] {status.phase ===
+          class="num rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] {status.phase ===
           'diverged-conflict'
             ? 'border-negative/60 bg-negative-soft text-negative'
             : status.phase === 'diverged-mergeable' ||
@@ -219,7 +219,7 @@
         disabled={busy}
         onclick={() => void ledger.refreshGitBackupStatus()}
         data-testid="git-refresh-btn"
-        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
       >
         <Icon name="refresh" size={11.5} class={busy ? 'animate-spin' : ''} />
         <span>Refresh</span>
@@ -236,7 +236,7 @@
   </div>
 
   <!-- Body -->
-  <div class="flex-1 space-y-4 overflow-y-auto bg-slip px-5 py-4 text-[12px]">
+  <div class="flex-1 space-y-4 overflow-y-auto bg-slip px-5 py-4 text-body">
     {#if ledger.gitBackupError}
       <div
         data-testid="git-error-alert"
@@ -259,7 +259,7 @@
               ? 'Git Authentication Required (Local Editing Remains Unlocked)'
               : 'Sync Notice (Local Editing Remains Unlocked)'}
           </div>
-          <div class="num mt-0.5 break-words text-[11px] opacity-90">{status.lastError}</div>
+          <div class="num mt-0.5 break-words text-note opacity-90">{status.lastError}</div>
         </div>
       </div>
     {/if}
@@ -276,17 +276,17 @@
             <div class="flex items-start gap-2 text-warning">
               <Icon name="git-merge" size={16} class="mt-0.5 shrink-0" />
               <div>
-                <div class="text-[12.5px] font-bold text-ink">
+                <div class="text-body font-bold text-ink">
                   Diverged History · Editing Is Locked Until Resolved
                 </div>
-                <p class="mt-0.5 text-[11.5px] text-ink-secondary">
+                <p class="mt-0.5 text-compact text-ink-secondary">
                   Clean merge verified by Git &amp; YAP ledger checks — no file conflicts or
                   duplicate EntityIds were found.
                 </p>
               </div>
             </div>
             <span
-              class="num shrink-0 rounded-[1.5px] border border-positive/55 bg-positive-soft px-2 py-0.5 text-[10px] font-bold uppercase text-positive"
+              class="num shrink-0 rounded-[1.5px] border border-positive/55 bg-positive-soft px-2 py-0.5 text-caption font-bold uppercase text-positive"
             >
               Mergeable
             </span>
@@ -295,20 +295,20 @@
           {#if div && (div.localCommits.length > 0 || div.remoteCommits.length > 0)}
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
-                <div class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted">
+                <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
                   Local Ahead ({div.localAhead})
                 </div>
-                <ul class="num mt-1 space-y-0.5 text-[10.5px] text-ink-secondary">
+                <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.localCommits as c (c)}
                     <li class="truncate" title={c}>{c}</li>
                   {/each}
                 </ul>
               </div>
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
-                <div class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted">
+                <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
                   Remote Incoming ({div.remoteBehind})
                 </div>
-                <ul class="num mt-1 space-y-0.5 text-[10.5px] text-ink-secondary">
+                <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.remoteCommits as c (c)}
                     <li class="truncate" title={c}>{c}</li>
                   {/each}
@@ -323,7 +323,7 @@
               disabled={busy}
               onclick={() => void ledger.resolveGitConflict('merge')}
               data-testid="git-resolve-merge-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-40"
             >
               <Icon name="git-merge" size={12.5} />
               <span>One-Click Merge &amp; Push</span>
@@ -334,7 +334,7 @@
               disabled={busy}
               onclick={() => void ledger.resolveGitConflict('keep-local')}
               data-testid="git-resolve-keep-local-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-[11.5px] font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
             >
               <span>Keep Local</span>
             </button>
@@ -344,7 +344,7 @@
               disabled={busy}
               onclick={() => void ledger.resolveGitConflict('use-remote')}
               data-testid="git-resolve-use-remote-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-[11.5px] font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
             >
               <span>Use Remote</span>
             </button>
@@ -353,7 +353,7 @@
               type="button"
               onclick={() => void ledger.openWorkspaceInTerminal()}
               data-testid="git-open-terminal-btn"
-              class="inline-flex items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+              class="inline-flex items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
             >
               <Icon name="terminal" size={12} />
               <span>Open Terminal</span>
@@ -363,14 +363,14 @@
               type="button"
               onclick={() => void ledger.openWorkspaceInFolder()}
               data-testid="git-open-folder-btn"
-              class="inline-flex items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+              class="inline-flex items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
             >
               <Icon name="folder" size={12} />
               <span>Open Folder</span>
             </button>
           </div>
 
-          <p class="num text-[10.5px] text-ink-muted">
+          <p class="num text-note text-ink-muted">
             Lossless guarantee: YAP creates a local <code>yap-backup/*</code> branch before merging
             or switching sides, and never uses <code>git push --force</code>.
           </p>
@@ -384,16 +384,16 @@
             <div class="flex items-start gap-2 text-negative">
               <Icon name="lock" size={16} class="mt-0.5 shrink-0" />
               <div>
-                <div class="text-[12.5px] font-bold text-ink">
+                <div class="text-body font-bold text-ink">
                   Git Conflict · Editing Is Locked Until Resolved
                 </div>
-                <p class="mt-0.5 text-[11.5px] text-ink-secondary">
+                <p class="mt-0.5 text-compact text-ink-secondary">
                   {conflictKindTitle(div?.conflictKind ?? null)}
                 </p>
               </div>
             </div>
             <span
-              class="num shrink-0 rounded-[1.5px] border border-negative/55 bg-negative-soft px-2 py-0.5 text-[10px] font-bold uppercase text-negative"
+              class="num shrink-0 rounded-[1.5px] border border-negative/55 bg-negative-soft px-2 py-0.5 text-caption font-bold uppercase text-negative"
             >
               Manual / Choose Side
             </span>
@@ -404,10 +404,10 @@
               data-testid="git-conflicted-files"
               class="rounded-[1.5px] border border-negative/40 bg-paper p-2.5"
             >
-              <div class="num text-[10px] font-bold uppercase tracking-[0.05em] text-negative">
+              <div class="num text-caption font-bold uppercase tracking-[0.05em] text-negative">
                 Conflicted Files ({div.conflictedFiles.length})
               </div>
-              <ul class="num mt-1 space-y-0.5 text-[11px] text-ink">
+              <ul class="num mt-1 space-y-0.5 text-note text-ink">
                 {#each div.conflictedFiles as file (file)}
                   <li class="truncate" title={file}>{file}</li>
                 {/each}
@@ -420,10 +420,10 @@
               data-testid="git-validation-errors"
               class="rounded-[1.5px] border border-negative/40 bg-paper p-2.5"
             >
-              <div class="num text-[10px] font-bold uppercase tracking-[0.05em] text-negative">
+              <div class="num text-caption font-bold uppercase tracking-[0.05em] text-negative">
                 YAP Ledger Validation Failures ({div.validationErrors.length})
               </div>
-              <ul class="num mt-1 space-y-0.5 text-[11px] text-ink">
+              <ul class="num mt-1 space-y-0.5 text-note text-ink">
                 {#each div.validationErrors as err (err)}
                   <li class="break-words">{err}</li>
                 {/each}
@@ -434,20 +434,20 @@
           {#if div && (div.localCommits.length > 0 || div.remoteCommits.length > 0)}
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
-                <div class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted">
+                <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
                   Local Ahead ({div.localAhead})
                 </div>
-                <ul class="num mt-1 space-y-0.5 text-[10.5px] text-ink-secondary">
+                <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.localCommits as c (c)}
                     <li class="truncate" title={c}>{c}</li>
                   {/each}
                 </ul>
               </div>
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
-                <div class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted">
+                <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
                   Remote Incoming ({div.remoteBehind})
                 </div>
-                <ul class="num mt-1 space-y-0.5 text-[10.5px] text-ink-secondary">
+                <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.remoteCommits as c (c)}
                     <li class="truncate" title={c}>{c}</li>
                   {/each}
@@ -461,7 +461,7 @@
               type="button"
               onclick={() => void ledger.openWorkspaceInTerminal()}
               data-testid="git-open-terminal-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90"
             >
               <Icon name="terminal" size={12.5} />
               <span>Open Terminal</span>
@@ -471,7 +471,7 @@
               type="button"
               onclick={() => void ledger.openWorkspaceInFolder()}
               data-testid="git-open-folder-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-[11.5px] font-bold text-ink hover:bg-surface-hover"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover"
             >
               <Icon name="folder" size={12.5} />
               <span>Open Folder</span>
@@ -482,7 +482,7 @@
               disabled={busy || ledger.busy}
               onclick={() => void handleRecheck()}
               data-testid="git-recheck-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-[11.5px] font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
             >
               <Icon name="refresh" size={12} />
               <span>Re-check Status</span>
@@ -493,7 +493,7 @@
               disabled={busy}
               onclick={() => void ledger.resolveGitConflict('keep-local')}
               data-testid="git-resolve-keep-local-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
             >
               <span>Keep Local</span>
             </button>
@@ -503,13 +503,13 @@
               disabled={busy}
               onclick={() => void ledger.resolveGitConflict('use-remote')}
               data-testid="git-resolve-use-remote-btn"
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
             >
               <span>Use Remote</span>
             </button>
           </div>
 
-          <p class="num text-[10.5px] text-ink-muted">
+          <p class="num text-note text-ink-muted">
             Automatic merge is unavailable for conflicts. Resolve in your preferred Git client or
             terminal and click <strong>Re-check Status</strong>, or choose one side (a
             <code>yap-backup/*</code> branch is archived first).
@@ -521,7 +521,7 @@
     <!-- 2. Read-Only Setup & Environment Checklist -->
     <section class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3.5">
       <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <h3 class="text-[10.5px] font-bold uppercase tracking-[0.08em] text-ink-muted">
+        <h3 class="text-note font-bold uppercase tracking-[0.08em] text-ink-muted">
           Environment &amp; Repository Checklist (Read-Only)
         </h3>
         <div class="flex items-center gap-1.5">
@@ -529,7 +529,7 @@
             type="button"
             onclick={() => void ledger.openWorkspaceInTerminal()}
             data-testid="git-checklist-terminal-btn"
-            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
           >
             <Icon name="terminal" size={11} />
             <span>Open in Terminal</span>
@@ -538,7 +538,7 @@
             type="button"
             onclick={() => void ledger.openWorkspaceInFolder()}
             data-testid="git-checklist-folder-btn"
-            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+            class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
           >
             <Icon name="folder" size={11} />
             <span>Open Folder</span>
@@ -546,7 +546,7 @@
         </div>
       </div>
 
-      <div class="divide-y divide-dashed divide-border text-[11.5px]">
+      <div class="divide-y divide-dashed divide-border text-compact">
         <!-- Row 1: Git CLI -->
         <div class="flex items-center justify-between gap-3 py-2">
           <div class="flex items-center gap-2">
@@ -587,7 +587,7 @@
                 disabled={busy || (status.nestedInParentRepo && !allowNestedConfirm)}
                 onclick={() => void handleInitGit()}
                 data-testid="git-init-btn"
-                class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-2.5 py-1 text-[11px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+                class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-2.5 py-1 text-note font-bold text-slip hover:opacity-90 disabled:opacity-40"
               >
                 <Icon name="git-branch" size={11.5} />
                 <span>Initialize Git Backup</span>
@@ -600,7 +600,7 @@
           {#if status && !status.repoInitialized && status.nestedInParentRepo}
             <div
               data-testid="git-nested-repo-warning"
-              class="mt-2 rounded-[1.5px] border border-warning/55 bg-warning-soft px-2.5 py-2 text-[11px] text-warning"
+              class="mt-2 rounded-[1.5px] border border-warning/55 bg-warning-soft px-2.5 py-2 text-note text-warning"
             >
               <div class="font-bold">
                 Nested inside parent Git repository:
@@ -646,11 +646,11 @@
             <div
               class="mt-1.5 flex items-center justify-between gap-2 rounded-[1.5px] border border-border bg-slip px-2 py-1"
             >
-              <code class="num truncate text-[10.5px] text-ink-secondary">{idCmd}</code>
+              <code class="num truncate text-note text-ink-secondary">{idCmd}</code>
               <button
                 type="button"
                 onclick={() => void copyCommandHint('identity', idCmd)}
-                class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:text-ink"
+                class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
               >
                 <Icon name="copy" size={10.5} />
                 <span>{copiedHint === 'identity' ? 'Copied' : 'Copy'}</span>
@@ -691,7 +691,7 @@
             {#if hint.detachedNotice}
               <div
                 data-testid="git-detached-head-hint"
-                class="mt-1.5 text-[10.5px] font-bold text-warning"
+                class="mt-1.5 text-note font-bold text-warning"
               >
                 {hint.detachedNotice}
               </div>
@@ -703,14 +703,14 @@
               >
                 <code
                   data-testid="git-upstream-hint-cmd"
-                  class="num truncate text-[10.5px] text-ink-secondary"
+                  class="num truncate text-note text-ink-secondary"
                 >
                   {upCmd}
                 </code>
                 <button
                   type="button"
                   onclick={() => void copyCommandHint('upstream', upCmd)}
-                  class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:text-ink"
+                  class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
                 >
                   <Icon name="copy" size={10.5} />
                   <span>{copiedHint === 'upstream' ? 'Copied' : 'Copy'}</span>
@@ -725,17 +725,17 @@
     <!-- 3. Adjustable Backup & Sync Settings -->
     <section class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3.5">
       <div class="mb-3 flex items-center justify-between">
-        <h3 class="text-[10.5px] font-bold uppercase tracking-[0.08em] text-ink-muted">
+        <h3 class="text-note font-bold uppercase tracking-[0.08em] text-ink-muted">
           Backup &amp; Sync Timers
         </h3>
-        <span class="num text-[10px] text-ink-muted">.ledger-state/git-backup.json</span>
+        <span class="num text-caption text-ink-muted">.ledger-state/git-backup.json</span>
       </div>
 
       <div class="space-y-3.5">
         <label class="flex cursor-pointer items-center justify-between gap-3">
           <div>
             <div class="font-bold text-ink">Enable Git Backup &amp; Sync</div>
-            <div class="text-[11px] text-ink-muted">
+            <div class="text-note text-ink-muted">
               Run non-interactive background commits and periodic remote sync for this workspace.
             </div>
           </div>
@@ -753,10 +753,10 @@
         >
           <!-- Auto-commit debounce -->
           <div>
-            <label for="git-debounce-seconds" class="block text-[11.5px] font-bold text-ink">
+            <label for="git-debounce-seconds" class="block text-compact font-bold text-ink">
               Auto-commit debounce (seconds)
             </label>
-            <div class="mt-0.5 text-[10.5px] text-ink-muted">
+            <div class="mt-0.5 text-note text-ink-muted">
               Wait after ledger edits before committing (0 = Off, or 5–3600s).
             </div>
             <div class="mt-1.5 flex items-center gap-1.5">
@@ -768,7 +768,7 @@
                     settingsDirty = true;
                   }}
                   data-testid={`git-debounce-preset-${preset.value}`}
-                  class="num rounded-[1.5px] border px-2 py-0.5 text-[10.5px] font-bold {debounceDraft ===
+                  class="num rounded-[1.5px] border px-2 py-0.5 text-note font-bold {debounceDraft ===
                   preset.value
                     ? 'border-ink bg-ink text-slip'
                     : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
@@ -787,20 +787,20 @@
                   settingsDirty = true;
                 }}
                 data-testid="git-debounce-input"
-                class="num w-20 rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-right text-[11.5px] text-ink focus:border-accent focus:outline-none"
+                class="num w-20 rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-right text-compact text-ink focus:border-accent focus:outline-none"
               />
             </div>
             {#if debounceError}
-              <div class="mt-1 text-[10.5px] font-bold text-negative">{debounceError}</div>
+              <div class="mt-1 text-note font-bold text-negative">{debounceError}</div>
             {/if}
           </div>
 
           <!-- Auto-sync interval -->
           <div>
-            <label for="git-sync-minutes" class="block text-[11.5px] font-bold text-ink">
+            <label for="git-sync-minutes" class="block text-compact font-bold text-ink">
               Auto-sync interval (minutes)
             </label>
-            <div class="mt-0.5 text-[10.5px] text-ink-muted">
+            <div class="mt-0.5 text-note text-ink-muted">
               Periodic fetch/push check when remote is configured (0 = Off, or 1–1440m).
             </div>
             <div class="mt-1.5 flex items-center gap-1.5">
@@ -812,7 +812,7 @@
                     settingsDirty = true;
                   }}
                   data-testid={`git-interval-preset-${preset.value}`}
-                  class="num rounded-[1.5px] border px-2 py-0.5 text-[10.5px] font-bold {intervalDraft ===
+                  class="num rounded-[1.5px] border px-2 py-0.5 text-note font-bold {intervalDraft ===
                   preset.value
                     ? 'border-ink bg-ink text-slip'
                     : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
@@ -831,11 +831,11 @@
                   settingsDirty = true;
                 }}
                 data-testid="git-interval-input"
-                class="num w-20 rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-right text-[11.5px] text-ink focus:border-accent focus:outline-none"
+                class="num w-20 rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-right text-compact text-ink focus:border-accent focus:outline-none"
               />
             </div>
             {#if intervalError}
-              <div class="mt-1 text-[10.5px] font-bold text-negative">{intervalError}</div>
+              <div class="mt-1 text-note font-bold text-negative">{intervalError}</div>
             {/if}
           </div>
         </div>
@@ -845,9 +845,9 @@
 
   <!-- Footer -->
   <div
-    class="flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-border bg-paper px-5 py-3 text-[11px]"
+    class="flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-border bg-paper px-5 py-3 text-note"
   >
-    <div class="num space-y-0.5 text-[10.5px] text-ink-muted">
+    <div class="num space-y-0.5 text-note text-ink-muted">
       <div>
         Last commit: <span class="text-ink-secondary"
           >{formatTimestamp(status?.lastCommitAt ?? null)}</span
@@ -868,7 +868,7 @@
         disabled={!canSaveSettings}
         onclick={() => void handleSaveSettings()}
         data-testid="git-save-settings-btn"
-        class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
+        class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-3 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
       >
         <span>Save Settings</span>
       </button>
@@ -881,7 +881,7 @@
           status?.mutationsLocked}
         onclick={() => void ledger.syncGitBackupNow()}
         data-testid="git-sync-now-btn"
-        class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+        class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-40"
       >
         <Icon name="refresh" size={12} class={busy ? 'animate-spin' : ''} />
         <span>Sync Now</span>

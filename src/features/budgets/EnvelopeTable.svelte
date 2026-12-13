@@ -103,16 +103,14 @@
     class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-slip px-3.5 py-2.5"
   >
     <div class="flex items-center gap-2.5">
-      <h2 class="ink-display text-[14.5px] text-ink">
+      <h2 class="ink-display text-section text-ink">
         {selectedProject ? `${selectedProject} Envelopes` : 'General Envelopes'}
       </h2>
-      <span class="num text-[10.5px] text-ink-muted">
+      <span class="num text-note text-ink-muted">
         {visibleEnvelopes.length} shown
       </span>
       {#if archivedCount > 0}
-        <label
-          class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-ink-secondary"
-        >
+        <label class="inline-flex cursor-pointer items-center gap-1.5 text-note text-ink-secondary">
           <input
             type="checkbox"
             bind:checked={showArchived}
@@ -137,7 +135,7 @@
               matchAllOutflows: true,
               categories: [],
             })}
-          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-dashed border-warning/70 bg-warning-soft px-2.5 text-[10.5px] font-bold text-warning hover:border-warning disabled:opacity-40"
+          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-dashed border-warning/70 bg-warning-soft px-2.5 text-note font-bold text-warning hover:border-warning disabled:opacity-40"
         >
           <Icon name="plus" size={11} />
           <span>Create Catch-All ({catchAllCandidateCurrency})</span>
@@ -149,7 +147,7 @@
         disabled={mutationsLocked}
         data-testid="new-envelope-btn"
         onclick={() => onNewEnvelope(selectedCurrency ? { currency: selectedCurrency } : undefined)}
-        class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-ink bg-ink px-2.5 text-[11px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+        class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-ink bg-ink px-2.5 text-note font-bold text-slip hover:opacity-90 disabled:opacity-40"
       >
         <Icon name="plus" size={11.5} />
         <span>New Envelope</span>
@@ -159,15 +157,15 @@
 
   {#if groupedByCurrency.length === 0}
     <div class="px-6 py-10 text-center">
-      <p class="ink-display text-[14px] text-ink">No envelopes in this scope yet</p>
-      <p class="mt-1 text-[11.5px] text-ink-muted">
+      <p class="ink-display text-section text-ink">No envelopes in this scope yet</p>
+      <p class="mt-1 text-compact text-ink-muted">
         Create category envelopes, a pure savings reserve, or a catch-all envelope to assign funds.
       </p>
       <button
         type="button"
         disabled={mutationsLocked}
         onclick={() => onNewEnvelope(selectedCurrency ? { currency: selectedCurrency } : undefined)}
-        class="mt-3 inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+        class="mt-3 inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-40"
       >
         <Icon name="plus" size={12} />
         <span>Create First Envelope</span>
@@ -182,20 +180,20 @@
         <div
           class="accounting-double-rule flex items-center justify-between bg-surface-subtle/70 px-3.5 py-1.5"
         >
-          <span class="num text-[10.5px] font-bold uppercase tracking-[0.08em] text-ink">
+          <span class="num text-note font-bold uppercase tracking-[0.08em] text-ink">
             {currency} Envelopes ({rows.length})
           </span>
-          <span class="num text-[10px] text-ink-muted">Amounts in {currency}</span>
+          <span class="num text-caption text-ink-muted">Amounts in {currency}</span>
         </div>
 
         <div class="overflow-x-auto">
-          <table class="w-full min-w-[780px] border-collapse text-left text-[11.5px]">
+          <table class="w-full min-w-[780px] border-collapse text-left text-compact">
             <thead>
               <tr
-                class="border-b border-dashed border-border bg-paper text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                class="border-b border-dashed border-border bg-paper text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
                 <th class="px-3.5 py-2">Envelope</th>
-                <th class="px-2.5 py-2">Cadence &amp; Window</th>
+                <th class="min-w-[12ch] px-2.5 py-2">Cadence &amp; Window</th>
                 <th class="px-2.5 py-2 text-right">Target</th>
                 <th class="px-2.5 py-2 text-right">Assigned</th>
                 <th class="px-2.5 py-2 text-right">Spent</th>
@@ -237,14 +235,14 @@
                       <span class="font-bold text-ink">{env.name}</span>
                       {#if env.archived}
                         <span
-                          class="num rounded-[1.5px] border border-border-strong bg-surface-subtle px-1 py-[0.5px] text-[8.5px] font-bold uppercase text-ink-muted"
+                          class="num rounded-[1.5px] border border-border-strong bg-surface-subtle px-1 py-[0.5px] text-stamp font-bold uppercase text-ink-muted"
                         >
                           Archived
                         </span>
                       {/if}
                       {#if env.cadence.kind !== 'total'}
                         <span
-                          class="num rounded-[1.5px] border px-1 py-[0.5px] text-[8.5px] font-bold uppercase {env.rollover
+                          class="num rounded-[1.5px] border px-1 py-[0.5px] text-stamp font-bold uppercase {env.rollover
                             ? 'border-border bg-paper text-ink-muted'
                             : 'border-exchange/40 bg-exchange-soft text-exchange'}"
                         >
@@ -256,20 +254,20 @@
                     <div class="mt-1 flex flex-wrap items-center gap-1">
                       {#if env.matchAllOutflows}
                         <span
-                          class="rounded-[1.5px] border border-dashed border-accent/55 bg-accent-soft px-1.5 py-[0.5px] text-[9.5px] font-bold text-accent"
+                          class="rounded-[1.5px] border border-dashed border-accent/55 bg-accent-soft px-1.5 py-[0.5px] text-caption font-bold text-accent"
                         >
                           All Scope Outflows
                         </span>
                       {:else if env.categories.length === 0}
                         <span
-                          class="rounded-[1.5px] border border-positive/40 bg-positive-soft px-1.5 py-[0.5px] text-[9.5px] font-bold text-positive"
+                          class="rounded-[1.5px] border border-positive/40 bg-positive-soft px-1.5 py-[0.5px] text-caption font-bold text-positive"
                         >
                           Pure Savings
                         </span>
                       {:else}
                         {#each env.categories as cat (cat)}
                           <span
-                            class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[0.5px] text-[9.5px] text-ink-secondary"
+                            class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[0.5px] text-caption text-ink-secondary"
                           >
                             {cat}
                           </span>
@@ -280,15 +278,15 @@
 
                   <!-- Cadence & Window -->
                   <td class="px-2.5 py-2.5 align-top">
-                    <div class="num text-[11px] font-bold text-ink">{cadenceInfo.badge}</div>
-                    <div class="num text-[10px] text-ink-muted">{cadenceInfo.windowLabel}</div>
+                    <div class="num text-note font-bold text-ink">{cadenceInfo.badge}</div>
+                    <div class="num text-caption text-ink-muted">{cadenceInfo.windowLabel}</div>
                   </td>
 
                   <!-- Target & Underfunded -->
                   <td class="px-2.5 py-2.5 text-right align-top">
                     <div class="num text-ink">{fmt(env.target, env.currency)}</div>
                     {#if !env.archived && !isZeroWire(env.underfunded)}
-                      <div class="num text-[9.5px] text-warning">
+                      <div class="num text-caption text-warning">
                         Need {fmt(env.underfunded, env.currency)}
                       </div>
                     {/if}
@@ -298,19 +296,19 @@
                   <td class="px-2.5 py-2.5 text-right align-top">
                     <div class="num text-ink">{fmt(displayAssigned, env.currency)}</div>
                     {#if !isZeroWire(env.carryoverIn)}
-                      <div class="num text-[9.5px] text-ink-muted">
+                      <div class="num text-caption text-ink-muted">
                         Carry {formatAmountDisplay(env.carryoverIn, {
                           showPlus: true,
                           minDecimals: defaultDisplayDecimals(env.currency),
                         })}
                       </div>
                     {:else if !isZeroWire(env.sweptBack)}
-                      <div class="num text-[9.5px] text-exchange">
+                      <div class="num text-caption text-exchange">
                         Swept {fmt(env.sweptBack, env.currency)}
                       </div>
                     {/if}
                     {#if showLifetimeAssigned}
-                      <div class="num text-[9.5px] text-ink-muted">
+                      <div class="num text-caption text-ink-muted">
                         lifetime {fmt(env.cumulativeAssigned, env.currency)}
                       </div>
                     {/if}
@@ -327,20 +325,20 @@
                       }}
                       class="num inline-flex items-center gap-0.5 {canDrillActivity
                         ? 'text-ink-secondary underline decoration-dotted underline-offset-2 hover:text-accent'
-                        : 'cursor-default text-ink-muted/70'}"
+                        : 'cursor-default text-ink-muted'}"
                       title={canDrillActivity
                         ? 'Inspect matching transactions'
                         : 'No period activity transactions to inspect'}
                     >
                       <span>{fmt(displayActivity, env.currency)}</span>
                     </button>
-                    {#if displayActivity === null}<div class="text-[10px] text-warning">
+                    {#if displayActivity === null}<div class="text-caption text-warning">
                         {fmt(env.confirmedSpent, env.currency)} confirmed
                       </div>{/if}
                     {#if showLifetimeActivity}
                       <div
                         data-testid={`envelope-lifetime-activity-${env.id}`}
-                        class="num mt-0.5 text-[9.5px] text-ink-muted"
+                        class="num mt-0.5 text-caption text-ink-muted"
                       >
                         lifetime {fmt(env.cumulativeActivity, env.currency)}
                       </div>
@@ -350,7 +348,7 @@
                   <!-- Scheduled -->
                   <td class="px-2.5 py-2.5 text-right align-top">
                     {#if isZeroWire(env.scheduledInPeriod)}
-                      <span class="num text-ink-muted/60">0.00</span>
+                      <span class="num text-ink-muted">0.00</span>
                     {:else}
                       <span class="num font-bold text-warning">
                         {fmt(env.scheduledInPeriod, env.currency)}
@@ -363,7 +361,7 @@
                     <button
                       type="button"
                       data-testid={`envelope-payments-${env.id}`}
-                      class="text-[10.5px] font-bold text-accent hover:underline"
+                      class="text-note font-bold text-accent hover:underline"
                       onclick={() => onResolve(env)}
                     >
                       {Object.values(env.pendingCounts).reduce((a, b) => a + b, 0) || ''}
@@ -374,7 +372,7 @@
                   <td class="px-2.5 py-2.5 text-right align-top">
                     <span
                       data-testid={`envelope-available-${env.id}`}
-                      class="num inline-flex items-center rounded-[2px] border px-2 py-0.5 text-[11.5px] font-bold {isOverspent
+                      class="num inline-flex items-center rounded-[2px] border px-2 py-0.5 text-compact font-bold {isOverspent
                         ? 'border-negative/60 bg-negative-soft text-negative'
                         : isZeroAvail || env.available === null
                           ? 'border-border bg-surface-subtle text-ink-muted'
@@ -386,13 +384,15 @@
 
                   <!-- Quick Actions -->
                   <td class="px-3.5 py-2.5 text-right align-top">
-                    <div class="inline-flex flex-wrap items-center justify-end gap-1">
+                    <div
+                      class="inline-flex flex-wrap items-center justify-end gap-1 max-2xl:w-[140px]"
+                    >
                       <button
                         type="button"
                         disabled={mutationsLocked}
                         data-testid={`envelope-allocate-${env.id}`}
                         onclick={() => onAllocateEnvelope(env, isOverspent)}
-                        class="rounded-[1.5px] border px-2 py-0.5 text-[10px] font-bold disabled:opacity-40 {isOverspent
+                        class="rounded-[1.5px] border px-2 py-0.5 text-caption font-bold disabled:opacity-40 {isOverspent
                           ? 'border-negative bg-negative-soft text-negative hover:bg-negative hover:text-slip'
                           : 'border-border-strong bg-paper text-ink hover:border-ink'}"
                       >
@@ -403,7 +403,7 @@
                         type="button"
                         data-testid={`envelope-history-${env.id}`}
                         onclick={() => onOpenEnvelopeHistory(env)}
-                        class="rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+                        class="rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
                         title="Allocation history"
                       >
                         History
@@ -426,7 +426,7 @@
                         disabled={mutationsLocked}
                         data-testid={`envelope-archive-${env.id}`}
                         onclick={() => onToggleArchiveEnvelope(env)}
-                        class="rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[10px] font-bold text-ink-muted hover:border-border-strong hover:text-ink disabled:opacity-40"
+                        class="rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold text-ink-muted hover:border-border-strong hover:text-ink disabled:opacity-40"
                         title={env.archived ? 'Unarchive envelope' : 'Archive envelope'}
                       >
                         {env.archived ? 'Restore' : 'Archive'}

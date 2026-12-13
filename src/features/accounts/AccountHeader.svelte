@@ -35,11 +35,11 @@
   class="accounting-double-rule flex flex-wrap items-center justify-between gap-3 bg-paper px-4 py-2.5"
 >
   <div class="flex min-w-0 flex-col gap-0.5">
-    <div class="flex flex-wrap items-center gap-1 font-mono text-[10.5px] text-ink-muted">
+    <div class="flex flex-wrap items-center gap-1 font-mono text-note text-ink-muted">
       <button
         type="button"
         onclick={() => void ledger.setFilter({ accountPrefix: null })}
-        class="inline-flex items-center gap-0.5 rounded-[1.5px] px-1 py-0.5 text-[10.5px] font-bold text-ink-secondary hover:bg-surface-hover hover:text-ink"
+        class="inline-flex items-center gap-0.5 rounded-[1.5px] px-1 py-0.5 text-note font-bold text-ink-secondary hover:bg-surface-hover hover:text-ink"
         title="Clear account filter and show all accounts"
       >
         <Icon name="chevron-left" size={11} />
@@ -62,20 +62,20 @@
       <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(rootType)}"></span>
       {#if selfAccountInfo?.ownerEmoji}
         <span
-          class="select-none text-[16px] leading-none"
+          class="select-none text-amount leading-none"
           title="{selfAccountInfo.owner} · {accountName}"
         >
           {selfAccountInfo.ownerEmoji}
         </span>
       {/if}
       <h1
-        class="ink-display truncate text-[18px] leading-[1.15] tracking-[0.01em] text-ink"
+        class="ink-display truncate text-title leading-[1.15] tracking-[0.01em] text-ink"
         title={accountName}
       >
         {leafSegment}
       </h1>
       <span
-        class="num rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] {isFlow
+        class="num rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] {isFlow
           ? 'border-warning/55 bg-warning-soft text-warning'
           : 'border-accent/55 bg-accent-soft text-accent'}"
       >
@@ -83,21 +83,21 @@
       </span>
       {#if accountNode?.openDate}
         <span
-          class="num rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-[9.5px] text-ink-secondary"
+          class="num rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-caption text-ink-secondary"
         >
           open {accountNode.openDate}
         </span>
       {/if}
       {#if accountNode?.isClosed}
         <span
-          class="num rounded-[1.5px] border border-dashed border-negative/55 bg-negative-soft px-1.5 py-[1px] text-[9.5px] font-bold uppercase text-negative"
+          class="num rounded-[1.5px] border border-dashed border-negative/55 bg-negative-soft px-1.5 py-[1px] text-caption font-bold uppercase text-negative"
         >
           closed {accountNode.closeDate ?? ''}
         </span>
       {/if}
       {#if accountNode && accountNode.allowedCurrencies.length > 0}
         <span
-          class="num rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-[9.5px] text-ink-secondary"
+          class="num rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-caption text-ink-secondary"
         >
           {accountNode.allowedCurrencies.join(' · ')}
         </span>
@@ -107,7 +107,7 @@
 
   <div class="flex flex-wrap items-center gap-1.5">
     <div
-      class="inline-flex h-[26px] overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+      class="inline-flex h-[26px] overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
       role="group"
       aria-label="Account time range"
     >
@@ -128,7 +128,7 @@
     <button
       type="button"
       onclick={() => (showRawSign = !showRawSign)}
-      class="h-[26px] rounded-[1.5px] border px-2 text-[10.5px] font-bold {showRawSign
+      class="h-[26px] rounded-[1.5px] border px-2 text-note font-bold {showRawSign
         ? 'border-dashed border-exchange/55 bg-exchange-soft text-exchange'
         : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
       title="Toggle Display Sign vs Raw Double-Entry Sign"
@@ -141,7 +141,7 @@
         type="button"
         disabled={ledger.isMutationsLocked}
         onclick={() => ledger.openNewBalanceAssertion(accountName)}
-        class="inline-flex h-[26px] items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 text-[10.5px] font-bold text-ink hover:border-border-strong disabled:opacity-40"
+        class="inline-flex h-[26px] items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 text-note font-bold text-ink hover:border-border-strong disabled:opacity-40"
         title="Add End-of-Day Balance Assertion for {accountName}"
       >
         <Icon name="scale" size={11.5} />
@@ -153,7 +153,7 @@
       type="button"
       disabled={ledger.isMutationsLocked}
       onclick={() => ledger.openNewTransaction(ledger.getSelectedRowDate(), accountName)}
-      class="inline-flex h-[26px] items-center gap-1 rounded-[3px] border border-ink bg-ink px-2.5 text-[10.5px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+      class="inline-flex h-[26px] items-center gap-1 rounded-[3px] border border-ink bg-ink px-2.5 text-note font-bold text-slip hover:opacity-90 disabled:opacity-40"
       title="Record new entry for {accountName}"
     >
       <Icon name="plus" size={12} />

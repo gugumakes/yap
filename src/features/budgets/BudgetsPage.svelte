@@ -237,7 +237,7 @@
       {#if snapshotStale && !ledger.budgetLoading}
         <div
           data-testid="budget-stale-banner"
-          class="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-dashed border-negative/60 bg-negative-soft px-3.5 py-2.5 text-[12px] text-negative"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-dashed border-negative/60 bg-negative-soft px-3.5 py-2.5 text-body text-negative"
           role="alert"
         >
           <span class="flex items-center gap-2">
@@ -259,7 +259,7 @@
               type="button"
               data-testid="budget-stale-retry-btn"
               onclick={() => void ledger.refreshBudgetOverview()}
-              class="rounded-[1.5px] border border-negative/50 bg-slip px-2 py-0.5 text-[10.5px] font-bold text-negative"
+              class="rounded-[1.5px] border border-negative/50 bg-slip px-2 py-0.5 text-note font-bold text-negative"
             >
               Retry
             </button>
@@ -268,7 +268,7 @@
                 type="button"
                 data-testid="budget-stale-reset-date-btn"
                 onclick={() => void ledger.setBudgetAsOfDate(loadedAsOfDate ?? todayIso())}
-                class="rounded-[1.5px] border border-border-strong bg-paper px-2 py-0.5 text-[10.5px] font-bold text-ink"
+                class="rounded-[1.5px] border border-border-strong bg-paper px-2 py-0.5 text-note font-bold text-ink"
               >
                 Reset Date ({loadedAsOfDate && loadedAsOfDate !== ledger.budgetAsOfDate
                   ? loadedAsOfDate
@@ -286,10 +286,10 @@
         >
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="max-w-2xl">
-              <h2 class="ink-display text-[15.5px] text-ink">
+              <h2 class="ink-display text-amount text-ink">
                 Define Your On-Budget Cash &amp; Credit Card Boundary
               </h2>
-              <p class="mt-1 text-[11.5px] text-ink-secondary">
+              <p class="mt-1 text-compact text-ink-secondary">
                 Mark your checking accounts, cash wallets, and everyday credit cards as
                 <strong>On-Budget</strong> to populate each currency's Ready-to-Assign pool. Your accounting
                 journals remain untouched.
@@ -300,7 +300,7 @@
               disabled={dateMutationsDisabled}
               data-testid="onboarding-choose-accounts-btn"
               onclick={() => (onBudgetModalOpen = true)}
-              class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+              class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-40"
             >
               <Icon name="scale" size={12.5} />
               <span>Choose On-Budget Accounts</span>
@@ -323,7 +323,7 @@
       {#if overview}
         <div
           data-testid="budget-resolution-queue"
-          class="flex flex-wrap items-center gap-2 border-y border-border py-2 text-[11px]"
+          class="flex flex-wrap items-center gap-2 border-y border-border py-2 text-note"
         >
           <span class="mr-1 font-bold uppercase tracking-wider text-ink-muted">Payments</span>
           {#each queues as [status, label]}

@@ -49,7 +49,7 @@
     <!-- Top Category Selector + Total Readout -->
     <div class="accounting-double-rule mb-3 flex flex-wrap items-center justify-between gap-3 pb-3">
       <div
-        class="inline-flex flex-wrap overflow-hidden rounded-[1.5px] border border-border bg-slip text-[11px]"
+        class="inline-flex flex-wrap overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
         aria-label="Breakdown root category"
       >
@@ -73,8 +73,9 @@
       </div>
 
       <div class="flex items-baseline gap-2.5">
-        <span class="num text-[10px] uppercase tracking-[0.06em] text-ink-muted">{scopeLabel}</span>
-        <span class="ink-display num text-[18px] text-ink">
+        <span class="num text-caption uppercase tracking-[0.06em] text-ink-muted">{scopeLabel}</span
+        >
+        <span class="ink-display num text-title text-ink">
           {formatValuedFull(bd.root.total)}
         </span>
       </div>
@@ -114,14 +115,14 @@
         <div
           class="mb-2 flex items-center justify-between border-b border-dashed border-border pb-1.5"
         >
-          <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink">
+          <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
             CURRENCY EXPOSURE
           </span>
-          <span class="num text-[10px] text-ink-muted">{bd.displayCurrency} base</span>
+          <span class="num text-caption text-ink-muted">{bd.displayCurrency} base</span>
         </div>
 
         {#if bd.currencyExposure.length === 0}
-          <div class="py-5 text-center text-[11px] text-ink-muted">
+          <div class="py-5 text-center text-note text-ink-muted">
             No currency exposure in scope.
           </div>
         {:else}
@@ -145,7 +146,7 @@
             </div>
           {/if}
 
-          <div class="divide-y divide-dashed divide-border/75 text-[11px]">
+          <div class="divide-y divide-dashed divide-border/75 text-note">
             {#each bd.currencyExposure as exp, idx (exp.currency)}
               {@const stamp = valuationStampInfo(
                 exp.valuedTotal.status,
@@ -163,7 +164,7 @@
                     <span class="num">{exp.currency}</span>
                     {#if stamp}
                       <span
-                        class="num rounded-[1.5px] border border-dashed px-1 text-[9.5px] font-bold uppercase {stamp.tone ===
+                        class="num rounded-[1.5px] border border-dashed px-1 text-caption font-bold uppercase {stamp.tone ===
                         'negative'
                           ? 'border-negative/60 bg-negative-soft text-negative'
                           : 'border-warning/60 bg-warning-soft text-warning'}"
@@ -175,7 +176,7 @@
                   <span class="num font-bold text-ink">{formatPct(exp.sharePct)}</span>
                 </div>
 
-                <div class="mt-0.5 flex items-baseline gap-1.5 text-[10.5px] text-ink-muted">
+                <div class="mt-0.5 flex items-baseline gap-1.5 text-note text-ink-muted">
                   <span class="num">
                     {formatAmountDisplay(exp.nativeAmount, {
                       minDecimals: defaultDisplayDecimals(exp.currency),

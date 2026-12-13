@@ -33,29 +33,29 @@
 
 {#snippet balanceDisplay(list: CurrencyAmount[])}
   {#if list.length === 0}
-    <div class="ink-display num mt-1 text-[20px] text-ink-muted">0.00</div>
+    <div class="ink-display num mt-1 text-total text-ink-muted">0.00</div>
   {:else if list.length === 1}
     {@const hero = formatHeroAmount(list[0]!.amount, list[0]!.currency)}
     <div class="num mt-1 flex items-baseline">
-      {#if hero.sign}<span class="ink-display mr-0.5 text-[16px]">{hero.sign}</span>{/if}
-      <span class="ink-display text-[23px] leading-[1.05] text-ink">{hero.intPart}</span>
+      {#if hero.sign}<span class="ink-display mr-0.5 text-amount">{hero.sign}</span>{/if}
+      <span class="ink-display text-total leading-[1.05] text-ink">{hero.intPart}</span>
       {#if hero.fracPart}
-        <span class="ink-display text-[14px] text-ink-secondary">{hero.fracPart}</span>
+        <span class="ink-display text-section text-ink-secondary">{hero.fracPart}</span>
       {/if}
-      <span class="ml-1.5 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+      <span class="ml-1.5 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
         {list[0]!.currency}
       </span>
     </div>
   {:else}
     <div class="mt-1 space-y-0.5">
       {#each list.slice(0, 3) as bal (bal.currency)}
-        <div class="num flex items-baseline justify-between text-[13px] font-bold text-ink">
+        <div class="num flex items-baseline justify-between text-lead font-bold text-ink">
           <span class="ink-display"
             >{formatAmountDisplay(bal.amount, {
               minDecimals: defaultDisplayDecimals(bal.currency),
             })}</span
           >
-          <span class="text-[10px] font-bold uppercase text-ink-muted">{bal.currency}</span>
+          <span class="text-caption font-bold uppercase text-ink-muted">{bal.currency}</span>
         </div>
       {/each}
     </div>
@@ -69,7 +69,7 @@
     <!-- FLOW KPI 1: Period Spend / Income -->
     <div class="min-w-0 px-4 py-2.5">
       <div
-        class="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         <span>
           {rootType === 'expenses' ? 'Period Spend' : 'Period Income'}
@@ -79,7 +79,7 @@
       </div>
       {@render balanceDisplay(periodFinalDisplay)}
       {#if currentBalances.length > 0}
-        <div class="num mt-1 truncate text-[10.5px] text-ink-muted">
+        <div class="num mt-1 truncate text-note text-ink-muted">
           Lifetime: {formatCompactCurrencyList(currentBalances)}
         </div>
       {/if}
@@ -88,18 +88,18 @@
     <!-- FLOW KPI 2: Cadence & Offsets -->
     <div class="min-w-0 px-4 py-2.5">
       <div
-        class="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         <span>Cadence &amp; Offsets</span>
         <span class="num">{metrics.postingCount} postings</span>
       </div>
-      <div class="num mt-1.5 space-y-0.5 text-[11px]">
+      <div class="num mt-1.5 space-y-0.5 text-note">
         <div class="flex items-baseline justify-between">
           <span class="text-ink-muted">Monthly avg</span>
           <span class="font-bold text-ink">
             {metrics.monthlyAvgFormatted}
             {#if metrics.primaryCurrency}
-              <span class="text-[9.5px] text-ink-muted">{metrics.primaryCurrency}</span>
+              <span class="text-caption text-ink-muted">{metrics.primaryCurrency}</span>
             {/if}
           </span>
         </div>
@@ -121,13 +121,13 @@
     <!-- FLOW KPI 3: Top Payees (10-cell thermal tick blocks) -->
     <div class="min-w-0 px-4 py-2.5">
       <div
-        class="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         <span>Top Payees</span>
         <span class="num">Share</span>
       </div>
       {#if metrics.topPayees.length === 0}
-        <div class="mt-2 text-[11px] text-ink-muted">No payee breakdown in current window</div>
+        <div class="mt-2 text-note text-ink-muted">No payee breakdown in current window</div>
       {:else}
         <div class="mt-1.5 space-y-1">
           {#each metrics.topPayees as item (item.payee)}
@@ -136,7 +136,7 @@
               Math.round(item.sharePct / 10),
             )}
             <div
-              class="group grid grid-cols-[100px_minmax(0,1fr)_34px] items-center gap-2 text-[10.5px]"
+              class="group grid grid-cols-[100px_minmax(0,1fr)_34px] items-center gap-2 text-note"
             >
               <button
                 type="button"
@@ -169,13 +169,13 @@
     <!-- STOCK KPI 1: Current Exact Native Balance -->
     <div class="min-w-0 px-4 py-2.5">
       <div
-        class="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         <span>Current Balance (Exact Native)</span>
         <span class="num">{ledger.effectiveAsOfDate}</span>
       </div>
       {@render balanceDisplay(currentBalances)}
-      <div class="num mt-1 truncate text-[10.5px] text-ink-muted">
+      <div class="num mt-1 truncate text-note text-ink-muted">
         {#if accountNode && accountNode.children.length > 0}
           Rollup across {accountNode.children.length} sub-accounts
         {:else}
@@ -187,12 +187,12 @@
     <!-- STOCK KPI 2: Period Activity -->
     <div class="min-w-0 px-4 py-2.5">
       <div
-        class="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         <span>Period Activity ({activeRangePreset.toUpperCase()})</span>
         <span class="num">{ledger.registerTotalCount} rows</span>
       </div>
-      <div class="num mt-1.5 space-y-0.5 text-[11px]">
+      <div class="num mt-1.5 space-y-0.5 text-note">
         <div class="flex items-baseline justify-between gap-2">
           <span class="text-ink-muted">Inflow</span>
           <span class="truncate font-bold text-positive">
@@ -223,7 +223,7 @@
     <!-- STOCK KPI 3: Latest EOD Reconciliation -->
     <div class="min-w-0 px-4 py-2.5">
       <div
-        class="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         <span>EOD Reconciliation</span>
         <span class="num">{accountNode?.latestAssertion?.date ?? '--'}</span>
@@ -231,7 +231,7 @@
       {#if accountNode?.latestAssertion}
         {@const a = accountNode.latestAssertion}
         <div
-          class="num mt-1.5 inline-flex items-center rounded-[1.5px] border border-dashed px-1.5 py-0.5 text-[11.5px] font-bold uppercase {a.passed
+          class="num mt-1.5 inline-flex items-center rounded-[1.5px] border border-dashed px-1.5 py-0.5 text-compact font-bold uppercase {a.passed
             ? 'border-positive/55 bg-positive-soft text-positive'
             : 'border-negative/60 bg-negative-soft text-negative'}"
         >
@@ -241,7 +241,7 @@
             Δ {formatAmountDisplay(a.difference, { showPlus: true })} {a.currency} MISMATCH
           {/if}
         </div>
-        <div class="num mt-1 truncate text-[10px] text-ink-muted">
+        <div class="num mt-1 truncate text-caption text-ink-muted">
           Expected {formatAmountDisplay(a.expected, {
             minDecimals: defaultDisplayDecimals(a.currency),
           })}
@@ -253,12 +253,12 @@
           {/if}
         </div>
       {:else}
-        <div class="mt-1.5 text-[11.5px] text-ink-muted">No EOD assertion recorded</div>
+        <div class="mt-1.5 text-compact text-ink-muted">No EOD assertion recorded</div>
         {#if !accountNode?.isVirtual && !ledger.isMutationsLocked}
           <button
             type="button"
             onclick={() => ledger.openNewBalanceAssertion(accountName)}
-            class="mt-1 text-[10.5px] font-bold text-accent hover:underline"
+            class="mt-1 text-note font-bold text-accent hover:underline"
           >
             + Record assertion
           </button>

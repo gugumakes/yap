@@ -281,13 +281,13 @@
   onSubmit={() => void submit()}
 >
   <header class="flex items-center justify-between border-b border-border px-5 py-3">
-    <h2 class="ink-display text-lg">
+    <h2 class="ink-display text-section">
       {focus?.name ?? 'Budget payments'}
-      <span class="num text-xs text-ink-muted">{overview.asOfDate}</span>
+      <span class="num text-note text-ink-muted">{overview.asOfDate}</span>
     </h2>
     <button type="button" disabled={saving} onclick={onClose}>Close ×</button>
   </header>
-  <div class="overflow-auto p-4 text-xs">
+  <div class="overflow-auto p-4 text-note">
     {#if focus}
       <table class="num mb-4 w-full text-right">
         <thead
@@ -592,7 +592,7 @@
       </section>
     </div>
   </div>
-  <footer class="flex items-center justify-end gap-4 border-t border-border p-3 text-xs">
+  <footer class="flex items-center justify-end gap-4 border-t border-border p-3 text-note">
     <button type="button" disabled={saving} onclick={onClose}>Cancel</button>
     <button
       type="button"
@@ -607,7 +607,7 @@
 <style>
   label {
     color: var(--color-ink-secondary);
-    font-size: 11px;
+    font-size: var(--text-note);
   }
   input:not([type='checkbox']),
   select {

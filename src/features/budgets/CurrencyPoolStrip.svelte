@@ -73,18 +73,18 @@
   <!-- Top Workbench Action Bar -->
   <div class="flex flex-wrap items-center justify-between gap-2.5">
     <div class="flex flex-wrap items-baseline gap-2.5">
-      <h1 class="ink-display text-[18px] leading-tight text-ink">
+      <h1 class="ink-display text-title leading-tight text-ink">
         {selectedProject ?? 'General Budget'}
       </h1>
       <span
         data-testid="pool-strip-loaded-asof"
-        class="num text-[10.5px] uppercase tracking-[0.06em] text-ink-muted"
+        class="num text-note uppercase tracking-[0.06em] text-ink-muted"
       >
         Zero-Based Pools · as of {loadedAsOfDate ?? asOfDate}
       </span>
       {#if loading}
         <span
-          class="num rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="num rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Refreshing
         </span>
@@ -97,8 +97,7 @@
           type="button"
           data-testid="pool-filter-all"
           onclick={() => onSelectCurrency(null)}
-          class="h-[27px] rounded-[2px] border px-2.5 text-[11px] font-bold {selectedCurrency ===
-          null
+          class="h-[27px] rounded-[2px] border px-2.5 text-note font-bold {selectedCurrency === null
             ? 'border-ink bg-ink text-slip'
             : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
         >
@@ -109,7 +108,7 @@
       <div
         class="inline-flex h-[27px] items-center gap-1 rounded-[2px] border border-border bg-slip px-2"
       >
-        <span class="num text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+        <span class="num text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
           As of
         </span>
         <DateInput
@@ -119,14 +118,13 @@
           onChange={(next) => {
             if (next) onChangeAsOfDate(next);
           }}
-          inputClass="w-[104px] text-[11.5px]"
         />
         {#if asOfDate !== today}
           <button
             type="button"
             data-testid="budget-date-today-btn"
             onclick={() => onChangeAsOfDate(today)}
-            class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-[9.5px] font-bold uppercase text-ink-secondary hover:text-ink"
+            class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold uppercase text-ink-secondary hover:text-ink"
           >
             Today
           </button>
@@ -137,7 +135,7 @@
         data-testid="budget-start-control"
         class="inline-flex h-[27px] items-center gap-1 rounded-[2px] border border-border bg-slip px-2"
       >
-        <span class="num text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+        <span class="num text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
           Start
         </span>
         <DateInput
@@ -151,7 +149,6 @@
           onChange={(next) => {
             if (!mutationsLocked) onChangeBudgetStartDate(next);
           }}
-          inputClass="w-[104px] text-[11.5px]"
         />
         {#if budgetStartDate !== today}
           <button
@@ -159,7 +156,7 @@
             disabled={mutationsLocked}
             data-testid="budget-start-today-btn"
             onclick={() => onChangeBudgetStartDate(today)}
-            class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-[9.5px] font-bold uppercase text-ink-secondary hover:text-ink disabled:opacity-40"
+            class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold uppercase text-ink-secondary hover:text-ink disabled:opacity-40"
           >
             Today
           </button>
@@ -170,7 +167,7 @@
             disabled={mutationsLocked}
             data-testid="budget-start-clear-btn"
             onclick={() => onChangeBudgetStartDate(null)}
-            class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-[9.5px] font-bold uppercase text-ink-muted hover:border-border-strong hover:text-ink disabled:opacity-40"
+            class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold uppercase text-ink-muted hover:border-border-strong hover:text-ink disabled:opacity-40"
           >
             Clear
           </button>
@@ -181,7 +178,7 @@
         type="button"
         data-testid="open-on-budget-accounts-btn"
         onclick={onOpenOnBudgetAccounts}
-        class="inline-flex h-[27px] items-center gap-1.5 rounded-[2px] border border-border bg-slip px-2.5 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+        class="inline-flex h-[27px] items-center gap-1.5 rounded-[2px] border border-border bg-slip px-2.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
       >
         <Icon name="scale" size={12} />
         <span>On-Budget Accounts ({onBudgetCount})</span>
@@ -192,7 +189,7 @@
         data-testid="toggle-allocation-history-btn"
         aria-pressed={historyOpen}
         onclick={onToggleHistory}
-        class="inline-flex h-[27px] items-center gap-1.5 rounded-[2px] border px-2.5 text-[11px] font-bold {historyOpen
+        class="inline-flex h-[27px] items-center gap-1.5 rounded-[2px] border px-2.5 text-note font-bold {historyOpen
           ? 'border-accent bg-accent-soft text-accent'
           : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
       >
@@ -205,7 +202,7 @@
         disabled={mutationsLocked}
         data-testid="open-allocate-btn"
         onclick={() => onOpenAllocate(selectedCurrency ?? undefined)}
-        class="inline-flex h-[27px] items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-2.5 text-[11px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+        class="inline-flex h-[27px] items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-2.5 text-note font-bold text-slip hover:opacity-90 disabled:opacity-40"
       >
         <Icon name="arrows-exchange" size={12} />
         <span>Allocate / Move</span>
@@ -216,7 +213,7 @@
   {#if budgetStartDate !== null && effectiveAsOfDate < budgetStartDate}
     <div
       data-testid="budget-before-start-notice"
-      class="mt-2.5 flex items-center gap-2 rounded-[2px] border border-dashed border-border-strong bg-surface-subtle px-3 py-1.5 text-[11px] text-ink-secondary"
+      class="mt-2.5 flex items-center gap-2 rounded-[2px] border border-dashed border-border-strong bg-surface-subtle px-3 py-1.5 text-note text-ink-secondary"
     >
       <Icon name="calendar" size={12.5} class="shrink-0 text-ink-muted" />
       <span>
@@ -254,12 +251,12 @@
                 title={isFocused ? 'Show all currencies' : `Focus envelopes on ${pool.currency}`}
               >
                 <span
-                  class="num rounded-[1.5px] border border-ink bg-paper px-1.5 py-[1px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink"
+                  class="num rounded-[1.5px] border border-ink bg-paper px-1.5 py-[1px] text-note font-bold uppercase tracking-[0.06em] text-ink"
                 >
                   {pool.currency}
                 </span>
                 {#if isFocused}
-                  <span class="num text-[9.5px] font-bold uppercase tracking-[0.06em] text-accent">
+                  <span class="num text-caption font-bold uppercase tracking-[0.06em] text-accent">
                     Focused
                   </span>
                 {/if}
@@ -269,7 +266,7 @@
                 type="button"
                 disabled={mutationsLocked}
                 onclick={() => onOpenAllocate(pool.currency)}
-                class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+                class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
               >
                 + Assign {pool.currency}
               </button>
@@ -277,12 +274,12 @@
 
             <div class="mt-2.5 grid grid-cols-2 gap-3 border-b border-dashed border-border pb-2">
               <div>
-                <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+                <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
                   Ready to Assign
                 </div>
                 <div
                   data-testid={`pool-ready-${pool.currency}`}
-                  class="ink-display num mt-0.5 text-[16px] leading-tight {isNegativeWire(
+                  class="ink-display num mt-0.5 text-amount leading-tight {isNegativeWire(
                     pool.readyToAssign,
                   )
                     ? 'text-negative'
@@ -294,7 +291,7 @@
 
               <div class="text-right">
                 <div
-                  class="text-[9.5px] font-bold uppercase tracking-[0.06em] {isWarning
+                  class="text-caption font-bold uppercase tracking-[0.06em] {isWarning
                     ? 'text-negative'
                     : 'text-ink-muted'}"
                 >
@@ -302,7 +299,7 @@
                 </div>
                 <div
                   data-testid={`pool-reserved-${pool.currency}`}
-                  class="ink-display num mt-0.5 text-[16px] leading-tight {isWarning
+                  class="ink-display num mt-0.5 text-amount leading-tight {isWarning
                     ? 'text-negative'
                     : 'text-positive'}"
                 >
@@ -312,7 +309,7 @@
             </div>
           </div>
 
-          <div class="mt-2 space-y-1 text-[10.5px]">
+          <div class="mt-2 space-y-1 text-note">
             <div class="flex items-center justify-between text-ink-secondary">
               <span>On-Budget Cash</span>
               <span class="num font-bold text-ink">{fmt(pool.cashPool, pool.currency)}</span>
@@ -342,7 +339,7 @@
                   onclick={() =>
                     (inspectedUnbudgetedCurrency =
                       inspectedUnbudgetedCurrency === pool.currency ? null : pool.currency)}
-                  class="flex w-full items-center justify-between rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-2 py-1 text-left text-[10.5px] font-bold text-warning hover:border-warning"
+                  class="flex w-full items-center justify-between rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-2 py-1 text-left text-note font-bold text-warning hover:border-warning"
                 >
                   <span class="flex items-center gap-1">
                     <Icon name="alert-triangle" size={11.5} />
@@ -369,7 +366,7 @@
       >
         <div class="flex items-center gap-2">
           <Icon name="alert-triangle" size={13} class="text-warning" />
-          <span class="text-[11.5px] font-bold text-ink">
+          <span class="text-compact font-bold text-ink">
             Unbudgeted {inspectedPool.currency} Outflows (already reflected in Cash Pool)
           </span>
         </div>
@@ -385,15 +382,15 @@
 
       <div class="mt-2 divide-y divide-dashed divide-border">
         {#each inspectedPool.unbudgetedItems as item (`${item.project ?? ''}::${item.account}`)}
-          <div class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11.5px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-compact">
             <div class="flex min-w-0 items-center gap-2">
               <span class="num font-bold text-ink">{item.account}</span>
               <span
-                class="rounded-[1.5px] border border-border bg-paper px-1.5 py-[0.5px] text-[9.5px] font-bold text-ink-muted"
+                class="rounded-[1.5px] border border-border bg-paper px-1.5 py-[0.5px] text-caption font-bold text-ink-muted"
               >
                 {item.project ?? 'General'}
               </span>
-              <span class="num text-[10.5px] text-ink-muted">
+              <span class="num text-note text-ink-muted">
                 {item.txCount}
                 {item.txCount === 1 ? 'tx' : 'txs'}
               </span>
@@ -407,7 +404,7 @@
               <button
                 type="button"
                 onclick={() => onDrillUnbudgeted(item)}
-                class="rounded-[1.5px] border border-border bg-paper px-2 py-0.5 text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+                class="rounded-[1.5px] border border-border bg-paper px-2 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
               >
                 View Txs
               </button>
@@ -415,7 +412,7 @@
                 type="button"
                 disabled={mutationsLocked}
                 onclick={() => onCreateEnvelopeForUnbudgeted(inspectedPool.currency, item)}
-                class="rounded-[1.5px] border border-ink bg-ink px-2 py-0.5 text-[10px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+                class="rounded-[1.5px] border border-ink bg-ink px-2 py-0.5 text-caption font-bold text-slip hover:opacity-90 disabled:opacity-40"
               >
                 + Envelope
               </button>

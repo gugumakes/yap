@@ -109,7 +109,7 @@
         items={accountItems}
         placeholder="Account (e.g. Assets:Bank:CMB)"
         ariaLabel="Posting {idx + 1} account"
-        inputClass="!rounded-[1.5px] !border-transparent !bg-transparent !px-1.5 !py-0.5 !text-[12px] hover:!border-border focus:!border-accent focus:!bg-slip"
+        inputClass="!rounded-[1.5px] !border-transparent !bg-transparent !px-1.5 !py-0.5 !text-body hover:!border-border focus:!border-accent focus:!bg-slip"
         openOnFocus={false}
         stopEscapePropagation={false}
         onSelect={onAccountSelected}
@@ -129,7 +129,7 @@
         onkeydown={onAmountKeyDown}
         placeholder="0.00"
         aria-label="Posting {idx + 1} amount"
-        class="ink-display-input num w-[104px] border-0 bg-transparent px-1.5 text-right text-[14.5px] placeholder:font-normal placeholder:text-ink-muted/45 focus:outline-none {amountToneClass(
+        class="ink-display-input num w-[104px] border-0 bg-transparent px-1.5 text-right text-section placeholder:font-normal placeholder:text-ink-muted/45 focus:outline-none {amountToneClass(
           row.amount,
         )}"
       />
@@ -140,7 +140,7 @@
           items={currencyItems}
           placeholder={defaultCcy}
           ariaLabel="Posting {idx + 1} currency"
-          inputClass="num h-[28px] !rounded-none !border-0 !bg-transparent !px-0.5 !py-0 text-center !text-[10px] !font-bold uppercase tracking-[0.06em] !text-ink-muted focus:!bg-slip focus:!text-ink"
+          inputClass="num h-[28px] !rounded-none !border-0 !bg-transparent !px-0.5 !py-0 text-center !text-caption !font-bold uppercase tracking-[0.06em] !text-ink-muted focus:!bg-slip focus:!text-ink"
           openOnFocus={false}
           showAllOnOpen={true}
           limit={0}
@@ -159,7 +159,7 @@
 
   <!-- Arithmetic Expression Sum Preview (always mounted when +/- expression present) -->
   {#if expressionPreview}
-    <div class="mt-0.5 flex items-center justify-end gap-1.5 pr-1 text-[10.5px]">
+    <div class="mt-0.5 flex items-center justify-end gap-1.5 pr-1 text-note">
       {#if isActive}
         <span class="num truncate text-ink-muted">{row.amount.trim()}</span>
       {/if}
@@ -173,13 +173,13 @@
   {#if hasCollapsedSummary}
     <div
       data-testid="posting-collapsed-summary-{idx + 1}"
-      class="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 pl-3 text-[10.5px] leading-[1.35] text-ink-muted"
+      class="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 pl-3 text-note leading-[1.35] text-ink-muted"
     >
       {#if row.payee.trim()}
         <span class="truncate text-ink-secondary">@{row.payee.trim()}</span>
       {/if}
       {#each parsedRowTags as tag (tag)}
-        <span class="num rounded-[1.5px] bg-surface-subtle px-1 text-[9.5px]">#{tag}</span>
+        <span class="num rounded-[1.5px] bg-surface-subtle px-1 text-caption">#{tag}</span>
       {/each}
       {#each row.links as link (link)}
         <LinkBadge {link} size="xs" />
@@ -202,14 +202,14 @@
           <div
             class="flex min-w-0 items-center gap-0.5 rounded-[1.5px] border border-border bg-paper/55 px-1.5 py-0.5 focus-within:border-accent focus-within:bg-slip"
           >
-            <span class="shrink-0 select-none font-mono text-[10px] text-ink-muted">@</span>
+            <span class="shrink-0 select-none font-mono text-caption text-ink-muted">@</span>
             <FuzzyCombobox
               bind:value={row.payee}
               bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'payee')]}
               items={payeeItems}
               placeholder="Payee"
               ariaLabel="Posting {idx + 1} payee"
-              inputClass="!border-0 !bg-transparent !p-0 !text-[11px] !text-ink"
+              inputClass="!border-0 !bg-transparent !p-0 !text-note !text-ink"
               openOnFocus={false}
               stopEscapePropagation={false}
               onKeyDown={onRowKeyDown}
@@ -224,7 +224,7 @@
               bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'tagsInput')]}
               items={tagItems}
               placeholder="#tags (comma sep)"
-              inputClass="!border-0 !bg-transparent !p-0 !text-[11px] !text-ink"
+              inputClass="!border-0 !bg-transparent !p-0 !text-note !text-ink"
               openOnFocus={false}
               stopEscapePropagation={false}
               onKeyDown={onRowKeyDown}
@@ -239,7 +239,7 @@
             bind:value={row.memo}
             placeholder="Posting memo..."
             aria-label="Posting {idx + 1} memo"
-            class="min-w-0 flex-1 rounded-[1.5px] border border-border bg-paper/55 px-1.5 py-0.5 text-[11px] text-ink placeholder:text-ink-muted/60 focus:border-accent focus:bg-slip focus:outline-none"
+            class="min-w-0 flex-1 rounded-[1.5px] border border-border bg-paper/55 px-1.5 py-0.5 text-note text-ink placeholder:text-ink-muted/60 focus:border-accent focus:bg-slip focus:outline-none"
           />
 
           {#each row.links as link (link)}
@@ -250,7 +250,7 @@
             <button
               type="button"
               onclick={onAutoBalance}
-              class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+              class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
               title="Auto-balance this row (=)"
             >
               =

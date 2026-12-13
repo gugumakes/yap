@@ -47,14 +47,14 @@
 
 {#if variant === 'compact'}
   <nav class="flex items-center gap-1" aria-label={ariaLabel}>
-    <span class="num mr-1 text-[10.5px] text-ink-muted">
+    <span class="num mr-1 text-note text-ink-muted">
       {pageStart + 1}–{pageEnd} / {totalCount}
     </span>
     <button
       type="button"
       disabled={page <= 0}
       onclick={() => onPageChange(page - 1)}
-      class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
+      class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
     >
       Prev
     </button>
@@ -66,7 +66,7 @@
           type="button"
           onclick={() => onPageChange(token)}
           aria-current={page === token ? 'page' : undefined}
-          class="num min-w-[22px] rounded-[1.5px] border px-1 py-0.5 text-center text-[10.5px] {page ===
+          class="num min-w-[22px] rounded-[1.5px] border px-1 py-0.5 text-center text-note {page ===
           token
             ? 'border-ink bg-ink font-bold text-slip'
             : 'border-border bg-slip text-ink-secondary hover:border-border-strong'}"
@@ -79,14 +79,14 @@
       type="button"
       disabled={page >= totalPages - 1}
       onclick={() => onPageChange(page + 1)}
-      class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
+      class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
     >
       Next
     </button>
   </nav>
 {:else}
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-paper px-3.5 py-1.5 text-[11px] text-ink-secondary"
+    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-paper px-3.5 py-1.5 text-note text-ink-secondary"
     data-testid="register-pagination-bar"
   >
     <div class="flex items-center gap-2">
@@ -103,7 +103,7 @@
         type="button"
         disabled={page <= 0}
         onclick={() => onPageChange(page - 1)}
-        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
       >
         <Icon name="chevron-left" size={12} />
         <span>Prev</span>
@@ -117,7 +117,7 @@
             type="button"
             onclick={() => onPageChange(token)}
             aria-current={page === token ? 'page' : undefined}
-            class="num min-w-[24px] rounded-[1.5px] border px-1.5 py-0.5 text-center text-[11px] {page ===
+            class="num min-w-[24px] rounded-[1.5px] border px-1.5 py-0.5 text-center text-note {page ===
             token
               ? 'border-ink bg-ink font-bold text-slip'
               : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
@@ -131,7 +131,7 @@
         type="button"
         disabled={page >= totalPages - 1}
         onclick={() => onPageChange(page + 1)}
-        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
       >
         <span>Next</span>
         <Icon name="chevron-right" size={12} />

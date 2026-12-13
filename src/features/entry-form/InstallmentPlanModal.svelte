@@ -325,7 +325,7 @@
   >
     <div class="flex min-w-0 flex-1 items-center gap-2">
       <span
-        class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/55 bg-accent-soft px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-accent"
+        class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/55 bg-accent-soft px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-accent"
       >
         INSTALLMENT
       </span>
@@ -336,13 +336,13 @@
         bind:value={memoTemplate}
         oninput={syncRowMemosFromTemplate}
         placeholder={'Memo template ({i}/{n})'}
-        class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-[14px] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
+        class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-section text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
       />
     </div>
 
     <div class="flex shrink-0 items-center gap-2">
       <span
-        class="num inline-flex items-center gap-1.5 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.06em] text-positive"
+        class="num inline-flex items-center gap-1.5 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-caption font-bold uppercase tracking-[0.06em] text-positive"
       >
         <span class="h-[5px] w-[5px] rounded-[1px] bg-positive"></span>
         Cleared
@@ -380,7 +380,7 @@
       <div
         class="flex flex-col justify-center gap-1 rounded-[2px] border border-dashed border-border-strong bg-paper px-3 py-2"
       >
-        <div class="flex items-center justify-between gap-2 text-[10px] font-bold text-ink-muted">
+        <div class="flex items-center justify-between gap-2 text-caption font-bold text-ink-muted">
           <span class="inline-flex items-center gap-1.5">
             <span
               class="h-[5px] w-[5px] rounded-[1px] {rootDotClass(
@@ -391,14 +391,14 @@
             <span>{seed.target.currency}</span>
           </span>
           <span
-            class="num rounded-[1.5px] px-1.5 py-[1px] text-[10px] font-bold {seed.offsetPositive
+            class="num rounded-[1.5px] px-1.5 py-[1px] text-caption font-bold {seed.offsetPositive
               ? 'bg-positive-soft text-positive'
               : 'bg-negative-soft text-negative'}"
           >
             {fixedSignChar}{formatFixedExact(seed.absTarget, seed.minDecimals)}
           </span>
         </div>
-        <div class="num truncate text-[12px] font-bold text-ink" title={seed.target.account}>
+        <div class="num truncate text-body font-bold text-ink" title={seed.target.account}>
           {seed.target.account}
         </div>
       </div>
@@ -410,7 +410,7 @@
       <div
         class="flex flex-col justify-center gap-1 rounded-[2px] border border-border bg-paper/65 px-3 py-2 focus-within:border-accent focus-within:bg-slip"
       >
-        <div class="flex items-center justify-between gap-2 text-[10px] font-bold text-ink-muted">
+        <div class="flex items-center justify-between gap-2 text-caption font-bold text-ink-muted">
           <span class="inline-flex items-center gap-1.5">
             <span
               class="h-[5px] w-[5px] rounded-[1px] {counterpartyAccount.trim()
@@ -420,7 +420,7 @@
             <span>Counterparty *</span>
           </span>
           <span
-            class="num rounded-[1.5px] px-1.5 py-[1px] text-[10px] font-bold {seed.offsetPositive
+            class="num rounded-[1.5px] px-1.5 py-[1px] text-caption font-bold {seed.offsetPositive
               ? 'bg-negative-soft text-negative'
               : 'bg-positive-soft text-positive'}"
           >
@@ -432,7 +432,7 @@
           items={catalogItems.accounts}
           placeholder="Account..."
           ariaLabel="Counterparty account"
-          inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-[12px] !font-bold"
+          inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-body !font-bold"
           openOnFocus={true}
         />
       </div>
@@ -441,7 +441,7 @@
     <!-- Parameters Row: Periods | Pay Period | Interest / period | Interest Account -->
     <div class="grid grid-cols-1 gap-2.5 md:grid-cols-[110px_180px_145px_minmax(0,1fr)]">
       <label class="flex flex-col gap-1">
-        <span class="text-[10.5px] font-medium text-ink-muted">Periods *</span>
+        <span class="text-note font-medium text-ink-muted">Periods *</span>
         <div
           class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
         >
@@ -454,7 +454,7 @@
             value={periodsInput}
             oninput={(e) => handlePeriodsInput(e.currentTarget.value)}
             placeholder="e.g. 12"
-            class="num w-full bg-transparent text-[12.5px] font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
+            class="num w-full bg-transparent text-body font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
           />
         </div>
       </label>
@@ -468,7 +468,7 @@
       />
 
       <label class="flex flex-col gap-1">
-        <span class="text-[10.5px] font-medium text-ink-muted">Interest / period</span>
+        <span class="text-note font-medium text-ink-muted">Interest / period</span>
         <div
           class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
         >
@@ -480,14 +480,14 @@
             value={defaultInterest}
             oninput={(e) => syncDefaultInterestToRows(e.currentTarget.value)}
             placeholder="0.00"
-            class="num w-full bg-transparent text-[12.5px] font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
+            class="num w-full bg-transparent text-body font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
           />
-          <span class="num text-[10px] font-semibold text-ink-muted">{seed.target.currency}</span>
+          <span class="num text-caption font-semibold text-ink-muted">{seed.target.currency}</span>
         </div>
       </label>
 
       <div class="flex flex-col gap-1">
-        <span class="text-[10.5px] font-medium text-ink-muted">
+        <span class="text-note font-medium text-ink-muted">
           Interest Account{scheduleAnalysis.hasPositiveInterest ? ' *' : ''}
         </span>
         <div
@@ -498,7 +498,7 @@
             items={catalogItems.expenseAccounts}
             placeholder="Expenses:Interest..."
             ariaLabel="Interest account"
-            inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-[12px] !ring-0 focus:!ring-0"
+            inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-body !ring-0 focus:!ring-0"
             openOnFocus={true}
           />
         </div>
@@ -509,9 +509,9 @@
     {#if rows.length > 0}
       <div class="overflow-hidden rounded border border-border">
         <div class="max-h-[260px] overflow-y-auto">
-          <table class="w-full border-collapse text-[11.5px]">
+          <table class="w-full border-collapse text-compact">
             <thead
-              class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-[10px] font-semibold uppercase tracking-wider text-ink-muted"
+              class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-caption font-semibold uppercase tracking-wider text-ink-muted"
             >
               <tr>
                 <th class="w-12 px-2.5 py-1.5 text-left">#</th>
@@ -533,7 +533,7 @@
                       type="text"
                       aria-label="Date period {idx + 1}"
                       bind:value={row.date}
-                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-[11.5px] text-ink focus:border-border-strong focus:outline-none"
+                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-compact text-ink focus:border-border-strong focus:outline-none"
                     />
                   </td>
                   <td class="px-2.5 py-1.5">
@@ -541,7 +541,7 @@
                       type="text"
                       aria-label="Memo period {idx + 1}"
                       bind:value={row.memo}
-                      class="w-full rounded-[2px] border border-transparent bg-transparent px-1.5 py-0.5 text-[11.5px] text-ink hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
+                      class="w-full rounded-[2px] border border-transparent bg-transparent px-1.5 py-0.5 text-compact text-ink hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
                     />
                   </td>
                   <td class="px-2.5 py-1.5 text-right">
@@ -551,7 +551,7 @@
                       inputmode="decimal"
                       aria-label="Principal period {idx + 1}"
                       bind:value={row.principal}
-                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-right text-[11.5px] font-semibold text-ink focus:border-border-strong focus:outline-none"
+                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-right text-compact font-semibold text-ink focus:border-border-strong focus:outline-none"
                     />
                   </td>
                   <td class="px-2.5 py-1.5 text-right">
@@ -562,7 +562,7 @@
                       aria-label="Interest period {idx + 1}"
                       bind:value={row.interest}
                       placeholder="0.00"
-                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-right text-[11.5px] text-ink placeholder:text-ink-muted/45 focus:border-border-strong focus:outline-none"
+                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-right text-compact text-ink placeholder:text-ink-muted/45 focus:border-border-strong focus:outline-none"
                     />
                   </td>
                   <td
@@ -582,7 +582,7 @@
 
     {#if validationError}
       <div
-        class="flex items-center gap-2 rounded-[3px] border border-negative/35 bg-negative-soft px-3 py-1.5 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[3px] border border-negative/35 bg-negative-soft px-3 py-1.5 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={13} />
@@ -598,14 +598,14 @@
     <div class="flex flex-wrap items-center gap-2">
       {#if rows.length === 0}
         <span
-          class="num rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[10.5px] text-ink-muted"
+          class="num rounded-[3px] border border-border bg-surface px-2 py-0.5 text-note text-ink-muted"
         >
           {formatFixedExact(seed.absTarget, seed.minDecimals)}
           {seed.target.currency}
         </span>
       {:else if scheduleAnalysis.parseError}
         <span
-          class="inline-flex items-center gap-1 rounded-[3px] border border-negative/35 bg-negative-soft px-2 py-0.5 text-[11px] font-medium text-negative"
+          class="inline-flex items-center gap-1 rounded-[3px] border border-negative/35 bg-negative-soft px-2 py-0.5 text-note font-medium text-negative"
         >
           <Icon name="alert-octagon" size={12} />
           {scheduleAnalysis.parseError}
@@ -613,7 +613,7 @@
       {:else if scheduleAnalysis.principalBalanced}
         <span
           data-testid="installment-balance-status"
-          class="num inline-flex items-center gap-1.5 rounded-[3px] border border-positive/35 bg-positive-soft px-2 py-0.5 text-[11px] font-semibold text-positive"
+          class="num inline-flex items-center gap-1.5 rounded-[3px] border border-positive/35 bg-positive-soft px-2 py-0.5 text-note font-semibold text-positive"
         >
           <Icon name="check-circle" size={12} />
           <span
@@ -622,7 +622,7 @@
           >
         </span>
         {#if !isZeroExact(scheduleAnalysis.interestSum)}
-          <span class="num text-[11px] text-ink-secondary">
+          <span class="num text-note text-ink-secondary">
             +{formatFixedExact(scheduleAnalysis.interestSum, seed.minDecimals)} interest = {formatFixedExact(
               scheduleAnalysis.grandTotal,
               seed.minDecimals,
@@ -633,7 +633,7 @@
       {:else}
         <span
           data-testid="installment-balance-status"
-          class="num inline-flex items-center gap-1.5 rounded-[3px] border border-warning/35 bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning"
+          class="num inline-flex items-center gap-1.5 rounded-[3px] border border-warning/35 bg-warning-soft px-2 py-0.5 text-note font-semibold text-warning"
         >
           <Icon name="alert-triangle" size={12} />
           <span>Δ {formatExactDecimal(scheduleAnalysis.principalDiff)} {seed.target.currency}</span>
@@ -641,14 +641,14 @@
         <button
           type="button"
           onclick={absorbDiffIntoFirst}
-          class="rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-ink hover:border-border-strong"
+          class="rounded-[3px] border border-border bg-surface px-2 py-0.5 text-note font-medium text-ink hover:border-border-strong"
         >
           Fit #1
         </button>
         <button
           type="button"
           onclick={() => rebuildRows(parsedPeriods)}
-          class="rounded-[3px] border border-border bg-surface px-2 py-0.5 text-[10.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+          class="rounded-[3px] border border-border bg-surface px-2 py-0.5 text-note font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
         >
           Reset
         </button>
@@ -659,7 +659,7 @@
       <button
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
-        class="rounded-[3px] border border-border bg-surface px-3 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+        class="rounded-[3px] border border-border bg-surface px-3 py-1.5 text-compact font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
       >
         Cancel
       </button>
@@ -668,7 +668,7 @@
         data-testid="installment-submit-btn"
         disabled={saving || rows.length < 2 || !scheduleAnalysis.principalBalanced}
         onclick={() => void submitPlan()}
-        class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-[11.5px] font-semibold text-surface hover:opacity-90 disabled:opacity-45"
+        class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-compact font-semibold text-surface hover:opacity-90 disabled:opacity-45"
         title="Create installments ({mod}↵)"
       >
         {saving ? 'Saving...' : rows.length >= 2 ? `Create ${rows.length} Entries` : 'Create'}

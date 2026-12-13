@@ -65,7 +65,7 @@
     type="button"
     onclick={() => ledger.openGitBackupModal()}
     data-testid="git-backup-badge"
-    class="inline-flex h-7 items-center gap-1.5 rounded-[1.5px] border border-dashed px-2 text-[10px] font-bold uppercase tracking-[0.06em] {tone ===
+    class="inline-flex h-7 items-center gap-1.5 rounded-[1.5px] border border-dashed px-2 text-caption font-bold uppercase tracking-[0.06em] {tone ===
     'error'
       ? 'border-negative/60 bg-negative-soft text-negative hover:border-negative'
       : tone === 'warning'

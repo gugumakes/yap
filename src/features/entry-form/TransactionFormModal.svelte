@@ -818,7 +818,7 @@
         >
           <div class="flex items-center gap-1.5">
             <span
-              class="num shrink-0 rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.08em] {activeMode ===
+              class="num shrink-0 rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.08em] {activeMode ===
               'refund'
                 ? 'border-exchange/55 bg-exchange-soft text-exchange'
                 : activeMode === 'edit'
@@ -840,7 +840,7 @@
 
           <div class="flex items-center gap-1.5">
             <div
-              class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+              class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
             >
               <button
                 type="button"
@@ -871,7 +871,7 @@
           <div
             data-testid="unsaved-draft-guard"
             role="alert"
-            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-dashed border-negative/65 bg-negative-soft px-3 py-1.5 text-[11px] text-negative"
+            class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-dashed border-negative/65 bg-negative-soft px-3 py-1.5 text-note text-negative"
           >
             <span class="font-bold">Discard unsaved edits on this ticket?</span>
             <div class="flex shrink-0 items-center gap-1.5">
@@ -879,7 +879,7 @@
                 type="button"
                 data-testid="keep-editing-draft"
                 onclick={() => ledger.cancelDiscardDraft()}
-                class="rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-[10px] font-bold text-ink hover:bg-surface-hover"
+                class="rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-caption font-bold text-ink hover:bg-surface-hover"
               >
                 Keep Editing
               </button>
@@ -887,7 +887,7 @@
                 type="button"
                 data-testid="confirm-discard-draft"
                 onclick={() => ledger.confirmDiscardDraft()}
-                class="rounded-[1.5px] border border-negative bg-negative px-2 py-0.5 text-[10px] font-bold text-slip hover:opacity-90"
+                class="rounded-[1.5px] border border-negative bg-negative px-2 py-0.5 text-caption font-bold text-slip hover:opacity-90"
               >
                 Discard
               </button>
@@ -899,16 +899,18 @@
         {#if showJournalContextStrip}
           <div
             data-testid="drawer-date-summary"
-            class="flex shrink-0 items-center justify-between gap-2 border-b border-dashed border-border bg-accent-soft/45 px-3 py-1 text-[10.5px]"
+            class="flex shrink-0 items-center justify-between gap-2 border-b border-dashed border-border bg-accent-soft/45 px-3 py-1 text-note"
           >
-            <span class="num truncate text-ink-secondary">
+            <span class="num text-ink-secondary">
               Folio <strong class="text-ink">{date}</strong>
               {#if drawerPreview}
                 {#if drawerPreview.error}
                   · <span class="text-negative">preview unavailable</span>
                 {:else}
-                  · {drawerPreview.totalCount}
-                  {drawerPreview.totalCount === 1 ? 'entry' : 'entries'} on date
+                  <span class="inline-block"
+                    >· {drawerPreview.totalCount}
+                    {drawerPreview.totalCount === 1 ? 'entry' : 'entries'} on date</span
+                  >
                 {/if}
               {/if}
             </span>
@@ -916,7 +918,7 @@
               type="button"
               data-testid="open-in-journal-btn"
               onclick={() => ledger.navigate('transactions')}
-              class="shrink-0 rounded-[1.5px] border border-accent/55 bg-slip px-1.5 py-[1px] text-[10px] font-bold text-accent hover:border-accent"
+              class="shrink-0 rounded-[1.5px] border border-accent/55 bg-slip px-1.5 py-[1px] text-caption font-bold text-accent hover:border-accent"
             >
               Open in Journal →
             </button>
@@ -933,7 +935,7 @@
             onkeydown={handleMemoKeyDown}
             aria-label="Transaction memo"
             placeholder={memoPlaceholder}
-            class="ink-display-input w-full rounded-[1.5px] border border-transparent bg-transparent px-1 py-0.5 text-[14px] leading-[1.35] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-paper/45 focus:outline-none"
+            class="ink-display-input w-full rounded-[1.5px] border border-transparent bg-transparent px-1 py-0.5 text-section leading-[1.35] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-paper/45 focus:outline-none"
           />
         </div>
 
@@ -1001,7 +1003,7 @@
             type="button"
             onclick={() => void addPostingRow()}
             title="Add posting row"
-            class="flex w-full items-center justify-center gap-1 border-y border-dashed border-border bg-paper/55 py-1.5 text-[11px] font-bold text-ink-muted hover:bg-surface-hover hover:text-ink"
+            class="flex w-full items-center justify-center gap-1 border-y border-dashed border-border bg-paper/55 py-1.5 text-note font-bold text-ink-muted hover:bg-surface-hover hover:text-ink"
           >
             <Icon name="plus" size={11.5} />
             Add Row
@@ -1010,10 +1012,10 @@
           <!-- Carbon-Copy Blue Dashed Exchange Trading Legs Box -->
           {#if kind === 'exchange' && balanceAnalysis.tradingLegs.length > 0 && showTradingPreview}
             <div
-              class="m-2.5 rounded-[2px] border border-dashed border-exchange/60 bg-exchange-soft/55 px-3 py-2 text-[11px] text-exchange"
+              class="m-2.5 rounded-[2px] border border-dashed border-exchange/60 bg-exchange-soft/55 px-3 py-2 text-note text-exchange"
             >
               <div
-                class="mb-1 flex items-center justify-between border-b border-dashed border-exchange/35 pb-1 text-[9.5px] font-bold uppercase tracking-[0.06em]"
+                class="mb-1 flex items-center justify-between border-b border-dashed border-exchange/35 pb-1 text-caption font-bold uppercase tracking-[0.06em]"
               >
                 <span>AUTO TRADING LEGS</span>
                 {#if balanceAnalysis.referenceRatio}
@@ -1036,7 +1038,7 @@
 
           {#if validationError}
             <div
-              class="m-2.5 flex items-start gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-2 text-[11px] text-negative"
+              class="m-2.5 flex items-start gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-2 text-note text-negative"
               role="alert"
             >
               <Icon name="alert-octagon" size={13} class="mt-0.5 shrink-0" />
@@ -1051,14 +1053,14 @@
             <div class="flex min-w-0 flex-wrap items-center gap-1.5">
               {#if balanceAnalysis.overflowMessage}
                 <span
-                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-[10.5px] font-bold text-negative"
+                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-note font-bold text-negative"
                 >
                   <Icon name="alert-octagon" size={11.5} />
                   <span class="truncate">{balanceAnalysis.overflowMessage}</span>
                 </span>
               {:else if balanceAnalysis.invalidRows.length > 0}
                 <span
-                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-[10.5px] font-bold text-negative"
+                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-0.5 text-note font-bold text-negative"
                 >
                   <Icon name="alert-octagon" size={11.5} />
                   <span class="truncate">
@@ -1070,7 +1072,7 @@
                 {#if balanceAnalysis.isBalancedStandard}
                   <span
                     data-testid="tx-balance-status"
-                    class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-[10.5px] font-bold text-positive"
+                    class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-note font-bold text-positive"
                     title="Balanced · Every currency sums strictly to 0"
                   >
                     <Icon name="check-circle" size={11.5} />
@@ -1079,7 +1081,7 @@
                 {:else if balanceAnalysis.nonZero.length > 0}
                   <span
                     data-testid="tx-balance-status"
-                    class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-2 py-0.5 text-[10.5px] font-bold text-warning"
+                    class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-2 py-0.5 text-note font-bold text-warning"
                   >
                     <Icon name="alert-triangle" size={11.5} />
                     <span class="num">
@@ -1094,7 +1096,7 @@
                 {:else}
                   <span
                     data-testid="tx-balance-status"
-                    class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-2 py-0.5 text-[10px] text-ink-muted"
+                    class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-2 py-0.5 text-caption text-ink-muted"
                   >
                     Enter amounts
                   </span>
@@ -1102,7 +1104,7 @@
               {:else}
                 <div
                   data-testid="tx-balance-status"
-                  class="inline-flex flex-wrap items-center gap-1 rounded-[1.5px] border border-dashed px-2 py-0.5 text-[10.5px] font-bold {balanceAnalysis.isValidExchange
+                  class="inline-flex flex-wrap items-center gap-1 rounded-[1.5px] border border-dashed px-2 py-0.5 text-note font-bold {balanceAnalysis.isValidExchange
                     ? 'border-exchange/55 bg-exchange-soft text-exchange'
                     : 'border-warning/60 bg-warning-soft text-warning'}"
                 >
@@ -1118,7 +1120,7 @@
                       <button
                         type="button"
                         onclick={() => (showTradingPreview = !showTradingPreview)}
-                        class="inline-flex items-center gap-0.5 rounded-[1.5px] border border-exchange/40 bg-slip px-1 text-[9.5px] font-bold text-exchange"
+                        class="inline-flex items-center gap-0.5 rounded-[1.5px] border border-exchange/40 bg-slip px-1 text-caption font-bold text-exchange"
                       >
                         {balanceAnalysis.tradingLegs.length} trading
                         <Icon
@@ -1137,7 +1139,7 @@
             <!-- Decorative Ticket Barcode + Optional Entity ID -->
             <div class="ml-auto flex shrink-0 items-center gap-2">
               {#if editingId}
-                <span class="num text-[10px] text-ink-muted">
+                <span class="num text-caption text-ink-muted">
                   id {editingId}
                 </span>
               {/if}
@@ -1177,10 +1179,10 @@
           class="h-[6px] w-[6px] rounded-[1px] bg-[#4ec493] shadow-[0_0_5px_rgba(78,196,147,0.65)] {ledPulseClass}"
           aria-hidden="true"
         ></span>
-        <span class="num text-[10px] font-bold uppercase tracking-[0.14em] text-[#efe9dc]">
+        <span class="num text-caption font-bold uppercase tracking-[0.14em] text-[#efe9dc]">
           NO.80 PRESS
         </span>
-        <span class="num text-[9.5px] uppercase tracking-[0.06em] text-[#8f8679]">
+        <span class="num text-caption uppercase tracking-[0.06em] text-[#8f8679]">
           · DOUBLE-ENTRY TICKET
         </span>
       </div>
@@ -1201,7 +1203,7 @@
       <button
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
-        class="rounded-[2px] border border-bezel-edge bg-[#292724] px-2.5 py-1 text-[11px] font-bold text-[#cfc7b8] hover:border-[#524c44] hover:text-[#efe9dc]"
+        class="rounded-[2px] border border-bezel-edge bg-[#292724] px-2.5 py-1 text-note font-bold text-[#cfc7b8] hover:border-[#524c44] hover:text-[#efe9dc]"
       >
         Cancel
       </button>
@@ -1212,7 +1214,7 @@
             type="button"
             disabled={saving}
             onclick={() => void submitForm(true)}
-            class="inline-flex items-center gap-1 rounded-[2px] border border-[#595249] bg-[#312e29] px-2.5 py-1 text-[11px] font-bold text-[#f4efe4] hover:border-[#787064] hover:bg-[#3b3731] disabled:opacity-50"
+            class="inline-flex items-center gap-1 rounded-[2px] border border-[#595249] bg-[#312e29] px-2.5 py-1 text-note font-bold text-[#f4efe4] hover:border-[#787064] hover:bg-[#3b3731] disabled:opacity-50"
             title="Tear off, paste into ledger, and feed next blank slip immediately (⇧{mod}↵)"
           >
             <span>Save &amp; New</span>
@@ -1222,7 +1224,7 @@
           type="button"
           disabled={saving}
           onclick={() => void submitForm(false)}
-          class="inline-flex items-center gap-1.5 rounded-[3px] border border-slip bg-slip px-3 py-1 text-[11px] font-bold text-ink hover:bg-paper disabled:opacity-50"
+          class="inline-flex items-center gap-1.5 rounded-[3px] border border-slip bg-slip px-3 py-1 text-note font-bold text-ink hover:bg-paper disabled:opacity-50"
           title="Tear off, paste into ledger, and retract printer ({mod}↵)"
         >
           <Icon name="scissors" size={11.5} />

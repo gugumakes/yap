@@ -86,19 +86,21 @@ macOS 原生自带 `STFangsong`，Windows 原生自带 `FangSong` 与 `FangSong_
 
 ### 排版等级表
 
+字号集中在 `src/app.css` 的 Tailwind `@theme` 中。正文默认使用 `text-body`，紧凑表格使用 `text-compact`，附注、表头和印章分别使用 `text-note`、`text-caption` 和 `text-stamp`。根元素保留 `12.5px` 作为间距基准。
+
 | 等级              | 适用场景                                | 字体栈               | 字号                  | 字重                   | 行高                  | 字距                | 允许 `--ink-bleed` |
 | ----------------- | --------------------------------------- | -------------------- | --------------------- | ---------------------- | --------------------- | ------------------- | ------------------ |
-| T1 结总大数字     | Dashboard 净资产主金额                  | `--font-ink-display` | `30px`（小数 `19px`） | `400`                  | `1.05`                | `0.01em`（仅数字）  | 允许               |
-| T2 页眉日期与页题 | 日活页日期、单账户页 `h1`               | `--font-ink-display` | `18px~19px`           | `400`                  | `1.15`                | `0.01em`            | 允许               |
-| T3 凭条标题       | 凭条摘要、POS 抬头备注                  | `--font-ink-display` | `13.5px~14.5px`       | 中文 `600`，拉丁 `400` | `1.35`                | `0`                 | 允许               |
-| T4 分录金额       | 凭条金额、POS 金额框、汇率值            | `--font-ink-display` | `13px~16px`           | `400`                  | `1.1`                 | `0`                 | 仅展示态允许       |
-| T5 账簿正文       | 账户路径、表格行、输入框、页签          | `--font-ink-mono`    | `12px~12.5px`         | `400` 或激活 `700`     | `1.45`（中文 `1.55`） | `0`                 | 禁止               |
-| T6 附注元信息     | `@payee`、`#tag`、分录备注、公式预览    | `--font-ink-mono`    | `10.5px~11px`         | `400`                  | `1.4`                 | `0`                 | 禁止               |
-| T7 印章与坐标刻度 | `FX`/`NEW`/`EOD PASS`、坐标轴、`№ 0134` | `--font-ink-mono`    | `9.5px~10px`          | 印章 `700`，刻度 `400` | `1.2`                 | 纯拉丁大写 `0.06em` | 禁止               |
+| T1 结总大数字     | Dashboard 净资产主金额                  | `--font-ink-display` | `34px`（小数 `22px`）     | `400`                  | `1.05`                | `0.01em`（仅数字）  | 允许               |
+| T2 页眉日期与页题 | 日活页日期、单账户页 `h1`               | `--font-ink-display` | `22px`                | `400`                  | `1.15`                | `0.01em`            | 允许               |
+| T3 凭条标题       | 凭条摘要、POS 抬头备注                  | `--font-ink-display` | `16px~17px`           | 中文 `600`，拉丁 `400` | `1.35`                | `0`                 | 允许               |
+| T4 分录金额       | 凭条金额、POS 金额框、汇率值            | `--font-ink-display` | `16px~19px`           | `400`                  | `1.1`                 | `0`                 | 仅展示态允许       |
+| T5 账簿正文       | 账户路径、表格行、输入框、页签          | `--font-ink-mono`    | `14px~15px`           | `400` 或激活 `700`     | `1.45`（中文 `1.55`） | `0`                 | 禁止               |
+| T6 附注元信息     | `@payee`、`#tag`、分录备注、公式预览    | `--font-ink-mono`    | `13px`                | `400`                  | `1.4`                 | `0`                 | 禁止               |
+| T7 印章与坐标刻度 | `FX`/`NEW`/`EOD PASS`、坐标轴、`№ 0134` | `--font-ink-mono`    | `11px~12px`           | 印章 `700`，刻度 `400` | `1.2`                 | 纯拉丁大写 `0.06em` | 禁止               |
 
 ### 排版约束
 
-- `Special Elite` 的最小字号为 `12px`。所有 `9.5px~11px` 的印章、角标和图表坐标轴一律用 `Courier Prime`，避免小字号出现油墨糊边。
+- `Special Elite` 的最小字号为 `12px`。所有 `11px~13px` 的印章、角标和图表坐标轴一律用 `Courier Prime`，避免小字号出现油墨糊边。
 - 中文文本禁止负 `letter-spacing`。数字列统一带 `.num`（`font-variant-numeric: tabular-nums`），数值右对齐、文本标签左对齐。
 - 禁止在等宽列中用 `Cutive Mono`，它在 Chromium 下遇到中文与 `·`/`✓` 时容易触发回退斜体。
 
@@ -181,7 +183,7 @@ macOS 原生自带 `STFangsong`，Windows 原生自带 `FangSong` 与 `FangSong_
   - 保留当前页面作为背景并加轻量点按关闭暗幕（`bg-black/15`），凭条顶部显示一行目标日期条目摘要与 `Open in Journal →` 按钮，点击后保留全部未保存草稿无缝切入流水页。
 - **双层凭条与焦点行渐进展开（容纳复杂复式字段）**：
   - 顶部依次为状态控制条（`NEW/EDIT/DUP/REFUND`、`Standard / Exchange`、`Cleared / Pending`）、大号油墨备注栏、单行 `YYYY-MM-DD` 日期分段输入与 `Project + Tx Tags` 条。
-  - 每条分录采用双层结构：主行固定显示 `5px 墨点` + 可选所有者 emoji + 账户自动补全框 + 右对齐大号金额框与币种选择框；非焦点分录将已填写的 `@payee`、`#tags`、分录备注、链接或算术公式折叠成 `10.5px` 浅墨摘要；当前焦点分录通过 CSS `grid-template-rows: 0fr -> 1fr` 原地展开（输入控件始终保留在 DOM 中，确保键盘 `Tab` 与 `ArrowUp`/`ArrowDown` 跨行顺畅通行）。
+  - 每条分录采用双层结构：主行固定显示 `5px 墨点` + 可选所有者 emoji + 账户自动补全框 + 右对齐大号金额框与币种选择框；非焦点分录将已填写的 `@payee`、`#tags`、分录备注、链接或算术公式折叠成 `13px` 浅墨摘要；当前焦点分录通过 CSS `grid-template-rows: 0fr -> 1fr` 原地展开（输入控件始终保留在 DOM 中，确保键盘 `Tab` 与 `ArrowUp`/`ArrowDown` 跨行顺畅通行）。
   - `Exchange` 模式下，系统自动生成的 `Equity:Trading:<CCY>` 展示在分录区下方的复写蓝虚线框内，附参考汇率与折叠切换。
   - 纸尾以双下划线引出校验和状态（`Balanced`、`Δ ...` 或 `Exchange Mode`）、交易 ID 与装饰条码，紧接底座出纸槽。
 
@@ -189,7 +191,7 @@ macOS 原生自带 `STFangsong`，Windows 原生自带 `FangSong` 与 `FangSong_
 
 Dashboard 为两栏纸面布局（`lg:grid-cols-[minmax(0,1.55fr)_300px]`），左侧是棉纸主报表，右侧是汇率热敏长带与待核对印章区。
 
-- **结总区（Zone 1）**：底边 `3px double`。左列以 `Special Elite` `30px` 显示净资产（过滤态显示过滤净影响）与 Assets/Liabilities 拆解；右列以竖向虚线分隔，展示当期 Income、Expenses、单线结总的 Net Savings 及储蓄率。
+- **结总区（Zone 1）**：底边 `3px double`。左列以 `Special Elite` `34px` 显示净资产（过滤态显示过滤净影响）与 Assets/Liabilities 拆解；右列以竖向虚线分隔，展示当期 Income、Expenses、单线结总的 Net Savings 及储蓄率。
 - **绘图仪图表（Zone 2，固定高度 `166px`）**：
   - 水平参考线用 `stroke-dasharray="2 3"`，坐标轴刻度用 `Courier Prime` `10px`。
   - 月度收支柱图：收入柱采用实心松绿直角柱（`rx="0"`）；支出柱采用 SVG `<pattern>` 45° 碳墨斜线纹配 `1px` 碳墨描边，在色盲与灰度阅读下同样清晰可辨。未手动限定起始日期时，标题栏提供 `6M | 1Y | ALL` 窗口切换与可选储蓄率折线叠加（`+ Rate`）。
@@ -219,7 +221,7 @@ Dashboard 为两栏纸面布局（`lg:grid-cols-[minmax(0,1.55fr)_300px]`），�
 #### 通用绘图仪语法
 
 - **画布容器（`ChartFrame`）**：放在棉纸主报表内（`bg-paper`），区块之间用 `border-b border-dashed border-border` 分隔；标题行左侧用 `10px` 大写粗体 `Courier Prime`（`tracking-[0.06em]`），右侧放方角 `1.5px` 分段控制器或印刷图例。
-- **坐标轴与网格**：水平辅助线用 `1px`、`var(--border-default)`、`stroke-dasharray="2 3"`；零基线用 `1px` 实线 `var(--border-strong)`；刻度标签统一 `Courier Prime` `9.5px~10px` `.num`（禁止在 `< 12px` 刻度上使用 `Special Elite`）。
+- **坐标轴与网格**：水平辅助线用 `1px`、`var(--border-default)`、`stroke-dasharray="2 3"`；零基线用 `1px` 实线 `var(--border-strong)`；刻度标签统一 `Courier Prime` `12px` `.num`（禁止在 `< 12px` 刻度上使用 `Special Elite`）。
 - **几何与标记**：所有柱体、Treemap 矩形、热力日历格子、桑基节点均用直角 `rx="0"`；折线主线宽 `1.75px`，数据点用 `5×5` 或 `6×6` 直角棉纸空心方框（`fill="var(--bg-paper)"` + `stroke-width="1.5"`），仅悬停或断言点实心高亮。
 - **热敏凭条检查器（`ChartTooltip`）**：统一使用 L2 凭条材质（`bg-slip border border-border-strong border-t-2 border-t-ink rounded-[3px] shadow-md`），经 `@floating-ui/dom` 定位并自动防裁切。内容自上而下为：标题与日期/周期、`Special Elite` 折算金额、以 `.slip-dots` 对齐的原生多币种明细列表、以及条件显示的估值审计印章。
 - **估值降级视觉语言**：所有金额图元必须忠实反映 `ValuationStatus`：
@@ -268,7 +270,7 @@ Analytics 为第 4 个顶层页面，位于 `bg-desk` 台面之上，主体为�
 
 ## 设计护栏（Do / Don't）
 
-- **Do**：`Special Elite` 只用在 `>= 12px` 的标题、日期、金额与主印章；`9.5px~11px` 细节一律用 `Courier Prime`。
+- **Do**：`Special Elite` 只用在 `>= 12px` 的标题、日期、金额与主印章；`11px~13px` 细节一律用 `Courier Prime`。
 - **Do**：POS 表单的非焦点分录折叠仅靠 CSS 隐藏视觉高度，输入控件始终留在 DOM 内以维持跨行键盘导航。
 - **Do**：用实心松绿配 45° 碳墨斜线纹区分收支柱图，用 20 格热敏块替代常规圆角进度条。
 - **Do**：在 `VirtualRegister` 中先仲裁悬停日列的纵向滚动余量，再把纵向滚轮映射为横向翻页。

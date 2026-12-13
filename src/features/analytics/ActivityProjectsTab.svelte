@@ -46,7 +46,7 @@
             aria-label="Calendar heatmap year"
             value={act.year}
             onchange={(e) => void ledger.setAnalyticsActivityYear(Number(e.currentTarget.value))}
-            class="num rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[11px]"
+            class="num rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note"
           >
             {#each act.availableYears.includes(act.year) ? act.availableYears : [act.year, ...act.availableYears] as year (year)}
               <option value={year}>{year}</option>
@@ -77,7 +77,7 @@
     >
       {#snippet controls()}
         <div
-          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
           role="group"
           aria-label="Activity breakdown dimension"
         >
@@ -122,7 +122,7 @@
     >
       {#snippet legend()}
         <div
-          class="num flex flex-wrap items-center gap-3 text-[10px] text-ink-muted"
+          class="num flex flex-wrap items-center gap-3 text-caption text-ink-muted"
           data-testid="upcoming-legend"
         >
           <span class="inline-flex items-center gap-1">
@@ -200,7 +200,7 @@
 
       {#snippet controls()}
         <div
-          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
           role="group"
           aria-label="Upcoming runway horizon"
         >

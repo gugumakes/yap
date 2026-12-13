@@ -154,8 +154,8 @@
       class="flex items-center justify-between gap-2 border-b border-dashed border-border bg-paper px-3.5 py-2.5"
     >
       <div class="min-w-0">
-        <div class="ink-display truncate text-[14px] text-ink">Allocation Ledger</div>
-        <div class="num truncate text-[10px] text-ink-muted">
+        <div class="ink-display truncate text-section text-ink">Allocation Ledger</div>
+        <div class="num truncate text-caption text-ink-muted">
           {#if filterEnvelope}
             Envelope: {filterEnvelope.name}
           {:else if allScopes}
@@ -174,7 +174,7 @@
           <button
             type="button"
             onclick={onClearEnvelopeFilter}
-            class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:text-ink"
+            class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
           >
             Scope All
           </button>
@@ -182,7 +182,7 @@
           <button
             type="button"
             onclick={() => (allScopes = !allScopes)}
-            class="rounded-[1.5px] border px-1.5 py-0.5 text-[10px] font-bold {allScopes
+            class="rounded-[1.5px] border px-1.5 py-0.5 text-caption font-bold {allScopes
               ? 'border-accent bg-accent-soft text-accent'
               : 'border-border bg-slip text-ink-secondary hover:text-ink'}"
           >
@@ -203,7 +203,7 @@
 
     <div class="min-h-0 flex-1 overflow-y-auto p-3">
       {#each related.filter((e) => e.sweptBack && !isZeroWire(e.sweptBack)) as env (env.id)}
-        <p class="mb-2 text-[11px] text-ink-secondary">
+        <p class="mb-2 text-note text-ink-secondary">
           Period returns · {env.name} · {env.sweptBack}
           {env.currency}
         </p>
@@ -211,7 +211,7 @@
       {#each confirmed as row}
         <button
           type="button"
-          class="mb-2 block w-full border-l-2 border-accent bg-paper p-2 text-left text-[11px]"
+          class="mb-2 block w-full border-l-2 border-accent bg-paper p-2 text-left text-note"
           onclick={() => onPayment(row.transactionId)}
         >
           <strong
@@ -232,20 +232,20 @@
         <button
           type="button"
           disabled={fetchingHistory}
-          class="mb-2 text-xs underline"
+          class="mb-2 text-note underline"
           onclick={() => void loadPayments(payments.length)}>Load more confirmations</button
         >
       {/if}
       {#if loading && allocations.length === 0}
-        <div class="py-8 text-center text-[11.5px] text-ink-muted">Loading allocations...</div>
+        <div class="py-8 text-center text-compact text-ink-muted">Loading allocations...</div>
       {:else if error}
         <div
-          class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft p-2.5 text-[11px] text-negative"
+          class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft p-2.5 text-note text-negative"
         >
           {error}
         </div>
       {:else if allocations.length === 0}
-        <div class="py-8 text-center text-[11.5px] text-ink-muted">
+        <div class="py-8 text-center text-compact text-ink-muted">
           No dated allocations match this view.
         </div>
       {:else}
@@ -256,16 +256,16 @@
               class="rounded-[2px] border border-border bg-paper p-2.5"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="num text-[10.5px] font-bold text-ink-muted">{alloc.date}</span>
-                <span class="ink-display num text-[13px] text-ink">
+                <span class="num text-note font-bold text-ink-muted">{alloc.date}</span>
+                <span class="ink-display num text-lead text-ink">
                   {fmt(alloc.amount, alloc.currency)}
-                  <span class="num text-[10px] font-bold uppercase text-ink-muted">
+                  <span class="num text-caption font-bold uppercase text-ink-muted">
                     {alloc.currency}
                   </span>
                 </span>
               </div>
 
-              <div class="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-ink">
+              <div class="mt-1 flex flex-wrap items-center gap-1 text-note text-ink">
                 <span
                   class={alloc.fromEnvelope === null ? 'text-ink-secondary' : 'font-bold text-ink'}
                 >
@@ -280,7 +280,7 @@
               </div>
 
               {#if alloc.memo}
-                <div class="mt-1 text-[10.5px] text-ink-muted">{alloc.memo}</div>
+                <div class="mt-1 text-note text-ink-muted">{alloc.memo}</div>
               {/if}
 
               <div
@@ -291,7 +291,7 @@
                   disabled={mutationsLocked}
                   data-testid={`edit-allocation-${alloc.id}`}
                   onclick={() => onEditAllocation(alloc)}
-                  class="rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+                  class="rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
                 >
                   Edit
                 </button>
@@ -300,7 +300,7 @@
                   disabled={mutationsLocked}
                   data-testid={`delete-allocation-${alloc.id}`}
                   onclick={() => void handleDelete(alloc.id)}
-                  class="rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10px] font-bold text-ink-muted hover:border-negative hover:text-negative disabled:opacity-40"
+                  class="rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-caption font-bold text-ink-muted hover:border-negative hover:text-negative disabled:opacity-40"
                 >
                   Delete
                 </button>

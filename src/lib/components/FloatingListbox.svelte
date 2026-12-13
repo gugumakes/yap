@@ -53,14 +53,14 @@
       }}
       onmouseenter={() => (activeIdx = idx)}
       class="flex w-full items-center justify-between gap-2 rounded-[1.5px] px-2 text-left {compact
-        ? 'py-1 text-[11.5px]'
-        : 'py-1.5 text-[12px]'} {idx === activeIdx
+        ? 'py-1 text-compact'
+        : 'py-1.5 text-body'} {idx === activeIdx
         ? 'bg-accent-soft font-bold text-accent'
         : 'text-ink hover:bg-surface-hover'}"
     >
       <span class="truncate">{formatLabel(entry.item)}</span>
       {#if entry.item.sublabel}
-        <span class="shrink-0 text-ink-muted {compact ? 'text-[10.5px]' : 'text-[11px]'}">
+        <span class="shrink-0 text-ink-muted text-note">
           {entry.item.sublabel}
         </span>
       {/if}

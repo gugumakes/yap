@@ -228,7 +228,7 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="check-circle" size={14} class="text-positive" />
-      <h2 class="ink-display text-[15px] text-ink">Close Project: {project.name}</h2>
+      <h2 class="ink-display text-amount text-ink">Close Project: {project.name}</h2>
     </div>
     <button
       type="button"
@@ -245,7 +245,7 @@
       <div>
         <label
           for="close-proj-status"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Target Status
         </label>
@@ -253,7 +253,7 @@
           id="close-proj-status"
           bind:value={status}
           data-testid="close-project-status-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         >
           <option value="completed">Completed</option>
           <option value="archived">Archived</option>
@@ -263,7 +263,7 @@
       <div>
         <label
           for="close-proj-end-date"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Project End Date
         </label>
@@ -272,14 +272,14 @@
           type="text"
           bind:value={endDate}
           placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         />
       </div>
 
       <div>
         <label
           for="close-proj-sweep-date"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Close / Sweep Date
         </label>
@@ -289,7 +289,7 @@
           bind:value={closeDate}
           data-testid="close-project-date-input"
           placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         />
       </div>
     </div>
@@ -302,12 +302,12 @@
           data-testid="sweep-balances-checkbox"
           class="mt-0.5 accent-accent"
         />
-        <span class="text-[12px] text-ink">
+        <span class="text-body text-ink">
           <strong>
             Sweep remaining positive balances back to Ready to Assign &amp; archive project
             envelopes
           </strong>
-          <span class="mt-0.5 block text-[10.5px] text-ink-muted">
+          <span class="mt-0.5 block text-note text-ink-muted">
             Commits project status, envelope archiving, and sweep-back allocations in a single Undo
             step.
           </span>
@@ -315,18 +315,18 @@
       </label>
 
       {#each previewEnvelopes.filter((e) => Object.keys(e.pendingCounts).length > 0) as env (env.id)}
-        <p class="text-[11px] text-warning">
+        <p class="text-note text-warning">
           {env.name} · reserve retained until payments are resolved
         </p>
       {/each}
       {#if previewLoading}
-        <p data-testid="close-project-preview-loading" class="mt-2 text-[11px] text-ink-muted">
+        <p data-testid="close-project-preview-loading" class="mt-2 text-note text-ink-muted">
           Recalculating sweep preview for {closeDate.trim()}...
         </p>
       {:else if previewError}
         <div
           data-testid="close-project-preview-error"
-          class="mt-2 flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-1.5 text-[11px] text-negative"
+          class="mt-2 flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-1.5 text-note text-negative"
           role="alert"
         >
           <Icon name="alert-octagon" size={13} />
@@ -337,12 +337,12 @@
           data-testid="close-project-sweep-preview"
           class="mt-2.5 border-t border-dashed border-border pt-2"
         >
-          <div class="text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+          <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
             Remaining Positive Balances to Return (as of {closeDate.trim()})
           </div>
           <div class="mt-1.5 space-y-1">
             {#each positiveEnvelopes as env (env.id)}
-              <div class="flex items-center justify-between text-[11.5px]">
+              <div class="flex items-center justify-between text-compact">
                 <span class="text-ink">{env.name}</span>
                 <span class="num font-bold text-positive">
                   +{fmt(env.sweepable, env.currency)}
@@ -352,7 +352,7 @@
             {/each}
           </div>
           <div
-            class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-1.5 text-[11px] font-bold text-ink"
+            class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-1.5 text-note font-bold text-ink"
           >
             <span>Total Returned to Pool</span>
             <span class="num">
@@ -363,7 +363,7 @@
           </div>
         </div>
       {:else}
-        <p class="mt-2 text-[11px] text-ink-muted">
+        <p class="mt-2 text-note text-ink-muted">
           No positive envelope balances remain in this project as of {closeDate.trim()}.
         </p>
       {/if}
@@ -372,7 +372,7 @@
     {#if hasFuturePostCloseActivity && !previewLoading && !previewError}
       <div
         data-testid="close-project-future-warning"
-        class="flex items-start gap-2 rounded-[1.5px] border border-dashed border-warning/70 bg-warning-soft px-3 py-2 text-[11px] text-warning"
+        class="flex items-start gap-2 rounded-[1.5px] border border-dashed border-warning/70 bg-warning-soft px-3 py-2 text-note text-warning"
         role="status"
       >
         <Icon name="alert-triangle" size={13.5} class="mt-0.5 shrink-0" />
@@ -391,7 +391,7 @@
 
     {#if error}
       <div
-        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={14} />
@@ -406,7 +406,7 @@
     <button
       type="button"
       onclick={onClose}
-      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -415,10 +415,10 @@
       disabled={saving || previewLoading || Boolean(previewError)}
       data-testid="confirm-close-project-btn"
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
       {saving ? 'Closing...' : 'Confirm Close Project'}
-      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[9.5px] opacity-85">
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85">
         {mod}↵
       </span>
     </button>

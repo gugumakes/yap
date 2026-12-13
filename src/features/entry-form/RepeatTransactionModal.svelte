@@ -217,7 +217,7 @@
   >
     <div class="flex min-w-0 flex-1 items-center gap-2">
       <span
-        class="num shrink-0 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-positive"
+        class="num shrink-0 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-positive"
       >
         REPEAT
       </span>
@@ -228,7 +228,7 @@
         bind:value={memoTemplate}
         oninput={syncRowMemos}
         placeholder={'Memo ({i}/{n})'}
-        class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-[14px] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
+        class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-section text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
       />
     </div>
 
@@ -269,7 +269,7 @@
       {#each seed.business as p, idx (idx)}
         {@const hero = formatHeroAmount(p.amount, p.currency)}
         <div
-          class="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px] {idx ===
+          class="flex items-center justify-between gap-2 px-3 py-1.5 text-compact {idx ===
           seed.postingIndex
             ? 'bg-positive-soft/55'
             : ''}"
@@ -285,10 +285,10 @@
               <LinkBadge link={seed.link} size="sm" />
             {/if}
             {#if p.payee}
-              <span class="shrink-0 text-[10.5px] text-ink-secondary">@{p.payee}</span>
+              <span class="shrink-0 text-note text-ink-secondary">@{p.payee}</span>
             {/if}
             {#if p.memo}
-              <span class="truncate text-[10.5px] text-ink-muted">{p.memo}</span>
+              <span class="truncate text-note text-ink-muted">{p.memo}</span>
             {/if}
           </div>
           <span
@@ -299,7 +299,7 @@
                 : 'text-ink-muted'}"
           >
             {hero.sign}{hero.intPart}{hero.fracPart}
-            <span class="ml-0.5 text-[9.5px] font-semibold uppercase text-ink-muted"
+            <span class="ml-0.5 text-caption font-semibold uppercase text-ink-muted"
               >{p.currency}</span
             >
           </span>
@@ -310,7 +310,7 @@
     <!-- Parameters Row: Count | Pay Period -->
     <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[140px_minmax(0,1fr)]">
       <label class="flex flex-col gap-1">
-        <span class="text-[10.5px] font-medium text-ink-muted">Count *</span>
+        <span class="text-note font-medium text-ink-muted">Count *</span>
         <div
           class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
         >
@@ -323,7 +323,7 @@
             value={countInput}
             oninput={(e) => handleCountInput(e.currentTarget.value)}
             placeholder="e.g. 6, 12, 26"
-            class="num w-full bg-transparent text-[12.5px] font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
+            class="num w-full bg-transparent text-body font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
           />
         </div>
       </label>
@@ -340,9 +340,9 @@
     {#if rows.length > 0}
       <div class="overflow-hidden rounded border border-border">
         <div class="max-h-[260px] overflow-y-auto">
-          <table class="w-full border-collapse text-[11.5px]">
+          <table class="w-full border-collapse text-compact">
             <thead
-              class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-[10px] font-semibold uppercase tracking-wider text-ink-muted"
+              class="sticky top-0 z-10 border-b border-border bg-surface-subtle text-caption font-semibold uppercase tracking-wider text-ink-muted"
             >
               <tr>
                 <th class="w-14 px-2.5 py-1.5 text-left">#</th>
@@ -362,7 +362,7 @@
                       type="text"
                       aria-label="Date occurrence {idx + 1}"
                       bind:value={row.date}
-                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-[11.5px] text-ink focus:border-border-strong focus:outline-none"
+                      class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-compact text-ink focus:border-border-strong focus:outline-none"
                     />
                   </td>
                   <td class="px-2.5 py-1.5">
@@ -370,7 +370,7 @@
                       type="text"
                       aria-label="Memo occurrence {idx + 1}"
                       bind:value={row.memo}
-                      class="w-full rounded-[2px] border border-transparent bg-transparent px-1.5 py-0.5 text-[11.5px] text-ink hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
+                      class="w-full rounded-[2px] border border-transparent bg-transparent px-1.5 py-0.5 text-compact text-ink hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
                     />
                   </td>
                 </tr>
@@ -383,7 +383,7 @@
 
     {#if validationError}
       <div
-        class="flex items-center gap-2 rounded-[3px] border border-negative/35 bg-negative-soft px-3 py-1.5 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[3px] border border-negative/35 bg-negative-soft px-3 py-1.5 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={13} />
@@ -396,7 +396,7 @@
   <div
     class="accounting-double-rule-top flex flex-wrap items-center justify-between gap-2 bg-paper px-4 py-2.5"
   >
-    <span class="num text-[11px] text-ink-muted">
+    <span class="num text-note text-ink-muted">
       {#if rows.length > 0}
         {rows[0]!.date} → {rows[rows.length - 1]!.date}
       {:else}
@@ -408,7 +408,7 @@
       <button
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
-        class="rounded-[3px] border border-border bg-surface px-3 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
+        class="rounded-[3px] border border-border bg-surface px-3 py-1.5 text-compact font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
       >
         Cancel
       </button>
@@ -417,7 +417,7 @@
         data-testid="repeat-submit-btn"
         disabled={saving || rows.length < 1}
         onclick={() => void submitRepeat()}
-        class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-[11.5px] font-semibold text-surface hover:opacity-90 disabled:opacity-45"
+        class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-compact font-semibold text-surface hover:opacity-90 disabled:opacity-45"
         title="Create repeated entries ({mod}↵)"
       >
         {saving

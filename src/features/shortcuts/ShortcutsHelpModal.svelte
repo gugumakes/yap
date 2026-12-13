@@ -96,7 +96,7 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="keyboard" size={15} class="text-accent" />
-      <h2 class="ink-display text-[15px] text-ink">Keyboard Shortcuts</h2>
+      <h2 class="ink-display text-amount text-ink">Keyboard Shortcuts</h2>
     </div>
     <button
       type="button"
@@ -111,12 +111,12 @@
   <div class="grid flex-1 grid-cols-1 gap-3.5 overflow-y-auto bg-slip px-5 py-4 sm:grid-cols-2">
     {#each groups as group (group.title)}
       <section class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3">
-        <h3 class="mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">
+        <h3 class="mb-2 text-caption font-bold uppercase tracking-[0.08em] text-ink-muted">
           {group.title}
         </h3>
         <div class="space-y-1.5">
           {#each group.items as item (item.label)}
-            <div class="flex items-center justify-between gap-3 text-[11.5px]">
+            <div class="flex items-center justify-between gap-3 text-compact">
               <span class="text-ink-secondary">{item.label}</span>
               <span class="inline-flex shrink-0 items-center gap-1">
                 {#each item.keys as k (k)}

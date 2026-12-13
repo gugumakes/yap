@@ -83,9 +83,9 @@
     <div class="min-w-0">
       <div class="flex flex-wrap items-center gap-2">
         <Icon name="folder" size={14} class="text-ink-secondary" />
-        <h2 class="ink-display text-[16px] leading-tight text-ink">{project.name}</h2>
+        <h2 class="ink-display text-amount leading-tight text-ink">{project.name}</h2>
         <span
-          class="num rounded-[1.5px] border px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] {project.status ===
+          class="num rounded-[1.5px] border px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] {project.status ===
           'active'
             ? 'border-positive/45 bg-positive-soft text-positive'
             : 'border-border-strong bg-surface-subtle text-ink-muted'}"
@@ -93,13 +93,13 @@
           {project.status}
         </span>
         {#if project.startDate || project.endDate}
-          <span class="num text-[11px] text-ink-muted">
+          <span class="num text-note text-ink-muted">
             {project.startDate ?? 'Start'} to {project.endDate ?? 'Ongoing'}
           </span>
         {/if}
       </div>
       {#if project.description}
-        <p class="mt-1 text-[11.5px] text-ink-secondary">{project.description}</p>
+        <p class="mt-1 text-compact text-ink-secondary">{project.description}</p>
       {/if}
     </div>
 
@@ -109,7 +109,7 @@
         disabled={mutationsLocked}
         data-testid="edit-project-btn"
         onclick={onEditProject}
-        class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+        class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
       >
         <Icon name="edit" size={11.5} />
         <span>Edit &amp; Caps</span>
@@ -121,7 +121,7 @@
           disabled={mutationsLocked}
           data-testid="close-project-btn"
           onclick={onCloseProject}
-          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-border-strong bg-paper px-2.5 text-[11px] font-bold text-ink hover:border-ink hover:bg-surface-hover disabled:opacity-40"
+          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-border-strong bg-paper px-2.5 text-note font-bold text-ink hover:border-ink hover:bg-surface-hover disabled:opacity-40"
         >
           <Icon name="check-circle" size={11.5} />
           <span>Close Project</span>
@@ -132,7 +132,7 @@
           disabled={mutationsLocked}
           data-testid="reopen-project-btn"
           onclick={onReopenProject}
-          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-ink bg-ink px-2.5 text-[11px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
+          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-ink bg-ink px-2.5 text-note font-bold text-slip hover:opacity-90 disabled:opacity-40"
         >
           <Icon name="refresh" size={11.5} />
           <span>Reopen Project</span>
@@ -152,7 +152,7 @@
           data-testid={`project-cap-card-${summary.currency}`}
           class="rounded-[2px] border border-border bg-paper p-2.5"
         >
-          <div class="flex items-center justify-between gap-2 text-[11px]">
+          <div class="flex items-center justify-between gap-2 text-note">
             <span class="num font-bold uppercase tracking-[0.06em] text-ink">
               {summary.currency} Project Rollup
             </span>
@@ -172,7 +172,7 @@
 
           {#if summary.capTarget !== null}
             <div class="mt-2">
-              <div class="flex items-center justify-between text-[10.5px]">
+              <div class="flex items-center justify-between text-note">
                 <span class="text-ink-secondary">Assigned vs Cap Target</span>
                 <span class="num {capProg.exceeded ? 'font-bold text-warning' : 'text-ink'}">
                   {fmt(summary.assignedTotal, summary.currency)} / {fmt(
@@ -194,7 +194,7 @@
           {/if}
 
           <div class="mt-2">
-            <div class="flex items-center justify-between text-[10.5px]">
+            <div class="flex items-center justify-between text-note">
               <span class="text-ink-secondary">Spent vs Assigned</span>
               <span class="num {spentProg.exceeded ? 'font-bold text-negative' : 'text-ink'}">
                 {fmt(summary.activityTotal, summary.currency)} / {fmt(
@@ -215,7 +215,7 @@
           </div>
 
           {#if !isZeroWire(summary.scheduledTotal) || !isZeroWire(summary.unbudgetedOutflowTotal)}
-            <div class="mt-1.5 flex flex-wrap items-center gap-3 text-[10px] text-ink-muted">
+            <div class="mt-1.5 flex flex-wrap items-center gap-3 text-caption text-ink-muted">
               {#if !isZeroWire(summary.scheduledTotal)}
                 <span class="num">
                   Scheduled: {fmt(summary.scheduledTotal, summary.currency)}

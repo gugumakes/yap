@@ -308,7 +308,7 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="arrows-exchange" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-[15px] text-ink">
+      <h2 class="ink-display text-amount text-ink">
         {isEdit ? 'Edit Budget Allocation' : 'Allocate / Move Envelope Funds'}
       </h2>
     </div>
@@ -327,7 +327,7 @@
       <div class="col-span-2">
         <label
           for="alloc-date-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Allocation Date
         </label>
@@ -338,14 +338,14 @@
           onkeydown={handleDateKeyDown}
           data-testid="allocation-date-input"
           placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12.5px] text-ink focus:border-accent focus:outline-none"
+          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         />
       </div>
 
       <div>
         <label
           for="alloc-currency-select"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Currency
         </label>
@@ -354,7 +354,7 @@
           value={currency}
           data-testid="allocation-currency-select"
           onchange={(e) => handleCurrencyChange(e.currentTarget.value)}
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12.5px] font-bold text-ink focus:border-accent focus:outline-none"
+          class="num w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body font-bold text-ink focus:border-accent focus:outline-none"
         >
           {#each availableCurrencies as ccy (ccy)}
             <option value={ccy}>{ccy}</option>
@@ -367,7 +367,7 @@
       <div>
         <label
           for="alloc-from-select"
-          class="mb-1 block text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           From Source
         </label>
@@ -375,7 +375,7 @@
           id="alloc-from-select"
           bind:value={fromValue}
           data-testid="allocation-from-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         >
           <option value={POOL_SENTINEL}>
             Ready to Assign ({currentPool
@@ -392,7 +392,7 @@
         <button
           type="button"
           onclick={swapDirection}
-          class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+          class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
           title="Swap From and To"
         >
           <Icon name="arrows-exchange" size={11} />
@@ -403,7 +403,7 @@
       <div>
         <label
           for="alloc-to-select"
-          class="mb-1 block text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="mb-1 block text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           To Destination
         </label>
@@ -411,7 +411,7 @@
           id="alloc-to-select"
           bind:value={toValue}
           data-testid="allocation-to-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         >
           <option value={POOL_SENTINEL}>Ready to Assign (Return to Pool)</option>
           {#each currencyEnvelopes as env (env.id)}
@@ -425,7 +425,7 @@
       <div class="mb-1 flex flex-wrap items-center justify-between gap-1.5">
         <label
           for="alloc-amount-input"
-          class="text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Amount ({activeCurrency})
         </label>
@@ -436,7 +436,7 @@
               type="button"
               data-testid="quick-cover-overspent-btn"
               onclick={() => (amount = deficit)}
-              class="num rounded-[1.5px] border border-negative/55 bg-negative-soft px-1.5 py-[1px] text-[10px] font-bold text-negative"
+              class="num rounded-[1.5px] border border-negative/55 bg-negative-soft px-1.5 py-[1px] text-caption font-bold text-negative"
             >
               Cover Overspent ({fmt(deficit, activeCurrency)})
             </button>
@@ -446,7 +446,7 @@
               type="button"
               data-testid="quick-fill-underfunded-btn"
               onclick={() => (amount = toEnvelopeObj.underfunded)}
-              class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-[10px] font-bold text-ink-secondary hover:text-ink"
+              class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
             >
               Fill Underfunded ({fmt(toEnvelopeObj.underfunded, activeCurrency)})
             </button>
@@ -455,7 +455,7 @@
             <button
               type="button"
               onclick={() => (amount = fromEnvelopeObj!.available!)}
-              class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-[10px] font-bold text-ink-secondary hover:text-ink"
+              class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
             >
               Sweep Available ({fmt(fromEnvelopeObj.available, activeCurrency)})
             </button>
@@ -471,14 +471,14 @@
         data-testid="allocation-amount-input"
         inputmode="decimal"
         placeholder="0.00"
-        class="ink-display-input num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-right text-[15px] text-ink focus:border-accent focus:outline-none"
+        class="ink-display-input num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-right text-amount text-ink focus:border-accent focus:outline-none"
       />
     </div>
 
     <div>
       <label
         for="alloc-memo-input"
-        class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+        class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         Memo (Optional)
       </label>
@@ -488,18 +488,18 @@
         bind:value={memo}
         data-testid="allocation-memo-input"
         placeholder="e.g. Monthly funding or rebalance"
-        class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+        class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
       />
     </div>
 
-    {#if nextPool}<div class="num text-[11px]">
+    {#if nextPool}<div class="num text-note">
         Ready after saving {fmt(nextPool.readyToAssign, activeCurrency)}
         {activeCurrency}
       </div>{/if}
     {#if liveWarning}
       <div
         data-testid="allocation-live-warning"
-        class="flex items-start gap-2 rounded-[1.5px] border border-dashed border-warning/70 bg-warning-soft px-3 py-2 text-[11px] text-warning"
+        class="flex items-start gap-2 rounded-[1.5px] border border-dashed border-warning/70 bg-warning-soft px-3 py-2 text-note text-warning"
       >
         <Icon name="alert-triangle" size={13.5} class="mt-0.5" />
         <span>{liveWarning}</span>
@@ -508,7 +508,7 @@
 
     {#if error}
       <div
-        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={14} />
@@ -523,7 +523,7 @@
     <button
       type="button"
       onclick={onClose}
-      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -532,10 +532,10 @@
       disabled={saving}
       data-testid="save-allocation-btn"
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
       {saving ? 'Recording...' : isEdit ? 'Update Allocation' : 'Record Allocation'}
-      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[9.5px] opacity-85">
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85">
         {mod}↵
       </span>
     </button>
