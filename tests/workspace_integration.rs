@@ -345,7 +345,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
 
     // 1. Insert Standard transaction (auto-generated safe integer ID)
     let out1 = mgr
-        .upsert_transaction(RawTransaction {
+        .upsert_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: d(2026, 4, 15),
             status: TransactionStatus::Cleared,
@@ -384,7 +384,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
 
     // 2. Insert Exchange transaction WITHOUT manually passing auto trading legs -> auto-generated & persisted!
     let out_ex = mgr
-        .upsert_transaction(RawTransaction {
+        .upsert_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: d(2026, 4, 20),
             status: TransactionStatus::Cleared,
@@ -425,7 +425,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
 
     // 3. Move tx_id across months: 2026-04-15 -> 2026-05-03 (updates 2026-04.toml, 2026-05.toml, workspace.toml)
     mgr
-        .upsert_transaction(RawTransaction {
+        .upsert_transaction(mgr.version(), RawTransaction {
             id: eid(tx_id),
             date: d(2026, 5, 3),
             status: TransactionStatus::Cleared,
@@ -529,7 +529,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
 
     // Delete balance assertion & transaction
     mgr.delete_balance_assertion(ba_id).unwrap();
-    mgr.delete_transaction(tx_id).unwrap();
+    mgr.delete_transaction(mgr.version(), tx_id).unwrap();
     assert!(mgr
         .with_ledger(|l| l
             .transaction_by_id(EntityId::new(tx_id).unwrap())
@@ -537,7 +537,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         .unwrap());
 
     // Delete & Undo/Redo the Exchange transaction itself, verifying Trading legs & balances revert cleanly!
-    mgr.delete_transaction(ex_id).unwrap();
+    mgr.delete_transaction(mgr.version(), ex_id).unwrap();
     assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 0);
     mgr.undo().unwrap();
     assert_eq!(mgr.with_ledger(|l| l.live_tx_count()).unwrap(), 1);
@@ -691,7 +691,7 @@ postings = [
         );
         assert!(
             matches!(
-                mgr.upsert_transaction(RawTransaction {
+                mgr.upsert_transaction(mgr.version(), RawTransaction {
                     id: EntityId::UNASSIGNED,
                     date: d(2026, 5, 10),
                     status: TransactionStatus::Cleared,
@@ -814,7 +814,7 @@ postings = [
         ],
     };
     assert!(matches!(
-        mgr.upsert_transaction(forged_exchange),
+        mgr.upsert_transaction(mgr.version(), forged_exchange),
         Err(WorkspaceError::ValidationFailed(_))
     ));
 
@@ -834,7 +834,7 @@ postings = []
 
     // #24-1: create_transaction vs update_transaction rejects deleted ID instead of resurrecting!
     let created = mgr
-        .create_transaction(RawTransaction {
+        .create_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: d(2026, 5, 12),
             status: TransactionStatus::Cleared,
@@ -868,8 +868,8 @@ postings = []
         })
         .unwrap();
     let created_id = created.entity_id.unwrap();
-    mgr.delete_transaction(created_id).unwrap();
-    let update_deleted = mgr.update_transaction(RawTransaction {
+    mgr.delete_transaction(mgr.version(), created_id).unwrap();
+    let update_deleted = mgr.update_transaction(mgr.version(), RawTransaction {
         id: eid(created_id),
         date: d(2026, 5, 12),
         status: TransactionStatus::Cleared,
@@ -1104,7 +1104,7 @@ fn write_plan_precondition_mismatch_aborts_before_touching_any_file() {
 #[test]
 fn external_edit_before_mutation_rejects_without_publishing_snapshot_or_undo() {
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(1501, d(2026, 5, 10), "15.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(1501, d(2026, 5, 10), "15.00"))
         .unwrap();
     drop(mgr);
 
@@ -1124,7 +1124,7 @@ fn external_edit_before_mutation_rejects_without_publishing_snapshot_or_undo() {
     let before = mgr
         .with_ledger(|ledger| ledger.resolved_checkpoints())
         .unwrap();
-    let err = mgr.upsert_transaction(tx).unwrap_err();
+    let err = mgr.upsert_transaction(mgr.version(), tx).unwrap_err();
     assert!(matches!(
         err,
         WorkspaceError::PreconditionMismatch { ref rel_path, .. } if rel_path == "journals/2026-05.toml"
@@ -1190,7 +1190,7 @@ fn multi_instance_lock_prevents_concurrent_writers() {
 #[test]
 fn sync_conflict_copies_detected_and_never_loaded_into_balances() {
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(1001, d(2026, 5, 10), "25.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(1001, d(2026, 5, 10), "25.00"))
         .unwrap();
 
     let good_journal = fs::read_to_string(dir.path().join("journals/2026-05.toml")).unwrap();
@@ -1240,9 +1240,9 @@ fn sync_conflict_copies_detected_and_never_loaded_into_balances() {
 #[test]
 fn undo_refused_after_external_file_edit() {
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(2001, d(2026, 5, 10), "10.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(2001, d(2026, 5, 10), "10.00"))
         .unwrap();
-    mgr.upsert_transaction(sample_tx(2002, d(2026, 5, 11), "20.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(2002, d(2026, 5, 11), "20.00"))
         .unwrap();
 
     assert!(mgr.can_undo());
@@ -1270,9 +1270,9 @@ fn undo_refused_after_external_file_edit() {
 #[test]
 fn redo_refused_after_external_file_edit() {
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(6001, d(2026, 5, 10), "10.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(6001, d(2026, 5, 10), "10.00"))
         .unwrap();
-    mgr.upsert_transaction(sample_tx(6002, d(2026, 5, 11), "20.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(6002, d(2026, 5, 11), "20.00"))
         .unwrap();
     mgr.undo().unwrap();
     assert!(mgr.can_redo());
@@ -1359,7 +1359,7 @@ fn metadata_undo_and_redo_retry_preserves_exact_journal_bytes() {
 #[test]
 fn invalid_state_preserves_last_known_good_and_blocks_mutations() {
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(3001, d(2026, 5, 10), "42.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(3001, d(2026, 5, 10), "42.00"))
         .unwrap();
     let good_journal = fs::read(dir.path().join("journals/2026-05.toml")).unwrap();
 
@@ -1385,7 +1385,7 @@ fn invalid_state_preserves_last_known_good_and_blocks_mutations() {
 
     // Mutations and Undo MUST be blocked while Invalid
     assert!(matches!(
-        mgr.upsert_transaction(sample_tx(3002, d(2026, 5, 12), "5.00")),
+        mgr.upsert_transaction(mgr.version(), sample_tx(3002, d(2026, 5, 12), "5.00")),
         Err(WorkspaceError::WorkspaceInvalid { .. })
     ));
     assert!(matches!(
@@ -1410,7 +1410,7 @@ fn watcher_ignores_self_writes_and_reloads_external_edits() {
     });
 
     // Self-write check via direct quiescent callback:
-    mgr.upsert_transaction(sample_tx(4001, d(2026, 5, 10), "10.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(4001, d(2026, 5, 10), "10.00"))
         .unwrap();
     let v_after_self = mgr.version();
     assert_eq!(mgr.on_watcher_quiescent(), WatcherReloadOutcome::IgnoredSelfWrite);
@@ -1456,7 +1456,7 @@ fn watcher_ignores_self_writes_and_reloads_external_edits() {
 #[test]
 fn watcher_detects_new_sync_conflict_even_when_managed_files_unchanged() {
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(7001, d(2026, 5, 10), "10.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(7001, d(2026, 5, 10), "10.00"))
         .unwrap();
 
     let events: Arc<Mutex<Vec<WorkspaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1503,7 +1503,7 @@ fn concurrent_commit_and_watcher_lock_coordination_never_sees_partial_state() {
     });
 
     for i in 0..10u64 {
-        mgr.upsert_transaction(sample_tx(
+        mgr.upsert_transaction(mgr.version(), sample_tx(
             8000 + i,
             d(2026, 5, (i as u32 % 28) + 1),
             "15.00",
@@ -1555,19 +1555,19 @@ fn read_only_mode_rejects_mutations_and_init_acquires_lock() {
 
     // ALL mutating methods MUST fail with ReadOnlyMode
     assert!(matches!(
-        ro.upsert_transaction(sample_tx(9302, d(2026, 5, 11), "5.00")),
+        ro.upsert_transaction(ro.version(), sample_tx(9302, d(2026, 5, 11), "5.00")),
         Err(WorkspaceError::ReadOnlyMode)
     ));
     assert!(matches!(
-        ro.create_transaction(sample_tx(0, d(2026, 5, 11), "5.00")),
+        ro.create_transaction(ro.version(), sample_tx(0, d(2026, 5, 11), "5.00")),
         Err(WorkspaceError::ReadOnlyMode)
     ));
     assert!(matches!(
-        ro.update_transaction(sample_tx(9301, d(2026, 5, 11), "5.00")),
+        ro.update_transaction(ro.version(), sample_tx(9301, d(2026, 5, 11), "5.00")),
         Err(WorkspaceError::ReadOnlyMode)
     ));
     assert!(matches!(
-        ro.delete_transaction(9301),
+        ro.delete_transaction(ro.version(), 9301),
         Err(WorkspaceError::ReadOnlyMode)
     ));
     assert!(matches!(ro.undo(), Err(WorkspaceError::ReadOnlyMode)));
@@ -1590,7 +1590,7 @@ fn symlink_and_write_plan_path_containment() {
     use std::os::unix::fs::symlink;
 
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(9401, d(2026, 5, 10), "10.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(9401, d(2026, 5, 10), "10.00"))
         .unwrap();
     drop(mgr);
 
@@ -1876,7 +1876,7 @@ fn failed_write_never_mutates_in_memory_state_or_emits_events_until_write_succee
     }
 
     let (dir, mgr) = setup_basic_workspace();
-    mgr.upsert_transaction(sample_tx(7701, d(2026, 5, 10), "30.00"))
+    mgr.upsert_transaction(mgr.version(), sample_tx(7701, d(2026, 5, 10), "30.00"))
         .unwrap();
     drop(mgr);
 
@@ -1959,8 +1959,9 @@ fn tag_and_project_history_preserve_transaction_slots_and_checkpoints() {
     let mut tx = sample_tx(123, d(2026, 4, 1), "10");
     tx.project = Some("Home".into());
     tx.tags = vec!["family".into()];
-    mgr.create_transaction(tx.clone()).unwrap();
-    mgr.update_transaction(tx).unwrap(); // Preserve a tombstoned slot as well as the live one.
+    mgr.create_transaction(mgr.version(), tx.clone()).unwrap();
+    // Preserve a tombstoned slot as well as the live one.
+    mgr.update_transaction(mgr.version(), tx).unwrap();
 
     let (project_id, tag_id, slot, checkpoint) = mgr
         .with_ledger(|l| {
@@ -2105,15 +2106,15 @@ fn tombstone_tx_undo_redo_avoids_rebuild_and_handles_generation_bump_fallback() 
     // 1. Create tx, same-month update, cross-month update, delete, plus price upsert —
     //    NONE of these should rebuild Ledger (`ledger_generation` must stay constant)!
     let created = mgr
-        .create_transaction(sample_tx(0, d(2026, 4, 10), "20.00"))
+        .create_transaction(mgr.version(), sample_tx(0, d(2026, 4, 10), "20.00"))
         .unwrap();
     let tx_id = created.entity_id.unwrap();
 
-    mgr.update_transaction(sample_tx(tx_id, d(2026, 4, 12), "35.00"))
+    mgr.update_transaction(mgr.version(), sample_tx(tx_id, d(2026, 4, 12), "35.00"))
         .unwrap();
-    mgr.update_transaction(sample_tx(tx_id, d(2026, 5, 15), "50.00"))
+    mgr.update_transaction(mgr.version(), sample_tx(tx_id, d(2026, 5, 15), "50.00"))
         .unwrap();
-    mgr.delete_transaction(tx_id).unwrap();
+    mgr.delete_transaction(mgr.version(), tx_id).unwrap();
     let slot_count = || mgr.with_ledger(|l| l.raw_transactions().len()).unwrap();
     let slots_after_edits = slot_count();
 
@@ -2184,7 +2185,7 @@ fn tombstone_tx_undo_redo_avoids_rebuild_and_handles_generation_bump_fallback() 
     // 2. Interleaved account upsert bumps `ledger_generation`:
     //    undoing account + earlier tx mutation must fall back & re-anchor cleanly!
     let tx2 = mgr
-        .create_transaction(sample_tx(0, d(2026, 6, 1), "15.00"))
+        .create_transaction(mgr.version(), sample_tx(0, d(2026, 6, 1), "15.00"))
         .unwrap();
     let tx2_id = tx2.entity_id.unwrap();
     let gen_before_acc = mgr.with_state(|st| st.ledger_generation);
@@ -2217,7 +2218,7 @@ fn tombstone_tx_undo_redo_avoids_rebuild_and_handles_generation_bump_fallback() 
 fn single_transaction_edits_replay_exact_journal_versions() {
     let (dir, mgr) = setup_basic_workspace();
     let date = d(2026, 5, 10);
-    let id = mgr.upsert_transaction(sample_tx(1, date, "10.00")).unwrap();
+    let id = mgr.upsert_transaction(mgr.version(), sample_tx(1, date, "10.00")).unwrap();
     assert_eq!(id.entity_id, Some(1));
     assert_eq!(mgr.undo_label().as_deref(), Some("Create transaction 1"));
 
@@ -2229,19 +2230,19 @@ fn single_transaction_edits_replay_exact_journal_versions() {
     fs::write(&path, &original).unwrap();
     assert!(mgr.reload_from_disk().is_valid);
     assert!(matches!(
-        mgr.create_transaction(sample_tx(1, date, "12.00")),
+        mgr.create_transaction(mgr.version(), sample_tx(1, date, "12.00")),
         Err(WorkspaceError::ValidationFailed(_))
     ));
     assert!(matches!(
-        mgr.update_transaction(sample_tx(2, date, "12.00")),
+        mgr.update_transaction(mgr.version(), sample_tx(2, date, "12.00")),
         Err(WorkspaceError::NotFound(_))
     ));
 
-    let updated = mgr.upsert_transaction(sample_tx(1, date, "12.00")).unwrap();
+    let updated = mgr.upsert_transaction(mgr.version(), sample_tx(1, date, "12.00")).unwrap();
     assert_eq!(updated.entity_id, Some(1));
     assert_eq!(mgr.undo_label().as_deref(), Some("Update transaction 1"));
     let updated_bytes = fs::read(&path).unwrap();
-    let deleted = mgr.delete_transaction(1).unwrap();
+    let deleted = mgr.delete_transaction(mgr.version(), 1).unwrap();
     assert_eq!(deleted.entity_id, Some(1));
     assert_eq!(mgr.undo_label().as_deref(), Some("Delete transaction 1"));
     let deleted_bytes = fs::read(&path).unwrap();
@@ -2263,12 +2264,12 @@ fn non_canonical_journals_are_ignored_and_misplaced_entries_relocated_on_load() 
     let (dir, mgr) = setup_basic_workspace();
     // Create an existing Jan 2026 tx in journals/2026-01.toml and a Feb 2026 tx in journals/2026-02.toml
     let jan_existing = mgr
-        .create_transaction(sample_tx(0, d(2026, 1, 10), "10.00"))
+        .create_transaction(mgr.version(), sample_tx(0, d(2026, 1, 10), "10.00"))
         .unwrap()
         .entity_id
         .unwrap();
     let feb_stay = mgr
-        .create_transaction(sample_tx(0, d(2026, 2, 15), "20.00"))
+        .create_transaction(mgr.version(), sample_tx(0, d(2026, 2, 15), "20.00"))
         .unwrap()
         .entity_id
         .unwrap();
@@ -2419,7 +2420,7 @@ fn non_canonical_journals_are_ignored_and_misplaced_entries_relocated_on_load() 
     );
 
     // Deleting a relocated tx updates its new canonical shard cleanly and undo restores it.
-    mgr.delete_transaction(misplaced_mar_tx_id).unwrap();
+    mgr.delete_transaction(mgr.version(), misplaced_mar_tx_id).unwrap();
     let mar_after_del = parse_journal_file(
         &fs::read_to_string(dir.path().join("journals/2026-03.toml")).unwrap(),
         "journals/2026-03.toml",
@@ -2512,7 +2513,7 @@ fn issue_7_multi_term_posting_amounts_persist_reload_and_undo_redo() {
     }
 
     let created = mgr
-        .create_transaction(RawTransaction {
+        .create_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: d(2026, 5, 14),
             status: TransactionStatus::Cleared,
@@ -2578,7 +2579,7 @@ fn issue_7_multi_term_posting_amounts_persist_reload_and_undo_redo() {
     assert_eq!(raw_after_reload.postings[1].amount.terms().len(), 2);
 
     // 4. Update with subtraction expression, then undo & redo preserves expressions cleanly.
-    mgr.update_transaction(RawTransaction {
+    mgr.update_transaction(mgr.version(), RawTransaction {
         id: eid(tx_id),
         date: d(2026, 5, 14),
         status: TransactionStatus::Cleared,
@@ -2739,7 +2740,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
 
     // 1. Original purchase in 2026-12
     let src_out = mgr
-        .create_transaction(RawTransaction {
+        .create_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: d(2026, 12, 3),
             kind: TransactionKind::Standard,
@@ -2829,6 +2830,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
 
     let batch_out = mgr
         .create_transactions_batch(
+            mgr.version(),
             Some(updated_src),
             vec![
                 make_inst(
@@ -2954,7 +2956,7 @@ fn transaction_batch_preserves_trading_assertion_when_replacing_last_exchange() 
     exchange.postings[1].account = "Assets:Bank:CNY".into();
     exchange.postings[1].currency = "CNY".into();
     exchange.postings[1].amount = pamt("720");
-    mgr.create_transaction(exchange.clone()).unwrap();
+    mgr.create_transaction(mgr.version(), exchange.clone()).unwrap();
     mgr.upsert_balance_assertion(RawBalanceAssertion {
         id: eid(2),
         date: d(2026, 5, 30),
@@ -2968,6 +2970,7 @@ fn transaction_batch_preserves_trading_assertion_when_replacing_last_exchange() 
     exchange.id = eid(3);
     exchange.date = d(2026, 5, 11);
     mgr.create_transactions_batch(
+        mgr.version(),
         Some(source_after),
         vec![sample_tx(4, d(2026, 6, 10), "2"), exchange],
         None,
@@ -2999,7 +3002,7 @@ fn transaction_batch_preserves_trading_assertion_when_replacing_last_exchange() 
 #[test]
 fn transaction_batch_replays_exact_journal_bytes_with_hash_preconditions() {
     let (dir, mgr) = setup_basic_workspace();
-    mgr.create_transaction(sample_tx(1, d(2026, 5, 10), "1"))
+    mgr.create_transaction(mgr.version(), sample_tx(1, d(2026, 5, 10), "1"))
         .unwrap();
     let path = dir.path().join("journals/2026-05.toml");
     let original = format!(
@@ -3017,7 +3020,12 @@ fn transaction_batch_replays_exact_journal_bytes_with_hash_preconditions() {
     fs::write(&path, format!("{original}# external edit\n")).unwrap();
     let additions = vec![sample_tx(2, d(2026, 6, 10), "2")];
     assert!(matches!(
-        mgr.create_transactions_batch(Some(changed_source.clone()), additions.clone(), None),
+        mgr.create_transactions_batch(
+            mgr.version(),
+            Some(changed_source.clone()),
+            additions.clone(),
+            None,
+        ),
         Err(WorkspaceError::PreconditionMismatch { .. })
     ));
     assert_eq!(snapshot(), before);
@@ -3030,7 +3038,7 @@ fn transaction_batch_replays_exact_journal_bytes_with_hash_preconditions() {
 
     fs::write(&path, &original).unwrap();
     let commit = mgr
-        .create_transactions_batch(Some(changed_source), additions, None)
+        .create_transactions_batch(mgr.version(), Some(changed_source), additions, None)
         .unwrap();
     let committed = fs::read_to_string(&path).unwrap();
     let generated = fs::read(&generated_path).unwrap();
@@ -3064,6 +3072,7 @@ fn transaction_batch_registers_missing_catalog_entries_and_replays_them() {
     };
     let added = mgr
         .create_transactions_batch(
+            mgr.version(),
             None,
             vec![make_tx(101, d(2026, 6, 10)), make_tx(102, d(2026, 5, 10))],
             None,
@@ -3114,7 +3123,7 @@ fn undo_transaction_catalog_registration_preserves_external_references() {
         tx.postings[1].account = "Expenses:New".into();
         tx
     };
-    mgr.create_transaction(make_tx(101, d(2026, 5, 10)))
+    mgr.create_transaction(mgr.version(), make_tx(101, d(2026, 5, 10)))
         .unwrap();
     let external_path = dir.path().join("journals/2026-06.toml");
     fs::write(
@@ -3331,7 +3340,7 @@ fn with_io_lock_and_reload_reloads_disk_even_on_err_and_releases_io_lock_before_
 #[test]
 fn external_write_lock_blocks_all_workspace_manager_mutations_under_io_lock() {
     let (_dir, mgr) = setup_basic_workspace();
-    mgr.create_transaction(sample_tx(888_001, d(2026, 5, 10), "15.00"))
+    mgr.create_transaction(mgr.version(), sample_tx(888_001, d(2026, 5, 10), "15.00"))
         .unwrap();
     mgr.upsert_price(RawFxRate {
         date: d(2026, 5, 10),
@@ -3365,20 +3374,21 @@ fn external_write_lock_blocks_all_workspace_manager_mutations_under_io_lock() {
     }
 
     assert_locked(
-        mgr.create_transaction(sample_tx(888_002, d(2026, 5, 11), "10.00")),
+        mgr.create_transaction(mgr.version(), sample_tx(888_002, d(2026, 5, 11), "10.00")),
         &reason,
     );
     assert_locked(
-        mgr.update_transaction(sample_tx(888_001, d(2026, 5, 10), "25.00")),
+        mgr.update_transaction(mgr.version(), sample_tx(888_001, d(2026, 5, 10), "25.00")),
         &reason,
     );
     assert_locked(
-        mgr.upsert_transaction(sample_tx(888_003, d(2026, 5, 12), "10.00")),
+        mgr.upsert_transaction(mgr.version(), sample_tx(888_003, d(2026, 5, 12), "10.00")),
         &reason,
     );
-    assert_locked(mgr.delete_transaction(888_001), &reason);
+    assert_locked(mgr.delete_transaction(mgr.version(), 888_001), &reason);
     assert_locked(
         mgr.create_transactions_batch(
+            mgr.version(),
             None,
             vec![sample_tx(888_004, d(2026, 5, 12), "10.00")],
             None,
@@ -3500,9 +3510,9 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
 
     // 2. set_accounts_on_budget writes `on_budget = true` ONLY on enabled accounts and supports undo/redo
     assert!(mgr
-        .set_accounts_on_budget(vec![("Expenses:Food".into(), true)])
+        .set_accounts_on_budget(mgr.version(), vec![("Expenses:Food".into(), true)])
         .is_err());
-    mgr.set_accounts_on_budget(vec![
+    mgr.set_accounts_on_budget(mgr.version(), vec![
         ("Assets:Checking".into(), true),
         ("Liabilities:Card".into(), true),
     ])
@@ -3536,7 +3546,7 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
     .unwrap();
 
     let env_res = mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Food".into(),
             project: None,
@@ -3562,7 +3572,7 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
     assert_eq!(parsed_env.envelopes.len(), 1);
 
     let alloc_res = mgr
-        .upsert_budget_allocation(RawBudgetAllocation {
+        .upsert_budget_allocation(mgr.version(), RawBudgetAllocation {
             id: EntityId::UNASSIGNED,
             date: d(2025, 12, 31),
             currency: "CNY".into(),
@@ -3576,14 +3586,14 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
     assert!(dir.path().join("budgets/allocations/2025.toml").exists());
 
     // Delete envelope while referenced by allocation MUST fail with clear archive guidance!
-    let del_err = mgr.delete_budget_envelope(food_id).unwrap_err().to_string();
+    let del_err = mgr.delete_budget_envelope(mgr.version(), food_id).unwrap_err().to_string();
     assert!(
         del_err.to_lowercase().contains("archive"),
         "expected archive hint, got: {del_err}"
     );
 
     // Move allocation across year boundary (2025 -> 2026) atomically
-    mgr.upsert_budget_allocation(RawBudgetAllocation {
+    mgr.upsert_budget_allocation(mgr.version(), RawBudgetAllocation {
         id: alloc_id,
         date: d(2026, 1, 2),
         currency: "CNY".into(),
@@ -3619,8 +3629,8 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
     assert_eq!(af_2025_restored.allocations[0].amount, dec("800.00"));
 
     // Delete allocation, then delete envelope succeeds cleanly
-    mgr.delete_budget_allocation(alloc_id).unwrap();
-    mgr.delete_budget_envelope(food_id).unwrap();
+    mgr.delete_budget_allocation(mgr.version(), alloc_id).unwrap();
+    mgr.delete_budget_envelope(mgr.version(), food_id).unwrap();
     mgr.delete_project_budget_cap("Japan 2026", "CNY").unwrap();
     assert_eq!(
         mgr.with_ledger(|l| l.budget_envelopes().len()).unwrap(),
@@ -3655,7 +3665,7 @@ fn misplaced_budget_allocation_year_migrates_on_writable_open_and_stays_readonly
             on_budget: true,
         })
         .unwrap();
-        mgr.upsert_budget_envelope(RawBudgetEnvelope {
+        mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: eid(1),
             name: "Savings".into(),
             project: None,
@@ -3770,7 +3780,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
     .unwrap();
 
     // Deposit 10,000 CNY into on-budget checking
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2025, 12, 1),
         kind: TransactionKind::Standard,
@@ -3814,7 +3824,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
     .unwrap();
 
     let hotel_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Hotels".into(),
             project: Some("Hokkaido Trip".into()),
@@ -3835,7 +3845,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
         .unwrap());
 
     let dining_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Trip Dining".into(),
             project: Some("Hokkaido Trip".into()),
@@ -3857,7 +3867,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
 
     // Batch multi-year allocation (2025 + 2026) in a single atomic write & single Undo step
     let batch_res = mgr
-        .create_budget_allocations_batch(vec![
+        .create_budget_allocations_batch(mgr.version(), vec![
             RawBudgetAllocation {
                 id: EntityId::UNASSIGNED,
                 date: d(2025, 12, 20),
@@ -3881,7 +3891,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
     assert_eq!(batch_res.entity_ids.len(), 2);
 
     // Spend 4,200 on Hotels (leaving +800) and 2,000 on Dining (leaving 0)
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2026, 1, 12),
         kind: TransactionKind::Standard,
@@ -3938,6 +3948,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
 
     // Close project with sweep_remaining = true: sweeps +800 back to ReadyToAssign, archives both envelopes, sets Completed
     mgr.close_project(
+        mgr.version(),
         "Hokkaido Trip",
         ProjectStatus::Completed,
         Some(d(2026, 1, 18)),
@@ -4018,7 +4029,7 @@ fn external_budget_edits_trigger_reload_lkg_protection_and_atomic_rejection_roll
     .unwrap();
 
     let env_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Groceries".into(),
             project: None,
@@ -4048,7 +4059,7 @@ fn external_budget_edits_trigger_reload_lkg_protection_and_atomic_rejection_roll
     let v_before = mgr.version();
     let undo_label_before = mgr.undo_label();
     assert!(mgr
-        .create_budget_allocations_batch(vec![
+        .create_budget_allocations_batch(mgr.version(), vec![
             RawBudgetAllocation {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 1),
@@ -4112,7 +4123,7 @@ fn external_budget_edits_trigger_reload_lkg_protection_and_atomic_rejection_roll
         dec("1800.00")
     );
     assert!(mgr
-        .upsert_budget_allocation(RawBudgetAllocation {
+        .upsert_budget_allocation(mgr.version(), RawBudgetAllocation {
             id: EntityId::UNASSIGNED,
             date: d(2026, 5, 1),
             currency: "CNY".into(),
@@ -4165,7 +4176,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
     })
     .unwrap();
 
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2026, 5, 1),
         kind: TransactionKind::Standard,
@@ -4209,7 +4220,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
     .unwrap();
 
     // Envelope 1: previously archived envelope with smaller ID sharing prefix `Expenses:Food`
-    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+    mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
         id: eid(1),
         name: "Legacy Food".into(),
         project: Some("Summit".into()),
@@ -4228,7 +4239,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
     .unwrap();
 
     // Envelope 2: active envelope with larger ID sharing prefix `Expenses:Food`
-    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+    mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
         id: eid(2),
         name: "Active Food".into(),
         project: Some("Summit".into()),
@@ -4247,7 +4258,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
     .unwrap();
 
     // Assign 100 to envelope 2, spend 30 on May 10
-    mgr.upsert_budget_allocation(RawBudgetAllocation {
+    mgr.upsert_budget_allocation(mgr.version(), RawBudgetAllocation {
         id: EntityId::UNASSIGNED,
         date: d(2026, 5, 2),
         currency: "CNY".into(),
@@ -4258,7 +4269,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
     })
     .unwrap();
 
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2026, 5, 10),
         kind: TransactionKind::Standard,
@@ -4294,6 +4305,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
 
     // Close project with sweep on May 15 -> sweeps +70, sets archived_at = 2026-05-15, final balances 0 & 0!
     mgr.close_project(
+        mgr.version(),
         "Summit",
         ProjectStatus::Completed,
         Some(d(2026, 5, 15)),
@@ -4318,7 +4330,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
     assert_eq!(snap_close.pools["CNY"].ready_to_assign, dec("970.00"));
 
     // Late post-close expense on May 20 (> archived_at) must go to unbudgeted, NOT archived envelope!
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2026, 5, 20),
         kind: TransactionKind::Standard,
@@ -4383,7 +4395,7 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
     })
     .unwrap();
     let env_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Groceries".into(),
             project: None,
@@ -4405,6 +4417,7 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
 
     // Close project WITHOUT sweep (does not touch budgets/envelopes.toml)
     mgr.close_project(
+        mgr.version(),
         "SideQuest",
         ProjectStatus::Completed,
         Some(d(2026, 5, 10)),
@@ -4441,7 +4454,7 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
     .unwrap();
 
     // Subsequent envelope save preserves "Weekly Groceries" too!
-    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+    mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
         id: EntityId::UNASSIGNED,
         name: "Books".into(),
         project: None,
@@ -4477,7 +4490,7 @@ fn undo_allocation_delete_rejects_id_collision_with_external_shard_edit() {
         on_budget: true,
     })
     .unwrap();
-    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+    mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
         id: eid(1),
         name: "Savings".into(),
         project: None,
@@ -4496,7 +4509,7 @@ fn undo_allocation_delete_rejects_id_collision_with_external_shard_edit() {
     .unwrap();
 
     // Create allocation ID 42 in 2025, then delete it
-    mgr.upsert_budget_allocation(RawBudgetAllocation {
+    mgr.upsert_budget_allocation(mgr.version(), RawBudgetAllocation {
         id: eid(42),
         date: d(2025, 6, 15),
         currency: "CNY".into(),
@@ -4506,7 +4519,7 @@ fn undo_allocation_delete_rejects_id_collision_with_external_shard_edit() {
         memo: Some("2025 alloc".into()),
     })
     .unwrap();
-    mgr.delete_budget_allocation(eid(42)).unwrap();
+    mgr.delete_budget_allocation(mgr.version(), eid(42)).unwrap();
 
     let bytes_2025_after_delete = fs::read(dir.path().join("budgets/allocations/2025.toml")).unwrap();
 
@@ -4621,7 +4634,7 @@ fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
         .is_err());
 
     let env_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Valid".into(),
             project: None,
@@ -4642,7 +4655,7 @@ fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
         .unwrap());
 
     assert!(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "HugeYears".into(),
             project: None,
@@ -4661,7 +4674,7 @@ fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
         .is_err());
 
     assert!(mgr
-        .upsert_budget_allocation(RawBudgetAllocation {
+        .upsert_budget_allocation(mgr.version(), RawBudgetAllocation {
             id: EntityId::UNASSIGNED,
             date: year_10000,
             currency: "CNY".into(),
@@ -4905,7 +4918,7 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
 
     // Reject Total envelope starting Sep 15 (blank end) on project ending Aug 31
     let bad_env_err = mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "LateRoof".into(),
             project: Some("SummerBuild".into()),
@@ -4927,7 +4940,7 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
 
     // Valid Total envelope starting July 1 (inherits end Aug 31) succeeds
     let env_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Framing".into(),
             project: Some("SummerBuild".into()),
@@ -4971,6 +4984,7 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
         .is_err());
     assert!(mgr
         .close_project(
+            mgr.version(),
             "SummerBuild",
             ProjectStatus::Completed,
             Some(d(2026, 6, 30)),
@@ -4980,7 +4994,7 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
         .is_err());
 
     // Compact delta undo/redo for envelope rename & cap edit
-    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+    mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
         id: env_id,
         name: "Timber Framing".into(),
         project: Some("SummerBuild".into()),
@@ -5068,7 +5082,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
     .unwrap();
 
     // Multi-year history: +89,665.43 AUD salary, -72,467.00 AUD historical expenses -> 17,198.43 cash
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2024, 6, 15),
         kind: TransactionKind::Standard,
@@ -5101,7 +5115,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
         ],
     })
     .unwrap();
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2026, 12, 5),
         kind: TransactionKind::Standard,
@@ -5151,6 +5165,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
     //    and budgets/envelopes.toml in 1 commit, 1 version bump, 1 snapshot event, 1 undo entry.
     let res = mgr
         .set_accounts_on_budget_with_start_date(
+            mgr.version(),
             vec![("Assets:Bank:AUD".into(), true)],
             Some(Some(d(2026, 12, 11))),
         )
@@ -5244,7 +5259,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
     );
 
     let temp_env_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Temp".into(),
             project: None,
@@ -5263,10 +5278,10 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
         .unwrap()
         .entity_id
         .unwrap());
-    mgr.delete_budget_envelope(temp_env_id).unwrap();
+    mgr.delete_budget_envelope(mgr.version(), temp_env_id).unwrap();
 
     let trip_env_id = eid(mgr
-        .upsert_budget_envelope(RawBudgetEnvelope {
+        .upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
             id: EntityId::UNASSIGNED,
             name: "Trip Dining".into(),
             project: Some("Trip".into()),
@@ -5288,6 +5303,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
     assert_ne!(temp_env_id, trip_env_id);
 
     mgr.close_project(
+        mgr.version(),
         "Trip",
         ProjectStatus::Completed,
         Some(d(2026, 12, 12)),
@@ -5306,7 +5322,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
 
     // Transaction introducing a brand-new account triggers prepare_transaction_catalog_write rebuild:
     // budget_start_date MUST remain intact in memory!
-    mgr.create_transaction(RawTransaction {
+    mgr.create_transaction(mgr.version(), RawTransaction {
         id: EntityId::UNASSIGNED,
         date: d(2026, 12, 11),
         kind: TransactionKind::Standard,
@@ -5346,7 +5362,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
 
     // 4. set_budget_start_date undo/redo + None omission + disk reopen + legacy file without start_date
     let bytes_dec11 = fs::read(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
-    mgr.set_budget_start_date(Some(d(2026, 12, 1))).unwrap();
+    mgr.set_budget_start_date(mgr.version(), Some(d(2026, 12, 1))).unwrap();
     let snap_dec01 = mgr
         .with_ledger(|l| evaluate_budgets(l, d(2026, 12, 11)).unwrap())
         .unwrap();
@@ -5355,7 +5371,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
         dec("72473.50")
     );
 
-    mgr.set_budget_start_date(None).unwrap();
+    mgr.set_budget_start_date(mgr.version(), None).unwrap();
     let cleared_toml = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
     assert!(!cleared_toml.contains("start_date"));
     assert_eq!(mgr.with_ledger(|l| l.budget_start_date()).unwrap(), None);
@@ -5406,9 +5422,9 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
     };
     let (dir, mgr) = setup_basic_workspace();
     let root = dir.path();
-    mgr.set_accounts_on_budget(vec![("Assets:Cash".into(), true)])
+    mgr.set_accounts_on_budget(mgr.version(), vec![("Assets:Cash".into(), true)])
         .unwrap();
-    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+    mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
         id: eid(71),
         name: "Food".into(),
         project: None,
@@ -5434,8 +5450,8 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
         amount: dec("100"),
         memo: None,
     };
-    mgr.upsert_budget_allocation(alloc.clone()).unwrap();
-    mgr.create_transaction(sample_tx(0, d(2025, 12, 30), "10"))
+    mgr.upsert_budget_allocation(mgr.version(), alloc.clone()).unwrap();
+    mgr.create_transaction(mgr.version(), sample_tx(0, d(2025, 12, 30), "10"))
         .unwrap();
     let journal = root.join("journals/2025-12.toml");
     let bytes = fs::read(&journal).unwrap();
@@ -5493,7 +5509,21 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
         out.version
     );
     let saved = fs::read(&first).unwrap();
-    assert!(String::from_utf8_lossy(&saved).contains("[[resolution.part]]"));
+    let saved_text = std::str::from_utf8(&saved).unwrap();
+    assert!(saved_text.contains("[[resolution.part]]"));
+    for field in ["kind", "value_source", "settled"] {
+        let incomplete = saved_text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with(&format!("{field} =")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let error = ledger_workspace::codec::parse_budget_settlements_file(
+            incomplete.as_bytes(),
+            "budgets/settlements/2025.toml",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(field), "{error}");
+    }
     assert_eq!(fs::read(&journal).unwrap(), bytes);
     mgr.undo().unwrap();
     assert!(!first.exists());
@@ -5505,7 +5535,7 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
     over.date = day;
     over.amount = dec("55");
     assert!(mgr
-        .upsert_budget_allocation(over)
+        .upsert_budget_allocation(mgr.version(), over)
         .unwrap_err()
         .to_string()
         .contains("RETURN_EXCEEDS_RESERVED"));
@@ -5545,4 +5575,29 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
     assert_eq!(fs::read(&first).unwrap(), saved);
     assert_eq!(snapshot(&reopened, day), preview);
     assert_eq!(snapshot(&reopened, today).items[0].history.len(), 2);
+}
+
+#[test]
+fn only_one_write_can_commit_from_the_same_budget_snapshot() {
+    let (_dir, mgr) = setup_basic_workspace();
+    let version = mgr.version();
+    let undo_before = mgr.undo_label();
+    let other = mgr.clone();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let start = barrier.clone();
+    let tx = std::thread::spawn(move || {
+        start.wait();
+        other.create_transaction(version, sample_tx(0, d(2026, 1, 3), "10"))
+    });
+    barrier.wait();
+    let budget = mgr.set_budget_start_date(version, Some(d(2026, 1, 1)));
+    let transaction = tx.join().unwrap();
+    let err = match (budget, transaction) {
+        (Ok(_), Err(e)) | (Err(e), Ok(_)) => e,
+        _ => panic!("exactly one writer must commit"),
+    };
+    assert!(err.to_string().contains("STALE_SNAPSHOT"));
+    assert_eq!(mgr.version(), version + 1);
+    mgr.undo().unwrap();
+    assert_eq!(mgr.undo_label(), undo_before);
 }

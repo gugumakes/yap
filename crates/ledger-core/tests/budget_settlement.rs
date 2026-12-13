@@ -510,3 +510,20 @@ fn unresolved_period_defers_sweeps_until_priced() {
         m("0")
     );
 }
+
+#[test]
+fn resolution_wire_format_requires_explicit_attribution_and_status() {
+    let mut part = serde_json::to_value(ResolutionPart::default()).unwrap();
+    for field in ["kind", "valueSource", "settled"] {
+        let value = part.as_object_mut().unwrap().remove(field).unwrap();
+        let err = serde_json::from_value::<ResolutionPart>(part.clone()).unwrap_err();
+        assert!(err.to_string().contains(field), "{err}");
+        part[field] = value;
+    }
+    let mut data = serde_json::to_value(LedgerData::default()).unwrap();
+    data.as_object_mut()
+        .unwrap()
+        .remove("budget_resolutions")
+        .unwrap();
+    assert!(serde_json::from_value::<LedgerData>(data).is_err());
+}

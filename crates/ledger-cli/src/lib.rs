@@ -549,7 +549,7 @@ pub fn run_bench_scenario(
                 ],
             };
             let t0 = Instant::now();
-            mgr.upsert_transaction(tx)
+            mgr.upsert_transaction(mgr.version(), tx)
                 .map_err(|e| format!("disk atomic commit failed: {e}"))?;
             disk_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
@@ -617,7 +617,7 @@ mod tests {
             })
             .unwrap();
         }
-        mgr.upsert_transaction(RawTransaction {
+        mgr.upsert_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: NaiveDate::from_ymd_opt(2026, 5, 14).unwrap(),
             status: TransactionStatus::Cleared,
@@ -798,7 +798,7 @@ mod tests {
         // Assets = 1.004 USD, Liabilities = 0.004 USD -> at rate 1.005 CNY/USD:
         // Assets = 1.00902 -> 1.01, Liabilities = 0.00402 -> 0.00, raw Net Worth = 1.00 * 1.005 = 1.005 -> 1.00 (banker's),
         // reconciled Net Worth MUST equal Assets (1.01) - Liabilities (0.00) = 1.01!
-        mgr.upsert_transaction(RawTransaction {
+        mgr.upsert_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: NaiveDate::from_ymd_opt(2026, 5, 10).unwrap(),
             status: TransactionStatus::Cleared,

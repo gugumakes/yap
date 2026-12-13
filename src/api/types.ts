@@ -534,7 +534,7 @@ export interface AutocompleteCatalogDto {
 }
 
 export interface WorkspaceSummaryDto {
-  hasBudgetResolutions?: boolean;
+  hasBudgetResolutions: boolean;
   workspacePath: string;
   displayCurrency: string;
   snapshotVersion: number;

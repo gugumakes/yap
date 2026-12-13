@@ -779,17 +779,18 @@ fn normalize_tx_input(manager: &WorkspaceManager, tx: &mut RawTransaction, prese
 
 pub fn save_transaction(
     manager: &WorkspaceManager,
+    expected_version: u64,
     mut tx: RawTransaction,
 ) -> Result<MutationResultDto, String> {
     let is_update = !tx.id.is_unassigned();
     normalize_tx_input(manager, &mut tx, is_update);
     let outcome = if is_update {
         manager
-            .update_transaction(tx)
+            .update_transaction(expected_version, tx)
             .map_err(|e| e.to_string())?
     } else {
         manager
-            .create_transaction(tx)
+            .create_transaction(expected_version, tx)
             .map_err(|e| e.to_string())?
     };
     validate_safe_int(outcome.version, "snapshotVersion")?;
@@ -805,6 +806,7 @@ pub fn save_transaction(
 
 pub fn save_transactions_batch(
     manager: &WorkspaceManager,
+    expected_version: u64,
     mut input: CreateTransactionsBatchInputDto,
 ) -> Result<BatchMutationResultDto, String> {
     if let Some(ref mut src) = input.source_tx_update {
@@ -815,7 +817,12 @@ pub fn save_transactions_batch(
         normalize_tx_input(manager, tx, false);
     }
     let outcome = manager
-        .create_transactions_batch(input.source_tx_update, input.transactions, input.description)
+        .create_transactions_batch(
+            expected_version,
+            input.source_tx_update,
+            input.transactions,
+            input.description,
+        )
         .map_err(|e| e.to_string())?;
     validate_safe_int(outcome.version, "snapshotVersion")?;
     for &id in &outcome.entity_ids {
@@ -834,11 +841,12 @@ pub fn save_transactions_batch(
 
 pub fn remove_transaction(
     manager: &WorkspaceManager,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
     validate_safe_int(id, "id")?;
     let outcome = manager
-        .delete_transaction(id)
+        .delete_transaction(expected_version, id)
         .map_err(|e| e.to_string())?;
     validate_safe_int(outcome.version, "snapshotVersion")?;
     Ok(MutationResultDto {
@@ -1173,26 +1181,29 @@ pub fn get_autocomplete_catalog(
 
 pub fn upsert_transaction_in_state(
     state: &AppState,
+    expected_version: u64,
     input: RawTransaction,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    save_transaction(&state.manager, input)
+    save_transaction(&state.manager, expected_version, input)
 }
 
 pub fn create_transactions_batch_in_state(
     state: &AppState,
+    expected_version: u64,
     input: CreateTransactionsBatchInputDto,
 ) -> Result<BatchMutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    save_transactions_batch(&state.manager, input)
+    save_transactions_batch(&state.manager, expected_version, input)
 }
 
 pub fn delete_transaction_in_state(
     state: &AppState,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    remove_transaction(&state.manager, id)
+    remove_transaction(&state.manager, expected_version, id)
 }
 
 pub fn create_balance_assertion_in_state(
@@ -1255,11 +1266,7 @@ pub fn upsert_transaction(
     expected_version: u64,
     input: RawTransaction,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    save_transaction(&manager, input)
+    upsert_transaction_in_state(&*state.current()?, expected_version, input)
 }
 
 #[tauri::command]
@@ -1269,11 +1276,7 @@ pub fn create_transactions_batch(
     expected_version: u64,
     input: CreateTransactionsBatchInputDto,
 ) -> Result<BatchMutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    save_transactions_batch(&manager, input)
+    create_transactions_batch_in_state(&*state.current()?, expected_version, input)
 }
 
 #[tauri::command]
@@ -1283,11 +1286,7 @@ pub fn delete_transaction(
     expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    remove_transaction(&manager, id)
+    delete_transaction_in_state(&*state.current()?, expected_version, id)
 }
 
 #[tauri::command]
@@ -1549,6 +1548,7 @@ pub fn close_project_preview(
 
 pub fn close_project_action(
     manager: &WorkspaceManager,
+    expected_version: u64,
     input: CloseProjectInputDto,
 ) -> Result<MutationResultDto, String> {
     let end_date = input
@@ -1561,6 +1561,7 @@ pub fn close_project_action(
     let close_date = parse_iso_date(&input.close_date, "closeDate")?;
     let outcome = manager
         .close_project(
+            expected_version,
             &input.name,
             input.status,
             end_date,
@@ -1573,6 +1574,7 @@ pub fn close_project_action(
 
 pub fn update_accounts_on_budget(
     manager: &WorkspaceManager,
+    expected_version: u64,
     updates: Vec<AccountOnBudgetUpdateDto>,
     budget_start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
@@ -1587,13 +1589,14 @@ pub fn update_accounts_on_budget(
         .map(|s| parse_iso_date(s, "budgetStartDate").map(Some))
         .transpose()?;
     let outcome = manager
-        .set_accounts_on_budget_with_start_date(pairs, target_sd)
+        .set_accounts_on_budget_with_start_date(expected_version, pairs, target_sd)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn update_budget_start_date(
     manager: &WorkspaceManager,
+    expected_version: u64,
     start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
     let parsed = start_date
@@ -1603,29 +1606,31 @@ pub fn update_budget_start_date(
         .map(|s| parse_iso_date(s, "startDate"))
         .transpose()?;
     let outcome = manager
-        .set_budget_start_date(parsed)
+        .set_budget_start_date(expected_version, parsed)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn save_budget_envelope(
     manager: &WorkspaceManager,
+    expected_version: u64,
     input: RawBudgetEnvelope,
 ) -> Result<MutationResultDto, String> {
     let outcome = manager
-        .upsert_budget_envelope(input)
+        .upsert_budget_envelope(expected_version, input)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn remove_budget_envelope(
     manager: &WorkspaceManager,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
     validate_safe_int(id, "id")?;
     let eid = EntityId::new(id).map_err(|e| e.to_string())?;
     let outcome = manager
-        .delete_budget_envelope(eid)
+        .delete_budget_envelope(expected_version, eid)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
@@ -1653,28 +1658,31 @@ pub fn remove_project_budget_cap(
 
 pub fn save_budget_allocation(
     manager: &WorkspaceManager,
+    expected_version: u64,
     input: RawBudgetAllocation,
 ) -> Result<MutationResultDto, String> {
     let outcome = manager
-        .upsert_budget_allocation(input)
+        .upsert_budget_allocation(expected_version, input)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn remove_budget_allocation(
     manager: &WorkspaceManager,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
     validate_safe_int(id, "id")?;
     let eid = EntityId::new(id).map_err(|e| e.to_string())?;
     let outcome = manager
-        .delete_budget_allocation(eid)
+        .delete_budget_allocation(expected_version, eid)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn save_budget_allocations_batch(
     manager: &WorkspaceManager,
+    expected_version: u64,
     mut allocations: Vec<RawBudgetAllocation>,
     description: Option<String>,
 ) -> Result<BatchMutationResultDto, String> {
@@ -1682,7 +1690,11 @@ pub fn save_budget_allocations_batch(
         alloc.id = EntityId::UNASSIGNED;
     }
     let outcome = manager
-        .create_budget_allocations_batch_with_description(allocations, description)
+        .create_budget_allocations_batch_with_description(
+            expected_version,
+            allocations,
+            description,
+        )
         .map_err(|e| e.to_string())?;
     validate_safe_int(outcome.version, "snapshotVersion")?;
     for &id in &outcome.entity_ids {
@@ -1714,43 +1726,48 @@ pub fn upsert_project_with_caps_in_state(
 
 pub fn close_project_in_state(
     state: &AppState,
+    expected_version: u64,
     input: CloseProjectInputDto,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    close_project_action(&state.manager, input)
+    close_project_action(&state.manager, expected_version, input)
 }
 
 pub fn set_accounts_on_budget_in_state(
     state: &AppState,
+    expected_version: u64,
     updates: Vec<AccountOnBudgetUpdateDto>,
     budget_start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    update_accounts_on_budget(&state.manager, updates, budget_start_date)
+    update_accounts_on_budget(&state.manager, expected_version, updates, budget_start_date)
 }
 
 pub fn set_budget_start_date_in_state(
     state: &AppState,
+    expected_version: u64,
     start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    update_budget_start_date(&state.manager, start_date)
+    update_budget_start_date(&state.manager, expected_version, start_date)
 }
 
 pub fn upsert_budget_envelope_in_state(
     state: &AppState,
+    expected_version: u64,
     input: RawBudgetEnvelope,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    save_budget_envelope(&state.manager, input)
+    save_budget_envelope(&state.manager, expected_version, input)
 }
 
 pub fn delete_budget_envelope_in_state(
     state: &AppState,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    remove_budget_envelope(&state.manager, id)
+    remove_budget_envelope(&state.manager, expected_version, id)
 }
 
 pub fn upsert_project_budget_cap_in_state(
@@ -1772,27 +1789,30 @@ pub fn delete_project_budget_cap_in_state(
 
 pub fn upsert_budget_allocation_in_state(
     state: &AppState,
+    expected_version: u64,
     input: RawBudgetAllocation,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    save_budget_allocation(&state.manager, input)
+    save_budget_allocation(&state.manager, expected_version, input)
 }
 
 pub fn delete_budget_allocation_in_state(
     state: &AppState,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    remove_budget_allocation(&state.manager, id)
+    remove_budget_allocation(&state.manager, expected_version, id)
 }
 
 pub fn create_budget_allocations_batch_in_state(
     state: &AppState,
+    expected_version: u64,
     allocations: Vec<RawBudgetAllocation>,
     description: Option<String>,
 ) -> Result<BatchMutationResultDto, String> {
     state.git_backup.ensure_writable()?;
-    save_budget_allocations_batch(&state.manager, allocations, description)
+    save_budget_allocations_batch(&state.manager, expected_version, allocations, description)
 }
 
 #[tauri::command]
@@ -1850,11 +1870,7 @@ pub fn close_project(
     expected_version: u64,
     input: CloseProjectInputDto,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    close_project_action(&manager, input)
+    close_project_in_state(&*state.current()?, expected_version, input)
 }
 
 #[tauri::command]
@@ -1865,11 +1881,12 @@ pub fn set_accounts_on_budget(
     updates: Vec<AccountOnBudgetUpdateDto>,
     budget_start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    update_accounts_on_budget(&manager, updates, budget_start_date)
+    set_accounts_on_budget_in_state(
+        &*state.current()?,
+        expected_version,
+        updates,
+        budget_start_date,
+    )
 }
 
 #[tauri::command]
@@ -1879,11 +1896,7 @@ pub fn set_budget_start_date(
     expected_version: u64,
     start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    update_budget_start_date(&manager, start_date)
+    set_budget_start_date_in_state(&*state.current()?, expected_version, start_date)
 }
 
 #[tauri::command]
@@ -1893,11 +1906,7 @@ pub fn upsert_budget_envelope(
     expected_version: u64,
     input: RawBudgetEnvelope,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    save_budget_envelope(&manager, input)
+    upsert_budget_envelope_in_state(&*state.current()?, expected_version, input)
 }
 
 #[tauri::command]
@@ -1907,11 +1916,7 @@ pub fn delete_budget_envelope(
     expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    remove_budget_envelope(&manager, id)
+    delete_budget_envelope_in_state(&*state.current()?, expected_version, id)
 }
 
 #[tauri::command]
@@ -1940,11 +1945,7 @@ pub fn upsert_budget_allocation(
     expected_version: u64,
     input: RawBudgetAllocation,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    save_budget_allocation(&manager, input)
+    upsert_budget_allocation_in_state(&*state.current()?, expected_version, input)
 }
 
 #[tauri::command]
@@ -1954,11 +1955,7 @@ pub fn delete_budget_allocation(
     expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    remove_budget_allocation(&manager, id)
+    delete_budget_allocation_in_state(&*state.current()?, expected_version, id)
 }
 
 #[tauri::command]
@@ -1969,11 +1966,12 @@ pub fn create_budget_allocations_batch(
     allocations: Vec<RawBudgetAllocation>,
     description: Option<String>,
 ) -> Result<BatchMutationResultDto, String> {
-    let state = state.current()?;
-    state.git_backup.ensure_writable()?;
-    let manager = state.manager.at_version(expected_version);
-
-    save_budget_allocations_batch(&manager, allocations, description)
+    create_budget_allocations_batch_in_state(
+        &*state.current()?,
+        expected_version,
+        allocations,
+        description,
+    )
 }
 
 use crate::dto::{BudgetImpact, BudgetPreview, ResolutionFilter, ResolutionPage};

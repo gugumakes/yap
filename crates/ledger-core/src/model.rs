@@ -910,7 +910,6 @@ pub struct LedgerData {
     pub budget_envelopes: Vec<RawBudgetEnvelope>,
     #[serde(default)]
     pub budget_allocations: Vec<RawBudgetAllocation>,
-    #[serde(default)]
     pub budget_resolutions: Vec<crate::budget::RawBudgetResolution>,
 }
 

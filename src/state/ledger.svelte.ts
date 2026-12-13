@@ -2980,6 +2980,11 @@ export class LedgerStore {
     this.budgetImpact = null;
     accept?.(answer);
   }
+  private mutationVersion(snapshot: { snapshotVersion: number } | null = this.summary) {
+    if (!snapshot) throw Error('STALE_SNAPSHOT Load the workspace before saving');
+    return snapshot.snapshotVersion;
+  }
+
   private async reviewBudgetChange(
     kind: BudgetImpact['kind'],
     payload: BudgetImpact['payload'],
@@ -3011,8 +3016,8 @@ export class LedgerStore {
   saveTransaction(input: UpsertTransactionInput): Promise<boolean> {
     return this.runMutation(
       async () => {
-        const version = this.summary?.snapshotVersion ?? 0;
-        if (version && this.summary?.hasBudgetResolutions && input.id)
+        const version = this.mutationVersion();
+        if (this.summary?.hasBudgetResolutions && input.id)
           await this.reviewBudgetChange('transaction', { transaction: input }, version);
         const res = await this.api.upsertTransaction(input, version);
         this.lastSavedEntityId = res.entityId ?? input.id;
@@ -3030,8 +3035,8 @@ export class LedgerStore {
   ): Promise<boolean> {
     return this.runMutation(
       async () => {
-        const version = this.summary?.snapshotVersion ?? 0;
-        if (version && this.summary?.hasBudgetResolutions && input.sourceTxUpdate)
+        const version = this.mutationVersion();
+        if (this.summary?.hasBudgetResolutions && input.sourceTxUpdate)
           await this.reviewBudgetChange(
             'transaction',
             { transaction: input.sourceTxUpdate },
@@ -3054,8 +3059,8 @@ export class LedgerStore {
   async removeTransaction(id: EntityId): Promise<void> {
     await this.runMutation(
       async () => {
-        const version = this.summary?.snapshotVersion ?? 0;
-        if (version && this.summary?.hasBudgetResolutions)
+        const version = this.mutationVersion();
+        if (this.summary?.hasBudgetResolutions)
           await this.reviewBudgetChange('transaction', { deleteId: id }, version);
         return this.api.deleteTransaction(id, version);
       },
@@ -3644,7 +3649,7 @@ export class LedgerStore {
       () =>
         this.api.closeProject(
           cleanInput,
-          this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
         ),
       'success',
       () =>
@@ -3676,8 +3681,8 @@ export class LedgerStore {
   ): Promise<boolean> {
     return this.runMutation(
       async () => {
-        const version = this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0;
-        if (version && this.summary?.hasBudgetResolutions)
+        const version = this.mutationVersion(this.budgetOverview ?? this.summary);
+        if (this.summary?.hasBudgetResolutions)
           await this.reviewBudgetChange(
             'accounts',
             { updates, startDate: budgetStartDate },
@@ -3698,8 +3703,8 @@ export class LedgerStore {
     const norm = startDate?.trim() || null;
     return this.runMutation(
       async () => {
-        const version = this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0;
-        if (version && this.summary?.hasBudgetResolutions)
+        const version = this.mutationVersion(this.budgetOverview ?? this.summary);
+        if (this.summary?.hasBudgetResolutions)
           await this.reviewBudgetChange('startDate', { startDate: norm }, version);
         return this.api.setBudgetStartDate(norm, version);
       },
@@ -3744,8 +3749,8 @@ export class LedgerStore {
     };
     return this.runMutation(
       async () => {
-        const version = this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0;
-        if (version && this.summary?.hasBudgetResolutions)
+        const version = this.mutationVersion(this.budgetOverview ?? this.summary);
+        if (this.summary?.hasBudgetResolutions)
           await this.reviewBudgetChange('envelope', { envelope: cleanInput }, version);
         return this.api.upsertBudgetEnvelope(cleanInput, version);
       },
@@ -3762,7 +3767,7 @@ export class LedgerStore {
       () =>
         this.api.deleteBudgetEnvelope(
           id,
-          this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
         ),
       'info',
       () => (name ? `Deleted envelope ${name}` : 'Deleted budget envelope'),
@@ -3846,7 +3851,7 @@ export class LedgerStore {
       () =>
         this.api.upsertBudgetAllocation(
           cleanInput,
-          this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
         ),
       'success',
       () =>
@@ -3860,7 +3865,7 @@ export class LedgerStore {
       () =>
         this.api.deleteBudgetAllocation(
           id,
-          this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
         ),
       'info',
       () => 'Budget allocation deleted',
@@ -3888,7 +3893,7 @@ export class LedgerStore {
             allocations: cleanAllocations,
             description: description ?? null,
           },
-          this.budgetOverview?.snapshotVersion ?? this.summary?.snapshotVersion ?? 0,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
         ),
       'success',
       (res) =>

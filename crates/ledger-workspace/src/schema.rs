@@ -182,8 +182,9 @@ pub struct RawWorkspaceData {
     /// Price shards requiring relocation because an FX quote was stored outside its canonical `YYYY.toml`.
     pub dirty_prices: BTreeSet<String>,
     /// Budget allocation shards requiring relocation because an allocation was stored outside its canonical `YYYY.toml`.
-    pub dirty_budget_settlements: BTreeSet<String>,
     pub dirty_budget_allocations: BTreeSet<String>,
+    /// Settlement shards requiring relocation based on the confirmation date.
+    pub dirty_budget_settlements: BTreeSet<String>,
     /// Actual source file path for misplaced entities
     pub misplaced_entity_files: BTreeMap<EntityId, String>,
     /// Actual source file path for misplaced FX quotes
@@ -265,7 +266,6 @@ pub fn parse_canonical_budget_settlements_year(path: &str) -> Option<i32> {
 #[serde(deny_unknown_fields)]
 pub struct BudgetSettlementsFile {
     pub schema_version: u32,
-    #[serde(default)]
     pub resolution: Vec<SettlementRecord>,
 }
 
@@ -286,7 +286,6 @@ use ledger_core::{
 #[serde(deny_unknown_fields)]
 pub struct SettlementPart {
     pub id: Option<EntityId>,
-    #[serde(default)]
     pub kind: PartKind,
     pub envelope_id: Option<EntityId>,
     pub payment_index: Option<usize>,
@@ -297,9 +296,7 @@ pub struct SettlementPart {
     pub expense_amount: Option<ExactDecimal>,
     pub target_currency: Option<String>,
     pub target_amount: Option<ExactDecimal>,
-    #[serde(default)]
     pub value_source: ValueSource,
-    #[serde(default)]
     pub settled: bool,
     pub original_transaction_id: Option<EntityId>,
     pub original_part_id: Option<EntityId>,

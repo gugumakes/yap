@@ -43,8 +43,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       queryRegister: (req) => inner.queryRegister(req),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (input) => inner.upsertTransaction(input),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (input) => inner.createBalanceAssertion(input),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -114,8 +114,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       queryRegister: (req) => inner.queryRegister(req),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -211,8 +211,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       queryRegister: (r) => inner.queryRegister(r),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -261,8 +261,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       queryRegister: (r) => inner.queryRegister(r),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -304,8 +304,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       },
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -414,8 +414,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       getRegisterFilterOptions: (filter, date) =>
         innerBefore.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => innerBefore.getAutocompleteCatalog(),
-      upsertTransaction: (i) => innerBefore.upsertTransaction(i),
-      deleteTransaction: (id) => innerBefore.deleteTransaction(id),
+      upsertTransaction: innerBefore.upsertTransaction.bind(innerBefore),
+      deleteTransaction: innerBefore.deleteTransaction.bind(innerBefore),
       createBalanceAssertion: (i) => innerBefore.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => innerBefore.deleteBalanceAssertion(id),
       undoLastAction: () => innerBefore.undoLastAction(),
@@ -466,11 +466,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       queryRegister: (r) => innerAfter.queryRegister(r),
       getRegisterFilterOptions: (filter, date) => innerAfter.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => innerAfter.getAutocompleteCatalog(),
-      upsertTransaction: (i) => innerAfter.upsertTransaction(i),
-      deleteTransaction: async (id) => {
-        const res = await innerAfter.deleteTransaction(id);
-        return res;
-      },
+      upsertTransaction: innerAfter.upsertTransaction.bind(innerAfter),
+      deleteTransaction: innerAfter.deleteTransaction.bind(innerAfter),
       createBalanceAssertion: (i) => innerAfter.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => innerAfter.deleteBalanceAssertion(id),
       undoLastAction: () => innerAfter.undoLastAction(),
@@ -531,8 +528,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       },
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -554,9 +551,71 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     overviewCalls = 0;
     registerCalls = 0;
 
+    const d1 = await inner.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Seed 1',
+        postings: [
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-10.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '10.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      baseVersion,
+    );
+    const d2 = await inner.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Seed 2',
+        postings: [
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-20.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '20.00',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      d1.snapshotVersion,
+    );
+
     // External watcher event with strictly newer snapshotVersion triggers a refresh
-    snapshotCb?.({ snapshotVersion: baseVersion + 1 });
+    snapshotCb?.({ snapshotVersion: d2.snapshotVersion });
     await new Promise((r) => setTimeout(r, 10));
+    expect(store.summary?.snapshotVersion).toBe(d2.snapshotVersion);
     expect(overviewCalls).toBe(1);
     expect(registerCalls).toBe(1);
 
@@ -568,62 +627,6 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       .filter((r) => r.kind === 'transaction' && r.transaction)
       .map((r) => r.transaction!);
     expect(txs.length).toBeGreaterThanOrEqual(2);
-
-    // Ensure backend snapshotVersion advances past baseVersion + 1 so both mutations produce strictly newer versions
-    const d1 = await inner.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Seed 1',
-      postings: [
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-10.00',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '10.00',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
-    const d2 = await inner.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Seed 2',
-      postings: [
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-20.00',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '20.00',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
 
     await store.removeTransaction(d1.entityId!);
     const vFirst = store.summary!.snapshotVersion;
@@ -750,7 +753,7 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         offset: req.offset,
         rows: rows.slice(req.offset, req.offset + req.limit),
       }),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
       deleteTransaction: async (id) => {
         rows = rows.filter((r) => r.transaction?.id !== id);
         version++;
@@ -850,7 +853,7 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       }),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
       deleteTransaction: () => {
         deleteCall++;
         return deleteCall === 1 ? delayedDelete1.promise : delayedDelete2.promise;
@@ -971,8 +974,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       },
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1112,8 +1115,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
           rows: rowsA.slice(req.offset, req.offset + req.limit),
         };
       },
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1168,8 +1171,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
           rows: rowsB.slice(req.offset, req.offset + req.limit),
         };
       },
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1288,8 +1291,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         }
         return page;
       },
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1378,8 +1381,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       queryRegister: (r) => inner.queryRegister(r),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1426,8 +1429,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       queryRegister: async (r) => ({ ...(await inner.queryRegister(r)), snapshotVersion: ver }),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1493,8 +1496,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       }),
       getRegisterFilterOptions: (filter, date) => inner.getRegisterFilterOptions(filter, date),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1623,8 +1626,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         }
         return res;
       },
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1679,8 +1682,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
           rows: churnRows.slice(req.offset, req.offset + req.limit),
         };
       },
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1766,8 +1769,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         }
         return res;
       },
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -1836,10 +1839,10 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         }
         return inner.queryRegister(req);
       },
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      createTransactionsBatch: (i) => inner.createTransactionsBatch(i),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      createTransactionsBatch: inner.createTransactionsBatch.bind(inner),
       autoBalancePostings: (r) => inner.autoBalancePostings(r),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2015,8 +2018,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       },
       getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2107,8 +2110,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       },
       getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2173,10 +2176,10 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       getRegisterArchiveIndex: (req) => inner.getRegisterArchiveIndex(req),
       getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      createTransactionsBatch: (i) => inner.createTransactionsBatch(i),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      createTransactionsBatch: inner.createTransactionsBatch.bind(inner),
       autoBalancePostings: (r) => inner.autoBalancePostings(r),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2281,8 +2284,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       },
       getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2404,8 +2407,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       }),
       getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2461,8 +2464,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       },
       getRegisterFilterOptions: (f, d) => inner.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => inner.getAutocompleteCatalog(),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2564,8 +2567,8 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         return inner.getActivityAnalytics(p);
       },
       getFxHistory: (p) => inner.getFxHistory(p),
-      upsertTransaction: (i) => inner.upsertTransaction(i),
-      deleteTransaction: (id) => inner.deleteTransaction(id),
+      upsertTransaction: inner.upsertTransaction.bind(inner),
+      deleteTransaction: inner.deleteTransaction.bind(inner),
       createBalanceAssertion: (i) => inner.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => inner.deleteBalanceAssertion(id),
       undoLastAction: () => inner.undoLastAction(),
@@ -2694,9 +2697,9 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
         return base.getActivityAnalytics(p);
       },
       getFxHistory: (p) => base.getFxHistory(p),
-      upsertTransaction: (i) => base.upsertTransaction(i),
-      createTransactionsBatch: (i) => base.createTransactionsBatch(i),
-      deleteTransaction: (id) => base.deleteTransaction(id),
+      upsertTransaction: base.upsertTransaction.bind(base),
+      createTransactionsBatch: base.createTransactionsBatch.bind(base),
+      deleteTransaction: base.deleteTransaction.bind(base),
       createBalanceAssertion: (i) => base.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => base.deleteBalanceAssertion(id),
       undoLastAction: () => base.undoLastAction(),
@@ -2875,9 +2878,9 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
       getRegisterArchiveIndex: (r) => base.getRegisterArchiveIndex(r),
       getRegisterFilterOptions: (f, a) => base.getRegisterFilterOptions(f, a),
       getAutocompleteCatalog: () => base.getAutocompleteCatalog(),
-      upsertTransaction: (i) => base.upsertTransaction(i),
-      createTransactionsBatch: (i) => base.createTransactionsBatch(i),
-      deleteTransaction: (id) => base.deleteTransaction(id),
+      upsertTransaction: base.upsertTransaction.bind(base),
+      createTransactionsBatch: base.createTransactionsBatch.bind(base),
+      deleteTransaction: base.deleteTransaction.bind(base),
       createBalanceAssertion: (i) => base.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => base.deleteBalanceAssertion(id),
       undoLastAction: () => base.undoLastAction(),

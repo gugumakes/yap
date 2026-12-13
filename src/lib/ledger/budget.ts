@@ -633,8 +633,8 @@ function matchEnvelopeIndex(
 }
 
 export function evaluateBudgetsInMemory(params: {
-  records?: BudgetResolution[];
-  hashes?: Map<number, string>;
+  records: BudgetResolution[];
+  hashes: Map<number, string>;
   asOfDate: IsoDate;
   budgetStartDate?: IsoDate | null;
   accounts: readonly AccountDto[];
@@ -777,8 +777,8 @@ export function evaluateBudgetsInMemory(params: {
     sortedEnvelopes,
     asOfDate,
     budgetStartDate,
-    params.records ?? [],
-    params.hashes ?? new Map(),
+    params.records,
+    params.hashes,
     (tx, account, ccy) => {
       const candidates: StoredBudgetEnvelope[] = [];
       for (const currency of targets) {

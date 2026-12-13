@@ -32,7 +32,6 @@ pub enum ValueSource {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionPart {
     pub id: Option<EntityId>,
-    #[serde(default)]
     pub kind: PartKind,
     pub envelope_id: Option<EntityId>,
     pub payment_index: Option<usize>,
@@ -46,9 +45,7 @@ pub struct ResolutionPart {
     pub target_currency: Option<String>,
     #[cfg_attr(feature="specta", specta(type = Option<WireDecimal>))]
     pub target_amount: Option<ExactDecimal>,
-    #[serde(default)]
     pub value_source: ValueSource,
-    #[serde(default)]
     pub settled: bool,
     pub original_transaction_id: Option<EntityId>,
     pub original_part_id: Option<EntityId>,

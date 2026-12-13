@@ -297,9 +297,9 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       getRegisterArchiveIndex: (r) => base.getRegisterArchiveIndex(r),
       getRegisterFilterOptions: (f, d) => base.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => base.getAutocompleteCatalog(),
-      upsertTransaction: (i) => base.upsertTransaction(i),
-      createTransactionsBatch: (i) => base.createTransactionsBatch(i),
-      deleteTransaction: (id) => base.deleteTransaction(id),
+      upsertTransaction: base.upsertTransaction.bind(base),
+      createTransactionsBatch: base.createTransactionsBatch.bind(base),
+      deleteTransaction: base.deleteTransaction.bind(base),
       createBalanceAssertion: (i) => base.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => base.deleteBalanceAssertion(id),
       undoLastAction: () => base.undoLastAction(),
@@ -327,16 +327,16 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       upsertProject: (i) => base.upsertProject(i),
       upsertProjectWithCaps: (i) => base.upsertProjectWithCaps(i),
       previewCloseProject: (i) => base.previewCloseProject(i),
-      closeProject: (i) => base.closeProject(i),
-      setAccountsOnBudget: (u, d) => base.setAccountsOnBudget(u, d),
-      setBudgetStartDate: (d) => base.setBudgetStartDate(d),
-      upsertBudgetEnvelope: (i) => base.upsertBudgetEnvelope(i),
-      deleteBudgetEnvelope: (id) => base.deleteBudgetEnvelope(id),
+      closeProject: base.closeProject.bind(base),
+      setAccountsOnBudget: base.setAccountsOnBudget.bind(base),
+      setBudgetStartDate: base.setBudgetStartDate.bind(base),
+      upsertBudgetEnvelope: base.upsertBudgetEnvelope.bind(base),
+      deleteBudgetEnvelope: base.deleteBudgetEnvelope.bind(base),
       upsertProjectBudgetCap: (i) => base.upsertProjectBudgetCap(i),
       deleteProjectBudgetCap: (p, c) => base.deleteProjectBudgetCap(p, c),
-      upsertBudgetAllocation: (i) => base.upsertBudgetAllocation(i),
-      deleteBudgetAllocation: (id) => base.deleteBudgetAllocation(id),
-      createBudgetAllocationsBatch: (p) => base.createBudgetAllocationsBatch(p),
+      upsertBudgetAllocation: base.upsertBudgetAllocation.bind(base),
+      deleteBudgetAllocation: base.deleteBudgetAllocation.bind(base),
+      createBudgetAllocationsBatch: base.createBudgetAllocationsBatch.bind(base),
       subscribeEvents: (h) => base.subscribeEvents(h),
     };
 
@@ -963,9 +963,9 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       getRegisterArchiveIndex: (r) => demo.getRegisterArchiveIndex(r),
       getRegisterFilterOptions: (f, d) => demo.getRegisterFilterOptions(f, d),
       getAutocompleteCatalog: () => demo.getAutocompleteCatalog(),
-      upsertTransaction: (i) => demo.upsertTransaction(i),
-      createTransactionsBatch: (i) => demo.createTransactionsBatch(i),
-      deleteTransaction: (id) => demo.deleteTransaction(id),
+      upsertTransaction: demo.upsertTransaction.bind(demo),
+      createTransactionsBatch: demo.createTransactionsBatch.bind(demo),
+      deleteTransaction: demo.deleteTransaction.bind(demo),
       createBalanceAssertion: (i) => demo.createBalanceAssertion(i),
       deleteBalanceAssertion: (id) => demo.deleteBalanceAssertion(id),
       undoLastAction: () => demo.undoLastAction(),
@@ -994,16 +994,16 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       upsertProject: (i) => demo.upsertProject(i),
       upsertProjectWithCaps: (i) => demo.upsertProjectWithCaps(i),
       previewCloseProject: (i) => demo.previewCloseProject(i),
-      closeProject: (i) => demo.closeProject(i),
-      setAccountsOnBudget: (u, d) => demo.setAccountsOnBudget(u, d),
-      setBudgetStartDate: (d) => demo.setBudgetStartDate(d),
-      upsertBudgetEnvelope: (i) => demo.upsertBudgetEnvelope(i),
-      deleteBudgetEnvelope: (id) => demo.deleteBudgetEnvelope(id),
+      closeProject: demo.closeProject.bind(demo),
+      setAccountsOnBudget: demo.setAccountsOnBudget.bind(demo),
+      setBudgetStartDate: demo.setBudgetStartDate.bind(demo),
+      upsertBudgetEnvelope: demo.upsertBudgetEnvelope.bind(demo),
+      deleteBudgetEnvelope: demo.deleteBudgetEnvelope.bind(demo),
       upsertProjectBudgetCap: (i) => demo.upsertProjectBudgetCap(i),
       deleteProjectBudgetCap: (p, c) => demo.deleteProjectBudgetCap(p, c),
-      upsertBudgetAllocation: (i) => demo.upsertBudgetAllocation(i),
-      deleteBudgetAllocation: (id) => demo.deleteBudgetAllocation(id),
-      createBudgetAllocationsBatch: (p) => demo.createBudgetAllocationsBatch(p),
+      upsertBudgetAllocation: demo.upsertBudgetAllocation.bind(demo),
+      deleteBudgetAllocation: demo.deleteBudgetAllocation.bind(demo),
+      createBudgetAllocationsBatch: demo.createBudgetAllocationsBatch.bind(demo),
       subscribeEvents: (h) => demo.subscribeEvents(h),
     };
     const isolatedStore = new LedgerStore(wrappedApi);
@@ -1072,7 +1072,11 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       modal.querySelector<HTMLInputElement>('[data-testid="on-budget-checkbox-Assets:Cash:EUR"]')!
         .checked,
     ).toBe(false);
-    await ledger.api.setAccountsOnBudget([{ name: 'Assets:Cash:EUR', onBudget: true }]);
+    await ledger.api.setAccountsOnBudget(
+      [{ name: 'Assets:Cash:EUR', onBudget: true }],
+      undefined,
+      (await ledger.api.getWorkspaceSummary()).snapshotVersion,
+    );
     await ledger.refreshAll();
     await flushAsync();
 
@@ -1299,42 +1303,53 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     // Prepare a clean pre-budget ledger that already has prior historical outflows on Assets:Cash:EUR
     const initialOv = await ledger.api.getBudgetOverview({ asOfDate: todayStr });
     for (const alloc of await ledger.api.getBudgetAllocations()) {
-      await ledger.api.deleteBudgetAllocation(alloc.id);
+      await ledger.api.deleteBudgetAllocation(
+        alloc.id,
+        (await ledger.api.getWorkspaceSummary()).snapshotVersion,
+      );
     }
     for (const env of initialOv.envelopes) {
-      await ledger.api.deleteBudgetEnvelope(env.id);
+      await ledger.api.deleteBudgetEnvelope(
+        env.id,
+        (await ledger.api.getWorkspaceSummary()).snapshotVersion,
+      );
     }
     await ledger.api.setAccountsOnBudget(
       initialOv.onBudgetAccounts.map((name) => ({ name, onBudget: false })),
+      undefined,
+      (await ledger.api.getWorkspaceSummary()).snapshotVersion,
     );
     // Record a prior historical EUR expense so Assets:Cash:EUR (initially 620.00 EUR) has 500.00 EUR remaining
-    await ledger.api.upsertTransaction({
-      id: null,
-      date: '2026-10-15',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Historical EUR cafe spend',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '120.00',
-          currency: 'EUR',
-          payee: 'Bistro',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Cash:EUR',
-          amount: '-120.00',
-          currency: 'EUR',
-          payee: 'Bistro',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await ledger.api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-10-15',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Historical EUR cafe spend',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '120.00',
+            currency: 'EUR',
+            payee: 'Bistro',
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Cash:EUR',
+            amount: '-120.00',
+            currency: 'EUR',
+            payee: 'Bistro',
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await ledger.api.getWorkspaceSummary()).snapshotVersion,
+    );
     await ledger.refreshAll();
     await ledger.navigate('budgets');
 
@@ -1474,7 +1489,10 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     cmbCheckbox.click();
     flushSync();
 
-    await ledger.api.setBudgetStartDate('2026-10-15');
+    await ledger.api.setBudgetStartDate(
+      '2026-10-15',
+      (await ledger.api.getWorkspaceSummary()).snapshotVersion,
+    );
     await ledger.refreshBudgetOverview();
     await flushAsync();
 

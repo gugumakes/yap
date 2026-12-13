@@ -235,3 +235,37 @@ test('demo confirms one payment atomically, rejects stale previews and replays h
   await api.redoLastAction();
   expect((await api.getBudgetOverview({ asOfDate })).envelopes).toEqual(after.envelopes);
 });
+
+test('demo rejects writes without a version and incomplete settlement requests', async () => {
+  const api = new DemoLedgerBackend();
+  const before = await api.getWorkspaceSummary();
+  // Simulate an untyped caller so the runtime guard is exercised too.
+  await expect(Reflect.apply(api.setBudgetStartDate, api, [null])).rejects.toThrow(
+    'STALE_SNAPSHOT',
+  );
+  await expect(api.setBudgetStartDate(null, before.snapshotVersion - 1)).rejects.toThrow(
+    'STALE_SNAPSHOT',
+  );
+  const asOfDate = '2026-11-30';
+  const page = await api.getBudgetResolutionItems({ asOfDate, status: 'needsValue' });
+  const item = page.items[0]!;
+  for (const field of ['kind', 'valueSource', 'settled'] as const) {
+    const parts = structuredClone(item.parts);
+    Reflect.deleteProperty(parts[0]!, field);
+    await expect(
+      api.applyBudgetResolution({
+        asOfDate,
+        expectedVersion: page.snapshotVersion,
+        changes: [
+          {
+            transactionId: item.transactionId,
+            sourceHash: item.sourceHash,
+            effectiveDate: asOfDate,
+            parts,
+          },
+        ],
+      }),
+    ).rejects.toThrow('INVALID_SPLIT');
+  }
+  expect(await api.getWorkspaceSummary()).toEqual(before);
+});

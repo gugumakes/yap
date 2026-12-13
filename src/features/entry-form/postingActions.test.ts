@@ -279,30 +279,33 @@ describe('postingActions pure logic', () => {
     if (!srcTx) throw new Error('Expected a transaction in the demo register');
 
     const { link, sourceTxUpdate, draft } = buildRefundDraft(srcTx, 0, '2026-12-07');
-    const batchRes = await api.createTransactionsBatch({
-      sourceTxUpdate,
-      transactions: [
-        {
-          id: null,
-          date: draft.date,
-          kind: draft.kind,
-          status: draft.status,
-          project: draft.project,
-          tags: draft.tags,
-          memo: draft.memo,
-          postings: draft.postings.map((p) => ({
-            account: p.account,
-            amount: p.amount,
-            currency: p.currency,
-            payee: p.payee,
-            tags: p.tags,
-            links: p.links,
-            memo: p.memo,
-          })),
-        },
-      ],
-      description: 'Refund test',
-    });
+    const batchRes = await api.createTransactionsBatch(
+      {
+        sourceTxUpdate,
+        transactions: [
+          {
+            id: null,
+            date: draft.date,
+            kind: draft.kind,
+            status: draft.status,
+            project: draft.project,
+            tags: draft.tags,
+            memo: draft.memo,
+            postings: draft.postings.map((p) => ({
+              account: p.account,
+              amount: p.amount,
+              currency: p.currency,
+              payee: p.payee,
+              tags: p.tags,
+              links: p.links,
+              memo: p.memo,
+            })),
+          },
+        ],
+        description: 'Refund test',
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     expect(batchRes.entityIds).toHaveLength(1);
     expect(batchRes.updatedSourceId).toBe(srcTx.id);
 

@@ -216,7 +216,6 @@ struct ManagerInner {
 /// - Quiescent `notify` Watcher with self-write filtering
 #[derive(Clone)]
 pub struct WorkspaceManager {
-    expected_version: Option<u64>,
     inner: Arc<ManagerInner>,
 }
 
@@ -368,7 +367,6 @@ impl WorkspaceManager {
         };
 
         Ok(Self {
-            expected_version: None,
             inner: Arc::new(ManagerInner {
                 root: root.to_path_buf(),
                 read_only,
@@ -629,14 +627,23 @@ impl WorkspaceManager {
     // ========================================================================
 
     /// Create a brand-new transaction atomically under the workspace write lock.
-    pub fn create_transaction(&self, tx: RawTransaction) -> WorkspaceResult<MutationOutcome> {
-        self.write_transactions(None, vec![tx], None)
+    pub fn create_transaction(
+        &self,
+        expected_version: u64,
+        tx: RawTransaction,
+    ) -> WorkspaceResult<MutationOutcome> {
+        self.write_transactions(expected_version, None, vec![tx], None)
             .map(|outcome| outcome.into_single(None))
     }
 
     /// Update an existing transaction atomically under the workspace write lock.
-    pub fn update_transaction(&self, tx: RawTransaction) -> WorkspaceResult<MutationOutcome> {
+    pub fn update_transaction(
+        &self,
+        expected_version: u64,
+        tx: RawTransaction,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.write_transactions(
+            expected_version,
             Some(TransactionEdit::Update {
                 tx,
                 allow_insert: false,
@@ -648,8 +655,13 @@ impl WorkspaceManager {
     }
 
     /// Insert or update a transaction, including cross-month moves and exchange trading legs.
-    pub fn upsert_transaction(&self, tx: RawTransaction) -> WorkspaceResult<MutationOutcome> {
+    pub fn upsert_transaction(
+        &self,
+        expected_version: u64,
+        tx: RawTransaction,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.write_transactions(
+            expected_version,
             Some(TransactionEdit::Update {
                 tx,
                 allow_insert: true,
@@ -661,29 +673,39 @@ impl WorkspaceManager {
     }
 
     /// Delete an existing transaction by its immutable `EntityId`.
-    pub fn delete_transaction(&self, id: u64) -> WorkspaceResult<MutationOutcome> {
+    pub fn delete_transaction(
+        &self,
+        expected_version: u64,
+        id: u64,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let entity_id =
             EntityId::new(id).map_err(|e| WorkspaceError::ValidationFailed(e.to_string()))?;
-        self.write_transactions(Some(TransactionEdit::Delete(entity_id)), Vec::new(), None)
-            .map(|outcome| outcome.into_single(Some(id)))
+        self.write_transactions(
+            expected_version,
+            Some(TransactionEdit::Delete(entity_id)),
+            Vec::new(),
+            None,
+        )
+        .map(|outcome| outcome.into_single(Some(id)))
     }
 
     /// Create one or more transactions and optionally update their source in one write and undo entry.
     pub fn create_transactions_batch(
         &self,
+        expected_version: u64,
         source_update: Option<RawTransaction>,
         new_transactions: Vec<RawTransaction>,
         description: Option<String>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
         if new_transactions.is_empty() {
-            let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-            self.require_writable()?;
+            let _io = self.lock_for_mutation(expected_version)?;
             return Err(WorkspaceError::ValidationFailed(
                 "batch must contain at least one new transaction".to_string(),
             ));
         }
         self.write_transactions(
+            expected_version,
             source_update.map(|tx| TransactionEdit::Update {
                 tx,
                 allow_insert: false,
@@ -695,13 +717,12 @@ impl WorkspaceManager {
 
     fn write_transactions(
         &self,
+        expected_version: u64,
         edit: Option<TransactionEdit>,
         mut transactions: Vec<RawTransaction>,
         description: Option<String>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         let (before, updated_id, created_count, catalog, generation, prepared, plan) = {
             let st = self.inner.state.read().expect("state poisoned");
@@ -1631,11 +1652,10 @@ impl WorkspaceManager {
     /// Atomically update workspace-level `start_date` in `budgets/envelopes.toml`.
     pub fn set_budget_start_date(
         &self,
+        expected_version: u64,
         start_date: Option<NaiveDate>,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if let Some(sd) = start_date {
             if !is_valid_persisted_date(sd) {
@@ -1707,27 +1727,27 @@ impl WorkspaceManager {
     /// Atomically update `on_budget` flags for one or more accounts in `accounts.toml`.
     pub fn set_accounts_on_budget(
         &self,
+        expected_version: u64,
         updates: Vec<(String, bool)>,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.set_accounts_on_budget_with_start_date(updates, None)
+        self.set_accounts_on_budget_with_start_date(expected_version, updates, None)
     }
 
     /// Atomically update `on_budget` account flags in `accounts.toml` and optionally update
     /// workspace `budget_start_date` in `budgets/envelopes.toml` in a single `WritePlan` and `UndoEntry`.
     pub fn set_accounts_on_budget_with_start_date(
         &self,
+        expected_version: u64,
         updates: Vec<(String, bool)>,
         budget_start_date: Option<Option<NaiveDate>>,
     ) -> WorkspaceResult<MutationOutcome> {
         if updates.is_empty() {
             if let Some(target_sd) = budget_start_date {
-                return self.set_budget_start_date(target_sd);
+                return self.set_budget_start_date(expected_version, target_sd);
             }
         }
 
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if updates.is_empty() {
             return Err(WorkspaceError::ValidationFailed(
@@ -1861,11 +1881,10 @@ impl WorkspaceManager {
     /// Insert or update a budget envelope in `budgets/envelopes.toml` (assigning a new `EntityId` when `id == 0`).
     pub fn upsert_budget_envelope(
         &self,
+        expected_version: u64,
         mut envelope: RawBudgetEnvelope,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         envelope.name = envelope.name.trim().to_owned();
         envelope.project = envelope
@@ -1982,10 +2001,12 @@ impl WorkspaceManager {
 
     /// Delete a budget envelope by ID. Rejects deletion if any allocation references it,
     /// instructing the caller to archive the envelope instead.
-    pub fn delete_budget_envelope(&self, id: EntityId) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+    pub fn delete_budget_envelope(
+        &self,
+        expected_version: u64,
+        id: EntityId,
+    ) -> WorkspaceResult<MutationOutcome> {
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if id.is_unassigned() {
             return Err(WorkspaceError::ValidationFailed(
@@ -2269,11 +2290,10 @@ impl WorkspaceManager {
     /// (assigning a new `EntityId` when `id == 0` and handling cross-year date moves atomically).
     pub fn upsert_budget_allocation(
         &self,
+        expected_version: u64,
         mut allocation: RawBudgetAllocation,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         allocation.currency = allocation.currency.trim().to_ascii_uppercase();
         allocation.memo = allocation
@@ -2376,10 +2396,12 @@ impl WorkspaceManager {
     }
 
     /// Delete an existing budget allocation by ID from `budgets/allocations/YYYY.toml`.
-    pub fn delete_budget_allocation(&self, id: EntityId) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+    pub fn delete_budget_allocation(
+        &self,
+        expected_version: u64,
+        id: EntityId,
+    ) -> WorkspaceResult<MutationOutcome> {
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if id.is_unassigned() {
             return Err(WorkspaceError::ValidationFailed(
@@ -2454,20 +2476,20 @@ impl WorkspaceManager {
     /// Create multiple budget allocations atomically across one or more annual shards as a single Undo step.
     pub fn create_budget_allocations_batch(
         &self,
+        expected_version: u64,
         allocations: Vec<RawBudgetAllocation>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
-        self.create_budget_allocations_batch_with_description(allocations, None)
+        self.create_budget_allocations_batch_with_description(expected_version, allocations, None)
     }
 
     /// Create multiple budget allocations atomically with an optional custom Undo/Redo label.
     pub fn create_budget_allocations_batch_with_description(
         &self,
+        expected_version: u64,
         mut allocations: Vec<RawBudgetAllocation>,
         description: Option<String>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if allocations.is_empty() {
             return Err(WorkspaceError::ValidationFailed(
@@ -2587,15 +2609,14 @@ impl WorkspaceManager {
     /// `budgets/envelopes.toml`.
     pub fn close_project(
         &self,
+        expected_version: u64,
         name: &str,
         status: ProjectStatus,
         end_date: Option<NaiveDate>,
         close_date: NaiveDate,
         sweep_remaining: bool,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         let norm_name = name.trim();
         if norm_name.is_empty() {
@@ -3754,19 +3775,22 @@ impl WorkspaceManager {
         }
     }
 
-    pub fn at_version(&self, expected_version: u64) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            expected_version: Some(expected_version),
-        }
-    }
-    fn require_writable(&self) -> WorkspaceResult<()> {
-        if self.expected_version.is_some_and(|v| v != self.version()) {
+    /// Check the preview version inside the same critical section as the write.
+    fn lock_for_mutation(
+        &self,
+        expected_version: u64,
+    ) -> WorkspaceResult<std::sync::MutexGuard<'_, ()>> {
+        let io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
+        if expected_version != self.version() {
             return Err(WorkspaceError::ValidationFailed(
                 "STALE_SNAPSHOT refresh before saving".into(),
             ));
         }
+        Ok(io)
+    }
 
+    fn require_writable(&self) -> WorkspaceResult<()> {
         if self.inner.read_only {
             return Err(WorkspaceError::ReadOnlyMode);
         }
@@ -4782,16 +4806,10 @@ impl WorkspaceManager {
         input: &ResolutionRequest,
         today: NaiveDate,
     ) -> WorkspaceResult<MutationOutcome> {
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(input.expected_version)?;
         let (candidate, added, plan) = {
             let st = self.inner.state.read().expect("state poisoned");
             let (ledger, _) = require_valid_ref(&st)?;
-            if st.version != input.expected_version {
-                return Err(WorkspaceError::ValidationFailed(
-                    "STALE_SNAPSHOT refresh before saving".into(),
-                ));
-            }
             let (candidate, _) = prepare_resolutions(ledger, input, today)
                 .map_err(WorkspaceError::ValidationFailed)?;
             if compute_managed_file_hashes(&self.inner.root)? != st.file_hashes {

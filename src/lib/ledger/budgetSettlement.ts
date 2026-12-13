@@ -91,7 +91,12 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
         currency = pay ? p.paidCurrency : p.expenseCurrency;
       const refund = p.kind === 'refund';
       if (
-        !['expense', 'unbudgeted', 'inflow', 'refund', 'excluded'].includes(p.kind) ||
+        typeof p.settled !== 'boolean' ||
+        !['pending', 'manual', 'payment', 'expense'].includes(p.valueSource) ||
+        !['expense', 'unbudgeted', 'inflow', 'refund', 'excluded'].includes(p.kind)
+      )
+        throw Error('INVALID_SPLIT Missing or invalid resolution fields');
+      if (
         [p.paidAmount, p.expenseAmount, p.reversedPaidAmount, p.targetAmount].some(
           (v) => v != null && exact(v).mantissa <= 0n,
         )

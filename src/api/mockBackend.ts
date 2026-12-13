@@ -2385,7 +2385,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async upsertTransaction(
     input: UpsertTransactionInput,
-    expectedVersion?: number,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
@@ -2430,7 +2430,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async createTransactionsBatch(
     input: CreateTransactionsBatchInput,
-    expectedVersion?: number,
+    expectedVersion: number,
   ): Promise<BatchMutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
@@ -2497,7 +2497,7 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async deleteTransaction(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
+  async deleteTransaction(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (!isValidEntityId(id)) {
@@ -4676,9 +4676,8 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  private checkVersion(version?: number) {
-    if (version !== undefined && version !== this.snapshotVersion)
-      throw Error('STALE_SNAPSHOT Refresh before saving');
+  private checkVersion(version: number) {
+    if (version !== this.snapshotVersion) throw Error('STALE_SNAPSHOT Refresh before saving');
   }
 
   private async prepareResolution(input: ResolutionRequest) {
@@ -5147,7 +5146,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async closeProject(
     input: CloseProjectInputDto,
-    expectedVersion?: number,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     const version = this.snapshotVersion;
@@ -5329,7 +5328,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async setBudgetStartDate(
     startDate: IsoDate | null,
-    expectedVersion?: number,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
@@ -5365,8 +5364,8 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async setAccountsOnBudget(
     updates: AccountOnBudgetUpdateDto[],
-    budgetStartDate?: IsoDate | null,
-    expectedVersion?: number,
+    budgetStartDate: IsoDate | null | undefined,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
@@ -5382,7 +5381,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
     if (updates.length === 0) {
       if (normStartDate !== null) {
-        return this.setBudgetStartDate(normStartDate);
+        return this.setBudgetStartDate(normStartDate, expectedVersion);
       }
       throw new Error('At least one account onBudget update is required.');
     }
@@ -5447,7 +5446,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async upsertBudgetEnvelope(
     input: UpsertBudgetEnvelopeInput,
-    expectedVersion?: number,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
@@ -5535,7 +5534,7 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async deleteBudgetEnvelope(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
+  async deleteBudgetEnvelope(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (!isValidEntityId(id) || id <= 0) {
@@ -5651,7 +5650,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async upsertBudgetAllocation(
     input: UpsertBudgetAllocationInput,
-    expectedVersion?: number,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
@@ -5723,7 +5722,7 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async deleteBudgetAllocation(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
+  async deleteBudgetAllocation(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (!isValidEntityId(id) || id <= 0) {
@@ -5763,7 +5762,7 @@ export class DemoLedgerBackend implements LedgerApi {
       allocations: UpsertBudgetAllocationInput[];
       description?: string | null;
     },
-    expectedVersion?: number,
+    expectedVersion: number,
   ): Promise<BatchMutationResultDto> {
     this.checkVersion(expectedVersion);
     this.ensureMutable();
