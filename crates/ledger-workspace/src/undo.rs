@@ -79,6 +79,9 @@ pub enum MetaUndoKind {
         before_caps: Vec<RawProjectBudgetCap>,
         after_caps: Vec<RawProjectBudgetCap>,
     },
+    BudgetResolutionsBatch {
+        added: Vec<ledger_core::budget::RawBudgetResolution>,
+    },
     BudgetAllocationsBatch {
         before: Vec<RawBudgetAllocation>,
         after: Vec<RawBudgetAllocation>,

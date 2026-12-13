@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ledger } from '../../state/ledger.svelte';
   import type { CurrencyBudgetPoolDto, IsoDate, UnbudgetedOutflowItemDto } from '../../api/types';
   import DateInput from '../../lib/components/DateInput.svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -60,7 +61,8 @@
       : null,
   );
 
-  function fmt(amount: string, currency: string): string {
+  function fmt(amount: string | null, currency: string): string {
+    if (amount === null) return 'Pending';
     return formatAmountDisplay(amount, {
       minDecimals: defaultDisplayDecimals(currency),
     });
@@ -230,9 +232,9 @@
     <div class="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
       {#each pools as pool (pool.currency)}
         {@const isFocused = selectedCurrency === pool.currency}
-        {@const hasOverspent = !isZeroWire(pool.overspentTotal)}
-        {@const negativeSafe = isNegativeWire(pool.safeToAssign)}
-        {@const isWarning = hasOverspent || negativeSafe}
+        {@const hasOverspent = pool.overspentTotal !== null && !isZeroWire(pool.overspentTotal)}
+        {@const shortfall = isNegativeWire(pool.readyToAssign)}
+        {@const isWarning = hasOverspent || shortfall}
         {@const hasUnbudgeted = pool.unbudgetedItems.length > 0}
         <div
           data-testid={`pool-card-${pool.currency}`}
@@ -296,15 +298,15 @@
                     ? 'text-negative'
                     : 'text-ink-muted'}"
                 >
-                  Safe to Assign
+                  Reserved
                 </div>
                 <div
-                  data-testid={`pool-safe-${pool.currency}`}
+                  data-testid={`pool-reserved-${pool.currency}`}
                   class="ink-display num mt-0.5 text-[16px] leading-tight {isWarning
                     ? 'text-negative'
                     : 'text-positive'}"
                 >
-                  {fmt(pool.safeToAssign, pool.currency)}
+                  {fmt(pool.reservedTotal, pool.currency)}
                 </div>
               </div>
             </div>
@@ -315,10 +317,17 @@
               <span>On-Budget Cash</span>
               <span class="num font-bold text-ink">{fmt(pool.cashPool, pool.currency)}</span>
             </div>
-            <div class="flex items-center justify-between text-ink-muted">
-              <span>Assigned Available</span>
-              <span class="num">{fmt(pool.assignedAvailableTotal, pool.currency)}</span>
-            </div>
+            {#if !pool.isComplete}<p class="text-warning">Pending payment details</p>{/if}
+            {#if shortfall}
+              <details class="text-negative">
+                <summary class="cursor-pointer">Funding shortfall · view reserves</summary>
+                {#each ledger.budgetOverview?.envelopes.filter((e) => e.currency === pool.currency && !isZeroWire(e.reserved)) ?? [] as e (e.id)}
+                  <p class="flex justify-between">
+                    <span>{e.name}</span><span class="num">{fmt(e.reserved, e.currency)}</span>
+                  </p>
+                {/each}
+              </details>
+            {/if}
             {#if hasOverspent}
               <div class="flex items-center justify-between font-bold text-negative">
                 <span>Overspent Envelopes</span>

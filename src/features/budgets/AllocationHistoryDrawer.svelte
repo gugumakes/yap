@@ -5,7 +5,7 @@
     BudgetEnvelopeEvaluationDto,
   } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import { defaultDisplayDecimals, formatAmountDisplay } from '../../lib/decimal';
+  import { defaultDisplayDecimals, formatAmountDisplay, isZeroWire } from '../../lib/decimal';
   import { ledger } from '../../state/ledger.svelte';
 
   let {
@@ -15,6 +15,7 @@
     filterEnvelope,
     mutationsLocked,
     refreshVersion,
+    onPayment,
     onClearEnvelopeFilter,
     onEditAllocation,
     onClose,
@@ -25,6 +26,7 @@
     filterEnvelope: BudgetEnvelopeEvaluationDto | null;
     mutationsLocked: boolean;
     refreshVersion: number;
+    onPayment: (id: number) => void;
     onClearEnvelopeFilter: () => void;
     onEditAllocation: (alloc: BudgetAllocationDto) => void;
     onClose: () => void;
@@ -35,6 +37,60 @@
   let error = $state<string | null>(null);
   let allScopes = $state(false);
   let loadGen = 0;
+  let payments = $state.raw<import('../../api/types').ResolutionItem[]>([]);
+  const related = $derived(
+    ledger.budgetOverview?.envelopes.filter((e) =>
+      filterEnvelope
+        ? e.id === filterEnvelope.id
+        : (allScopes || e.project === selectedProject) &&
+          (!selectedCurrency || e.currency === selectedCurrency),
+    ) ?? [],
+  );
+  const confirmed = $derived(
+    payments
+      .flatMap((item) =>
+        item.history.flatMap((r) =>
+          r.parts
+            .filter((p) => related.some((e) => e.id === p.envelopeId))
+            .map((part) => ({ part, date: r.date, transactionId: item.transactionId })),
+        ),
+      )
+      .sort((a, b) => b.date.localeCompare(a.date)),
+  );
+  let moreHistory = $state(false);
+  let fetchingHistory = $state(false);
+  let historyGen = 0;
+  async function loadPayments(start: number) {
+    const gen = ++historyGen;
+    const snapshot = ledger.budgetOverview;
+    if (!start) {
+      payments = [];
+      moreHistory = false;
+    }
+    if (!open || !snapshot || !ledger.summary?.hasBudgetResolutions) return;
+    fetchingHistory = true;
+    try {
+      const page = await ledger.api.getBudgetResolutionItems({
+        asOfDate: snapshot.asOfDate,
+        historyEnvelopeIds: related.map((e) => e.id),
+        offset: start,
+        limit: 50,
+      });
+      if (gen !== historyGen || page.snapshotVersion !== snapshot.snapshotVersion) return;
+      payments = [...payments, ...page.items];
+      moreHistory = payments.length < page.total;
+    } catch (e) {
+      if (gen === historyGen) error = String(e);
+    } finally {
+      if (gen === historyGen) fetchingHistory = false;
+    }
+  }
+  $effect(() => {
+    void loadPayments(0);
+    return () => {
+      historyGen++;
+    };
+  });
 
   async function loadHistory(filter: BudgetAllocationFilterDto | null) {
     const gen = ++loadGen;
@@ -146,6 +202,40 @@
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto p-3">
+      {#each related.filter((e) => e.sweptBack && !isZeroWire(e.sweptBack)) as env (env.id)}
+        <p class="mb-2 text-[11px] text-ink-secondary">
+          Period returns · {env.name} · {env.sweptBack}
+          {env.currency}
+        </p>
+      {/each}
+      {#each confirmed as row}
+        <button
+          type="button"
+          class="mb-2 block w-full border-l-2 border-accent bg-paper p-2 text-left text-[11px]"
+          onclick={() => onPayment(row.transactionId)}
+        >
+          <strong
+            >{row.date} · {row.part.kind === 'refund'
+              ? 'Refund'
+              : row.part.settled
+                ? 'Settlement'
+                : 'Attribution'}</strong
+          >
+          <div class="num">
+            {row.part.paidAmount}
+            {row.part.paidCurrency} → {row.part.targetAmount ?? 'Pending'}
+            {row.part.targetCurrency}
+          </div>
+        </button>
+      {/each}
+      {#if moreHistory}
+        <button
+          type="button"
+          disabled={fetchingHistory}
+          class="mb-2 text-xs underline"
+          onclick={() => void loadPayments(payments.length)}>Load more confirmations</button
+        >
+      {/if}
       {#if loading && allocations.length === 0}
         <div class="py-8 text-center text-[11.5px] text-ink-muted">Loading allocations...</div>
       {:else if error}

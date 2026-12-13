@@ -430,6 +430,10 @@ pub fn workspace_summary(manager: &WorkspaceManager) -> WorkspaceSummaryDto {
         let owner_config = state.config.as_ref().filter(|config| config.owner_mode);
 
         WorkspaceSummaryDto {
+            has_budget_resolutions: state
+                .ledger
+                .as_ref()
+                .is_some_and(|l| !l.budget_resolutions().is_empty()),
             workspace_path: manager.root().display().to_string(),
             display_currency,
             snapshot_version: state.version,
@@ -1248,27 +1252,42 @@ pub async fn sync_fx_rates_in_state(state: &AppState) -> Result<SyncFxRatesResul
 #[specta::specta]
 pub fn upsert_transaction(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     input: RawTransaction,
 ) -> Result<MutationResultDto, String> {
-    upsert_transaction_in_state(&*state.current()?, input)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    save_transaction(&manager, input)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn create_transactions_batch(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     input: CreateTransactionsBatchInputDto,
 ) -> Result<BatchMutationResultDto, String> {
-    create_transactions_batch_in_state(&*state.current()?, input)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    save_transactions_batch(&manager, input)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn delete_transaction(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    delete_transaction_in_state(&*state.current()?, id)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    remove_transaction(&manager, id)
 }
 
 #[tauri::command]
@@ -1828,46 +1847,71 @@ pub fn preview_close_project(
 #[specta::specta]
 pub fn close_project(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     input: CloseProjectInputDto,
 ) -> Result<MutationResultDto, String> {
-    close_project_in_state(&*state.current()?, input)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    close_project_action(&manager, input)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn set_accounts_on_budget(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     updates: Vec<AccountOnBudgetUpdateDto>,
     budget_start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
-    set_accounts_on_budget_in_state(&*state.current()?, updates, budget_start_date)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    update_accounts_on_budget(&manager, updates, budget_start_date)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn set_budget_start_date(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
-    set_budget_start_date_in_state(&*state.current()?, start_date)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    update_budget_start_date(&manager, start_date)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn upsert_budget_envelope(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     input: RawBudgetEnvelope,
 ) -> Result<MutationResultDto, String> {
-    upsert_budget_envelope_in_state(&*state.current()?, input)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    save_budget_envelope(&manager, input)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn delete_budget_envelope(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    delete_budget_envelope_in_state(&*state.current()?, id)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    remove_budget_envelope(&manager, id)
 }
 
 #[tauri::command]
@@ -1893,26 +1937,344 @@ pub fn delete_project_budget_cap(
 #[specta::specta]
 pub fn upsert_budget_allocation(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     input: RawBudgetAllocation,
 ) -> Result<MutationResultDto, String> {
-    upsert_budget_allocation_in_state(&*state.current()?, input)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    save_budget_allocation(&manager, input)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn delete_budget_allocation(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
-    delete_budget_allocation_in_state(&*state.current()?, id)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    remove_budget_allocation(&manager, id)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn create_budget_allocations_batch(
     state: State<'_, DesktopWorkspaces>,
+    expected_version: u64,
     allocations: Vec<RawBudgetAllocation>,
     description: Option<String>,
 ) -> Result<BatchMutationResultDto, String> {
-    create_budget_allocations_batch_in_state(&*state.current()?, allocations, description)
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let manager = state.manager.at_version(expected_version);
+
+    save_budget_allocations_batch(&manager, allocations, description)
+}
+
+use crate::dto::{BudgetImpact, BudgetPreview, ResolutionFilter, ResolutionPage};
+use ledger_core::budget::{
+    evaluate_budgets, evaluate_budgets_with_overrides, prepare_resolutions, BudgetSnapshot,
+    ResolutionRequest,
+};
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_budget_resolution_items(
+    state: State<'_, DesktopWorkspaces>,
+    input: ResolutionFilter,
+) -> Result<ResolutionPage, String> {
+    let state = state.current()?;
+    with_readable_ledger(&state.manager, |version, ledger, _| {
+        let date = parse_iso_date(&input.as_of_date, "asOfDate")?;
+        let mut items = evaluate_budgets(ledger, date)
+            .map_err(|e| e.to_string())?
+            .items;
+        if let Some(ids) = input.history_envelope_ids {
+            let ids: std::collections::HashSet<_> = ids.into_iter().collect();
+            let latest = |item: &ledger_core::budget::ResolutionItem| {
+                item.history
+                    .iter()
+                    .rev()
+                    .find(|r| {
+                        r.parts
+                            .iter()
+                            .any(|p| p.envelope_id.is_some_and(|id| ids.contains(&id.raw())))
+                    })
+                    .map(|r| (r.date, r.id))
+            };
+            items.retain(|i| latest(i).is_some());
+            items.sort_by_cached_key(|i| std::cmp::Reverse(latest(i)));
+        }
+        if let Some(id) = input.refund_for {
+            let refund = items
+                .iter()
+                .find(|i| i.transaction_id.raw() == id)
+                .ok_or("SOURCE_CHANGED missing refund")?;
+            let date = refund.date;
+            let links = refund
+                .payments
+                .iter()
+                .chain(&refund.expenses)
+                .flat_map(|l| &l.links)
+                .filter(|s| s.starts_with("rf-"))
+                .cloned()
+                .collect::<std::collections::HashSet<_>>();
+            let selected = refund
+                .parts
+                .iter()
+                .filter_map(|p| p.original_transaction_id)
+                .collect::<std::collections::HashSet<_>>();
+            items.retain(|i| {
+                i.date <= date
+                    && i.transaction_id.raw() != id
+                    && i.conflict.is_none()
+                    && i.parts.iter().any(|p| {
+                        p.kind == ledger_core::budget::PartKind::Expense
+                            && p.paid_amount.is_some()
+                            && p.envelope_id.is_some()
+                            && (p.id.is_some() || i.parts.len() == 1)
+                    })
+            });
+            items.sort_by_key(|i| {
+                let linked = i
+                    .payments
+                    .iter()
+                    .chain(&i.expenses)
+                    .flat_map(|l| &l.links)
+                    .any(|l| links.contains(l));
+                (!selected.contains(&i.transaction_id), !linked)
+            });
+        }
+        items.retain(|i| {
+            input
+                .transaction_id
+                .is_none_or(|id| id == i.transaction_id.raw())
+                && input.envelope_id.is_none_or(|id| {
+                    i.parts
+                        .iter()
+                        .chain(i.history.iter().flat_map(|r| &r.parts))
+                        .any(|p| p.envelope_id.map(EntityId::raw) == Some(id))
+                })
+                && input.status.as_ref().is_none_or(|s| i.statuses.contains(s))
+        });
+        Ok(ResolutionPage {
+            snapshot_version: validate_safe_int(version, "snapshotVersion")?,
+            as_of_date: input.as_of_date,
+            total: items.len(),
+            items: items
+                .into_iter()
+                .skip(input.offset.unwrap_or(0))
+                .take(input.limit.unwrap_or(100).min(200))
+                .collect(),
+        })
+    })
+}
+
+fn preview_result(
+    ledger: &Ledger,
+    version: u64,
+    config: &WorkspaceConfig,
+    after: BudgetSnapshot,
+) -> Result<BudgetPreview, String> {
+    let date = after.as_of_date;
+    let previous = evaluate_budgets(ledger, date).map_err(|e| e.to_string())?;
+    let old: std::collections::HashSet<_> = previous
+        .items
+        .iter()
+        .filter(|i| i.conflict.is_some())
+        .map(|i| i.transaction_id)
+        .collect();
+    let affected = after
+        .items
+        .iter()
+        .filter(|item| item.conflict.is_some() && !old.contains(&item.transaction_id))
+        .map(|item| item.transaction_id.raw())
+        .collect();
+    Ok(BudgetPreview {
+        snapshot_version: version,
+        as_of_date: format_iso_date(date),
+        affected,
+        before: crate::mapper::map_budget_snapshot(
+            ledger,
+            version,
+            &config.display_currency,
+            previous,
+        )?,
+        after: crate::mapper::map_budget_snapshot(
+            ledger,
+            version,
+            &config.display_currency,
+            after,
+        )?,
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn preview_budget_resolution(
+    state: State<'_, DesktopWorkspaces>,
+    input: ResolutionRequest,
+) -> Result<BudgetPreview, String> {
+    let state = state.current()?;
+    with_readable_ledger(&state.manager, |version, ledger, config| {
+        if input.expected_version != version {
+            return Err("STALE_SNAPSHOT refresh before preview".into());
+        }
+        let (_, after) = prepare_resolutions(ledger, &input, default_as_of_date())?;
+        preview_result(ledger, version, config, after)
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn apply_budget_resolution(
+    state: State<'_, DesktopWorkspaces>,
+    input: ResolutionRequest,
+) -> Result<MutationResultDto, String> {
+    let state = state.current()?;
+    state.git_backup.ensure_writable()?;
+    let outcome = state
+        .manager
+        .apply_budget_resolution(&input, default_as_of_date())
+        .map_err(|e| match e {
+            WorkspaceError::ValidationFailed(message) => message,
+            other => other.to_string(),
+        })?;
+    mutation_result_from_outcome(&state.manager, outcome)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn preview_budget_impact(
+    state: State<'_, DesktopWorkspaces>,
+    input: BudgetImpact,
+) -> Result<BudgetPreview, String> {
+    let state = state.current()?;
+    with_readable_ledger(&state.manager, |version, ledger, config| {
+        if input.expected_version != version {
+            return Err("STALE_SNAPSHOT refresh before preview".into());
+        }
+        let mut date = parse_iso_date(&input.as_of_date, "asOfDate")?;
+        let p = input.payload;
+        let after = match input.kind.as_str() {
+            "allocation" => {
+                let mut all = ledger.raw_budget_allocations();
+                let id = p
+                    .allocation
+                    .as_ref()
+                    .map(|a| a.id.raw())
+                    .or(p.delete_id)
+                    .ok_or("missing allocation")?;
+                all.retain(|a| a.id.raw() != id);
+                if let Some(mut a) = p.allocation {
+                    if a.id.is_unassigned() {
+                        a.id = (1..=ledger_core::MAX_SAFE_JS_INT)
+                            .filter_map(|v| EntityId::new(v).ok())
+                            .find(|id| !ledger.contains_budget_allocation_id(*id))
+                            .ok_or("ID overflow")?;
+                    }
+                    date = date.max(a.date);
+                    if let Some(from) = a.from_envelope {
+                        let base = evaluate_budgets_with_overrides(
+                            ledger,
+                            a.date,
+                            None,
+                            None,
+                            None,
+                            Some(&all),
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let e = base
+                            .envelopes
+                            .iter()
+                            .find(|e| e.envelope.id == from)
+                            .ok_or("unknown envelope")?;
+                        if e.reserved < a.amount
+                            || e.pending_counts.contains_key("needsSplit")
+                            || e.pending_counts.contains_key("needsReview")
+                        {
+                            return Err("RETURN_EXCEEDS_RESERVED insufficient reserve".into());
+                        }
+                    }
+                    all.push(a);
+                }
+                ledger
+                    .validate_budget_state_borrowed(
+                        None,
+                        ledger.budget_project_caps(),
+                        ledger.budget_envelopes(),
+                        &all,
+                    )
+                    .map_err(|d| d[0].message.clone())?;
+                evaluate_budgets_with_overrides(ledger, date, None, None, None, Some(&all))
+            }
+            "envelope" => {
+                let mut all = ledger.raw_budget_envelopes();
+                let id = p
+                    .envelope
+                    .as_ref()
+                    .map(|e| e.id.raw())
+                    .or(p.delete_id)
+                    .ok_or("missing envelope")?;
+                all.retain(|e| e.id.raw() != id);
+                if let Some(e) = p.envelope {
+                    all.push(e)
+                }
+                evaluate_budgets_with_overrides(ledger, date, None, None, Some(&all), None)
+            }
+            "transaction" | "accounts" | "startDate" => {
+                let mut data = ledger.to_raw_data();
+                match input.kind.as_str() {
+                    "transaction" => {
+                        let id = p
+                            .transaction
+                            .as_ref()
+                            .map(|t| t.id.raw())
+                            .or(p.delete_id)
+                            .ok_or("missing transaction")?;
+                        data.transactions.retain(|t| t.id.raw() != id);
+                        if let Some(mut t) = p.transaction {
+                            t.postings.retain(|post| !post.auto_trading);
+                            if t.kind == ledger_core::TransactionKind::Exchange {
+                                let legs = ledger_core::ledger::generate_exchange_trading_postings(
+                                    &t.postings,
+                                )
+                                .map_err(|e| e.message)?;
+                                t.postings.extend(legs);
+                            }
+                            ledger_workspace::manager::extend_preview_catalog(
+                                ledger, &mut data, &t,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            data.transactions.push(t);
+                        }
+                    }
+                    _ => {
+                        if p.start_date.is_some() || input.kind == "startDate" {
+                            data.budget_start_date = p
+                                .start_date
+                                .as_deref()
+                                .map(|s| parse_iso_date(s, "startDate"))
+                                .transpose()?
+                        }
+                        for u in p.updates.unwrap_or_default() {
+                            if let Some(a) = data.accounts.iter_mut().find(|a| a.name == u.name) {
+                                a.on_budget = u.on_budget
+                            }
+                        }
+                    }
+                }
+                let candidate = Ledger::build(data).map_err(|d| d[0].message.clone())?;
+                evaluate_budgets(&candidate, date)
+            }
+            _ => return Err("invalid budget impact kind".into()),
+        }
+        .map_err(|e| e.to_string())?;
+        preview_result(ledger, version, config, after)
+    })
 }

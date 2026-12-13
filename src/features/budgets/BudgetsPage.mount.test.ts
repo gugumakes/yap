@@ -443,7 +443,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     // Prefilled with exact positive deficit
     expect(allocAmtInput.value).toBe(expectedDeficit);
 
-    // Typing an amount exceeding Safe to Assign shows live warning banner
+    // Typing an amount exceeding Ready to Assign shows live warning banner
     allocAmtInput.value = '9999999.00';
     allocAmtInput.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
@@ -751,8 +751,10 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(lifetimeEl?.textContent).toContain('lifetime');
 
     const usdPoolNow = ledger.budgetOverview!.pools.find((p) => p.currency === 'USD')!;
-    expect(isZeroWire(usdPoolNow.unbudgetedOutflowTotal)).toBe(true);
-    expect(usdPoolNow.unbudgetedItems.length).toBeGreaterThanOrEqual(2);
+    // The refund stays unlinked until its original payment is confirmed.
+    expect(ledger.budgetOverview!.pendingCounts.needsSplit).toBeGreaterThan(0);
+    expect(isZeroWire(usdPoolNow.unbudgetedOutflowTotal)).toBe(false);
+    expect(usdPoolNow.unbudgetedItems.length).toBeGreaterThanOrEqual(1);
 
     const usdUnbudgetedBtn = target.querySelector<HTMLButtonElement>(
       '[data-testid="pool-unbudgeted-btn-USD"]',
@@ -801,7 +803,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(futureWarn?.textContent).toContain('after 2026-11-30');
     expect(
       document.querySelector('[data-testid="close-project-sweep-preview"]')?.textContent,
-    ).toContain('13,970.00');
+    ).toContain('1,300.00');
 
     // Change closeDate inside modal to 2026-08-15 (before any project allocations)
     const closeDateInput = document.querySelector<HTMLInputElement>(
@@ -1485,4 +1487,46 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(ledger.budgetOverview!.onBudgetAccounts).toContain('Assets:Bank:CMB');
     expect(ledger.budgetOverview!.budgetStartDate).toBe('2026-10-15');
   });
+});
+
+test('a foreign payment requires pricing and a current settlement preview', async () => {
+  await ledger.init();
+  await ledger.navigate('budgets');
+  await ledger.setBudgetAsOfDate('2026-11-30');
+  await ledger.refreshBudgetOverview();
+  const target = mountTarget();
+  mountedApps.push(mount(BudgetsPage, { target }));
+  await flushAsync();
+  const queue = target.querySelector('[data-testid="budget-resolution-queue"]')!;
+  const button = [...queue.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Price'),
+  )!;
+  button.click();
+  await flushAsync(10);
+  const amount = document.querySelector<HTMLInputElement>(
+    '[data-testid="settlement-target-amount"]',
+  )!;
+  expect(amount.value).toBe('');
+  amount.value = '280';
+  amount.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  const settle = document.querySelector<HTMLInputElement>(
+    '[data-testid="settlement-modal"] input[type=checkbox]',
+  )!;
+  settle.click();
+  flushSync();
+  const confirm = document.querySelector<HTMLButtonElement>('[data-testid="settlement-confirm"]')!;
+  expect(confirm.disabled).toBe(true);
+  await new Promise((r) => setTimeout(r, 160));
+  await flushAsync();
+  expect(document.querySelector('[data-testid="settlement-preview"]')?.textContent).toContain(
+    'Ready CNY',
+  );
+  expect(confirm.disabled).toBe(false);
+  confirm.click();
+  await flushAsync(12);
+  expect(document.querySelector('[data-testid="settlement-modal"]')).toBeNull();
+  expect(
+    (await ledger.api.getBudgetOverview({ asOfDate: '2026-12-13' })).pendingCounts.needsValue,
+  ).toBeUndefined();
 });

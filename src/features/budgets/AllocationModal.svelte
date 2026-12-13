@@ -131,25 +131,90 @@
     toValue === POOL_SENTINEL ? null : (envelopes.find((e) => String(e.id) === toValue) ?? null),
   );
 
+  let impact = $state.raw<import('../../api/types').BudgetPreview | null>(null);
+  let previewError = $state('');
+  $effect(() => {
+    const snapshot = ledger.budgetOverview;
+    const parsed = parseExactDecimal(amount);
+    impact = null;
+    previewError = '';
+    if (
+      !snapshot ||
+      !parsed ||
+      !isPositiveExact(parsed) ||
+      fromValue === toValue ||
+      !isValidPersistedIsoDate(date)
+    )
+      return;
+    let active = true;
+    const allocation = {
+      id: initial?.id ?? null,
+      date,
+      currency: activeCurrency,
+      amount,
+      memo,
+      fromEnvelope: fromEnvelopeObj?.id ?? null,
+      toEnvelope: toEnvelopeObj?.id ?? null,
+    };
+    void ledger.api
+      .previewBudgetImpact({
+        expectedVersion: snapshot.snapshotVersion,
+        asOfDate: snapshot.asOfDate,
+        kind: 'allocation',
+        payload: { allocation },
+      })
+      .then((p) => {
+        if (active) impact = p;
+      })
+      .catch((e) => {
+        if (active) previewError = String(e);
+      });
+    return () => {
+      active = false;
+    };
+  });
+  const nextPool = $derived(impact?.after.pools.find((p) => p.currency === activeCurrency));
   const liveWarning = $derived.by<string | null>(() => {
     const parsedAmt = parseExactDecimal(amount);
     if (!parsedAmt || !isPositiveExact(parsedAmt)) return null;
 
+    if (previewError) return previewError;
+    if (nextPool && impact) {
+      const src = impact.after.envelopes.find((e) => e.id === fromEnvelopeObj?.id);
+      if (src?.available && isNegativeWire(src.available))
+        return (
+          src.name + ' will be overspent by ' + negWireDecimal(src.available) + ' ' + activeCurrency
+        );
+      const before = impact.before.pools.find((p) => p.currency === activeCurrency);
+      if (
+        before &&
+        isNegativeWire(nextPool.readyToAssign) &&
+        compareExact(
+          parseExactDecimal(nextPool.readyToAssign)!,
+          parseExactDecimal(before.readyToAssign)!,
+        ) < 0
+      )
+        return (
+          'Funding shortfall of ' + negWireDecimal(nextPool.readyToAssign) + ' ' + activeCurrency
+        );
+      return null;
+    }
     if (fromEnvelopeObj === null && currentPool) {
-      const safeDec = parseExactDecimal(currentPool.safeToAssign);
-      if (safeDec && compareExact(parsedAmt, safeDec) > 0) {
-        return `Assigning ${fmt(formatExactDecimal(parsedAmt), activeCurrency)} ${activeCurrency} exceeds Safe to Assign (${fmt(currentPool.safeToAssign, activeCurrency)} ${activeCurrency}).`;
+      const readyDec = parseExactDecimal(currentPool.readyToAssign);
+      if (readyDec && compareExact(parsedAmt, readyDec) > 0) {
+        return `Assigning ${fmt(formatExactDecimal(parsedAmt), activeCurrency)} ${activeCurrency} exceeds Ready to Assign (${fmt(currentPool.readyToAssign, activeCurrency)} ${activeCurrency}).`;
       }
     } else if (fromEnvelopeObj !== null) {
-      const srcDec = parseExactDecimal(fromEnvelopeObj.available);
+      const srcDec = parseExactDecimal(fromEnvelopeObj.reserved);
       if (srcDec && compareExact(parsedAmt, srcDec) > 0) {
-        return `Moving ${fmt(formatExactDecimal(parsedAmt), activeCurrency)} ${activeCurrency} exceeds ${fromEnvelopeObj.name} available balance (${fmt(fromEnvelopeObj.available, activeCurrency)} ${activeCurrency}).`;
+        return `Moving ${fmt(formatExactDecimal(parsedAmt), activeCurrency)} ${activeCurrency} exceeds ${fromEnvelopeObj.name} reserve (${fmt(fromEnvelopeObj.reserved, activeCurrency)} ${activeCurrency}).`;
       }
     }
     return null;
   });
 
-  function fmt(raw: string, ccy: string): string {
+  function fmt(raw: string | null, ccy: string): string {
+    if (raw === null) return 'Pending';
     return formatAmountDisplay(raw, { minDecimals: defaultDisplayDecimals(ccy) });
   }
 
@@ -179,7 +244,7 @@
   }
 
   async function submit() {
-    if (saving || ledger.isMutationsLocked) return;
+    if (saving || ledger.isMutationsLocked || ledger.budgetSnapshotStale || previewError) return;
     error = null;
 
     const trimmedDate = date.trim();
@@ -314,10 +379,10 @@
         >
           <option value={POOL_SENTINEL}>
             Ready to Assign ({currentPool
-              ? `Safe: ${fmt(currentPool.safeToAssign, activeCurrency)} ${activeCurrency}`
+              ? `${fmt(currentPool.readyToAssign, activeCurrency)} ${activeCurrency}`
               : `0.00 ${activeCurrency}`})
           </option>
-          {#each currencyEnvelopes as env (env.id)}
+          {#each envelopes.filter((e) => e.currency === activeCurrency && (!e.archived || !isZeroWire(e.reserved))) as env (env.id)}
             <option value={String(env.id)}>{formatEnvelopeOption(env)}</option>
           {/each}
         </select>
@@ -365,7 +430,7 @@
           Amount ({activeCurrency})
         </label>
         <div class="flex flex-wrap items-center gap-1">
-          {#if toEnvelopeObj && isNegativeWire(toEnvelopeObj.available)}
+          {#if toEnvelopeObj?.available && isNegativeWire(toEnvelopeObj.available)}
             {@const deficit = negWireDecimal(toEnvelopeObj.available)}
             <button
               type="button"
@@ -386,10 +451,10 @@
               Fill Underfunded ({fmt(toEnvelopeObj.underfunded, activeCurrency)})
             </button>
           {/if}
-          {#if fromEnvelopeObj && !isNegativeWire(fromEnvelopeObj.available) && !isZeroWire(fromEnvelopeObj.available)}
+          {#if fromEnvelopeObj?.available && !isNegativeWire(fromEnvelopeObj.available) && !isZeroWire(fromEnvelopeObj.available)}
             <button
               type="button"
-              onclick={() => (amount = fromEnvelopeObj.available)}
+              onclick={() => (amount = fromEnvelopeObj!.available!)}
               class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-[10px] font-bold text-ink-secondary hover:text-ink"
             >
               Sweep Available ({fmt(fromEnvelopeObj.available, activeCurrency)})
@@ -427,6 +492,10 @@
       />
     </div>
 
+    {#if nextPool}<div class="num text-[11px]">
+        Ready after saving {fmt(nextPool.readyToAssign, activeCurrency)}
+        {activeCurrency}
+      </div>{/if}
     {#if liveWarning}
       <div
         data-testid="allocation-live-warning"

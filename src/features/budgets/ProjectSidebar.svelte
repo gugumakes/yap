@@ -36,7 +36,7 @@
     for (const env of envelopes) {
       if (env.project !== scopeProject || env.archived) continue;
       activeCount++;
-      if (isNegativeWire(env.available)) {
+      if (env.available !== null && isNegativeWire(env.available)) {
         overspentCount++;
       } else if (!isZeroWire(env.underfunded)) {
         underfundedCount++;

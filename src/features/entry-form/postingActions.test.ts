@@ -424,8 +424,15 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     await ledger.init();
     ledger.setRegisterViewPref('days');
     await ledger.navigate('transactions');
-    const firstRow = ledger.getRowAt(0);
-    const liveTx = firstRow?.kind === 'transaction' ? firstRow.transaction! : SAMPLE_TX;
+    // A balance assertion can be the first row. Repeat must update a persisted source.
+    const page = await ledger.api.queryRegister({
+      filter: EMPTY_REGISTER_FILTER,
+      offset: 0,
+      limit: 10,
+      sortDirection: 'desc',
+    });
+    const liveTx = page.rows.find((row) => row.kind === 'transaction')?.transaction;
+    if (!liveTx) throw Error('Expected a transaction in the demo register');
 
     // 1. Open PostingActionsModal and click Repeat button
     const paTarget = document.createElement('div');

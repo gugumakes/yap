@@ -3755,6 +3755,13 @@ fn map_envelope_evaluation(eval: EnvelopeEvaluation) -> Result<BudgetEnvelopeEva
         period_activity_tx_ids.push(validate_safe_int(tid.raw(), "envelope.periodActivityTxId")?);
     }
     Ok(BudgetEnvelopeEvaluationDto {
+        reserved: eval.reserved.to_wire(),
+        true_balances: eval.true_balances,
+        confirmed_spent: eval.cumulative_activity.to_wire(),
+        show_assigned: eval.show_assigned.to_wire(),
+        is_complete: eval.is_complete,
+        pending_counts: eval.pending_counts,
+        sweepable: eval.sweepable.to_wire(),
         id,
         name: eval.envelope.name,
         project: eval.envelope.project,
@@ -3770,13 +3777,13 @@ fn map_envelope_evaluation(eval: EnvelopeEvaluation) -> Result<BudgetEnvelopeEva
         period_end: eval.period_end.map(format_iso_date),
         carryover_in: eval.carryover_in.to_wire(),
         period_assigned: eval.period_assigned.to_wire(),
-        period_activity: eval.period_activity.to_wire(),
+        period_activity: (!eval.unknown).then(|| eval.period_activity.to_wire()),
         period_activity_tx_ids,
         cumulative_assigned: eval.cumulative_assigned.to_wire(),
-        cumulative_activity: eval.cumulative_activity.to_wire(),
+        cumulative_activity: (!eval.unknown).then(|| eval.cumulative_activity.to_wire()),
         swept_back: eval.swept_back.to_wire(),
         scheduled_in_period: eval.scheduled_in_period.to_wire(),
-        available: eval.available.to_wire(),
+        available: (!eval.unknown).then(|| eval.available.to_wire()),
         underfunded: eval.underfunded.to_wire(),
     })
 }
@@ -3809,6 +3816,29 @@ pub fn build_budget_overview(
     let snap = evaluate_budgets(ledger, as_of_date)
         .map_err(|e| format!("failed to evaluate budgets at {as_of_date}: {e}"))?;
 
+    map_budget_snapshot(ledger, snapshot_version, display_currency, snap)
+}
+pub fn map_budget_snapshot(
+    ledger: &Ledger,
+    snapshot_version: u64,
+    display_currency: &str,
+    snap: ledger_core::budget::BudgetSnapshot,
+) -> Result<BudgetOverviewDto, String> {
+    let as_of_date = snap.as_of_date;
+    let mut pending_counts = std::collections::BTreeMap::new();
+    for item in &snap.items {
+        for status in ["needsSplit", "needsValue", "unsettled", "needsReview"] {
+            let count = item
+                .statuses
+                .iter()
+                .filter(|s| s.as_str() == status)
+                .count() as u32;
+            if count > 0 {
+                *pending_counts.entry(status.to_string()).or_default() +=
+                    if status == "needsSplit" { 1 } else { count }
+            }
+        }
+    }
     let mut pools: Vec<CurrencyBudgetPoolDto> = Vec::with_capacity(snap.pools.len());
     for pool in snap.pools.into_values() {
         let mut unbudgeted_items = Vec::with_capacity(pool.unbudgeted_items.len());
@@ -3828,10 +3858,10 @@ pub fn build_budget_overview(
         pools.push(CurrencyBudgetPoolDto {
             currency: pool.currency,
             cash_pool: pool.cash_pool.to_wire(),
-            assigned_available_total: pool.assigned_available_total.to_wire(),
+            reserved_total: pool.reserved_total.to_wire(),
             ready_to_assign: pool.ready_to_assign.to_wire(),
-            overspent_total: pool.overspent_total.to_wire(),
-            safe_to_assign: pool.safe_to_assign.to_wire(),
+            overspent_total: (!pool.unknown).then(|| pool.overspent_total.to_wire()),
+            is_complete: pool.is_complete,
             swept_back_total: pool.swept_back_total.to_wire(),
             unbudgeted_outflow_total: pool.unbudgeted_outflow_total.to_wire(),
             unbudgeted_items,
@@ -3851,13 +3881,15 @@ pub fn build_budget_overview(
                 .currencies
                 .into_iter()
                 .map(|c| ProjectBudgetCurrencySummaryDto {
+                    reserved_total: c.reserved_total.to_wire(),
+                    is_complete: c.is_complete,
                     currency: c.currency,
                     cap_target: c.cap_target.map(ExactDecimal::to_wire),
                     envelopes_target_total: c.envelopes_target_total.to_wire(),
                     assigned_total: c.assigned_total.to_wire(),
-                    activity_total: c.activity_total.to_wire(),
+                    activity_total: (!c.unknown).then(|| c.activity_total.to_wire()),
                     scheduled_total: c.scheduled_total.to_wire(),
-                    available_total: c.available_total.to_wire(),
+                    available_total: (!c.unknown).then(|| c.available_total.to_wire()),
                     unbudgeted_outflow_total: c.unbudgeted_outflow_total.to_wire(),
                 })
                 .collect(),
@@ -3870,6 +3902,7 @@ pub fn build_budget_overview(
     }
 
     Ok(BudgetOverviewDto {
+        pending_counts,
         snapshot_version,
         as_of_date: format_iso_date(as_of_date),
         budget_start_date: snap.budget_start_date.map(format_iso_date),

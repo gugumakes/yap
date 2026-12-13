@@ -43,7 +43,7 @@
   let sweepRemainingBalances = $state<boolean>(
     untrack(() =>
       projectEnvelopes.some((env) => {
-        const parsed = parseExactDecimal(env.available);
+        const parsed = parseExactDecimal(env.sweepable);
         return parsed !== null && isPositiveExact(parsed);
       }),
     ),
@@ -132,7 +132,7 @@
 
   const positiveEnvelopes = $derived(
     previewEnvelopes.filter((env) => {
-      const parsed = parseExactDecimal(env.available);
+      const parsed = parseExactDecimal(env.sweepable);
       return parsed !== null && isPositiveExact(parsed);
     }),
   );
@@ -141,7 +141,7 @@
     const byCcy = new Map<string, string[]>();
     for (const env of positiveEnvelopes) {
       const list = byCcy.get(env.currency) ?? [];
-      list.push(env.available);
+      list.push(env.sweepable);
       byCcy.set(env.currency, list);
     }
     return [...byCcy.entries()]
@@ -154,7 +154,8 @@
 
   const hasFuturePostCloseActivity = $derived(futureAllocCount > 0 || futureScheduledTxCount > 0);
 
-  function fmt(amount: string, currency: string): string {
+  function fmt(amount: string | null, currency: string): string {
+    if (amount === null) return 'Pending';
     return formatAmountDisplay(amount, {
       minDecimals: defaultDisplayDecimals(currency),
     });
@@ -313,6 +314,11 @@
         </span>
       </label>
 
+      {#each previewEnvelopes.filter((e) => Object.keys(e.pendingCounts).length > 0) as env (env.id)}
+        <p class="text-[11px] text-warning">
+          {env.name} · reserve retained until payments are resolved
+        </p>
+      {/each}
       {#if previewLoading}
         <p data-testid="close-project-preview-loading" class="mt-2 text-[11px] text-ink-muted">
           Recalculating sweep preview for {closeDate.trim()}...
@@ -339,7 +345,7 @@
               <div class="flex items-center justify-between text-[11.5px]">
                 <span class="text-ink">{env.name}</span>
                 <span class="num font-bold text-positive">
-                  +{fmt(env.available, env.currency)}
+                  +{fmt(env.sweepable, env.currency)}
                   {env.currency}
                 </span>
               </div>

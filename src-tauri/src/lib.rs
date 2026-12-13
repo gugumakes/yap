@@ -156,6 +156,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::set_accounts_on_budget,
             commands::set_budget_start_date,
             commands::get_budget_overview,
+            commands::preview_budget_impact,
+            commands::apply_budget_resolution,
+            commands::preview_budget_resolution,
+            commands::get_budget_resolution_items,
             commands::get_budget_allocations,
             commands::upsert_budget_envelope,
             commands::delete_budget_envelope,
@@ -441,6 +445,10 @@ mod tests {
             "set_accounts_on_budget",
             "set_budget_start_date",
             "get_budget_overview",
+            "preview_budget_impact",
+            "apply_budget_resolution",
+            "preview_budget_resolution",
+            "get_budget_resolution_items",
             "get_budget_allocations",
             "upsert_budget_envelope",
             "delete_budget_envelope",
@@ -3691,7 +3699,14 @@ mod tests {
             ov1.projects[0].currencies[0].cap_target.as_ref().unwrap().0,
             "8000.00"
         );
-        assert_eq!(ov1.projects[0].currencies[0].available_total.0, "2500.00");
+        assert_eq!(
+            ov1.projects[0].currencies[0]
+                .available_total
+                .as_ref()
+                .unwrap()
+                .0,
+            "2500.00"
+        );
 
         // 5. Query allocations sorted descending by (date, id) + filtered by project / generalOnly
         let all_allocs = commands::budget_allocations(&state.manager, None).unwrap();

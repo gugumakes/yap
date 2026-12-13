@@ -20,12 +20,24 @@
   import OnBudgetAccountsModal from './OnBudgetAccountsModal.svelte';
   import ProjectBudgetHeader from './ProjectBudgetHeader.svelte';
   import ProjectFormModal from './ProjectFormModal.svelte';
+  import SettlementModal from './SettlementModal.svelte';
   import ProjectSidebar from './ProjectSidebar.svelte';
 
   let projectModal = $state<
     { open: false } | { open: true; initial: ProjectBudgetSummaryDto | null }
   >({ open: false });
 
+  let settlement = $state<{
+    envelopeId?: number;
+    transactionId?: number;
+    status?: import('../../api/types').ResolutionStatus;
+  } | null>(null);
+  const queues = [
+    ['needsSplit', 'Split or link'],
+    ['needsValue', 'Price'],
+    ['unsettled', 'Settle'],
+    ['needsReview', 'Review'],
+  ] as const;
   let closeProjectModalOpen = $state(false);
 
   let envelopeModal = $state<
@@ -70,7 +82,8 @@
   });
 
   const anyLocalModalOpen = $derived(
-    projectModal.open ||
+    settlement !== null ||
+      projectModal.open ||
       closeProjectModalOpen ||
       envelopeModal.open ||
       allocationModal.open ||
@@ -130,11 +143,12 @@
   }
 
   function handleAllocateEnvelope(env: BudgetEnvelopeEvaluationDto, coverDeficit: boolean) {
-    const prefillAmount = coverDeficit
-      ? negWireDecimal(env.available)
-      : !isZeroWire(env.underfunded)
-        ? env.underfunded
-        : '';
+    const prefillAmount =
+      coverDeficit && env.available !== null
+        ? negWireDecimal(env.available)
+        : !isZeroWire(env.underfunded)
+          ? env.underfunded
+          : '';
     allocationModal = {
       open: true,
       initial: null,
@@ -306,7 +320,31 @@
         />
       {/if}
 
+      {#if overview}
+        <div
+          data-testid="budget-resolution-queue"
+          class="flex flex-wrap items-center gap-2 border-y border-border py-2 text-[11px]"
+        >
+          <span class="mr-1 font-bold uppercase tracking-wider text-ink-muted">Payments</span>
+          {#each queues as [status, label]}
+            <button
+              type="button"
+              disabled={!overview.pendingCounts[status]}
+              class="rounded-[2px] border border-border-strong bg-paper px-2 py-1 font-bold text-accent disabled:opacity-50"
+              onclick={() => (settlement = { status })}
+            >
+              {label} · {overview.pendingCounts[status] ?? 0}
+            </button>
+          {/each}
+          <button
+            type="button"
+            class="ml-auto font-bold text-ink hover:underline"
+            onclick={() => (settlement = {})}>All payments &amp; history →</button
+          >
+        </div>
+      {/if}
       <EnvelopeTable
+        onResolve={(env) => (settlement = { envelopeId: env.id })}
         {envelopes}
         {pools}
         selectedProject={ledger.selectedBudgetProject}
@@ -327,6 +365,7 @@
   <!-- Right Slide-Over Allocation History Drawer -->
   <AllocationHistoryDrawer
     open={historyOpen}
+    onPayment={(transactionId) => (settlement = { transactionId })}
     selectedProject={ledger.selectedBudgetProject}
     selectedCurrency={ledger.selectedBudgetCurrency}
     filterEnvelope={historyEnvelopeFilter}
@@ -405,4 +444,10 @@
     hasExistingOnBudgetAccounts={onBudgetAccounts.length > 0}
     onClose={() => (onBudgetModalOpen = false)}
   />
+{/if}
+
+{#if settlement && overview}
+  {#key overview.snapshotVersion + ':' + overview.asOfDate}
+    <SettlementModal {overview} filter={settlement} onClose={() => (settlement = null)} />
+  {/key}
 {/if}

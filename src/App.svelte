@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import AccountsPage from './features/accounts/AccountsPage.svelte';
   import AnalyticsPage from './features/analytics/AnalyticsPage.svelte';
+  import ModalShell from './lib/components/ModalShell.svelte';
   import BudgetsPage from './features/budgets/BudgetsPage.svelte';
   import CommandPaletteModal from './features/command-palette/CommandPaletteModal.svelte';
   import BalanceAssertionModal from './features/entry-form/BalanceAssertionModal.svelte';
@@ -135,6 +136,14 @@
   }
 
   function handleGlobalKeyDown(e: KeyboardEvent) {
+    if (ledger.budgetImpact) {
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        ledger.finishBudgetImpact(false);
+      }
+      return;
+    }
     if (ledger.switchingWorkspace || isComposing(e)) return;
 
     if (e.key === 'Escape') {
@@ -589,6 +598,39 @@
     {/key}
   {/if}
 
+  {#if ledger.budgetImpact}
+    {@const impact = ledger.budgetImpact}
+    <ModalShell
+      ariaLabel="Review budget changes"
+      maxWidthClass="max-w-lg"
+      zIndexClass="z-[75]"
+      onClose={() => ledger.finishBudgetImpact(false)}
+      focusDialogOnMount
+    >
+      <section class="space-y-3 p-5 text-xs">
+        <h2 class="ink-display text-lg">Review budget changes</h2>
+        <p>
+          Saving will suspend confirmed payments for {impact.affected
+            .map((id) => '#' + id)
+            .join(', ')}. Review them under Budgets → Payments.
+        </p>
+        {#each impact.after.pools as pool (pool.currency)}
+          <div class="num">
+            Ready {pool.currency} · {impact.before.pools.find((b) => b.currency === pool.currency)
+              ?.readyToAssign ?? '0'} → {pool.readyToAssign}
+          </div>
+        {/each}
+        <div class="flex justify-end gap-3">
+          <button type="button" onclick={() => ledger.finishBudgetImpact(false)}>Cancel</button>
+          <button
+            type="button"
+            class="bg-ink px-3 py-2 text-slip"
+            onclick={() => ledger.finishBudgetImpact(true)}>Save changes</button
+          >
+        </div>
+      </section>
+    </ModalShell>
+  {/if}
   <!-- Command Palette layered independently on top (z-60) -->
   {#if ledger.commandPaletteOpen}
     <CommandPaletteModal />

@@ -182,6 +182,7 @@ pub struct RawWorkspaceData {
     /// Price shards requiring relocation because an FX quote was stored outside its canonical `YYYY.toml`.
     pub dirty_prices: BTreeSet<String>,
     /// Budget allocation shards requiring relocation because an allocation was stored outside its canonical `YYYY.toml`.
+    pub dirty_budget_settlements: BTreeSet<String>,
     pub dirty_budget_allocations: BTreeSet<String>,
     /// Actual source file path for misplaced entities
     pub misplaced_entity_files: BTreeMap<EntityId, String>,
@@ -245,4 +246,106 @@ pub fn parse_canonical_budget_allocations_year(rel_path: &str) -> Option<i32> {
         return None;
     }
     stem.parse().ok()
+}
+
+pub fn budget_settlements_rel_path_for_date(date: NaiveDate) -> String {
+    format!("budgets/settlements/{:04}.toml", date.year())
+}
+pub fn parse_canonical_budget_settlements_year(path: &str) -> Option<i32> {
+    let year = path
+        .strip_prefix("budgets/settlements/")?
+        .strip_suffix(".toml")?;
+    (year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| year.parse().ok())
+        .flatten()
+        .filter(|y| *y > 0)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetSettlementsFile {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub resolution: Vec<SettlementRecord>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettlementRecord {
+    pub id: EntityId,
+    pub date: toml::value::Date,
+    pub transaction_id: EntityId,
+    pub source_hash: String,
+    pub part: Vec<SettlementPart>,
+}
+use ledger_core::{
+    budget::{PartKind, ResolutionPart, ValueSource},
+    ExactDecimal,
+};
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettlementPart {
+    pub id: Option<EntityId>,
+    #[serde(default)]
+    pub kind: PartKind,
+    pub envelope_id: Option<EntityId>,
+    pub payment_index: Option<usize>,
+    pub expense_index: Option<usize>,
+    pub paid_currency: Option<String>,
+    pub paid_amount: Option<ExactDecimal>,
+    pub expense_currency: Option<String>,
+    pub expense_amount: Option<ExactDecimal>,
+    pub target_currency: Option<String>,
+    pub target_amount: Option<ExactDecimal>,
+    #[serde(default)]
+    pub value_source: ValueSource,
+    #[serde(default)]
+    pub settled: bool,
+    pub original_transaction_id: Option<EntityId>,
+    pub original_part_id: Option<EntityId>,
+    pub reversed_paid_amount: Option<ExactDecimal>,
+}
+impl From<SettlementPart> for ResolutionPart {
+    fn from(p: SettlementPart) -> Self {
+        Self {
+            id: p.id,
+            kind: p.kind,
+            envelope_id: p.envelope_id,
+            payment_index: p.payment_index,
+            expense_index: p.expense_index,
+            paid_currency: p.paid_currency,
+            paid_amount: p.paid_amount,
+            expense_currency: p.expense_currency,
+            expense_amount: p.expense_amount,
+            target_currency: p.target_currency,
+            target_amount: p.target_amount,
+            value_source: p.value_source,
+            settled: p.settled,
+            original_transaction_id: p.original_transaction_id,
+            original_part_id: p.original_part_id,
+            reversed_paid_amount: p.reversed_paid_amount,
+        }
+    }
+}
+impl From<ResolutionPart> for SettlementPart {
+    fn from(p: ResolutionPart) -> Self {
+        Self {
+            id: p.id,
+            kind: p.kind,
+            envelope_id: p.envelope_id,
+            payment_index: p.payment_index,
+            expense_index: p.expense_index,
+            paid_currency: p.paid_currency,
+            paid_amount: p.paid_amount,
+            expense_currency: p.expense_currency,
+            expense_amount: p.expense_amount,
+            target_currency: p.target_currency,
+            target_amount: p.target_amount,
+            value_source: p.value_source,
+            settled: p.settled,
+            original_transaction_id: p.original_transaction_id,
+            original_part_id: p.original_part_id,
+            reversed_paid_amount: p.reversed_paid_amount,
+        }
+    }
 }

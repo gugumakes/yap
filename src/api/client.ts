@@ -1,3 +1,10 @@
+import type {
+  BudgetImpact,
+  BudgetPreview,
+  ResolutionFilter,
+  ResolutionPage,
+  ResolutionRequest,
+} from './types';
 /**
  * Unified API Client for Ledger Workbench.
  *
@@ -99,6 +106,10 @@ export const TAURI_IPC_COMMANDS = {
   resolveGitConflict: 'resolve_git_conflict',
   openWorkspaceInTerminal: 'open_workspace_in_terminal',
   openWorkspaceInFolder: 'open_workspace_in_folder',
+  getBudgetResolutionItems: 'get_budget_resolution_items',
+  previewBudgetResolution: 'preview_budget_resolution',
+  applyBudgetResolution: 'apply_budget_resolution',
+  previewBudgetImpact: 'preview_budget_impact',
   getBudgetOverview: 'get_budget_overview',
   getBudgetAllocations: 'get_budget_allocations',
   upsertProject: 'upsert_project',
@@ -247,16 +258,31 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.getAutocompleteCatalog);
   }
 
-  upsertTransaction(input: UpsertTransactionInput): Promise<MutationResultDto> {
-    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertTransaction, { input });
+  upsertTransaction(
+    input: UpsertTransactionInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertTransaction, {
+      expectedVersion,
+      input,
+    });
   }
 
-  createTransactionsBatch(input: CreateTransactionsBatchInput): Promise<BatchMutationResultDto> {
-    return this.invokeCmd(TAURI_IPC_COMMANDS.createTransactionsBatch, { input });
+  createTransactionsBatch(
+    input: CreateTransactionsBatchInput,
+    expectedVersion: number,
+  ): Promise<BatchMutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.createTransactionsBatch, {
+      expectedVersion,
+      input,
+    });
   }
 
-  deleteTransaction(id: EntityId): Promise<MutationResultDto> {
-    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteTransaction, { id });
+  deleteTransaction(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteTransaction, {
+      expectedVersion,
+      id,
+    });
   }
 
   createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto> {
@@ -319,6 +345,18 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.openWorkspaceInFolder);
   }
 
+  getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getBudgetResolutionItems, { input });
+  }
+  previewBudgetResolution(input: ResolutionRequest): Promise<BudgetPreview> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.previewBudgetResolution, { input });
+  }
+  applyBudgetResolution(input: ResolutionRequest): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.applyBudgetResolution, { input });
+  }
+  previewBudgetImpact(input: BudgetImpact): Promise<BudgetPreview> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.previewBudgetImpact, { input });
+  }
   getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
     return this.invokeCmd(TAURI_IPC_COMMANDS.getBudgetOverview, {
       asOfDate: params?.asOfDate ?? null,
@@ -369,7 +407,7 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.previewCloseProject, { input: cleanInput });
   }
 
-  closeProject(input: CloseProjectInputDto): Promise<MutationResultDto> {
+  closeProject(input: CloseProjectInputDto, expectedVersion: number): Promise<MutationResultDto> {
     const cleanInput: CloseProjectInputDto = {
       name: input.name,
       status: input.status,
@@ -377,30 +415,42 @@ export class TauriLedgerClient implements LedgerApi {
       closeDate: input.closeDate,
       sweepRemainingBalances: input.sweepRemainingBalances ?? false,
     };
-    return this.invokeCmd(TAURI_IPC_COMMANDS.closeProject, { input: cleanInput });
+    return this.invokeCmd(TAURI_IPC_COMMANDS.closeProject, {
+      expectedVersion,
+      input: cleanInput,
+    });
   }
 
   setAccountsOnBudget(
     updates: AccountOnBudgetUpdateDto[],
-    budgetStartDate?: IsoDate | null,
+    budgetStartDate: IsoDate | null | undefined,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
     const cleanUpdates: AccountOnBudgetUpdateDto[] = updates.map((u) => ({
       name: u.name,
       onBudget: u.onBudget,
     }));
     return this.invokeCmd(TAURI_IPC_COMMANDS.setAccountsOnBudget, {
+      expectedVersion,
       updates: cleanUpdates,
       budgetStartDate: budgetStartDate ?? null,
     });
   }
 
-  setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto> {
+  setBudgetStartDate(
+    startDate: IsoDate | null,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
     return this.invokeCmd(TAURI_IPC_COMMANDS.setBudgetStartDate, {
+      expectedVersion,
       startDate: startDate ?? null,
     });
   }
 
-  upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto> {
+  upsertBudgetEnvelope(
+    input: UpsertBudgetEnvelopeInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
     const cleanCadence: BudgetCadence =
       input.cadence.kind === 'total'
         ? {
@@ -428,11 +478,17 @@ export class TauriLedgerClient implements LedgerApi {
         ? { archivedAt: input.archivedAt }
         : {}),
     };
-    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetEnvelope, { input: cleanInput });
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetEnvelope, {
+      expectedVersion,
+      input: cleanInput,
+    });
   }
 
-  deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto> {
-    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteBudgetEnvelope, { id });
+  deleteBudgetEnvelope(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteBudgetEnvelope, {
+      expectedVersion,
+      id,
+    });
   }
 
   upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto> {
@@ -448,7 +504,10 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.deleteProjectBudgetCap, { project, currency });
   }
 
-  upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto> {
+  upsertBudgetAllocation(
+    input: UpsertBudgetAllocationInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
     const cleanInput: UpsertBudgetAllocationInput = {
       id: input.id ?? null,
       date: input.date,
@@ -458,17 +517,26 @@ export class TauriLedgerClient implements LedgerApi {
       amount: input.amount,
       memo: input.memo ?? null,
     };
-    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetAllocation, { input: cleanInput });
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetAllocation, {
+      expectedVersion,
+      input: cleanInput,
+    });
   }
 
-  deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto> {
-    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteBudgetAllocation, { id });
+  deleteBudgetAllocation(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.deleteBudgetAllocation, {
+      expectedVersion,
+      id,
+    });
   }
 
-  createBudgetAllocationsBatch(params: {
-    allocations: UpsertBudgetAllocationInput[];
-    description?: string | null;
-  }): Promise<BatchMutationResultDto> {
+  createBudgetAllocationsBatch(
+    params: {
+      allocations: UpsertBudgetAllocationInput[];
+      description?: string | null;
+    },
+    expectedVersion: number,
+  ): Promise<BatchMutationResultDto> {
     const cleanAllocations: UpsertBudgetAllocationInput[] = params.allocations.map((a) => ({
       id: a.id ?? null,
       date: a.date,
@@ -479,6 +547,7 @@ export class TauriLedgerClient implements LedgerApi {
       memo: a.memo ?? null,
     }));
     return this.invokeCmd(TAURI_IPC_COMMANDS.createBudgetAllocationsBatch, {
+      expectedVersion,
       allocations: cleanAllocations,
       description: params.description ?? null,
     });
@@ -653,16 +722,22 @@ export class LazyDemoLedgerClient implements LedgerApi {
     return this.call((b) => b.getAutocompleteCatalog());
   }
 
-  upsertTransaction(input: UpsertTransactionInput): Promise<MutationResultDto> {
-    return this.call((b) => b.upsertTransaction(input));
+  upsertTransaction(
+    input: UpsertTransactionInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertTransaction(input, expectedVersion));
   }
 
-  createTransactionsBatch(input: CreateTransactionsBatchInput): Promise<BatchMutationResultDto> {
-    return this.call((b) => b.createTransactionsBatch(input));
+  createTransactionsBatch(
+    input: CreateTransactionsBatchInput,
+    expectedVersion: number,
+  ): Promise<BatchMutationResultDto> {
+    return this.call((b) => b.createTransactionsBatch(input, expectedVersion));
   }
 
-  deleteTransaction(id: EntityId): Promise<MutationResultDto> {
-    return this.call((b) => b.deleteTransaction(id));
+  deleteTransaction(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteTransaction(id, expectedVersion));
   }
 
   createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto> {
@@ -721,6 +796,18 @@ export class LazyDemoLedgerClient implements LedgerApi {
     return this.call((b) => b.openWorkspaceInFolder());
   }
 
+  getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage> {
+    return this.call((b) => b.getBudgetResolutionItems(input));
+  }
+  previewBudgetResolution(input: ResolutionRequest): Promise<BudgetPreview> {
+    return this.call((b) => b.previewBudgetResolution(input));
+  }
+  applyBudgetResolution(input: ResolutionRequest): Promise<MutationResultDto> {
+    return this.call((b) => b.applyBudgetResolution(input));
+  }
+  previewBudgetImpact(input: BudgetImpact): Promise<BudgetPreview> {
+    return this.call((b) => b.previewBudgetImpact(input));
+  }
   getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
     return this.call((b) => b.getBudgetOverview(params));
   }
@@ -741,27 +828,34 @@ export class LazyDemoLedgerClient implements LedgerApi {
     return this.call((b) => b.previewCloseProject(input));
   }
 
-  closeProject(input: CloseProjectInputDto): Promise<MutationResultDto> {
-    return this.call((b) => b.closeProject(input));
+  closeProject(input: CloseProjectInputDto, expectedVersion: number): Promise<MutationResultDto> {
+    return this.call((b) => b.closeProject(input, expectedVersion));
   }
 
   setAccountsOnBudget(
     updates: AccountOnBudgetUpdateDto[],
-    budgetStartDate?: IsoDate | null,
+    budgetStartDate: IsoDate | null | undefined,
+    expectedVersion: number,
   ): Promise<MutationResultDto> {
-    return this.call((b) => b.setAccountsOnBudget(updates, budgetStartDate));
+    return this.call((b) => b.setAccountsOnBudget(updates, budgetStartDate, expectedVersion));
   }
 
-  setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto> {
-    return this.call((b) => b.setBudgetStartDate(startDate));
+  setBudgetStartDate(
+    startDate: IsoDate | null,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
+    return this.call((b) => b.setBudgetStartDate(startDate, expectedVersion));
   }
 
-  upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto> {
-    return this.call((b) => b.upsertBudgetEnvelope(input));
+  upsertBudgetEnvelope(
+    input: UpsertBudgetEnvelopeInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertBudgetEnvelope(input, expectedVersion));
   }
 
-  deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto> {
-    return this.call((b) => b.deleteBudgetEnvelope(id));
+  deleteBudgetEnvelope(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteBudgetEnvelope(id, expectedVersion));
   }
 
   upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto> {
@@ -772,19 +866,25 @@ export class LazyDemoLedgerClient implements LedgerApi {
     return this.call((b) => b.deleteProjectBudgetCap(project, currency));
   }
 
-  upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto> {
-    return this.call((b) => b.upsertBudgetAllocation(input));
+  upsertBudgetAllocation(
+    input: UpsertBudgetAllocationInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto> {
+    return this.call((b) => b.upsertBudgetAllocation(input, expectedVersion));
   }
 
-  deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto> {
-    return this.call((b) => b.deleteBudgetAllocation(id));
+  deleteBudgetAllocation(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
+    return this.call((b) => b.deleteBudgetAllocation(id, expectedVersion));
   }
 
-  createBudgetAllocationsBatch(params: {
-    allocations: UpsertBudgetAllocationInput[];
-    description?: string | null;
-  }): Promise<BatchMutationResultDto> {
-    return this.call((b) => b.createBudgetAllocationsBatch(params));
+  createBudgetAllocationsBatch(
+    params: {
+      allocations: UpsertBudgetAllocationInput[];
+      description?: string | null;
+    },
+    expectedVersion: number,
+  ): Promise<BatchMutationResultDto> {
+    return this.call((b) => b.createBudgetAllocationsBatch(params, expectedVersion));
   }
 
   subscribeEvents(handlers: {

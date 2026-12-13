@@ -3,28 +3,27 @@
 //!
 //! Architectural invariants:
 //! - Strict zero-based conservation per currency (no cross-currency FX pooling):
-//!   `ReadyToAssign[CCY] = CashPool[CCY] - sum(Available(e) for e in CCY)`
+//!   `ReadyToAssign[CCY] = CashPool[CCY] - sum(Reserved(e) for e in CCY)`
 //!   `OverspentTotal[CCY] = sum(max(0, -Available(e)) for e in CCY)`
-//!   `SafeToAssign[CCY] = ReadyToAssign[CCY] - OverspentTotal[CCY]`
 //! - Only `Assets` and `Liabilities` accounts may be marked `on_budget = true`.
 //! - Accounting journals remain 100% isolated from budget envelopes and allocations.
 //! - Zero silent rounding: all monetary arithmetic uses `ExactDecimal` checked operations.
 
+mod activity;
+mod resolution;
+pub use resolution::*;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::decimal::{DecimalError, ExactDecimal};
 #[cfg(feature = "specta")]
 use crate::decimal::WireDecimal;
-use crate::id::{deserialize_entity_id_or_unassigned, AccountId, CurrencyId, EntityId};
+use crate::decimal::{DecimalError, ExactDecimal};
+use crate::id::{deserialize_entity_id_or_unassigned, AccountId, EntityId};
 use crate::ledger::{Diagnostic, DiagnosticCode, Ledger};
-use crate::model::{
-    is_reserved_trading_account_name, is_valid_currency_code, Account, AccountType, Project,
-    ProjectStatus,
-};
+use crate::model::{is_valid_currency_code, Account, AccountType, Project, ProjectStatus};
 
 pub const MIN_PERSISTED_YEAR: i32 = 1;
 pub const MAX_PERSISTED_YEAR: i32 = 9999;
@@ -166,10 +165,11 @@ pub struct UnbudgetedOutflowItem {
 pub struct CurrencyBudgetPool {
     pub currency: String,
     pub cash_pool: ExactDecimal,
-    pub assigned_available_total: ExactDecimal,
+    pub reserved_total: ExactDecimal,
     pub ready_to_assign: ExactDecimal,
     pub overspent_total: ExactDecimal,
-    pub safe_to_assign: ExactDecimal,
+    pub is_complete: bool,
+    pub unknown: bool,
     pub swept_back_total: ExactDecimal,
     pub unbudgeted_outflow_total: ExactDecimal,
     pub unbudgeted_items: Vec<UnbudgetedOutflowItem>,
@@ -191,6 +191,13 @@ pub struct EnvelopeEvaluation {
     pub swept_back: ExactDecimal,
     pub scheduled_in_period: ExactDecimal,
     pub available: ExactDecimal,
+    pub reserved: ExactDecimal,
+    pub show_assigned: ExactDecimal,
+    pub true_balances: Vec<TrueBalance>,
+    pub pending_counts: BTreeMap<String, u32>,
+    pub is_complete: bool,
+    pub unknown: bool,
+    pub sweepable: ExactDecimal,
     pub underfunded: ExactDecimal,
 }
 
@@ -199,6 +206,9 @@ pub struct EnvelopeEvaluation {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectBudgetCurrencySummary {
     pub currency: String,
+    pub reserved_total: ExactDecimal,
+    pub is_complete: bool,
+    pub unknown: bool,
     pub cap_target: Option<ExactDecimal>,
     pub envelopes_target_total: ExactDecimal,
     pub assigned_total: ExactDecimal,
@@ -227,6 +237,7 @@ pub struct BudgetSnapshot {
     pub as_of_date: NaiveDate,
     pub budget_start_date: Option<NaiveDate>,
     pub on_budget_accounts: Vec<String>,
+    pub items: Vec<ResolutionItem>,
     pub pools: BTreeMap<String, CurrencyBudgetPool>,
     pub projects: Vec<ProjectBudgetEvaluation>,
     pub envelopes: Vec<EnvelopeEvaluation>,
@@ -1182,9 +1193,25 @@ fn match_envelope_index(
 
 #[derive(Default)]
 struct EnvelopeDatedEvents {
+    direct: ExactDecimal,
+    settled: ExactDecimal,
+    foreign: BTreeMap<String, TrueBalance>,
+    counts: BTreeMap<String, u32>,
+    blocked: Option<NaiveDate>,
+    unknown: bool,
     allocs: Vec<(NaiveDate, ExactDecimal)>,
     activities: Vec<(NaiveDate, ExactDecimal, EntityId)>,
     scheduled_in_period: ExactDecimal,
+}
+
+impl EnvelopeDatedEvents {
+    fn pending(&mut self, status: &str, date: NaiveDate, unknown: bool) {
+        *self.counts.entry(status.to_owned()).or_default() += 1;
+        self.unknown |= unknown;
+        if status != "unsettled" {
+            self.blocked = Some(self.blocked.map_or(date, |d| d.min(date)))
+        }
+    }
 }
 
 /// Evaluate all currency pools, projects, and envelopes at `as_of` as a pure function of `Ledger`.
@@ -1201,6 +1228,26 @@ pub fn evaluate_budgets_with_overrides(
     caps_override: Option<&[RawProjectBudgetCap]>,
     envelopes_override: Option<&[RawBudgetEnvelope]>,
     allocations_override: Option<&[RawBudgetAllocation]>,
+) -> Result<BudgetSnapshot, DecimalError> {
+    evaluate_with_resolutions(
+        ledger,
+        as_of,
+        projects_override,
+        caps_override,
+        envelopes_override,
+        allocations_override,
+        ledger.budget_resolutions(),
+    )
+}
+
+fn evaluate_with_resolutions(
+    ledger: &Ledger,
+    as_of: NaiveDate,
+    projects_override: Option<&[Project]>,
+    caps_override: Option<&[RawProjectBudgetCap]>,
+    envelopes_override: Option<&[RawBudgetEnvelope]>,
+    allocations_override: Option<&[RawBudgetAllocation]>,
+    records: &[RawBudgetResolution],
 ) -> Result<BudgetSnapshot, DecimalError> {
     let projects = projects_override.unwrap_or_else(|| ledger.projects());
     let envelopes = envelopes_override.unwrap_or_else(|| ledger.budget_envelopes());
@@ -1272,16 +1319,11 @@ pub fn evaluate_budgets_with_overrides(
         })
         .collect();
 
-    // Index envelopes by `(project, currency)` for O(scope) matching.
-    let mut envelopes_by_scope: HashMap<(Option<&str>, &str), Vec<usize>> = HashMap::new();
-    let mut env_idx_by_id: HashMap<EntityId, usize> = HashMap::with_capacity(envelopes.len());
-    for (idx, env) in envelopes.iter().enumerate() {
-        envelopes_by_scope
-            .entry((env.project.as_deref(), env.currency.as_str()))
-            .or_default()
-            .push(idx);
-        env_idx_by_id.insert(env.id, idx);
-    }
+    let env_idx_by_id: HashMap<_, _> = envelopes
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id, i))
+        .collect();
 
     let mut env_events: Vec<EnvelopeDatedEvents> = (0..envelopes.len())
         .map(|_| EnvelopeDatedEvents::default())
@@ -1312,234 +1354,21 @@ pub fn evaluate_budgets_with_overrides(
         (ExactDecimal, BTreeSet<EntityId>),
     > = BTreeMap::new();
 
-    // 2. Scan live transactions for budget-crossing postings (<= as_of for actuals, > as_of for scheduled).
-    if !on_budget_ids.is_empty() {
-        struct TxCcyBoundary {
-            currency_id: CurrencyId,
-            has_on: bool,
-            has_off: bool,
-            has_expenses: bool,
-            on_budget_net: ExactDecimal,
-            non_trading_equity_net: ExactDecimal,
-        }
-
-        fn is_equity_funded_off_budget_al(b: &TxCcyBoundary, amt: ExactDecimal) -> bool {
-            if b.non_trading_equity_net.is_zero() {
-                return false;
-            }
-            let same_sign = |x: ExactDecimal, y: ExactDecimal| {
-                (x.is_positive() && y.is_positive()) || (x.is_negative() && y.is_negative())
-            };
-            let opp_sign = |x: ExactDecimal, y: ExactDecimal| {
-                (x.is_positive() && y.is_negative()) || (x.is_negative() && y.is_positive())
-            };
-            let abs_ge = |x: ExactDecimal, y: ExactDecimal| {
-                let ax = if x.is_negative() {
-                    x.checked_neg().unwrap_or(x)
-                } else {
-                    x
-                };
-                let ay = if y.is_negative() {
-                    y.checked_neg().unwrap_or(y)
-                } else {
-                    y
-                };
-                ax >= ay
-            };
-
-            // A: Equity stands directly opposite `amt` with enough magnitude to cover it.
-            if opp_sign(amt, b.non_trading_equity_net) && abs_ge(b.non_trading_equity_net, amt) {
-                return true;
-            }
-            if !b.has_expenses {
-                // B: On-budget cash moved in the same direction as `amt` (cash did not fund it).
-                if !b.on_budget_net.is_zero() && same_sign(amt, b.on_budget_net) {
-                    return true;
-                }
-                // C: Equity fully offsets the on-budget cash change (multi-account opening balance).
-                if !b.on_budget_net.is_zero()
-                    && opp_sign(b.non_trading_equity_net, b.on_budget_net)
-                    && abs_ge(b.non_trading_equity_net, b.on_budget_net)
-                {
-                    return true;
-                }
-            }
-            false
-        }
-
-        // Reusable per-tx currency boundary classification over NON-ZERO postings.
-        let mut ccy_flags: Vec<TxCcyBoundary> = Vec::with_capacity(4);
-
-        for tx in ledger.live_transactions() {
-            if budget_start_date.is_some_and(|sd| tx.date < sd) {
-                continue;
-            }
-            ccy_flags.clear();
-            let mut any_on = false;
-            let mut any_off = false;
-
-            for p in &tx.postings {
-                let amt = p.amount.sum();
-                if amt.is_zero() {
-                    continue;
-                }
-                let is_on = on_budget_ids.contains(&p.account_id);
-                let acc_opt = ledger.account(p.account_id);
-                let is_expense = !is_on
-                    && acc_opt.is_some_and(|a| a.root_type == AccountType::Expenses);
-                let is_non_trading_equity = !is_on
-                    && acc_opt.is_some_and(|a| {
-                        a.root_type == AccountType::Equity
-                            && !a.is_system_trading
-                            && !is_reserved_trading_account_name(&a.name)
-                    });
-                if is_on {
-                    any_on = true;
-                } else {
-                    any_off = true;
-                }
-                if let Some(entry) = ccy_flags
-                    .iter_mut()
-                    .find(|entry| entry.currency_id == p.currency_id)
-                {
-                    if is_on {
-                        entry.has_on = true;
-                        entry.on_budget_net = entry.on_budget_net.checked_add(amt)?;
-                    } else {
-                        entry.has_off = true;
-                        if is_expense {
-                            entry.has_expenses = true;
-                        }
-                        if is_non_trading_equity {
-                            entry.non_trading_equity_net =
-                                entry.non_trading_equity_net.checked_add(amt)?;
-                        }
-                    }
-                } else {
-                    ccy_flags.push(TxCcyBoundary {
-                        currency_id: p.currency_id,
-                        has_on: is_on,
-                        has_off: !is_on,
-                        has_expenses: is_expense,
-                        on_budget_net: if is_on { amt } else { ExactDecimal::ZERO },
-                        non_trading_equity_net: if is_non_trading_equity {
-                            amt
-                        } else {
-                            ExactDecimal::ZERO
-                        },
-                    });
-                }
-            }
-
-            // Fast skip: pure off-budget tx or pure on-budget transfer!
-            if !any_on {
-                continue;
-            }
-            if !any_off {
-                if tx.date <= as_of {
-                    for entry in &ccy_flags {
-                        if let Some(code) = ledger.symbols.currency_code(entry.currency_id) {
-                            relevant_currencies.insert(code.to_owned());
-                        }
-                    }
-                }
-                continue;
-            }
-
-            let tx_project = tx
-                .project_id
-                .and_then(|pid| ledger.symbols.project_name(pid));
-
-            for p in &tx.postings {
-                let amt = p.amount.sum();
-                if amt.is_zero() {
-                    continue;
-                }
-
-                if on_budget_ids.contains(&p.account_id) {
-                    if tx.date <= as_of {
-                        if let Some(code) = ledger.symbols.currency_code(p.currency_id) {
-                            relevant_currencies.insert(code.to_owned());
-                        }
-                    }
-                    continue;
-                }
-
-                // Enforce per-currency budget-crossing check so pure off-budget currency legs in a
-                // multi-currency transaction never fabricate envelope activity without touching CashPool[ccy].
-                let Some(boundary) = ccy_flags
-                    .iter()
-                    .find(|entry| entry.currency_id == p.currency_id)
-                else {
-                    continue;
-                };
-                if !(boundary.has_on && boundary.has_off) {
-                    continue;
-                }
-
-                let Some(acc) = ledger.account(p.account_id) else {
-                    continue;
-                };
-                if !matches!(
-                    acc.root_type,
-                    AccountType::Expenses | AccountType::Assets | AccountType::Liabilities
-                ) {
-                    continue;
-                }
-                // Skip equity-funded opening balances / equity adjustments while still counting
-                // genuine cash-funded transfers that happen to carry a small Equity adjustment leg.
-                if matches!(acc.root_type, AccountType::Assets | AccountType::Liabilities)
-                    && is_equity_funded_off_budget_al(boundary, amt)
-                {
-                    continue;
-                }
-
-                let Some(ccy_code) = ledger.symbols.currency_code(p.currency_id) else {
-                    continue;
-                };
-                if tx.date <= as_of {
-                    relevant_currencies.insert(ccy_code.to_owned());
-                }
-
-                let matched_idx = envelopes_by_scope
-                    .get(&(tx_project, ccy_code))
-                    .and_then(|indices| {
-                        match_envelope_index(envelopes, indices, &acc.name, tx.date)
-                    });
-
-                if tx.date <= as_of {
-                    if let Some(env_idx) = matched_idx {
-                        env_events[env_idx].activities.push((tx.date, amt, tx.id));
-                    } else {
-                        let key = (
-                            ccy_code.to_owned(),
-                            tx_project.map(str::to_owned),
-                            acc.name.clone(),
-                        );
-                        let entry = unbudgeted_map
-                            .entry(key)
-                            .or_insert_with(|| (ExactDecimal::ZERO, BTreeSet::new()));
-                        entry.0 = entry.0.checked_add(amt)?;
-                        entry.1.insert(tx.id);
-                    }
-                } else if let Some(env_idx) = matched_idx {
-                    // Future transaction (`tx.date > as_of`): accumulate into `scheduled_in_period`
-                    // iff within the matched envelope's active period `[period_start, period_end]`.
-                    let (period_start, period_end) = envelope_periods[env_idx];
-                    if period_start.is_none_or(|start| tx.date >= start)
-                        && period_end.is_none_or(|end| tx.date <= end)
-                    {
-                        let cur = env_events[env_idx].scheduled_in_period;
-                        env_events[env_idx].scheduled_in_period = cur.checked_add(amt)?;
-                    }
-                }
-            }
-        }
-    }
+    let items = activity::collect(
+        ledger,
+        as_of,
+        envelopes,
+        records,
+        &env_idx_by_id,
+        &mut env_events,
+        &envelope_periods,
+        &mut relevant_currencies,
+        &mut unbudgeted_map,
+    )?;
 
     // 3. Evaluate each envelope at `as_of`.
     let mut evaluated_envelopes: Vec<EnvelopeEvaluation> = Vec::with_capacity(envelopes.len());
-    let mut available_sum_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
+    let mut reserved_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
     let mut overspent_sum_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
     let mut swept_sum_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
 
@@ -1652,9 +1481,13 @@ pub fn evaluate_budgets_with_overrides(
 
                             let mut carry = ExactDecimal::ZERO;
                             let mut swept = ExactDecimal::ZERO;
-                            for (_, delta) in prior_deltas {
+                            // Replaying a later period would release an unknown balance too.
+                            let stop = events.blocked
+                                .and_then(|d| periodic_index_and_bounds(periodic_cadence, d))
+                                .map(|(k, _, _)| k);
+                            for (k, delta) in prior_deltas {
                                 let end_bal = carry.checked_add(delta)?;
-                                if end_bal.is_positive() {
+                                if end_bal.is_positive() && stop.is_none_or(|first| k < first) {
                                     swept = swept.checked_add(end_bal)?;
                                     carry = ExactDecimal::ZERO;
                                 } else {
@@ -1691,10 +1524,30 @@ pub fn evaluate_budgets_with_overrides(
             ExactDecimal::ZERO
         };
 
-        let avail_entry = available_sum_by_ccy
+        let show_assigned = cumulative_assigned.checked_sub(swept_back)?;
+        let assigned = show_assigned.checked_sub(events.settled)?;
+        let balance = assigned.checked_sub(events.direct)?;
+        let reserved = balance.max(ExactDecimal::ZERO);
+        let mut true_balances = vec![TrueBalance {
+            currency: env.currency.clone(),
+            assigned,
+            spent: events.direct,
+            available: balance,
+            overflow: ExactDecimal::ZERO,
+        }];
+        for (currency, amounts) in &events.foreign {
+            let available = amounts.assigned.checked_sub(amounts.spent)?;
+            true_balances.push(TrueBalance {
+                currency: currency.clone(),
+                available,
+                overflow: available.checked_neg()?,
+                ..amounts.clone()
+            });
+        }
+        let avail_entry = reserved_by_ccy
             .entry(env.currency.clone())
             .or_insert(ExactDecimal::ZERO);
-        *avail_entry = avail_entry.checked_add(available)?;
+        *avail_entry = avail_entry.checked_add(reserved)?;
 
         if available.is_negative() {
             let deficit = available.checked_neg()?;
@@ -1724,6 +1577,17 @@ pub fn evaluate_budgets_with_overrides(
             swept_back,
             scheduled_in_period: events.scheduled_in_period,
             available,
+            show_assigned,
+            reserved,
+            true_balances,
+            pending_counts: events.counts.clone(),
+            unknown: events.unknown,
+            is_complete: events.blocked.is_none(),
+            sweepable: if events.counts.is_empty() {
+                reserved
+            } else {
+                ExactDecimal::ZERO
+            },
             underfunded,
         });
     }
@@ -1764,16 +1628,16 @@ pub fn evaluate_budgets_with_overrides(
             .get(&ccy)
             .copied()
             .unwrap_or(ExactDecimal::ZERO);
-        let assigned_available_total = available_sum_by_ccy
+        let reserved_total = reserved_by_ccy
             .get(&ccy)
             .copied()
             .unwrap_or(ExactDecimal::ZERO);
-        let ready_to_assign = cash_pool.checked_sub(assigned_available_total)?;
+        let ready_to_assign = cash_pool.checked_sub(reserved_total)?;
         let overspent_total = overspent_sum_by_ccy
             .get(&ccy)
             .copied()
             .unwrap_or(ExactDecimal::ZERO);
-        let safe_to_assign = ready_to_assign.checked_sub(overspent_total)?;
+
         let swept_back_total = swept_sum_by_ccy
             .get(&ccy)
             .copied()
@@ -1785,12 +1649,17 @@ pub fn evaluate_budgets_with_overrides(
         pools.insert(
             ccy.clone(),
             CurrencyBudgetPool {
-                currency: ccy,
+                currency: ccy.clone(),
                 cash_pool,
-                assigned_available_total,
+                reserved_total,
                 ready_to_assign,
                 overspent_total,
-                safe_to_assign,
+                is_complete: !evaluated_envelopes
+                    .iter()
+                    .any(|e| e.envelope.currency == ccy && !e.is_complete),
+                unknown: evaluated_envelopes
+                    .iter()
+                    .any(|e| e.envelope.currency == ccy && e.unknown),
                 swept_back_total,
                 unbudgeted_outflow_total,
                 unbudgeted_items,
@@ -1801,6 +1670,9 @@ pub fn evaluate_budgets_with_overrides(
     // 5. Assemble Project budget evaluations in O(C + E + U + P) time (sorted by project name).
     #[derive(Default)]
     struct ProjectCurrencyAcc {
+        reserved_total: ExactDecimal,
+        incomplete: bool,
+        unknown: bool,
         cap_target: Option<ExactDecimal>,
         envelopes_target_total: ExactDecimal,
         assigned_total: ExactDecimal,
@@ -1831,6 +1703,9 @@ pub fn evaluate_budgets_with_overrides(
                 entry.envelopes_target_total =
                     entry.envelopes_target_total.checked_add(eval.envelope.target)?;
             }
+            entry.reserved_total = entry.reserved_total.checked_add(eval.reserved)?;
+            entry.incomplete |= !eval.is_complete;
+            entry.unknown |= eval.unknown;
             entry.assigned_total = entry.assigned_total.checked_add(eval.cumulative_assigned)?;
             entry.activity_total = entry.activity_total.checked_add(eval.cumulative_activity)?;
             entry.scheduled_total = entry.scheduled_total.checked_add(eval.scheduled_in_period)?;
@@ -1857,6 +1732,9 @@ pub fn evaluate_budgets_with_overrides(
                 .into_iter()
                 .map(|(ccy, acc)| ProjectBudgetCurrencySummary {
                     currency: ccy.to_owned(),
+                    reserved_total: acc.reserved_total,
+                    is_complete: !acc.incomplete,
+                    unknown: acc.unknown,
                     cap_target: acc.cap_target,
                     envelopes_target_total: acc.envelopes_target_total,
                     assigned_total: acc.assigned_total,
@@ -1880,6 +1758,7 @@ pub fn evaluate_budgets_with_overrides(
     }
 
     Ok(BudgetSnapshot {
+        items,
         as_of_date: as_of,
         budget_start_date,
         on_budget_accounts,
@@ -2161,26 +2040,58 @@ mod tests {
 
         // CNY pool:
         // CashPool = 10000 - 2500 - 4700 = 2800
-        // Food available = 2000 - 2500 = -500; Rent available = 4000 -> sum(Available) = 3500
-        // ReadyToAssign = 2800 - 3500 = -700 (FX exchange drained already-assigned CNY!)
+        // Food has a 500 deficit. Rent still reserves its entire 4000.
+        // ReadyToAssign = 2800 - 4000 = -1200 (FX exchange drained already-assigned CNY!)
         // OverspentTotal = 500
-        // SafeToAssign = -700 - 500 = -1200
         let cny = &snap.pools["CNY"];
         assert_eq!(cny.cash_pool, dec("2800"));
-        assert_eq!(cny.assigned_available_total, dec("3500"));
-        assert_eq!(cny.ready_to_assign, dec("-700"));
+        assert_eq!(cny.reserved_total, dec("4000"));
+        assert_eq!(cny.ready_to_assign, dec("-1200"));
         assert_eq!(cny.overspent_total, dec("500"));
-        assert_eq!(cny.safe_to_assign, dec("-1200"));
         assert_eq!(cny.unbudgeted_outflow_total, ExactDecimal::ZERO);
 
         // AUD pool:
         // CashPool = 2000 + 1000 = 3000
-        // AUD Living available = 500 -> ReadyToAssign = 2500, OverspentTotal = 0, SafeToAssign = 2500
         let aud = &snap.pools["AUD"];
         assert_eq!(aud.cash_pool, dec("3000"));
         assert_eq!(aud.ready_to_assign, dec("2500"));
         assert_eq!(aud.overspent_total, ExactDecimal::ZERO);
-        assert_eq!(aud.safe_to_assign, dec("2500"));
+    }
+
+    fn confirm_direct_refund(
+        ledger: &mut Ledger,
+        source: EntityId,
+        refund: EntityId,
+        date: NaiveDate,
+    ) {
+        let snap = evaluate_budgets(ledger, date).unwrap();
+        let item = |id| snap.items.iter().find(|i| i.transaction_id == id).unwrap();
+        assert_eq!(item(refund).statuses, ["needsSplit"]);
+        let change = |id, parts| ResolutionChange {
+            transaction_id: id,
+            effective_date: date,
+            source_hash: item(id).source_hash.clone(),
+            parts,
+        };
+        let request = |changes| ResolutionRequest {
+            expected_version: 1,
+            as_of_date: date,
+            changes,
+        };
+        let (rows, _) = prepare_resolutions(
+            ledger,
+            &request(vec![change(source, item(source).parts.clone())]),
+            date,
+        )
+        .unwrap();
+        let mut part = item(refund).parts[0].clone();
+        part.original_transaction_id = Some(source);
+        part.original_part_id = rows[0].parts[0].id;
+        part.reversed_paid_amount = part.paid_amount;
+        ledger.replace_resolutions_unchecked(rows);
+        let (rows, _) =
+            prepare_resolutions(ledger, &request(vec![change(refund, vec![part])]), date).unwrap();
+        ledger.replace_resolutions_unchecked(rows);
     }
 
     #[test]
@@ -2262,7 +2173,7 @@ mod tests {
             ..Default::default()
         };
 
-        let ledger = Ledger::build(data).unwrap();
+        let mut ledger = Ledger::build(data).unwrap();
 
         // After card swipe (May 4), before repayment:
         let s1 = evaluate_budgets(&ledger, d(2026, 5, 4)).unwrap();
@@ -2279,6 +2190,7 @@ mod tests {
         assert_eq!(s2.pools["USD"].ready_to_assign, dec("4500"));
 
         // After $80 refund (May 12): activity becomes 220, available restored to 280, ReadyToAssign stays 4500!
+        confirm_direct_refund(&mut ledger, eid(2), eid(4), d(2026, 5, 12));
         let s3 = evaluate_budgets(&ledger, d(2026, 5, 12)).unwrap();
         assert_eq!(s3.pools["USD"].cash_pool, dec("4780"));
         assert_eq!(s3.envelopes[0].period_activity, dec("220"));
@@ -2469,7 +2381,6 @@ mod tests {
         assert_eq!(pool.cash_pool, dec("3500"));
         assert_eq!(pool.ready_to_assign, dec("2500"));
         assert_eq!(pool.overspent_total, ExactDecimal::ZERO);
-        assert_eq!(pool.safe_to_assign, dec("2500"));
     }
 
     #[test]
@@ -2865,15 +2776,13 @@ mod tests {
 
         // Check in Period 2 (May 30, [May 29..Jun 11]): Period 1's -60 deficit was NOT erased!
         // CashPool = 1000 - 130 - 160 = 710; Envelope carryover_in = -60, available = -60;
-        // ReadyToAssign = 710 - (-60) = 770; OverspentTotal = 60; SafeToAssign = 710!
         let s_p2 = evaluate_budgets(&ledger, d(2026, 5, 30)).unwrap();
         assert_eq!(s_p2.envelopes[0].carryover_in, dec("-60"));
         assert_eq!(s_p2.envelopes[0].swept_back, dec("70"));
         assert_eq!(s_p2.envelopes[0].available, dec("-60"));
         assert_eq!(s_p2.pools["USD"].cash_pool, dec("710"));
-        assert_eq!(s_p2.pools["USD"].ready_to_assign, dec("770"));
+        assert_eq!(s_p2.pools["USD"].ready_to_assign, dec("710"));
         assert_eq!(s_p2.pools["USD"].overspent_total, dec("60"));
-        assert_eq!(s_p2.pools["USD"].safe_to_assign, dec("710"));
     }
 
     #[test]
@@ -3319,13 +3228,13 @@ mod tests {
             )))
             .unwrap();
 
+        confirm_direct_refund(&mut ledger, eid(3), eid(4), d(2026, 1, 12));
         let s2 = evaluate_budgets(&ledger, d(2026, 1, 15)).unwrap();
         assert_eq!(s2.pools["CNY"].cash_pool, dec("46200"));
         assert_eq!(s2.envelopes[0].period_activity, dec("3800"));
         assert_eq!(s2.envelopes[0].available, dec("-3800"));
         assert_eq!(s2.envelopes[0].period_activity_tx_ids, vec![eid(3), eid(4)]);
-        assert_eq!(s2.pools["CNY"].ready_to_assign, dec("50000"));
-        assert_eq!(s2.pools["CNY"].safe_to_assign, dec("46200"));
+        assert_eq!(s2.pools["CNY"].ready_to_assign, dec("46200"));
     }
 
     #[test]
@@ -4105,12 +4014,13 @@ mod tests {
                 .iter()
                 .map(|c| c.currency.as_str())
                 .collect::<Vec<_>>(),
-            vec!["CNY", "EUR", "USD"]
+            vec!["CNY", "USD"]
         );
         assert_eq!(alpha.currencies[0].envelopes_target_total, dec("1000"));
         assert_eq!(alpha.currencies[0].assigned_total, dec("650"));
-        assert_eq!(alpha.currencies[1].unbudgeted_outflow_total, dec("40"));
-        assert_eq!(alpha.currencies[2].cap_target, Some(dec("500")));
+        assert!(alpha.currencies[0].unknown);
+        assert_eq!(snap.items[0].statuses, ["needsValue"]);
+        assert_eq!(alpha.currencies[1].cap_target, Some(dec("500")));
         // Archived envelope excluded from envelopes_target_total on Zeta
         assert_eq!(snap.projects[1].currencies[0].envelopes_target_total, ExactDecimal::ZERO);
     }
@@ -4169,7 +4079,6 @@ mod tests {
         let pool0 = &snap0.pools["AUD"];
         assert_eq!(pool0.cash_pool, dec("17198.43"));
         assert_eq!(pool0.ready_to_assign, dec("17198.43"));
-        assert_eq!(pool0.safe_to_assign, dec("17198.43"));
         assert_eq!(pool0.unbudgeted_outflow_total, ExactDecimal::ZERO);
         assert!(pool0.unbudgeted_items.is_empty());
 
@@ -4209,8 +4118,10 @@ mod tests {
         let snap1 = evaluate_budgets(&ledger, d(2026, 12, 11)).unwrap();
         assert_eq!(snap1.envelopes[0].available, dec("1000"));
         assert_eq!(snap1.pools["AUD"].ready_to_assign, dec("16198.43"));
-        assert_eq!(snap1.pools["AUD"].safe_to_assign, dec("16198.43"));
-        assert_eq!(snap1.pools["AUD"].unbudgeted_outflow_total, ExactDecimal::ZERO);
+        assert_eq!(
+            snap1.pools["AUD"].unbudgeted_outflow_total,
+            ExactDecimal::ZERO
+        );
 
         // Record a new 50 AUD food expense on 2026-12-11 -> available drops to 950, RTA stays 16,198.43.
         let mut raw_with_new_tx = ledger.to_raw_data();
@@ -4229,8 +4140,10 @@ mod tests {
         assert_eq!(snap2.envelopes[0].period_activity, dec("50"));
         assert_eq!(snap2.pools["AUD"].cash_pool, dec("17148.43"));
         assert_eq!(snap2.pools["AUD"].ready_to_assign, dec("16198.43"));
-        assert_eq!(snap2.pools["AUD"].safe_to_assign, dec("16198.43"));
-        assert_eq!(snap2.pools["AUD"].unbudgeted_outflow_total, ExactDecimal::ZERO);
+        assert_eq!(
+            snap2.pools["AUD"].unbudgeted_outflow_total,
+            ExactDecimal::ZERO
+        );
     }
 
     #[test]
@@ -4335,17 +4248,13 @@ mod tests {
 
         let assert_conservation = |snap: &BudgetSnapshot| {
             let pool = &snap.pools["AUD"];
-            let sum_avail: ExactDecimal = snap
-                .envelopes
-                .iter()
-                .fold(ExactDecimal::ZERO, |acc, e| acc.checked_add(e.available).unwrap());
+            let sum_avail: ExactDecimal =
+                snap.envelopes.iter().fold(ExactDecimal::ZERO, |acc, e| {
+                    acc.checked_add(e.reserved).unwrap()
+                });
             assert_eq!(
                 pool.ready_to_assign,
                 pool.cash_pool.checked_sub(sum_avail).unwrap()
-            );
-            assert_eq!(
-                pool.safe_to_assign,
-                pool.ready_to_assign.checked_sub(pool.overspent_total).unwrap()
             );
         };
 
@@ -4407,8 +4316,7 @@ mod tests {
         assert_eq!(s_all.envelopes[0].period_activity, dec("300"));
         assert_eq!(s_all.envelopes[0].available, dec("-1200"));
         assert_eq!(s_all.pools["AUD"].overspent_total, dec("1200"));
-        assert_eq!(s_all.pools["AUD"].ready_to_assign, dec("8200"));
-        assert_eq!(s_all.pools["AUD"].safe_to_assign, dec("7000"));
+        assert_eq!(s_all.pools["AUD"].ready_to_assign, dec("7000"));
         assert_eq!(s_all.pools["AUD"].unbudgeted_outflow_total, dec("700"));
 
         // 5. Out-of-range persisted year on budget_start_date is rejected by Ledger::build.

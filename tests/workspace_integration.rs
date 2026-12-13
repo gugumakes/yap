@@ -5398,3 +5398,151 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
     assert!(legacy_reopened.is_valid());
     assert_eq!(legacy_reopened.with_ledger(|l| l.budget_start_date()).unwrap(), None);
 }
+
+#[test]
+fn settlement_shards_history_conflicts_and_read_only_relocation() {
+    use ledger_core::budget::{
+        prepare_resolutions, ResolutionChange, ResolutionRequest, ValueSource,
+    };
+    let (dir, mgr) = setup_basic_workspace();
+    let root = dir.path();
+    mgr.set_accounts_on_budget(vec![("Assets:Cash".into(), true)])
+        .unwrap();
+    mgr.upsert_budget_envelope(RawBudgetEnvelope {
+        id: eid(71),
+        name: "Food".into(),
+        project: None,
+        currency: "CNY".into(),
+        categories: vec!["Expenses:Food".into()],
+        match_all_outflows: false,
+        cadence: BudgetCadence::Total {
+            start: None,
+            end: None,
+        },
+        target: dec("100"),
+        rollover: true,
+        archived: false,
+        archived_at: None,
+    })
+    .unwrap();
+    let alloc = RawBudgetAllocation {
+        id: eid(72),
+        date: d(2025, 12, 1),
+        currency: "CNY".into(),
+        from_envelope: None,
+        to_envelope: Some(eid(71)),
+        amount: dec("100"),
+        memo: None,
+    };
+    mgr.upsert_budget_allocation(alloc.clone()).unwrap();
+    mgr.create_transaction(sample_tx(0, d(2025, 12, 30), "10"))
+        .unwrap();
+    let journal = root.join("journals/2025-12.toml");
+    let bytes = fs::read(&journal).unwrap();
+    let first = root.join("budgets/settlements/2025.toml");
+    let second = root.join("budgets/settlements/2026.toml");
+    let snapshot = |mgr: &WorkspaceManager, date| {
+        mgr.with_ledger(|l| evaluate_budgets(l, date).unwrap())
+            .unwrap()
+    };
+    let day = d(2025, 12, 31);
+    let today = d(2026, 1, 2);
+    let item = snapshot(&mgr, day).items.remove(0);
+    assert_eq!(item.statuses, ["needsValue"]);
+    let mut parts = item.parts;
+    parts[0].target_amount = Some(dec("45.000000000000000001"));
+    parts[0].value_source = ValueSource::Manual;
+    parts[0].settled = true;
+    let mut input = ResolutionRequest {
+        expected_version: mgr.version(),
+        as_of_date: day,
+        changes: vec![ResolutionChange {
+            transaction_id: item.transaction_id,
+            effective_date: day,
+            source_hash: item.source_hash,
+            parts,
+        }],
+    };
+    let preview = mgr
+        .with_ledger(|l| prepare_resolutions(l, &input, today).unwrap().1)
+        .unwrap();
+    assert!(!first.exists());
+    // Simulate a path that cannot be created even by a privileged test user.
+    let blocked = root.join("budgets/settlements");
+    let previous = snapshot(&mgr, day);
+    let undo = mgr.undo_label();
+    fs::write(&blocked, "not a directory").unwrap();
+    assert!(mgr.apply_budget_resolution(&input, today).is_err());
+    assert_eq!(mgr.version(), input.expected_version);
+    assert_eq!(mgr.undo_label(), undo);
+    assert_eq!(snapshot(&mgr, day), previous);
+    assert_eq!(fs::read(&journal).unwrap(), bytes);
+    fs::remove_file(blocked).unwrap();
+
+    let out = mgr.apply_budget_resolution(&input, today).unwrap();
+    assert_eq!(snapshot(&mgr, day), preview);
+    assert_eq!(preview.envelopes[0].reserved, dec("54.999999999999999999"));
+    assert!(mgr
+        .apply_budget_resolution(&input, today)
+        .unwrap_err()
+        .to_string()
+        .contains("STALE_SNAPSHOT"));
+    input.expected_version = out.version;
+    assert_eq!(
+        mgr.apply_budget_resolution(&input, today).unwrap().version,
+        out.version
+    );
+    let saved = fs::read(&first).unwrap();
+    assert!(String::from_utf8_lossy(&saved).contains("[[resolution.part]]"));
+    assert_eq!(fs::read(&journal).unwrap(), bytes);
+    mgr.undo().unwrap();
+    assert!(!first.exists());
+    mgr.redo().unwrap();
+    assert_eq!(fs::read(&first).unwrap(), saved);
+    let mut over = alloc;
+    over.id = EntityId::UNASSIGNED;
+    over.from_envelope = over.to_envelope.take();
+    over.date = day;
+    over.amount = dec("55");
+    assert!(mgr
+        .upsert_budget_allocation(over)
+        .unwrap_err()
+        .to_string()
+        .contains("RETURN_EXCEEDS_RESERVED"));
+    input.expected_version = mgr.version();
+    input.changes[0].effective_date = today;
+    input.changes[0].parts = preview.items[0].parts.clone();
+    input.changes[0].parts[0].settled = false;
+    fs::write(&journal, [bytes.as_slice(), b"\n# external\n"].concat()).unwrap();
+    assert!(mgr.apply_budget_resolution(&input, today).is_err());
+    assert!(!second.exists());
+    assert_eq!(mgr.version(), input.expected_version);
+    fs::write(&journal, &bytes).unwrap();
+    mgr.apply_budget_resolution(&input, today).unwrap();
+    assert_eq!(snapshot(&mgr, day), preview);
+    assert_eq!(snapshot(&mgr, today).envelopes[0].reserved, dec("100"));
+    let correction = fs::read(&second).unwrap();
+    fs::write(&second, "invalid = [").unwrap();
+    assert!(!mgr.reload_from_disk().is_valid);
+    assert_eq!(snapshot(&mgr, today).items[0].history.len(), 2);
+    fs::write(&second, &correction).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    drop(mgr);
+    let misplaced = root.join("budgets/settlements/2024.toml");
+    fs::rename(&first, &misplaced).unwrap();
+    let ro = WorkspaceManager::open_with_options(
+        root,
+        OpenOptions {
+            acquire_lock: false,
+            max_undo_depth: 10,
+        },
+    )
+    .unwrap();
+    assert_eq!(snapshot(&ro, day), preview);
+    assert!(!first.exists());
+    drop(ro);
+    let reopened = WorkspaceManager::open(root).unwrap();
+    assert_eq!(fs::read(&first).unwrap(), saved);
+    assert_eq!(snapshot(&reopened, day), preview);
+    assert_eq!(snapshot(&reopened, today).items[0].history.len(), 2);
+}

@@ -22,6 +22,7 @@
     onOpenEnvelopeHistory,
     onToggleArchiveEnvelope,
     onDeleteEnvelope,
+    onResolve,
     onDrillActivity,
   }: {
     envelopes: readonly BudgetEnvelopeEvaluationDto[];
@@ -40,6 +41,7 @@
     onOpenEnvelopeHistory: (env: BudgetEnvelopeEvaluationDto) => void;
     onToggleArchiveEnvelope: (env: BudgetEnvelopeEvaluationDto) => void;
     onDeleteEnvelope: (env: BudgetEnvelopeEvaluationDto) => void;
+    onResolve: (env: BudgetEnvelopeEvaluationDto) => void;
     onDrillActivity: (env: BudgetEnvelopeEvaluationDto) => void;
   } = $props();
 
@@ -85,7 +87,8 @@
     return null;
   });
 
-  function fmt(amount: string, currency: string): string {
+  function fmt(amount: string | null, currency: string): string {
+    if (amount === null) return 'Pending';
     return formatAmountDisplay(amount, {
       minDecimals: defaultDisplayDecimals(currency),
     });
@@ -195,8 +198,9 @@
                 <th class="px-2.5 py-2">Cadence &amp; Window</th>
                 <th class="px-2.5 py-2 text-right">Target</th>
                 <th class="px-2.5 py-2 text-right">Assigned</th>
-                <th class="px-2.5 py-2 text-right">Activity</th>
+                <th class="px-2.5 py-2 text-right">Spent</th>
                 <th class="px-2.5 py-2 text-right">Scheduled</th>
+                <th class="px-2.5 py-2 text-right">Reserved</th>
                 <th class="px-2.5 py-2 text-right">Available</th>
                 <th class="px-3.5 py-2 text-right">Actions</th>
               </tr>
@@ -209,8 +213,8 @@
                   env.periodStart,
                   env.periodEnd,
                 )}
-                {@const isOverspent = isNegativeWire(env.available)}
-                {@const isZeroAvail = isZeroWire(env.available)}
+                {@const isOverspent = env.available !== null && isNegativeWire(env.available)}
+                {@const isZeroAvail = env.available !== null && isZeroWire(env.available)}
                 {@const displayAssigned = env.periodAssigned}
                 {@const displayActivity = env.periodActivity}
                 {@const canDrillActivity = env.periodActivityTxIds.length > 0}
@@ -219,6 +223,8 @@
                   !isZeroWire(subWireDecimals(env.cumulativeAssigned, env.periodAssigned))}
                 {@const showLifetimeActivity =
                   env.cadence.kind === 'total' &&
+                  env.cumulativeActivity !== null &&
+                  env.periodActivity !== null &&
                   !isZeroWire(subWireDecimals(env.cumulativeActivity, env.periodActivity))}
                 <tr
                   data-testid={`envelope-row-${env.id}`}
@@ -328,6 +334,9 @@
                     >
                       <span>{fmt(displayActivity, env.currency)}</span>
                     </button>
+                    {#if displayActivity === null}<div class="text-[10px] text-warning">
+                        {fmt(env.confirmedSpent, env.currency)} confirmed
+                      </div>{/if}
                     {#if showLifetimeActivity}
                       <div
                         data-testid={`envelope-lifetime-activity-${env.id}`}
@@ -349,13 +358,25 @@
                     {/if}
                   </td>
 
+                  <td class="px-2.5 py-2.5 text-right align-top">
+                    <div class="num">{fmt(env.reserved, env.currency)}</div>
+                    <button
+                      type="button"
+                      data-testid={`envelope-payments-${env.id}`}
+                      class="text-[10.5px] font-bold text-accent hover:underline"
+                      onclick={() => onResolve(env)}
+                    >
+                      {Object.values(env.pendingCounts).reduce((a, b) => a + b, 0) || ''}
+                      {Object.keys(env.pendingCounts).length ? 'pending' : 'Details'}
+                    </button>
+                  </td>
                   <!-- Available Pill -->
                   <td class="px-2.5 py-2.5 text-right align-top">
                     <span
                       data-testid={`envelope-available-${env.id}`}
                       class="num inline-flex items-center rounded-[2px] border px-2 py-0.5 text-[11.5px] font-bold {isOverspent
                         ? 'border-negative/60 bg-negative-soft text-negative'
-                        : isZeroAvail
+                        : isZeroAvail || env.available === null
                           ? 'border-border bg-surface-subtle text-ink-muted'
                           : 'border-positive/45 bg-positive-soft text-positive'}"
                     >

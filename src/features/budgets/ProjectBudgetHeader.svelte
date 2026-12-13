@@ -35,7 +35,8 @@
       : project.currencies,
   );
 
-  function fmt(amount: string, currency: string): string {
+  function fmt(amount: string | null, currency: string): string {
+    if (amount === null) return 'Pending';
     return formatAmountDisplay(amount, {
       minDecimals: defaultDisplayDecimals(currency),
     });
@@ -45,14 +46,15 @@
    * Pure BigInt percentage (0..100 clamped for bar width, plus exact integer pct) without JS floats.
    */
   function computeProgressPct(
-    numeratorWire: string,
+    numeratorWire: string | null,
     denominatorWire: string | null,
   ): {
     barWidthPct: number;
     exactPct: number | null;
     exceeded: boolean;
   } {
-    if (!denominatorWire) return { barWidthPct: 0, exactPct: null, exceeded: false };
+    if (!numeratorWire || !denominatorWire)
+      return { barWidthPct: 0, exactPct: null, exceeded: false };
     const num = parseExactDecimal(numeratorWire);
     const den = parseExactDecimal(denominatorWire);
     if (!num || !den || !isPositiveExact(den)) {
@@ -155,11 +157,15 @@
               {summary.currency} Project Rollup
             </span>
             <span
-              class="num font-bold {isNegativeWire(summary.availableTotal)
+              class="num font-bold {summary.availableTotal !== null &&
+              isNegativeWire(summary.availableTotal)
                 ? 'text-negative'
                 : 'text-positive'}"
             >
-              Available: {fmt(summary.availableTotal, summary.currency)}
+              Reserved {fmt(summary.reservedTotal, summary.currency)} · Available {fmt(
+                summary.availableTotal,
+                summary.currency,
+              )}
               {summary.currency}
             </span>
           </div>

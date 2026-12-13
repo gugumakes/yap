@@ -1152,24 +1152,13 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     ]);
 
     for (const pool of overviewNov.pools) {
-      const envAvailSum = sumWireDecimals(
-        overviewNov.envelopes.filter((e) => e.currency === pool.currency).map((e) => e.available),
+      const reservedSum = sumWireDecimals(
+        overviewNov.envelopes.filter((e) => e.currency === pool.currency).map((e) => e.reserved),
       );
-      expect(isZeroWire(subWireDecimals(pool.assignedAvailableTotal, envAvailSum))).toBe(true);
+      expect(isZeroWire(subWireDecimals(pool.reservedTotal, reservedSum))).toBe(true);
       expect(
         isZeroWire(
-          subWireDecimals(
-            pool.readyToAssign,
-            subWireDecimals(pool.cashPool, pool.assignedAvailableTotal),
-          ),
-        ),
-      ).toBe(true);
-      expect(
-        isZeroWire(
-          subWireDecimals(
-            pool.safeToAssign,
-            subWireDecimals(pool.readyToAssign, pool.overspentTotal),
-          ),
+          subWireDecimals(pool.readyToAssign, subWireDecimals(pool.cashPool, pool.reservedTotal)),
         ),
       ).toBe(true);
     }
@@ -1257,17 +1246,17 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const cnyBefore = before.pools.find((p) => p.currency === 'CNY')!;
     const usdBefore = before.pools.find((p) => p.currency === 'USD')!;
 
-    // Home Renovation 2026 has 12,670 + 1,300 = 13,970 CNY and 479.50 USD remaining on 2026-11-30
+    // The unpriced USD payment leaves the CNY materials reserve untouched.
     const projCnyEnvs = before.envelopes.filter(
       (e) => e.project === 'Home Renovation 2026' && e.currency === 'CNY',
     );
     const projUsdEnvs = before.envelopes.filter(
       (e) => e.project === 'Home Renovation 2026' && e.currency === 'USD',
     );
-    const expectedCnySweep = sumWireDecimals(projCnyEnvs.map((e) => e.available));
-    const expectedUsdSweep = sumWireDecimals(projUsdEnvs.map((e) => e.available));
-    expect(expectedCnySweep).toBe('13970.00');
-    expect(expectedUsdSweep).toBe('479.50');
+    const expectedCnySweep = sumWireDecimals(projCnyEnvs.map((e) => e.sweepable));
+    const expectedUsdSweep = sumWireDecimals(projUsdEnvs.map((e) => e.sweepable));
+    expect(expectedCnySweep).toBe('1300.00');
+    expect(expectedUsdSweep).toBe('519.50');
 
     await api.closeProject({
       name: 'Home Renovation 2026',
@@ -1284,7 +1273,10 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
     for (const env of afterClose.envelopes.filter((e) => e.project === 'Home Renovation 2026')) {
       expect(env.archived).toBe(true);
-      expect(isZeroWire(env.available)).toBe(true);
+      if (env.pendingCounts.needsValue) {
+        expect(env.available).toBeNull();
+        expect(env.reserved).toBe(before.envelopes.find((e) => e.id === env.id)!.reserved);
+      } else expect(isZeroWire(env.sweepable)).toBe(true);
     }
 
     const cnyAfter = afterClose.pools.find((p) => p.currency === 'CNY')!;
@@ -1589,9 +1581,10 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       allocations: [],
     });
     expect(s2.pools[0]!.cashPool).toBe('46200');
-    expect(s2.envelopes[0]!.periodActivity).toBe('3800');
-    expect(s2.envelopes[0]!.available).toBe('-3800');
-    expect(s2.envelopes[0]!.periodActivityTxIds).toEqual([3, 4]);
+    expect(s2.envelopes[0]!.periodActivity).toBeNull();
+    expect(s2.envelopes[0]!.confirmedSpent).toBe('5000');
+    expect(s2.envelopes[0]!.pendingCounts.needsSplit).toBe(1);
+    expect(s2.envelopes[0]!.periodActivityTxIds).toEqual([3]);
   });
 
   test('P0 #2: archived envelope cutoff, recency tie-break, and closeProject sweep stability', async () => {

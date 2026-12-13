@@ -1,3 +1,12 @@
+import type {
+  BudgetImpact,
+  BudgetPreview,
+  ResolutionRequest,
+  ResolutionPage,
+  ResolutionFilter,
+  BudgetResolution,
+} from './types';
+import { sourceHash } from '../lib/ledger/budgetSettlement';
 /**
  * Full-featured in-memory v3.0 Ledger Engine for standalone Vite browser mode.
  * Mirrors every Rust `ledger-core` invariant using BigInt ExactDecimal (zero JS floats).
@@ -150,6 +159,8 @@ import {
 } from './mockSeed';
 
 interface HistoryEntry {
+  resolutionsBefore?: BudgetResolution[];
+  resolutionsAfter?: BudgetResolution[];
   label: string;
   txsBefore?: TransactionDto[];
   balancesBefore?: BalanceAssertionRecord[];
@@ -324,6 +335,7 @@ export class DemoLedgerBackend implements LedgerApi {
   private budgetStartDate: IsoDate | null = buildInitialBudgetStartDate();
   private projectBudgetCaps: ProjectBudgetCapDto[] = buildInitialProjectBudgetCaps();
   private budgetEnvelopes: StoredBudgetEnvelope[] = buildInitialBudgetEnvelopes();
+  private resolutions: BudgetResolution[] = [];
   private budgetAllocations: StoredBudgetAllocation[] = buildInitialBudgetAllocations();
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
@@ -385,6 +397,10 @@ export class DemoLedgerBackend implements LedgerApi {
     for (const bal of this.balanceAssertions) used.add(bal.id);
     for (const env of this.budgetEnvelopes) used.add(env.id);
     for (const alloc of this.budgetAllocations) used.add(alloc.id);
+    for (const r of this.resolutions) {
+      used.add(r.id);
+      for (const p of r.parts) if (p.id) used.add(p.id);
+    }
     return used;
   }
 
@@ -681,6 +697,7 @@ export class DemoLedgerBackend implements LedgerApi {
       workspacePath: this.workspacePath,
       displayCurrency: this.displayCurrency,
       snapshotVersion: this.snapshotVersion,
+      hasBudgetResolutions: this.resolutions.length > 0,
       txCount: this.transactions.length,
       balanceAssertionCount: this.balanceAssertions.length,
       canUndo: this.undoStack.length > 0,
@@ -2366,7 +2383,11 @@ export class DemoLedgerBackend implements LedgerApi {
     }
   }
 
-  async upsertTransaction(input: UpsertTransactionInput): Promise<MutationResultDto> {
+  async upsertTransaction(
+    input: UpsertTransactionInput,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     const { tx, isEdit } = this.validateAndBuildTransaction(input);
 
@@ -2409,7 +2430,9 @@ export class DemoLedgerBackend implements LedgerApi {
 
   async createTransactionsBatch(
     input: CreateTransactionsBatchInput,
+    expectedVersion?: number,
   ): Promise<BatchMutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (!input.transactions || input.transactions.length === 0) {
       throw new Error('Batch must contain at least one transaction.');
@@ -2474,7 +2497,8 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async deleteTransaction(id: EntityId): Promise<MutationResultDto> {
+  async deleteTransaction(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (!isValidEntityId(id)) {
       throw new Error(`Invalid transaction EntityId "${id}".`);
@@ -2666,6 +2690,7 @@ export class DemoLedgerBackend implements LedgerApi {
     if (entry.budgetStartDateBefore !== undefined) this.budgetStartDate = nextBudgetStartDate;
     if (entry.capsBefore) this.projectBudgetCaps = nextCaps;
     if (entry.envelopesBefore) this.budgetEnvelopes = nextEnvelopes;
+    if (entry.resolutionsBefore) this.resolutions = entry.resolutionsBefore;
     if (entry.allocationsBefore) this.budgetAllocations = nextAllocations;
     if (entry.newCatalog) this.applyTransactionCatalog(entry.newCatalog, true);
     this.redoStack.push(entry);
@@ -2730,6 +2755,7 @@ export class DemoLedgerBackend implements LedgerApi {
     if (entry.budgetStartDateAfter !== undefined) this.budgetStartDate = nextBudgetStartDate;
     if (entry.capsAfter) this.projectBudgetCaps = nextCaps;
     if (entry.envelopesAfter) this.budgetEnvelopes = nextEnvelopes;
+    if (entry.resolutionsAfter) this.resolutions = entry.resolutionsAfter;
     if (entry.allocationsAfter) this.budgetAllocations = nextAllocations;
     if (entry.newCatalog) this.applyTransactionCatalog(entry.newCatalog);
     this.undoStack.push(entry);
@@ -4525,13 +4551,22 @@ export class DemoLedgerBackend implements LedgerApi {
     this.emitSnapshot();
   }
 
-  async getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
-    const rawAsOf = params?.asOfDate?.trim() || null;
-    const asOfDate = rawAsOf ?? todayIso();
-    if (!isValidPersistedIsoDate(asOfDate)) {
-      throw new Error(`Invalid asOfDate "${asOfDate}"`);
-    }
-    const evaluated = evaluateBudgetsInMemory({
+  private async resolutionHashes() {
+    const hashes = new Map<number, string>();
+    const on = new Set(this.accounts.filter((a) => a.onBudget).map((a) => a.name));
+    const ids = new Set(this.resolutions.map((r) => r.transactionId));
+    for (const t of this.transactions) if (ids.has(t.id)) hashes.set(t.id, await sourceHash(t, on));
+    return hashes;
+  }
+
+  private async budgetData(
+    asOfDate: IsoDate,
+    records = this.resolutions,
+    overrides: Partial<Parameters<typeof evaluateBudgetsInMemory>[0]> = {},
+    details = false,
+  ) {
+    const version = this.snapshotVersion;
+    const params = {
       asOfDate,
       budgetStartDate: this.budgetStartDate,
       accounts: this.accounts,
@@ -4540,21 +4575,308 @@ export class DemoLedgerBackend implements LedgerApi {
       caps: this.projectBudgetCaps,
       envelopes: this.budgetEnvelopes,
       allocations: this.budgetAllocations,
-    });
-    const sortedCaps = [...this.projectBudgetCaps]
-      .sort((a, b) => a.project.localeCompare(b.project) || a.currency.localeCompare(b.currency))
-      .map((c) => ({ ...c }));
-
+      ...overrides,
+    };
+    const hashes = new Map<number, string>();
+    const on = new Set(params.accounts.filter((a) => a.onBudget).map((a) => a.name));
+    const needed = new Set(records.map((r) => r.transactionId));
+    if (needed.size || details)
+      await Promise.all(
+        params.transactions
+          .filter((t) => details || needed.has(t.id))
+          .map(async (t) => hashes.set(t.id, await sourceHash(t, on))),
+      );
+    if (version !== this.snapshotVersion) throw Error('STALE_SNAPSHOT Refresh before preview');
+    const { items, ...summary } = evaluateBudgetsInMemory({ ...params, records, hashes });
     return {
+      items,
+      overview: {
+        ...summary,
+        snapshotVersion: version,
+        asOfDate,
+        displayCurrency: this.displayCurrency,
+        projectCaps: [...this.projectBudgetCaps]
+          .sort(
+            (a, b) => a.project.localeCompare(b.project) || a.currency.localeCompare(b.currency),
+          )
+          .map((c) => ({ ...c })),
+      },
+    };
+  }
+
+  async getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
+    const date = params?.asOfDate?.trim() || todayIso();
+    if (!isValidPersistedIsoDate(date)) throw Error('Invalid asOfDate');
+    return (await this.budgetData(date)).overview;
+  }
+
+  async getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage> {
+    const data = await this.budgetData(input.asOfDate, this.resolutions, {}, true);
+    const { overview } = data;
+    let items = data.items;
+    if (input.historyEnvelopeIds) {
+      const ids = new Set(input.historyEnvelopeIds);
+      const latest = new Map<number, BudgetResolution>();
+      for (const i of items) {
+        const record = [...i.history]
+          .reverse()
+          .find((r) => r.parts.some((p) => p.envelopeId && ids.has(p.envelopeId)));
+        if (record) latest.set(i.transactionId, record);
+      }
+      items.sort((a, b) => {
+        const x = latest.get(a.transactionId),
+          y = latest.get(b.transactionId);
+        return (y?.date ?? '').localeCompare(x?.date ?? '') || (y?.id ?? 0) - (x?.id ?? 0);
+      });
+      items = items.filter((i) => latest.has(i.transactionId));
+    }
+    if (input.refundFor) {
+      const refund = items.find((i) => i.transactionId === input.refundFor);
+      if (!refund) throw Error('SOURCE_CHANGED Missing refund');
+      const links = new Set(
+        [...refund.payments, ...refund.expenses]
+          .flatMap((l) => l.links)
+          .filter((s) => s.startsWith('rf-')),
+      );
+      const selected = new Set(refund.parts.map((p) => p.originalTransactionId));
+      const rank = (i: typeof refund) =>
+        (selected.has(i.transactionId) ? 0 : 2) +
+        ([...i.payments, ...i.expenses].some((l) => l.links.some((k) => links.has(k))) ? 0 : 1);
+      const candidates = items.filter(
+        (i) =>
+          i.date <= refund.date &&
+          i !== refund &&
+          !i.conflict &&
+          i.parts.some(
+            (p) =>
+              p.kind === 'expense' &&
+              p.paidAmount &&
+              p.envelopeId &&
+              (p.id || i.parts.length === 1),
+          ),
+      );
+      candidates.sort((a, b) => rank(a) - rank(b));
+      items = candidates;
+    }
+    const result = items.filter(
+      (i) =>
+        (!input.transactionId || input.transactionId === i.transactionId) &&
+        (!input.envelopeId ||
+          [...i.parts, ...i.history.flatMap((r) => r.parts)].some(
+            (p) => p.envelopeId === input.envelopeId,
+          )) &&
+        (!input.status || i.statuses.includes(input.status)),
+    );
+    const start = input.offset ?? 0;
+    return {
+      snapshotVersion: overview.snapshotVersion,
+      asOfDate: input.asOfDate,
+      total: result.length,
+      items: structuredClone(result.slice(start, start + Math.min(input.limit ?? 100, 200))),
+    };
+  }
+
+  private checkVersion(version?: number) {
+    if (version !== undefined && version !== this.snapshotVersion)
+      throw Error('STALE_SNAPSHOT Refresh before saving');
+  }
+
+  private async prepareResolution(input: ResolutionRequest) {
+    this.checkVersion(input.expectedVersion);
+    if (!input.changes.length) throw Error('INVALID_SPLIT Empty batch');
+    const date = [input.asOfDate, ...input.changes.map((c) => c.effectiveDate)].sort().at(-1)!;
+    const { items, overview: before } = await this.budgetData(date, this.resolutions, {}, true);
+    const records = [...this.resolutions],
+      seen = new Set<number>(),
+      used = this.allUsedIds();
+    let next = 0;
+    for (const r of records)
+      for (const id of [r.id, ...r.parts.map((p) => p.id!)]) next = Math.max(next, id);
+    const generate = () => {
+      do {
+        next++;
+        if (!Number.isSafeInteger(next)) throw Error('ID overflow');
+      } while (used.has(next));
+      return next;
+    };
+    let entityId: number | null = null;
+    for (const c of input.changes) {
+      const item = items.find((i) => i.transactionId === c.transactionId);
+      if (!item || !item.sourceHash || item.sourceHash !== c.sourceHash)
+        throw Error('SOURCE_CHANGED Refresh payment');
+      if (seen.has(c.transactionId)) throw Error('INVALID_SPLIT Duplicate transaction');
+      seen.add(c.transactionId);
+      const last = records.filter((r) => r.transactionId === c.transactionId).at(-1);
+      if (
+        !isValidPersistedIsoDate(c.effectiveDate) ||
+        c.effectiveDate > todayIso() ||
+        c.effectiveDate < item.date ||
+        (last && c.effectiveDate < last.date)
+      )
+        throw Error('INVALID_SPLIT Invalid effective date');
+      const parts = c.parts.map((p, i) => {
+        if (p.id != null && !last?.parts.some((a) => a.id === p.id))
+          throw Error('INVALID_SPLIT Unknown part ID');
+        if (p.kind === 'refund' && p.originalTransactionId && !p.originalPartId) {
+          const src = records.filter((r) => r.transactionId === p.originalTransactionId).at(-1);
+          if (src?.parts.length === 1 && seen.has(p.originalTransactionId))
+            p = { ...p, originalPartId: src.parts[0]!.id };
+        }
+        const old = last?.parts[i];
+        const id =
+          p.id ??
+          (old && JSON.stringify({ ...old, id: null }) === JSON.stringify({ ...p, id: null })
+            ? old.id
+            : generate());
+        return { ...p, id };
+      });
+      if (
+        last &&
+        last.sourceHash === item.sourceHash &&
+        JSON.stringify(parts) === JSON.stringify(last.parts)
+      ) {
+        entityId = last.id;
+        continue;
+      }
+      entityId = generate();
+      records.push({
+        transactionId: c.transactionId,
+        sourceHash: c.sourceHash,
+        id: entityId,
+        date: c.effectiveDate,
+        parts,
+      });
+    }
+    const result = await this.budgetData(date, records);
+    const latest = records.reduce((day, r) => (day < r.date ? r.date : day), date);
+    const future = latest > date ? (await this.budgetData(latest, records)).items : [];
+    for (const item of [...result.items, ...future])
+      if (
+        item.conflict &&
+        (seen.has(item.transactionId) ||
+          item.history.at(-1)?.parts.some((p) => seen.has(p.originalTransactionId!)))
+      )
+        throw Error(item.conflict);
+    this.checkVersion(input.expectedVersion);
+    const preview = {
       snapshotVersion: this.snapshotVersion,
-      asOfDate,
-      budgetStartDate: evaluated.budgetStartDate,
-      displayCurrency: this.displayCurrency,
-      onBudgetAccounts: evaluated.onBudgetAccounts,
-      pools: evaluated.pools,
-      projects: evaluated.projects,
-      projectCaps: sortedCaps,
-      envelopes: evaluated.envelopes,
+      asOfDate: date,
+      before,
+      after: result.overview,
+      affected: result.items.filter((i) => i.conflict).map((i) => i.transactionId),
+    };
+    return { records, preview, entityId: input.changes.length === 1 ? entityId : null };
+  }
+
+  async previewBudgetResolution(input: ResolutionRequest): Promise<BudgetPreview> {
+    return (await this.prepareResolution(input)).preview;
+  }
+  async applyBudgetResolution(input: ResolutionRequest): Promise<MutationResultDto> {
+    this.ensureMutable();
+    const { records, entityId } = await this.prepareResolution(input);
+    this.ensureMutable();
+    this.checkVersion(input.expectedVersion);
+    if (records.length !== this.resolutions.length) {
+      const resolutionsBefore = this.resolutions;
+      this.resolutions = records;
+      this.recordMetaHistory('Resolve budget payments', {
+        resolutionsBefore,
+        resolutionsAfter: records,
+      });
+    }
+    return {
+      entityId,
+      snapshotVersion: this.snapshotVersion,
+      summary: await this.getWorkspaceSummary(),
+    };
+  }
+
+  private async checkReturns(existing: StoredBudgetAllocation[], added: StoredBudgetAllocation[]) {
+    const all = [...existing];
+    for (const a of [...added].sort((x, y) => x.date.localeCompare(y.date))) {
+      if (a.fromEnvelope) {
+        const { overview } = await this.budgetData(a.date, this.resolutions, { allocations: all });
+        const e = overview.envelopes.find((e) => e.id === a.fromEnvelope);
+        if (
+          !e ||
+          e.pendingCounts.needsSplit ||
+          e.pendingCounts.needsReview ||
+          compareExact(parseExactDecimal(a.amount)!, parseExactDecimal(e.reserved)!) > 0
+        )
+          throw Error('RETURN_EXCEEDS_RESERVED Insufficient reserve');
+      }
+      all.push(a);
+    }
+  }
+
+  private previewId() {
+    const used = this.allUsedIds();
+    let id = 1;
+    while (used.has(id)) id++;
+    return id;
+  }
+
+  async previewBudgetImpact(input: BudgetImpact): Promise<BudgetPreview> {
+    this.checkVersion(input.expectedVersion);
+    const p = input.payload;
+    const overrides: Partial<Parameters<typeof evaluateBudgetsInMemory>[0]> = {};
+    let date = input.asOfDate;
+    if (input.kind === 'allocation') {
+      const a = p.allocation;
+      const all = this.budgetAllocations.filter((r) => r.id !== (a?.id ?? p.deleteId));
+      if (a) {
+        if (date < a.date) date = a.date;
+        const record = { ...a, id: a.id ?? this.previewId() };
+        await this.checkReturns(all, [record]);
+        all.push(record);
+      }
+      validateBudgetStateInMemory({
+        accounts: this.accounts,
+        projects: this.projects,
+        budgetStartDate: this.budgetStartDate,
+        caps: this.projectBudgetCaps,
+        envelopes: this.budgetEnvelopes,
+        allocations: all,
+      });
+      overrides.allocations = all;
+    } else if (input.kind === 'envelope') {
+      const envs = this.budgetEnvelopes.filter((e) => e.id !== (p.envelope?.id ?? p.deleteId));
+      if (p.envelope)
+        envs.push({
+          ...p.envelope,
+          id: p.envelope.id ?? this.previewId(),
+          archived: p.envelope.archived ?? false,
+        });
+      overrides.envelopes = envs;
+    } else if (input.kind === 'transaction') {
+      const txs = this.transactions.filter((t) => t.id !== (p.transaction?.id ?? p.deleteId));
+      if (p.transaction)
+        txs.push({
+          ...p.transaction,
+          id: p.transaction.id ?? this.previewId(),
+          postings: p.transaction.postings.map((p) => ({ ...p, autoTrading: false })),
+        });
+      overrides.transactions = txs;
+    } else {
+      if (input.kind === 'startDate' || p.startDate)
+        overrides.budgetStartDate = p.startDate ?? null;
+      overrides.accounts = this.accounts.map((a) => ({
+        ...a,
+        onBudget: p.updates?.find((u) => a.name === u.name)?.onBudget ?? a.onBudget,
+      }));
+    }
+    const { overview: before, items: old } = await this.budgetData(date);
+    const conflicts = new Set(old.filter((i) => i.conflict).map((i) => i.transactionId));
+    const { overview: after, items } = await this.budgetData(date, this.resolutions, overrides);
+    this.checkVersion(input.expectedVersion);
+    return {
+      before,
+      after,
+      snapshotVersion: this.snapshotVersion,
+      asOfDate: date,
+      affected: items
+        .filter((i) => i.conflict && !conflicts.has(i.transactionId))
+        .map((i) => i.transactionId),
     };
   }
 
@@ -4809,6 +5131,8 @@ export class DemoLedgerBackend implements LedgerApi {
     });
 
     const snap = evaluateBudgetsInMemory({
+      records: this.resolutions,
+      hashes: await this.resolutionHashes(),
       asOfDate: closeDate,
       budgetStartDate: this.budgetStartDate,
       accounts: this.accounts,
@@ -4821,7 +5145,14 @@ export class DemoLedgerBackend implements LedgerApi {
     return snap.envelopes.filter((e) => e.project === name);
   }
 
-  async closeProject(input: CloseProjectInputDto): Promise<MutationResultDto> {
+  async closeProject(
+    input: CloseProjectInputDto,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
+    const version = this.snapshotVersion;
+    const hashes = await this.resolutionHashes();
+    this.checkVersion(version);
     this.ensureMutable();
     const name = input.name.trim();
     if (!name) {
@@ -4877,6 +5208,8 @@ export class DemoLedgerBackend implements LedgerApi {
 
       const preSnap = envelopesChanged
         ? evaluateBudgetsInMemory({
+            records: this.resolutions,
+            hashes,
             asOfDate: closeDate,
             budgetStartDate: this.budgetStartDate,
             accounts: this.accounts,
@@ -4889,6 +5222,8 @@ export class DemoLedgerBackend implements LedgerApi {
         : null;
 
       const archivedSnap = evaluateBudgetsInMemory({
+        records: this.resolutions,
+        hashes,
         asOfDate: closeDate,
         budgetStartDate: this.budgetStartDate,
         accounts: this.accounts,
@@ -4902,7 +5237,7 @@ export class DemoLedgerBackend implements LedgerApi {
       const usedIds = this.allUsedIds();
       const sweptIds = new Set<EntityId>();
       for (const evalEnv of archivedSnap.envelopes) {
-        const parsedAvail = parseExactDecimalResult(evalEnv.available);
+        const parsedAvail = parseExactDecimalResult(evalEnv.sweepable);
         if (evalEnv.project === name && parsedAvail.ok && isPositiveExact(parsedAvail.value)) {
           const allocId = generateEntityId(usedIds);
           usedIds.add(allocId);
@@ -4922,6 +5257,8 @@ export class DemoLedgerBackend implements LedgerApi {
       const postSnap =
         sweptIds.size > 0
           ? evaluateBudgetsInMemory({
+              records: this.resolutions,
+              hashes,
               asOfDate: closeDate,
               budgetStartDate: this.budgetStartDate,
               accounts: this.accounts,
@@ -4935,7 +5272,7 @@ export class DemoLedgerBackend implements LedgerApi {
 
       for (const evalEnv of postSnap.envelopes) {
         if (sweptIds.has(evalEnv.id)) {
-          const postAvail = parseExactDecimalResult(evalEnv.available);
+          const postAvail = parseExactDecimalResult(evalEnv.sweepable);
           if (!postAvail.ok || !isZeroExact(postAvail.value)) {
             throw new Error(
               `closeProject sweep invariant failed: envelope "${evalEnv.name}" (${evalEnv.id}) retained non-zero balance ${evalEnv.available} at ${closeDate}.`,
@@ -4947,12 +5284,12 @@ export class DemoLedgerBackend implements LedgerApi {
       if (preSnap) {
         const preOverByCcy = new Map<string, ExactDecimal>();
         for (const p of preSnap.pools) {
-          const over = parseExactDecimalResult(p.overspentTotal);
+          const over = parseExactDecimalResult(p.overspentTotal ?? '');
           if (over.ok) preOverByCcy.set(p.currency, over.value);
         }
         for (const postPool of postSnap.pools) {
           const preOver = preOverByCcy.get(postPool.currency) ?? ZERO_DECIMAL;
-          const postOver = parseExactDecimalResult(postPool.overspentTotal);
+          const postOver = parseExactDecimalResult(postPool.overspentTotal ?? '');
           if (postOver.ok && compareExact(postOver.value, preOver) > 0) {
             throw new Error(
               `closeProject archiving introduced unexpected overspending in ${postPool.currency} (${formatExactDecimal(preOver)} -> ${postPool.overspentTotal}).`,
@@ -4990,7 +5327,11 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto> {
+  async setBudgetStartDate(
+    startDate: IsoDate | null,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     const norm = startDate !== null ? startDate.trim() || null : null;
     if (norm !== null && !isValidPersistedIsoDate(norm)) {
@@ -5025,7 +5366,9 @@ export class DemoLedgerBackend implements LedgerApi {
   async setAccountsOnBudget(
     updates: AccountOnBudgetUpdateDto[],
     budgetStartDate?: IsoDate | null,
+    expectedVersion?: number,
   ): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     const normStartDate =
       budgetStartDate !== undefined && budgetStartDate !== null
@@ -5102,11 +5445,21 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto> {
+  async upsertBudgetEnvelope(
+    input: UpsertBudgetEnvelopeInput,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     const name = input.name.trim();
     const project = input.project?.trim() || null;
     const currency = input.currency.trim().toUpperCase();
+    if (
+      input.id &&
+      this.budgetEnvelopes.some((e) => e.id === input.id && e.currency !== currency) &&
+      this.resolutions.some((r) => r.parts.some((p) => p.envelopeId === input.id))
+    )
+      throw Error('Archive this envelope before changing currency');
     const categories = input.categories.map((c) => c.trim()).filter(Boolean);
     const targetRes = parseExactDecimalResult(input.target);
     if (!targetRes.ok) {
@@ -5182,7 +5535,8 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto> {
+  async deleteBudgetEnvelope(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (!isValidEntityId(id) || id <= 0) {
       throw new Error(`Invalid budget envelope id "${id}".`);
@@ -5191,6 +5545,8 @@ export class DemoLedgerBackend implements LedgerApi {
     if (!existing) {
       throw new Error(`Budget envelope ${id} not found.`);
     }
+    if (this.resolutions.some((r) => r.parts.some((p) => p.envelopeId === id)))
+      throw Error('Archive an envelope referenced by settlements');
     const refCount = this.budgetAllocations.filter(
       (a) => a.fromEnvelope === id || a.toEnvelope === id,
     ).length;
@@ -5293,7 +5649,11 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto> {
+  async upsertBudgetAllocation(
+    input: UpsertBudgetAllocationInput,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     const date = input.date.trim();
     const currency = input.currency.trim().toUpperCase();
@@ -5339,6 +5699,14 @@ export class DemoLedgerBackend implements LedgerApi {
       allocations: nextAllocations,
     });
 
+    if (record.fromEnvelope) {
+      const v = this.snapshotVersion;
+      await this.checkReturns(
+        allocationsBefore.filter((r) => r.id !== record.id),
+        [record],
+      );
+      this.checkVersion(v);
+    }
     this.budgetAllocations = nextAllocations;
     this.recordMetaHistory(
       isUpdate ? `Update budget allocation ${record.id}` : `Create budget allocation ${record.id}`,
@@ -5355,7 +5723,8 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto> {
+  async deleteBudgetAllocation(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (!isValidEntityId(id) || id <= 0) {
       throw new Error(`Invalid budget allocation id "${id}".`);
@@ -5389,10 +5758,14 @@ export class DemoLedgerBackend implements LedgerApi {
     };
   }
 
-  async createBudgetAllocationsBatch(params: {
-    allocations: UpsertBudgetAllocationInput[];
-    description?: string | null;
-  }): Promise<BatchMutationResultDto> {
+  async createBudgetAllocationsBatch(
+    params: {
+      allocations: UpsertBudgetAllocationInput[];
+      description?: string | null;
+    },
+    expectedVersion?: number,
+  ): Promise<BatchMutationResultDto> {
+    this.checkVersion(expectedVersion);
     this.ensureMutable();
     if (params.allocations.length === 0) {
       throw new Error('Batch must contain at least one budget allocation.');
@@ -5430,6 +5803,9 @@ export class DemoLedgerBackend implements LedgerApi {
       allocations: nextAllocations,
     });
 
+    const v = this.snapshotVersion;
+    await this.checkReturns(allocationsBefore, nextAllocations.slice(allocationsBefore.length));
+    this.checkVersion(v);
     this.budgetAllocations = nextAllocations;
     const label =
       params.description?.trim() ||
