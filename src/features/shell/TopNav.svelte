@@ -345,3 +345,34 @@
     </button>
   </div>
 </header>
+
+<style>
+  /* Keep the workspace picker and actions separate from the page tabs on small windows. */
+  @media (max-width: 920px) {
+    header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: 38px 34px;
+      height: auto;
+      padding-inline: 8px;
+      row-gap: 0;
+    }
+    header > div:first-child {
+      display: contents;
+    }
+    nav {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      gap: 0;
+      padding: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    nav button {
+      padding-inline: clamp(3px, 1vw, 10px);
+      font-size: clamp(11px, 3vw, 15px);
+      flex: 1 0 auto;
+      justify-content: center;
+    }
+  }
+</style>

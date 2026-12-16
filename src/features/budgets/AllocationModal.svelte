@@ -300,161 +300,113 @@
 <ModalShell
   ariaLabel={isEdit ? 'Edit Budget Allocation' : 'Allocate or Move Funds'}
   testId="allocation-modal"
-  maxWidthClass="max-w-lg"
+  maxWidthClass="max-w-[514px]"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
   {onClose}
   onSubmit={() => void submit()}
 >
   <div
-    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-4 py-2.5"
+    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-[17px] py-[10px]"
   >
-    <div class="flex items-center gap-2">
-      <Icon name="arrows-exchange" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-amount text-ink">
-        {isEdit ? 'Edit Budget Allocation' : 'Allocate / Move Envelope Funds'}
-      </h2>
-    </div>
+    <h2 class="ink-display pt-[3px] text-[17px] leading-tight text-ink">
+      {isEdit ? 'Edit allocation' : 'Allocate funds'}
+    </h2>
     <button
       type="button"
       onclick={onClose}
       aria-label="Close allocation modal"
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
-      <Icon name="x" size={14} />
+      <Icon name="x" size={16} />
     </button>
   </div>
 
-  <div class="space-y-3 overflow-y-auto bg-slip px-4 py-3.5">
-    <div class="grid grid-cols-3 gap-2.5">
-      <div class="col-span-2">
-        <label
-          for="alloc-date-input"
-          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Allocation Date
-        </label>
-        <input
-          id="alloc-date-input"
-          type="text"
-          bind:value={date}
-          onkeydown={handleDateKeyDown}
-          data-testid="allocation-date-input"
-          placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
-        />
-      </div>
-
-      <div>
-        <label
-          for="alloc-currency-select"
-          class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Currency
-        </label>
-        <select
-          id="alloc-currency-select"
-          value={currency}
-          data-testid="allocation-currency-select"
-          onchange={(e) => handleCurrencyChange(e.currentTarget.value)}
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body font-bold text-ink focus:border-accent focus:outline-none"
-        >
-          {#each availableCurrencies as ccy (ccy)}
-            <option value={ccy}>{ccy}</option>
-          {/each}
-        </select>
-      </div>
+  <div
+    class="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-[12px] overflow-y-auto bg-slip px-[20px] pt-[17px] pb-[19px] text-[13px] max-[430px]:px-[14px]"
+  >
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-date-input">Date</label
+      ><input
+        id="alloc-date-input"
+        type="text"
+        bind:value={date}
+        onkeydown={handleDateKeyDown}
+        data-testid="allocation-date-input"
+        placeholder="YYYY-MM-DD"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      />
     </div>
-
-    <div class="space-y-2 rounded-[2px] border border-dashed border-border-strong bg-paper p-3">
-      <div>
-        <label
-          for="alloc-from-select"
-          class="mb-1 block text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          From Source
-        </label>
-        <select
-          id="alloc-from-select"
-          bind:value={fromValue}
-          data-testid="allocation-from-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
-        >
-          <option value={POOL_SENTINEL}>
-            Ready to Assign ({currentPool
-              ? `${fmt(currentPool.readyToAssign, activeCurrency)} ${activeCurrency}`
-              : `0.00 ${activeCurrency}`})
-          </option>
-          {#each envelopes.filter((e) => e.currency === activeCurrency && (!e.archived || !isZeroWire(e.reserved))) as env (env.id)}
-            <option value={String(env.id)}>{formatEnvelopeOption(env)}</option>
-          {/each}
-        </select>
-      </div>
-
-      <div class="flex justify-center">
-        <button
-          type="button"
-          onclick={swapDirection}
-          class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
-          title="Swap From and To"
-        >
-          <Icon name="arrows-exchange" size={11} />
-          <span>Swap Direction</span>
-        </button>
-      </div>
-
-      <div>
-        <label
-          for="alloc-to-select"
-          class="mb-1 block text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          To Destination
-        </label>
-        <select
-          id="alloc-to-select"
-          bind:value={toValue}
-          data-testid="allocation-to-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
-        >
-          <option value={POOL_SENTINEL}>Ready to Assign (Return to Pool)</option>
-          {#each currencyEnvelopes as env (env.id)}
-            <option value={String(env.id)}>{formatEnvelopeOption(env)}</option>
-          {/each}
-        </select>
-      </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-currency-select"
+        >Currency</label
+      ><select
+        id="alloc-currency-select"
+        value={currency}
+        data-testid="allocation-currency-select"
+        onchange={(e) => handleCurrencyChange(e.currentTarget.value)}
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      >
+        {#each availableCurrencies as ccy (ccy)}
+          <option value={ccy}>{ccy}</option>
+        {/each}
+      </select>
     </div>
-
-    <div>
-      <div class="mb-1 flex flex-wrap items-center justify-between gap-1.5">
-        <label
-          for="alloc-amount-input"
-          class="text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Amount ({activeCurrency})
-        </label>
-        <div class="flex flex-wrap items-center gap-1">
-          {#if toEnvelopeObj && !isZeroWire(toEnvelopeObj.underfunded)}
-            <button
-              type="button"
-              data-testid="quick-fill-underfunded-btn"
-              onclick={() => (amount = toEnvelopeObj.underfunded)}
-              class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
-            >
-              Fill Underfunded ({fmt(toEnvelopeObj.underfunded, activeCurrency)})
-            </button>
-          {/if}
-          {#if fromEnvelopeObj && !isZeroWire(fromEnvelopeObj.sweepable)}
-            <button
-              type="button"
-              onclick={() => (amount = fromEnvelopeObj!.sweepable)}
-              class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
-            >
-              Move All Reserved ({fmt(fromEnvelopeObj.sweepable, activeCurrency)})
-            </button>
-          {/if}
-        </div>
-      </div>
-
-      <input
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-from-select">From</label
+      ><select
+        id="alloc-from-select"
+        bind:value={fromValue}
+        data-testid="allocation-from-select"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      >
+        <option value={POOL_SENTINEL}>
+          Ready to Assign ({currentPool
+            ? `${fmt(currentPool.readyToAssign, activeCurrency)} ${activeCurrency}`
+            : `0.00 ${activeCurrency}`})
+        </option>
+        {#each envelopes.filter((e) => e.currency === activeCurrency && (!e.archived || !isZeroWire(e.reserved))) as env (env.id)}
+          <option value={String(env.id)}>{formatEnvelopeOption(env)}</option>
+        {/each}
+      </select>
+    </div>
+    <div class="min-[431px]:ml-[94px] -my-[6px]">
+      <button
+        type="button"
+        onclick={swapDirection}
+        class="inline-flex items-center gap-1 text-[12px] font-bold text-accent hover:underline"
+        title="Swap From and To"
+      >
+        <Icon name="arrows-exchange" size={13} />
+        <span>Swap direction</span>
+      </button>
+    </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-to-select">To</label
+      ><select
+        id="alloc-to-select"
+        bind:value={toValue}
+        data-testid="allocation-to-select"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      >
+        <option value={POOL_SENTINEL}>Ready to Assign (Return to Pool)</option>
+        {#each currencyEnvelopes as env (env.id)}
+          <option value={String(env.id)}>{formatEnvelopeOption(env)}</option>
+        {/each}
+      </select>
+    </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-amount-input">Amount</label
+      ><input
         id="alloc-amount-input"
         bind:this={amountInputEl}
         type="text"
@@ -462,28 +414,46 @@
         data-testid="allocation-amount-input"
         inputmode="decimal"
         placeholder="0.00"
-        class="ink-display-input num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-right text-amount text-ink focus:border-accent focus:outline-none"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent text-right font-bold"
       />
     </div>
-
-    <div>
-      <label
-        for="alloc-memo-input"
-        class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
-      >
-        Memo (Optional)
-      </label>
-      <input
+    <div class="flex flex-wrap items-center gap-1 empty:hidden min-[431px]:ml-[94px]">
+      {#if toEnvelopeObj && !isZeroWire(toEnvelopeObj.underfunded)}
+        <button
+          type="button"
+          data-testid="quick-fill-underfunded-btn"
+          onclick={() => (amount = toEnvelopeObj.underfunded)}
+          class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
+        >
+          Fill gap ({fmt(toEnvelopeObj.underfunded, activeCurrency)})
+        </button>
+      {/if}
+      {#if fromEnvelopeObj && !isZeroWire(fromEnvelopeObj.sweepable)}
+        <button
+          type="button"
+          onclick={() => (amount = fromEnvelopeObj!.sweepable)}
+          class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
+        >
+          Move all reserved ({fmt(fromEnvelopeObj.sweepable, activeCurrency)})
+        </button>
+      {/if}
+    </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-memo-input">Memo</label
+      ><input
         id="alloc-memo-input"
         type="text"
         bind:value={memo}
         data-testid="allocation-memo-input"
-        placeholder="e.g. Monthly funding or rebalance"
-        class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
+        placeholder="Optional memo"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       />
     </div>
-
-    {#if nextPool}<div class="num text-note">
+    {#if nextPool}<div
+        class="num border-t border-dashed border-border pt-2 text-right text-[12px] text-ink-secondary"
+      >
         Ready after saving {fmt(nextPool.readyToAssign, activeCurrency)}
         {activeCurrency}
       </div>{/if}
@@ -509,12 +479,12 @@
   </div>
 
   <div
-    class="accounting-double-rule-top flex items-center justify-end gap-1.5 bg-paper px-4 py-2.5"
+    class="accounting-double-rule-top flex items-center justify-end gap-[8px] bg-paper px-[18px] py-[11px]"
   >
     <button
       type="button"
       onclick={onClose}
-      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 min-h-[30px] text-[12px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -523,10 +493,10 @@
       disabled={saving}
       data-testid="save-allocation-btn"
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3.5 min-h-[30px] text-[12px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Recording...' : isEdit ? 'Update Allocation' : 'Record Allocation'}
-      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85">
+      {saving ? 'Saving…' : isEdit ? 'Save' : 'Allocate'}
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[11px] opacity-85">
         {mod}↵
       </span>
     </button>

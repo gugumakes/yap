@@ -23,6 +23,17 @@ async function flushAsync(turns = 4): Promise<void> {
   flushSync();
 }
 
+function openEnvelope(target: HTMLElement, id: number) {
+  target.querySelector<HTMLButtonElement>(`[data-testid="envelope-row-${id}"]`)!.click();
+  flushSync();
+  expect(target.querySelector('[data-testid="envelope-detail"]')).toBeTruthy();
+}
+
+function backToEnvelopes(target: HTMLElement) {
+  target.querySelector<HTMLButtonElement>('[data-testid="envelope-back"]')!.click();
+  flushSync();
+}
+
 afterEach(async () => {
   for (const inst of mountedApps.splice(0)) {
     try {
@@ -79,7 +90,11 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     const projHeader = target.querySelector('[data-testid="project-budget-header"]');
     expect(projHeader).toBeTruthy();
     expect(projHeader?.textContent).toContain('Home Renovation 2026');
+    expect(projBtn!.getAttribute('aria-expanded')).toBe('false');
+    projBtn!.click();
+    flushSync();
     expect(target.textContent).toContain('Materials & Furnishings');
+    openEnvelope(target, 2026090180000201);
 
     // Click Activity link on Materials & Furnishings (id 2026090180000201) to drill into Transactions
     const activityBtn = target.querySelector<HTMLButtonElement>(
@@ -172,6 +187,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(createdEnv).toBeTruthy();
     expect(isZeroWire(createdEnv!.available)).toBe(true);
 
+    openEnvelope(target, createdEnv!.id);
     // 3. Record an Allocation of 4,500.00 CNY to Retreat Lodging and verify ReadyToAssign & Available update immediately
     target
       .querySelector<HTMLButtonElement>(`[data-testid="envelope-allocate-${createdEnv!.id}"]`)!
@@ -196,6 +212,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       ),
     ).toBe(true);
 
+    backToEnvelopes(target);
     // Open Allocation History Drawer and confirm the recorded allocation appears
     target
       .querySelector<HTMLButtonElement>('[data-testid="toggle-allocation-history-btn"]')!
@@ -430,6 +447,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     const expectedDeficit = foodWithGap.underfunded;
     expect(expectedDeficit).toBe('1374.80');
 
+    openEnvelope(target, 2026090180000102);
     const coverBtn = target.querySelector<HTMLButtonElement>(
       '[data-testid="envelope-allocate-2026090180000102"]',
     )!;
@@ -461,6 +479,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     const coveredFood = ledger.budgetOverview!.envelopes.find((e) => e.id === 2026090180000102)!;
     expect(isZeroWire(coveredFood.available)).toBe(true);
 
+    backToEnvelopes(target);
     // Clear all on-budget accounts via store action and verify onboarding banner appears
     const allClear = ledger.budgetOverview!.onBudgetAccounts.map((name) => ({
       name,
@@ -487,10 +506,12 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
 
     // 1. P1 #6: Edit a periodic interval to 14 days without crashing on cadenceCount.trim()
     // Pure savings envelope Emergency Reserve (id 2026090180000104) also verifies P1 #8 disabled Activity click!
+    openEnvelope(target, 2026090180000104);
     const emergencyActBtn = target.querySelector<HTMLButtonElement>(
       '[data-testid="envelope-activity-2026090180000104"]',
     )!;
     expect(emergencyActBtn.disabled).toBe(true);
+    backToEnvelopes(target);
 
     target.querySelector<HTMLButtonElement>('[data-testid="new-envelope-btn"]')!.click();
     flushSync();
@@ -527,6 +548,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     )!;
     expect(createdEnv).toBeTruthy();
 
+    openEnvelope(target, createdEnv.id);
     // Re-open in edit mode and edit periodic interval to 14
     target
       .querySelector<HTMLButtonElement>(`[data-testid="envelope-edit-${createdEnv.id}"]`)!
@@ -745,11 +767,13 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     await flushAsync();
 
     const octEnv = ledger.budgetOverview!.envelopes.find((e) => e.name === 'Oct Promo Window')!;
+    openEnvelope(target, octEnv.id);
     const lifetimeEl = target.querySelector(
       `[data-testid="envelope-lifetime-activity-${octEnv.id}"]`,
     );
     expect(lifetimeEl).toBeTruthy();
     expect(lifetimeEl?.textContent).toContain('lifetime');
+    backToEnvelopes(target);
 
     const usdPoolNow = ledger.budgetOverview!.pools.find((p) => p.currency === 'USD')!;
     // The refund stays unlinked until its original payment is confirmed.
@@ -1418,6 +1442,8 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(target.querySelector('[data-testid="budget-before-start-notice"]')).toBeNull();
 
     // 3. Edit Start date in CurrencyPoolStrip earlier to 2026-10-01 -> historical 120 EUR outflow becomes Unbudgeted Outflow
+    target.querySelector<HTMLButtonElement>('[aria-label="Budget settings"]')!.click();
+    flushSync();
     const stripStartInput = target.querySelector<HTMLInputElement>(
       'input[aria-label="Budget start date"]',
     )!;
@@ -1542,6 +1568,7 @@ test('a payment with an explicit CNY expense needs no confirmation in the envelo
     ],
   });
   await flushAsync();
+  openEnvelope(target, 2026090180000102);
   target
     .querySelector<HTMLButtonElement>('[data-testid="envelope-payments-2026090180000102"]')!
     .click();
@@ -1564,6 +1591,7 @@ test('pricing a foreign payment settles it in a single confirmation', async () =
   mountedApps.push(mount(BudgetsPage, { target }));
   await flushAsync();
   const queue = target.querySelector('[data-testid="budget-resolution-queue"]')!;
+  queue.querySelector('summary')!.click();
   const button = [...queue.querySelectorAll('button')].find((b) =>
     b.textContent?.includes('Price'),
   )!;
@@ -1601,4 +1629,43 @@ test('pricing a foreign payment settles it in a single confirmation', async () =
   expect(
     (await ledger.api.getBudgetOverview({ asOfDate: '2026-12-13' })).pendingCounts.needsValue,
   ).toBeUndefined();
+});
+
+test('finds envelopes across projects, preserves folded groups and returns from a keyboard-navigable detail', async () => {
+  await ledger.init();
+  await ledger.navigate('budgets');
+  await ledger.setBudgetAsOfDate('2026-11-30');
+  const target = mountTarget();
+  mountedApps.push(mount(BudgetsPage, { target }));
+  await flushAsync();
+  const general = target.querySelector<HTMLButtonElement>('[data-testid="scope-general"]')!;
+  general.click();
+  flushSync();
+  expect(general.getAttribute('aria-expanded')).toBe('false');
+  const search = target.querySelector<HTMLInputElement>('[aria-label="Find project or envelope"]')!;
+  search.value = 'Food & Dining';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(target.querySelectorAll('[data-envelope-id]')).toHaveLength(1);
+  openEnvelope(target, 2026090180000102);
+  await flushAsync();
+  expect(target.querySelector('[aria-label="Next envelope"]')?.hasAttribute('disabled')).toBe(true);
+  expect(target.querySelector('[data-testid="envelope-detail"]')?.textContent).toContain(
+    'Funding outlook',
+  );
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await flushAsync();
+  expect(target.querySelector('[data-testid="envelope-detail"]')).toBeNull();
+  search.value = '';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(general.getAttribute('aria-expanded')).toBe('false');
+  general.click();
+  flushSync();
+  openEnvelope(target, 2026090180000102);
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+  await flushAsync();
+  expect(target.querySelector('[data-testid="envelope-detail"] h1')?.textContent).toContain(
+    'Commute',
+  );
 });
