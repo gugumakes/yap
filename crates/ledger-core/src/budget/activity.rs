@@ -252,6 +252,12 @@ fn automatic(
             }
         }
     }
+    for part in &mut parts {
+        part.settled = part.kind == PartKind::Expense
+            && part.target_amount.is_some()
+            && part.paid_currency.is_some()
+            && part.paid_currency != part.target_currency;
+    }
     Ok(parts)
 }
 
@@ -568,7 +574,7 @@ pub(super) fn collect(
                 .collect();
             for id in affected {
                 if let Some(&i) = by_id.get(&id) {
-                    events[i].pending("needsReview", date, true)
+                    events[i].pending("needsReview", true)
                 }
             }
             continue;
@@ -613,7 +619,6 @@ pub(super) fn collect(
                     if marked.insert(id) {
                         ev.pending(
                             "needsSplit",
-                            date,
                             p.target_amount.is_none() || p.kind == PartKind::Refund,
                         )
                     }
@@ -650,13 +655,11 @@ pub(super) fn collect(
                 "needsValue"
             } else if p.paid_currency == p.target_currency {
                 "direct"
-            } else if p.settled {
-                "settled"
             } else {
-                "unsettled"
+                "settled"
             };
-            if matches!(status, "unsettled" | "needsValue") {
-                ev.pending(status, date, p.target_amount.is_none())
+            if status == "needsValue" {
+                ev.pending(status, true)
             }
             item.statuses.push(status.into());
         }

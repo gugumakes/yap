@@ -3743,7 +3743,6 @@ export class LedgerStore {
               anchor: input.cadence.anchor,
             },
       target: input.target,
-      rollover: Boolean(input.rollover),
       archived,
       ...(archivedAt !== null ? { archivedAt } : {}),
     };
@@ -3786,7 +3785,6 @@ export class LedgerStore {
       | 'matchAllOutflows'
       | 'cadence'
       | 'target'
-      | 'rollover'
       | 'archivedAt'
     >,
     archived = true,
@@ -3802,7 +3800,6 @@ export class LedgerStore {
         matchAllOutflows: env.matchAllOutflows,
         cadence: env.cadence,
         target: env.target,
-        rollover: env.rollover,
         archived,
         archivedAt: archived ? (env.archivedAt ?? defaultArchiveDate) : null,
       },

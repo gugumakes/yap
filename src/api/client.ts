@@ -472,7 +472,6 @@ export class TauriLedgerClient implements LedgerApi {
       matchAllOutflows: input.matchAllOutflows,
       cadence: cleanCadence,
       target: input.target,
-      rollover: input.rollover,
       archived: input.archived,
       ...(input.archivedAt !== undefined && input.archivedAt !== null
         ? { archivedAt: input.archivedAt }

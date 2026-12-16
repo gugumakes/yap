@@ -33,6 +33,175 @@ function tx(id: number, legs: string[][], exchange = false): TransactionDto {
     })),
   };
 }
+async function setupCase(c: (typeof fixture.cases)[number]) {
+  const accounts: AccountDto[] = [
+    {
+      id: 1,
+      name: cash,
+      rootType: 'assets',
+      allowedCurrencies: [],
+      onBudget: true,
+      openDate: '2025-01-01',
+      closeDate: null,
+    },
+  ];
+  const payment = tx(
+    3,
+    [
+      [cash, '-' + c.paid, c.paidCurrency!],
+      [food, c.expense!, c.expenseCurrency!],
+    ],
+    c.paidCurrency !== c.expenseCurrency,
+  );
+  const transactions = [
+    tx(1, [
+      [cash, '100', 'AUD'],
+      [eq, '-100', 'AUD'],
+      [cash, '200', 'CNY'],
+      [eq, '-200', 'CNY'],
+    ]),
+    payment,
+  ];
+  if (c.direct !== '0')
+    transactions.push(
+      tx(2, [
+        [cash, '-' + c.direct, 'CNY'],
+        [food, c.direct!, 'CNY'],
+      ]),
+    );
+  const envelopes: StoredBudgetEnvelope[] = [
+    {
+      id: 7,
+      name: 'Food',
+      categories: [food],
+      project: null,
+      currency: 'CNY',
+      matchAllOutflows: false,
+      cadence: { kind: 'months', count: 1, anchor: '2026-01-01' },
+      target: '100',
+      archived: false,
+    },
+  ];
+  if (c.id === 'F05')
+    envelopes.push({ ...envelopes[0]!, id: 8, name: 'Travel', currency: 'AUD', categories: [] });
+  const allocations = envelopes.map((e) => ({
+    id: e.id + 10,
+    date: '2026-01-01',
+    currency: e.currency,
+    amount: e.id === 7 ? c.assigned! : '100',
+    fromEnvelope: null,
+    toEnvelope: e.id,
+    memo: null,
+  }));
+  const hash = await sourceHash(payment, new Set([cash]));
+  const records: BudgetResolution[] = [];
+  const hashes = new Map([[3, hash]]);
+  const evaluate = (asOfDate: string) =>
+    evaluateBudgetsInMemory({
+      accounts,
+      asOfDate,
+      envelopes,
+      caps: [],
+      projects: [],
+      transactions,
+      allocations,
+      records,
+      hashes,
+    });
+  return { hash, hashes, evaluate, records, transactions, payment, allocations, envelopes };
+}
+
+test('a known AUD payment settles on the transaction date and only the net CNY balance carries forward', async () => {
+  for (const [direct, openingAssigned, openingSpent, available] of [
+    ['100', '60', '0', '60'],
+    ['160', '0', '0', '0'],
+    ['210', '0', '50', '0'],
+  ] as const) {
+    const { evaluate, envelopes, allocations, transactions } = await setupCase({
+      ...fixture.cases[0]!,
+      direct,
+      assigned: '200',
+    });
+    envelopes[0]!.target = '200';
+    const jan = evaluate('2026-01-03');
+    expect(jan.items[0]!.statuses).toEqual(['settled']);
+    expect(jan.items[0]!.history).toHaveLength(0);
+    expect(jan.pendingCounts).toEqual({});
+    expect(jan.envelopes[0]!.trueBalances.find((b) => b.currency === 'AUD')).toMatchObject({
+      assigned: '10',
+      spent: '10',
+      available: '0',
+    });
+    if (direct === '100') {
+      expect(jan.envelopes[0]!).toMatchObject({
+        periodAssigned: '200',
+        periodActivity: '140',
+        reserved: '60',
+      });
+      expect(jan.pools.map((p) => p.readyToAssign)).toEqual(['90', '40']);
+    }
+    const feb = evaluate('2026-02-01');
+    expect(feb.envelopes[0]!).toMatchObject({
+      periodAssigned: openingAssigned,
+      periodActivity: openingSpent,
+      target: '200',
+      available,
+      reserved: available,
+      periodActivityTxIds: [],
+    });
+    expect(feb.pendingCounts).toEqual({});
+    allocations.push({ ...allocations[0]!, id: 18, date: '2026-02-02', amount: '150' });
+    transactions.push({
+      ...tx(4, [
+        [cash, '-20', 'CNY'],
+        [food, '20', 'CNY'],
+      ]),
+      date: '2026-02-03',
+    });
+    const mid = evaluate('2026-02-03').envelopes[0]!;
+    expect(mid.periodActivityTxIds).toEqual([4]);
+    if (direct === '210')
+      expect(mid).toMatchObject({
+        periodAssigned: '150',
+        periodActivity: '70',
+        available: '80',
+        underfunded: '50',
+      });
+    if (direct === '100')
+      expect(mid).toMatchObject({
+        periodAssigned: '210',
+        periodActivity: '20',
+        available: '180',
+        reserved: '190',
+      });
+    expect(evaluate('2026-04-01').envelopes[0]!.periodAssigned).toBe(mid.reserved);
+  }
+});
+
+test('a positive periodic target caps spending without changing reserves or the funding gap', async () => {
+  for (const [target, direct, available, reserved, underfunded] of [
+    ['200', '100', '60', '60', '0'],
+    ['150', '100', '10', '60', '0'],
+    ['140', '100', '0', '60', '0'],
+    ['100', '100', '0', '60', '0'],
+    ['0', '100', '60', '60', '0'],
+    ['100', '180', '0', '0', '20'],
+    ['300', '180', '0', '0', '100'],
+  ] as const) {
+    const { evaluate, envelopes } = await setupCase({
+      ...fixture.cases[0]!,
+      direct,
+      assigned: '200',
+    });
+    envelopes[0]!.target = target;
+    expect(evaluate('2026-01-31').envelopes[0]!).toMatchObject({
+      available,
+      reserved,
+      underfunded,
+    });
+  }
+});
+
 test('shared budget settlement fixtures preserve each currency and the source digest', async () => {
   expect(fixture.currencies).toEqual(['AUD', 'CNY']);
   expect(fixture.cases.map((c) => c.id)).toEqual(
@@ -40,83 +209,9 @@ test('shared budget settlement fixtures preserve each currency and the source di
   );
   for (const c of fixture.cases) {
     if (!c.paid) continue;
-    const accounts: AccountDto[] = [
-      {
-        id: 1,
-        name: cash,
-        rootType: 'assets',
-        allowedCurrencies: [],
-        onBudget: true,
-        openDate: '2025-01-01',
-        closeDate: null,
-      },
-    ];
-    const payment = tx(
-      3,
-      [
-        [cash, '-' + c.paid, c.paidCurrency!],
-        [food, c.expense!, c.expenseCurrency!],
-      ],
-      c.paidCurrency !== c.expenseCurrency,
-    );
-    const transactions = [
-      tx(1, [
-        [cash, '100', 'AUD'],
-        [eq, '-100', 'AUD'],
-        [cash, '200', 'CNY'],
-        [eq, '-200', 'CNY'],
-      ]),
-      payment,
-    ];
-    if (c.direct !== '0')
-      transactions.push(
-        tx(2, [
-          [cash, '-' + c.direct, 'CNY'],
-          [food, c.direct!, 'CNY'],
-        ]),
-      );
-    const envelopes: StoredBudgetEnvelope[] = [
-      {
-        id: 7,
-        name: 'Food',
-        categories: [food],
-        project: null,
-        currency: 'CNY',
-        matchAllOutflows: false,
-        cadence: { kind: 'months', count: 1, anchor: '2026-01-01' },
-        rollover: c.id !== 'F07',
-        target: '100',
-        archived: false,
-      },
-    ];
-    if (c.id === 'F05')
-      envelopes.push({ ...envelopes[0]!, id: 8, name: 'Travel', currency: 'AUD', categories: [] });
-    const allocations = envelopes.map((e) => ({
-      id: e.id + 10,
-      date: '2026-01-01',
-      currency: e.currency,
-      amount: e.id === 7 ? c.assigned! : '100',
-      fromEnvelope: null,
-      toEnvelope: e.id,
-      memo: null,
-    }));
-    const hash = await sourceHash(payment, new Set([cash]));
+    const { hash, evaluate, records, transactions, hashes, payment } = await setupCase(c);
     if (c.id === 'F01') expect(hash).toBe(fixture.sourceHash);
     const date = c.id === 'F07' ? '2026-02-02' : '2026-01-04';
-    const records: BudgetResolution[] = [];
-    const hashes = new Map([[3, hash]]);
-    const evaluate = (asOfDate: string) =>
-      evaluateBudgetsInMemory({
-        accounts,
-        asOfDate,
-        envelopes,
-        caps: [],
-        projects: [],
-        transactions,
-        allocations,
-        records,
-        hashes,
-      });
     const before = evaluate(date);
     const part = before.items[0]!.parts[0]!;
     expect(before.envelopes[0]!.reserved).toBe(c.before!);
@@ -210,6 +305,9 @@ test('demo confirms one payment atomically, rejects stale previews and replays h
       },
     ],
   };
+  const unconfirmed = structuredClone(input);
+  unconfirmed.changes[0]!.parts[0]!.settled = false;
+  await expect(api.previewBudgetResolution(unconfirmed)).rejects.toThrow('INVALID_SPLIT');
   const preview = await api.previewBudgetResolution(input);
   const res = await api.applyBudgetResolution(input);
   const after = await api.getBudgetOverview({ asOfDate });

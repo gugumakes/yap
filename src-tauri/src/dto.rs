@@ -769,9 +769,7 @@ pub struct CurrencyBudgetPoolDto {
     pub cash_pool: WireDecimal,
     pub reserved_total: WireDecimal,
     pub ready_to_assign: WireDecimal,
-    pub overspent_total: Option<WireDecimal>,
     pub is_complete: bool,
-    pub swept_back_total: WireDecimal,
     pub unbudgeted_outflow_total: WireDecimal,
     pub unbudgeted_items: Vec<UnbudgetedOutflowItemDto>,
 }
@@ -794,7 +792,6 @@ pub struct BudgetEnvelopeEvaluationDto {
     pub match_all_outflows: bool,
     pub cadence: BudgetCadence,
     pub target: WireDecimal,
-    pub rollover: bool,
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<IsoDate>,
@@ -806,7 +803,6 @@ pub struct BudgetEnvelopeEvaluationDto {
     pub period_activity_tx_ids: Vec<EntityIdDto>,
     pub cumulative_assigned: WireDecimal,
     pub cumulative_activity: Option<WireDecimal>,
-    pub swept_back: WireDecimal,
     pub scheduled_in_period: WireDecimal,
     pub available: Option<WireDecimal>,
     pub underfunded: WireDecimal,

@@ -9,7 +9,7 @@
   } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { todayIso } from '../../lib/date';
-  import { isZeroWire, negWireDecimal } from '../../lib/decimal';
+  import { isZeroWire } from '../../lib/decimal';
   import { ledger } from '../../state/ledger.svelte';
   import AllocationHistoryDrawer from './AllocationHistoryDrawer.svelte';
   import AllocationModal from './AllocationModal.svelte';
@@ -35,7 +35,6 @@
   const queues = [
     ['needsSplit', 'Split or link'],
     ['needsValue', 'Price'],
-    ['unsettled', 'Settle'],
     ['needsReview', 'Review'],
   ] as const;
   let closeProjectModalOpen = $state(false);
@@ -142,13 +141,8 @@
     }
   }
 
-  function handleAllocateEnvelope(env: BudgetEnvelopeEvaluationDto, coverDeficit: boolean) {
-    const prefillAmount =
-      coverDeficit && env.available !== null
-        ? negWireDecimal(env.available)
-        : !isZeroWire(env.underfunded)
-          ? env.underfunded
-          : '';
+  function handleAllocateEnvelope(env: BudgetEnvelopeEvaluationDto) {
+    const prefillAmount = !isZeroWire(env.underfunded) ? env.underfunded : '';
     allocationModal = {
       open: true,
       initial: null,

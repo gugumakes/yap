@@ -2770,23 +2770,22 @@ impl WorkspaceManager {
                 };
 
                 for eval in &post_snap.envelopes {
-                    if swept_ids.contains(&eval.envelope.id) && !eval.available.is_zero() {
+                    if swept_ids.contains(&eval.envelope.id) && !eval.reserved.is_zero() {
                         return Err(WorkspaceError::ValidationFailed(format!(
                             "close_project sweep invariant failed: envelope '{}' ({}) retained non-zero balance {} at {close_date}",
-                            eval.envelope.name, eval.envelope.id, eval.available
+                            eval.envelope.name, eval.envelope.id, eval.reserved
                         )));
                     }
                 }
                 if let Some(ref pre_snap) = pre_snap {
-                    for (ccy, post_pool) in &post_snap.pools {
-                        let pre_over = pre_snap
-                            .pools
-                            .get(ccy)
-                            .map_or(ExactDecimal::ZERO, |p| p.overspent_total);
-                        if post_pool.overspent_total > pre_over {
+                    // A capped, non-negative display allowance cannot reveal
+                    // a funding deficit introduced by changes to attribution.
+                    let prior = funding_deficits(pre_snap)?;
+                    for (ccy, after) in funding_deficits(&post_snap)? {
+                        let before = prior.get(ccy).copied().unwrap_or_default();
+                        if after > before {
                             return Err(WorkspaceError::ValidationFailed(format!(
-                                "close_project archiving introduced unexpected overspending in {ccy} ({pre_over} -> {})",
-                                post_pool.overspent_total
+                                "close_project archiving introduced unexpected overspending in {ccy} ({before} -> {after})"
                             )));
                         }
                     }
@@ -4762,6 +4761,25 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
             }
         }
     }
+}
+
+fn funding_deficits(
+    snapshot: &ledger_core::budget::BudgetSnapshot,
+) -> WorkspaceResult<BTreeMap<&str, ExactDecimal>> {
+    let mut totals = BTreeMap::new();
+    for e in &snapshot.envelopes {
+        if e.cumulative_activity > e.cumulative_assigned {
+            let total = totals
+                .entry(e.envelope.currency.as_str())
+                .or_insert(ExactDecimal::ZERO);
+            *total = e
+                .cumulative_activity
+                .checked_sub(e.cumulative_assigned)
+                .and_then(|gap| total.checked_add(gap))
+                .map_err(|err| WorkspaceError::ValidationFailed(err.to_string()))?;
+        }
+    }
+    Ok(totals)
 }
 
 fn validate_returns(

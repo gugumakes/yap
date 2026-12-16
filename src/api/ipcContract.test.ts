@@ -297,7 +297,6 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       matchAllOutflows: false,
       cadence: { kind: 'months' as const, count: 1, anchor: '2026-11-01' },
       target: '2000.00',
-      rollover: true,
       archived: false,
     };
     await client.upsertBudgetEnvelope(envelopeInput, 3);

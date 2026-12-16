@@ -4,7 +4,7 @@
 //! Architectural invariants:
 //! - Strict zero-based conservation per currency (no cross-currency FX pooling):
 //!   `ReadyToAssign[CCY] = CashPool[CCY] - sum(Reserved(e) for e in CCY)`
-//!   `OverspentTotal[CCY] = sum(max(0, -Available(e)) for e in CCY)`
+//!   Period display limits never constrain actual reserves.
 //! - Only `Assets` and `Liabilities` accounts may be marked `on_budget = true`.
 //! - Accounting journals remain 100% isolated from budget envelopes and allocations.
 //! - Zero silent rounding: all monetary arithmetic uses `ExactDecimal` checked operations.
@@ -46,10 +46,6 @@ fn min_persisted_date() -> NaiveDate {
 #[inline]
 fn max_persisted_date() -> NaiveDate {
     NaiveDate::from_ymd_opt(MAX_PERSISTED_YEAR, 12, 31).expect("9999-12-31 is valid")
-}
-
-fn default_true() -> bool {
-    true
 }
 
 /// Target evaluation cadence for a budget envelope.
@@ -116,8 +112,6 @@ pub struct RawBudgetEnvelope {
     pub cadence: BudgetCadence,
     #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub target: ExactDecimal,
-    #[serde(default = "default_true")]
-    pub rollover: bool,
     #[serde(default)]
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,10 +161,8 @@ pub struct CurrencyBudgetPool {
     pub cash_pool: ExactDecimal,
     pub reserved_total: ExactDecimal,
     pub ready_to_assign: ExactDecimal,
-    pub overspent_total: ExactDecimal,
     pub is_complete: bool,
     pub unknown: bool,
-    pub swept_back_total: ExactDecimal,
     pub unbudgeted_outflow_total: ExactDecimal,
     pub unbudgeted_items: Vec<UnbudgetedOutflowItem>,
 }
@@ -188,7 +180,6 @@ pub struct EnvelopeEvaluation {
     pub period_activity_tx_ids: Vec<EntityId>,
     pub cumulative_assigned: ExactDecimal,
     pub cumulative_activity: ExactDecimal,
-    pub swept_back: ExactDecimal,
     pub scheduled_in_period: ExactDecimal,
     pub available: ExactDecimal,
     pub reserved: ExactDecimal,
@@ -1197,7 +1188,6 @@ struct EnvelopeDatedEvents {
     settled: ExactDecimal,
     foreign: BTreeMap<String, TrueBalance>,
     counts: BTreeMap<String, u32>,
-    blocked: Option<NaiveDate>,
     unknown: bool,
     allocs: Vec<(NaiveDate, ExactDecimal)>,
     activities: Vec<(NaiveDate, ExactDecimal, EntityId)>,
@@ -1205,12 +1195,9 @@ struct EnvelopeDatedEvents {
 }
 
 impl EnvelopeDatedEvents {
-    fn pending(&mut self, status: &str, date: NaiveDate, unknown: bool) {
+    fn pending(&mut self, status: &str, unknown: bool) {
         *self.counts.entry(status.to_owned()).or_default() += 1;
         self.unknown |= unknown;
-        if status != "unsettled" {
-            self.blocked = Some(self.blocked.map_or(date, |d| d.min(date)))
-        }
     }
 }
 
@@ -1369,162 +1356,64 @@ fn evaluate_with_resolutions(
     // 3. Evaluate each envelope at `as_of`.
     let mut evaluated_envelopes: Vec<EnvelopeEvaluation> = Vec::with_capacity(envelopes.len());
     let mut reserved_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
-    let mut overspent_sum_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
-    let mut swept_sum_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
-
     for (idx, env) in envelopes.iter().enumerate() {
         let (period_start, period_end) = envelope_periods[idx];
         let events = &env_events[idx];
 
+        let mut period_activity_tx_set = BTreeSet::new();
         let mut cumulative_assigned = ExactDecimal::ZERO;
-        for &(_, amt) in &events.allocs {
-            cumulative_assigned = cumulative_assigned.checked_add(amt)?;
-        }
         let mut cumulative_activity = ExactDecimal::ZERO;
-        for &(_, amt, _) in &events.activities {
-            cumulative_activity = cumulative_activity.checked_add(amt)?;
+        let mut prior_assigned = ExactDecimal::ZERO;
+        let mut prior_spent = ExactDecimal::ZERO;
+        let mut period_assigned = ExactDecimal::ZERO;
+        let mut period_activity = ExactDecimal::ZERO;
+
+        for &(date, amount) in &events.allocs {
+            cumulative_assigned = cumulative_assigned.checked_add(amount)?;
+            if period_start.is_some_and(|start| date < start) {
+                prior_assigned = prior_assigned.checked_add(amount)?;
+            } else if period_end.is_none_or(|end| date <= end) {
+                period_assigned = period_assigned.checked_add(amount)?;
+            }
         }
-
-        let mut period_activity_tx_set: BTreeSet<EntityId> = BTreeSet::new();
-        let (carryover_in, period_assigned, period_activity, swept_back, available) =
-            match &env.cadence {
-                BudgetCadence::Total { .. } => {
-                    let mut pre_alloc = ExactDecimal::ZERO;
-                    let mut cur_alloc = ExactDecimal::ZERO;
-                    for &(d, amt) in &events.allocs {
-                        if period_start.is_some_and(|ps| d < ps) {
-                            pre_alloc = pre_alloc.checked_add(amt)?;
-                        } else if period_end.is_none_or(|pe| d <= pe) {
-                            cur_alloc = cur_alloc.checked_add(amt)?;
-                        }
-                    }
-                    let mut pre_act = ExactDecimal::ZERO;
-                    let mut cur_act = ExactDecimal::ZERO;
-                    for &(d, amt, tx_id) in &events.activities {
-                        if period_start.is_some_and(|ps| d < ps) {
-                            pre_act = pre_act.checked_add(amt)?;
-                        } else if period_end.is_none_or(|pe| d <= pe) {
-                            cur_act = cur_act.checked_add(amt)?;
-                            period_activity_tx_set.insert(tx_id);
-                        }
-                    }
-                    let carry = pre_alloc.checked_sub(pre_act)?;
-                    let avail = cumulative_assigned.checked_sub(cumulative_activity)?;
-                    (carry, cur_alloc, cur_act, ExactDecimal::ZERO, avail)
-                }
-                periodic_cadence => {
-                    if let Some((cur_k, ps, _)) = periodic_index_and_bounds(periodic_cadence, as_of)
-                    {
-                        if env.rollover {
-                            let mut pre_alloc = ExactDecimal::ZERO;
-                            let mut cur_alloc = ExactDecimal::ZERO;
-                            for &(d, amt) in &events.allocs {
-                                if d < ps {
-                                    pre_alloc = pre_alloc.checked_add(amt)?;
-                                } else {
-                                    cur_alloc = cur_alloc.checked_add(amt)?;
-                                }
-                            }
-                            let mut pre_act = ExactDecimal::ZERO;
-                            let mut cur_act = ExactDecimal::ZERO;
-                            for &(d, amt, tx_id) in &events.activities {
-                                if d < ps {
-                                    pre_act = pre_act.checked_add(amt)?;
-                                } else {
-                                    cur_act = cur_act.checked_add(amt)?;
-                                    period_activity_tx_set.insert(tx_id);
-                                }
-                            }
-                            let carry = pre_alloc.checked_sub(pre_act)?;
-                            let avail = carry.checked_add(cur_alloc)?.checked_sub(cur_act)?;
-                            (carry, cur_alloc, cur_act, ExactDecimal::ZERO, avail)
-                        } else {
-                            // Non-rollover periodic cadence: bucket events by period index `k <= cur_k`.
-                            // Empty periods are algebraically idempotent after end-of-period sweep (`carry <= 0`),
-                            // so stepping over sorted non-empty completed periods `k < cur_k` is exact in O(E log E).
-                            let mut prior_deltas: BTreeMap<i64, ExactDecimal> = BTreeMap::new();
-                            let mut cur_alloc = ExactDecimal::ZERO;
-                            let mut cur_act = ExactDecimal::ZERO;
-
-                            for &(d, amt) in &events.allocs {
-                                if let Some((k, _, _)) =
-                                    periodic_index_and_bounds(periodic_cadence, d)
-                                {
-                                    if k < cur_k {
-                                        let entry =
-                                            prior_deltas.entry(k).or_insert(ExactDecimal::ZERO);
-                                        *entry = entry.checked_add(amt)?;
-                                    } else {
-                                        cur_alloc = cur_alloc.checked_add(amt)?;
-                                    }
-                                } else {
-                                    cur_alloc = cur_alloc.checked_add(amt)?;
-                                }
-                            }
-                            for &(d, amt, tx_id) in &events.activities {
-                                if let Some((k, _, _)) =
-                                    periodic_index_and_bounds(periodic_cadence, d)
-                                {
-                                    if k < cur_k {
-                                        let entry =
-                                            prior_deltas.entry(k).or_insert(ExactDecimal::ZERO);
-                                        *entry = entry.checked_sub(amt)?;
-                                    } else {
-                                        cur_act = cur_act.checked_add(amt)?;
-                                        period_activity_tx_set.insert(tx_id);
-                                    }
-                                } else {
-                                    cur_act = cur_act.checked_add(amt)?;
-                                    period_activity_tx_set.insert(tx_id);
-                                }
-                            }
-
-                            let mut carry = ExactDecimal::ZERO;
-                            let mut swept = ExactDecimal::ZERO;
-                            // Replaying a later period would release an unknown balance too.
-                            let stop = events.blocked
-                                .and_then(|d| periodic_index_and_bounds(periodic_cadence, d))
-                                .map(|(k, _, _)| k);
-                            for (k, delta) in prior_deltas {
-                                let end_bal = carry.checked_add(delta)?;
-                                if end_bal.is_positive() && stop.is_none_or(|first| k < first) {
-                                    swept = swept.checked_add(end_bal)?;
-                                    carry = ExactDecimal::ZERO;
-                                } else {
-                                    carry = end_bal;
-                                }
-                            }
-                            let avail = carry.checked_add(cur_alloc)?.checked_sub(cur_act)?;
-                            (carry, cur_alloc, cur_act, swept, avail)
-                        }
-                    } else {
-                        let avail = cumulative_assigned.checked_sub(cumulative_activity)?;
-                        for &(_, _, tx_id) in &events.activities {
-                            period_activity_tx_set.insert(tx_id);
-                        }
-                        (
-                            ExactDecimal::ZERO,
-                            cumulative_assigned,
-                            cumulative_activity,
-                            ExactDecimal::ZERO,
-                            avail,
-                        )
-                    }
-                }
-            };
-
-        let funded_basis = match env.cadence {
-            BudgetCadence::Total { .. } => cumulative_assigned,
-            _ => period_assigned,
-        };
-        let raw_shortfall = env.target.checked_sub(funded_basis)?;
-        let underfunded = if raw_shortfall.is_positive() {
-            raw_shortfall
+        for &(date, amount, tx_id) in &events.activities {
+            cumulative_activity = cumulative_activity.checked_add(amount)?;
+            if period_start.is_some_and(|start| date < start) {
+                prior_spent = prior_spent.checked_add(amount)?;
+            } else if period_end.is_none_or(|end| date <= end) {
+                period_activity = period_activity.checked_add(amount)?;
+                period_activity_tx_set.insert(tx_id);
+            }
+        }
+        // Only the net opening balance crosses a period boundary. Keep the
+        // original transaction IDs scoped to activity in the selected period.
+        let carryover_in = prior_assigned.checked_sub(prior_spent)?;
+        let periodic = !matches!(env.cadence, BudgetCadence::Total { .. });
+        let (funding, spending) = if periodic {
+            if carryover_in.is_negative() {
+                period_activity = period_activity.checked_sub(carryover_in)?;
+            } else {
+                period_assigned = period_assigned.checked_add(carryover_in)?;
+            }
+            (period_assigned, period_activity)
         } else {
-            ExactDecimal::ZERO
+            (cumulative_assigned, cumulative_activity)
         };
+        let limit = if periodic && env.target.is_positive() {
+            funding.min(env.target)
+        } else {
+            funding
+        };
+        let available = limit.checked_sub(spending)?.max(ExactDecimal::ZERO);
+        let underfunded = env
+            .target
+            .max(spending)
+            .checked_sub(funding)?
+            .max(ExactDecimal::ZERO);
 
-        let show_assigned = cumulative_assigned.checked_sub(swept_back)?;
+        // Target limits the displayed spending allowance only. A surplus
+        // remains reserved until the user explicitly returns or moves it.
+        let show_assigned = cumulative_assigned;
         let assigned = show_assigned.checked_sub(events.settled)?;
         let balance = assigned.checked_sub(events.direct)?;
         let reserved = balance.max(ExactDecimal::ZERO);
@@ -1549,21 +1438,6 @@ fn evaluate_with_resolutions(
             .or_insert(ExactDecimal::ZERO);
         *avail_entry = avail_entry.checked_add(reserved)?;
 
-        if available.is_negative() {
-            let deficit = available.checked_neg()?;
-            let over_entry = overspent_sum_by_ccy
-                .entry(env.currency.clone())
-                .or_insert(ExactDecimal::ZERO);
-            *over_entry = over_entry.checked_add(deficit)?;
-        }
-
-        if !swept_back.is_zero() {
-            let swept_entry = swept_sum_by_ccy
-                .entry(env.currency.clone())
-                .or_insert(ExactDecimal::ZERO);
-            *swept_entry = swept_entry.checked_add(swept_back)?;
-        }
-
         evaluated_envelopes.push(EnvelopeEvaluation {
             envelope: env.clone(),
             period_start,
@@ -1574,7 +1448,6 @@ fn evaluate_with_resolutions(
             period_activity_tx_ids: period_activity_tx_set.into_iter().collect(),
             cumulative_assigned,
             cumulative_activity,
-            swept_back,
             scheduled_in_period: events.scheduled_in_period,
             available,
             show_assigned,
@@ -1582,7 +1455,7 @@ fn evaluate_with_resolutions(
             true_balances,
             pending_counts: events.counts.clone(),
             unknown: events.unknown,
-            is_complete: events.blocked.is_none(),
+            is_complete: events.counts.is_empty(),
             sweepable: if events.counts.is_empty() {
                 reserved
             } else {
@@ -1633,15 +1506,6 @@ fn evaluate_with_resolutions(
             .copied()
             .unwrap_or(ExactDecimal::ZERO);
         let ready_to_assign = cash_pool.checked_sub(reserved_total)?;
-        let overspent_total = overspent_sum_by_ccy
-            .get(&ccy)
-            .copied()
-            .unwrap_or(ExactDecimal::ZERO);
-
-        let swept_back_total = swept_sum_by_ccy
-            .get(&ccy)
-            .copied()
-            .unwrap_or(ExactDecimal::ZERO);
         let (unbudgeted_outflow_total, unbudgeted_items) = unbudgeted_by_ccy
             .remove(&ccy)
             .unwrap_or_else(|| (ExactDecimal::ZERO, Vec::new()));
@@ -1653,14 +1517,12 @@ fn evaluate_with_resolutions(
                 cash_pool,
                 reserved_total,
                 ready_to_assign,
-                overspent_total,
                 is_complete: !evaluated_envelopes
                     .iter()
                     .any(|e| e.envelope.currency == ccy && !e.is_complete),
                 unknown: evaluated_envelopes
                     .iter()
                     .any(|e| e.envelope.currency == ccy && e.unknown),
-                swept_back_total,
                 unbudgeted_outflow_total,
                 unbudgeted_items,
             },
@@ -1966,7 +1828,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("2000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -1982,7 +1843,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("4000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -1998,7 +1858,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("800"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2042,12 +1901,10 @@ mod tests {
         // CashPool = 10000 - 2500 - 4700 = 2800
         // Food has a 500 deficit. Rent still reserves its entire 4000.
         // ReadyToAssign = 2800 - 4000 = -1200 (FX exchange drained already-assigned CNY!)
-        // OverspentTotal = 500
         let cny = &snap.pools["CNY"];
         assert_eq!(cny.cash_pool, dec("2800"));
         assert_eq!(cny.reserved_total, dec("4000"));
         assert_eq!(cny.ready_to_assign, dec("-1200"));
-        assert_eq!(cny.overspent_total, dec("500"));
         assert_eq!(cny.unbudgeted_outflow_total, ExactDecimal::ZERO);
 
         // AUD pool:
@@ -2055,7 +1912,6 @@ mod tests {
         let aud = &snap.pools["AUD"];
         assert_eq!(aud.cash_pool, dec("3000"));
         assert_eq!(aud.ready_to_assign, dec("2500"));
-        assert_eq!(aud.overspent_total, ExactDecimal::ZERO);
     }
 
     fn confirm_direct_refund(
@@ -2157,7 +2013,6 @@ mod tests {
                     anchor: d(2026, 5, 1),
                 },
                 target: dec("500"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -2265,7 +2120,6 @@ mod tests {
                         end: None,
                     },
                     target: dec("5000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2282,7 +2136,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("2000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2299,7 +2152,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("3000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2316,7 +2168,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("1500"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2380,7 +2231,6 @@ mod tests {
         let pool = &snap.pools["CNY"];
         assert_eq!(pool.cash_pool, dec("3500"));
         assert_eq!(pool.ready_to_assign, dec("2500"));
-        assert_eq!(pool.overspent_total, ExactDecimal::ZERO);
     }
 
     #[test]
@@ -2501,7 +2351,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("1000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2517,7 +2366,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("200"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2533,7 +2381,6 @@ mod tests {
                         end: None,
                     },
                     target: dec("4000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2549,7 +2396,6 @@ mod tests {
                         end: None,
                     },
                     target: dec("1500"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2635,7 +2481,7 @@ mod tests {
     }
 
     #[test]
-    fn all_cadences_clamping_and_rollover_false_sweep_vs_deficit_preservation() {
+    fn all_cadences_clamping_and_net_balance_carry() {
         // 1. Month-end clamping (Jan 31 anchor, count = 1)
         let monthly_jan31 = BudgetCadence::Months {
             count: 1,
@@ -2686,7 +2532,7 @@ mod tests {
             Some((1, d(2026, 5, 18), d(2026, 5, 31)))
         );
 
-        // 4. rollover = false: positive balance sweeps back to ReadyToAssign, negative deficit carries forward!
+        // 4. A biweekly envelope carries only the net remainder.
         let data = LedgerData {
             accounts: vec![
                 acc("Assets:Checking", AccountType::Assets, true),
@@ -2703,7 +2549,7 @@ mod tests {
                         post("Equity:Opening", "-1000", "USD"),
                     ],
                 ),
-                // Period 0 [May 1..May 14]: assigned 200, spent 130 -> +70 positive ending balance (SWEPT!)
+                // Period 0 [May 1..May 14]: assigned 200, spent 130 -> +70 positive ending balance
                 std_tx(
                     2,
                     d(2026, 5, 5),
@@ -2713,7 +2559,7 @@ mod tests {
                         post("Expenses:Dining", "130", "USD"),
                     ],
                 ),
-                // Period 1 [May 15..May 28]: assigned 100, spent 160 -> -60 deficit (CARRIED FORWARD!)
+                // Period 1 [May 15..May 28]: opening 70, assigned 100, spent 160 -> +10
                 std_tx(
                     3,
                     d(2026, 5, 20),
@@ -2736,7 +2582,6 @@ mod tests {
                     anchor: d(2026, 5, 1),
                 },
                 target: dec("200"),
-                rollover: false,
                 archived: false,
                 archived_at: None,
             }],
@@ -2765,24 +2610,20 @@ mod tests {
 
         let ledger = Ledger::build(data).unwrap();
 
-        // Check in Period 1 (May 16, before May 20 overspend): Period 0's +70 was swept back to pool!
-        // CashPool = 1000 - 130 = 870; Period 1 available = 0 + 100 = 100;
-        // ReadyToAssign = 870 - 100 = 770 (= 1000 - 200 - 100 + 70 swept)!
-        let s_p1 = evaluate_budgets(&ledger, d(2026, 5, 16)).unwrap();
-        assert_eq!(s_p1.envelopes[0].carryover_in, ExactDecimal::ZERO);
-        assert_eq!(s_p1.envelopes[0].swept_back, dec("70"));
-        assert_eq!(s_p1.envelopes[0].available, dec("100"));
-        assert_eq!(s_p1.pools["USD"].ready_to_assign, dec("770"));
+        let first = evaluate_budgets(&ledger, d(2026, 5, 16)).unwrap();
+        assert_eq!(first.envelopes[0].carryover_in, dec("70"));
+        assert_eq!(first.envelopes[0].period_assigned, dec("170"));
+        assert_eq!(first.envelopes[0].available, dec("170"));
+        assert_eq!(first.envelopes[0].underfunded, dec("30"));
+        assert_eq!(first.pools["USD"].ready_to_assign, dec("700"));
 
-        // Check in Period 2 (May 30, [May 29..Jun 11]): Period 1's -60 deficit was NOT erased!
-        // CashPool = 1000 - 130 - 160 = 710; Envelope carryover_in = -60, available = -60;
-        let s_p2 = evaluate_budgets(&ledger, d(2026, 5, 30)).unwrap();
-        assert_eq!(s_p2.envelopes[0].carryover_in, dec("-60"));
-        assert_eq!(s_p2.envelopes[0].swept_back, dec("70"));
-        assert_eq!(s_p2.envelopes[0].available, dec("-60"));
-        assert_eq!(s_p2.pools["USD"].cash_pool, dec("710"));
-        assert_eq!(s_p2.pools["USD"].ready_to_assign, dec("710"));
-        assert_eq!(s_p2.pools["USD"].overspent_total, dec("60"));
+        let second = evaluate_budgets(&ledger, d(2026, 5, 30)).unwrap();
+        assert_eq!(second.envelopes[0].carryover_in, dec("10"));
+        assert_eq!(second.envelopes[0].period_assigned, dec("10"));
+        assert_eq!(second.envelopes[0].period_activity, dec("0"));
+        assert_eq!(second.envelopes[0].available, dec("10"));
+        assert_eq!(second.pools["USD"].cash_pool, dec("710"));
+        assert_eq!(second.pools["USD"].ready_to_assign, dec("700"));
     }
 
     #[test]
@@ -2819,7 +2660,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2835,7 +2675,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2851,7 +2690,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2877,7 +2715,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2893,7 +2730,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2918,7 +2754,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: true,
                     archived_at: None,
                 },
@@ -2934,7 +2769,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -2958,7 +2792,6 @@ mod tests {
                     end: None,
                 },
                 target: ExactDecimal::ZERO,
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -3041,7 +2874,6 @@ mod tests {
                         anchor: d(2026, 5, 1),
                     },
                     target: dec("0"),
-                    rollover: true,
                     archived: true,
                     archived_at: None,
                 },
@@ -3057,7 +2889,6 @@ mod tests {
                         end: None,
                     },
                     target: dec("500"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -3167,7 +2998,6 @@ mod tests {
                         anchor: d(2026, 1, 1),
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -3183,7 +3013,6 @@ mod tests {
                         anchor: d(2026, 1, 1),
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -3232,7 +3061,8 @@ mod tests {
         let s2 = evaluate_budgets(&ledger, d(2026, 1, 15)).unwrap();
         assert_eq!(s2.pools["CNY"].cash_pool, dec("46200"));
         assert_eq!(s2.envelopes[0].period_activity, dec("3800"));
-        assert_eq!(s2.envelopes[0].available, dec("-3800"));
+        assert_eq!(s2.envelopes[0].available, dec("0"));
+        assert_eq!(s2.envelopes[0].true_balances[0].available, dec("-3800"));
         assert_eq!(s2.envelopes[0].period_activity_tx_ids, vec![eid(3), eid(4)]);
         assert_eq!(s2.pools["CNY"].ready_to_assign, dec("46200"));
     }
@@ -3255,7 +3085,6 @@ mod tests {
                     end: None,
                 },
                 target: ExactDecimal::ZERO,
-                rollover: true,
                 archived: true,
                 archived_at: Some(d(2026, 5, 1)),
             },
@@ -3271,7 +3100,6 @@ mod tests {
                     end: None,
                 },
                 target: dec("100"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             },
@@ -3355,7 +3183,6 @@ mod tests {
         let at_close = evaluate_budgets(&ledger, d(2026, 5, 15)).unwrap();
         assert_eq!(at_close.envelopes[0].available, ExactDecimal::ZERO);
         assert_eq!(at_close.envelopes[1].available, ExactDecimal::ZERO);
-        assert_eq!(at_close.pools["CNY"].overspent_total, ExactDecimal::ZERO);
 
         // Even if envelope 1 had archived_at = None or same archived_at = May 15, Reverse(id) keeps 30 on envelope 2!
         let mut same_date_envs = envelopes.clone();
@@ -3422,7 +3249,6 @@ mod tests {
                     match_all_outflows: false,
                     cadence: huge_years,
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 },
@@ -3438,7 +3264,6 @@ mod tests {
                         end: None,
                     },
                     target: ExactDecimal::ZERO,
-                    rollover: true,
                     archived: false,
                     archived_at: Some(d(2026, 5, 1)),
                 },
@@ -3559,7 +3384,6 @@ mod tests {
                     end: Some(d(2026, 1, 31)),
                 },
                 target: dec("1000"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -3713,7 +3537,6 @@ mod tests {
                     end: None,
                 },
                 target: dec("500"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -3766,7 +3589,6 @@ mod tests {
                     end: None,
                 },
                 target: dec("5000"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -3795,7 +3617,6 @@ mod tests {
                     end: Some(d(2026, 3, 31)),
                 },
                 target: dec("1000"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -3827,7 +3648,6 @@ mod tests {
                     end: None,
                 },
                 target: dec("8000"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -3912,7 +3732,6 @@ mod tests {
                     end: None,
                 },
                 target: dec("1000"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -3948,7 +3767,6 @@ mod tests {
                     end: None,
                 },
                 target: dec("999"),
-                rollover: true,
                 archived: true,
                 archived_at: Some(d(2026, 5, 2)),
             }),
@@ -4099,7 +3917,6 @@ mod tests {
                         anchor: d(2026, 1, 1),
                     },
                     target: dec("1000"),
-                    rollover: true,
                     archived: false,
                     archived_at: None,
                 }],
@@ -4215,7 +4032,6 @@ mod tests {
                     anchor: d(2026, 1, 1),
                 },
                 target: dec("1000"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             }],
@@ -4286,7 +4102,7 @@ mod tests {
         assert_conservation(&s_dec01);
         assert_eq!(s_dec01.envelopes[0].period_assigned, dec("1100"));
         assert_eq!(s_dec01.envelopes[0].period_activity, dec("300"));
-        assert_eq!(s_dec01.envelopes[0].available, dec("800"));
+        assert_eq!(s_dec01.envelopes[0].available, dec("700"));
         assert_eq!(s_dec01.pools["AUD"].unbudgeted_outflow_total, dec("700"));
         assert_eq!(s_dec01.pools["AUD"].ready_to_assign, dec("6200"));
 
@@ -4313,9 +4129,8 @@ mod tests {
         assert_eq!(s_all.budget_start_date, None);
         assert_eq!(s_all.envelopes[0].carryover_in, dec("-2000"));
         assert_eq!(s_all.envelopes[0].period_assigned, dec("1100"));
-        assert_eq!(s_all.envelopes[0].period_activity, dec("300"));
-        assert_eq!(s_all.envelopes[0].available, dec("-1200"));
-        assert_eq!(s_all.pools["AUD"].overspent_total, dec("1200"));
+        assert_eq!(s_all.envelopes[0].period_activity, dec("2300"));
+        assert_eq!(s_all.envelopes[0].available, dec("0"));
         assert_eq!(s_all.pools["AUD"].ready_to_assign, dec("7000"));
         assert_eq!(s_all.pools["AUD"].unbudgeted_outflow_total, dec("700"));
 

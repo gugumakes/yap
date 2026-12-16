@@ -4587,7 +4587,11 @@ export class DemoLedgerBackend implements LedgerApi {
           .map(async (t) => hashes.set(t.id, await sourceHash(t, on))),
       );
     if (version !== this.snapshotVersion) throw Error('STALE_SNAPSHOT Refresh before preview');
-    const { items, ...summary } = evaluateBudgetsInMemory({ ...params, records, hashes });
+    const {
+      items,
+      fundingGaps: _fundingGaps,
+      ...summary
+    } = evaluateBudgetsInMemory({ ...params, records, hashes });
     return {
       items,
       overview: {
@@ -5271,28 +5275,19 @@ export class DemoLedgerBackend implements LedgerApi {
 
       for (const evalEnv of postSnap.envelopes) {
         if (sweptIds.has(evalEnv.id)) {
-          const postAvail = parseExactDecimalResult(evalEnv.sweepable);
+          const postAvail = parseExactDecimalResult(evalEnv.reserved);
           if (!postAvail.ok || !isZeroExact(postAvail.value)) {
             throw new Error(
-              `closeProject sweep invariant failed: envelope "${evalEnv.name}" (${evalEnv.id}) retained non-zero balance ${evalEnv.available} at ${closeDate}.`,
+              `closeProject sweep invariant failed: envelope "${evalEnv.name}" (${evalEnv.id}) retained non-zero reserve ${evalEnv.reserved} at ${closeDate}.`,
             );
           }
         }
       }
 
       if (preSnap) {
-        const preOverByCcy = new Map<string, ExactDecimal>();
-        for (const p of preSnap.pools) {
-          const over = parseExactDecimalResult(p.overspentTotal ?? '');
-          if (over.ok) preOverByCcy.set(p.currency, over.value);
-        }
-        for (const postPool of postSnap.pools) {
-          const preOver = preOverByCcy.get(postPool.currency) ?? ZERO_DECIMAL;
-          const postOver = parseExactDecimalResult(postPool.overspentTotal ?? '');
-          if (postOver.ok && compareExact(postOver.value, preOver) > 0) {
-            throw new Error(
-              `closeProject archiving introduced unexpected overspending in ${postPool.currency} (${formatExactDecimal(preOver)} -> ${postPool.overspentTotal}).`,
-            );
+        for (const [currency, gap] of postSnap.fundingGaps) {
+          if (compareExact(gap, preSnap.fundingGaps.get(currency) ?? ZERO_DECIMAL) > 0) {
+            throw new Error(`closeProject archiving increased the funding gap in ${currency}.`);
           }
         }
       }
@@ -5501,7 +5496,6 @@ export class DemoLedgerBackend implements LedgerApi {
       matchAllOutflows: Boolean(input.matchAllOutflows),
       cadence: cleanCadence,
       target: formatExactDecimal(targetRes.value),
-      rollover: Boolean(input.rollover),
       archived,
       ...(archivedAtRaw !== null ? { archivedAt: archivedAtRaw } : {}),
     };

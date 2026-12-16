@@ -720,7 +720,6 @@ export interface UpsertBudgetEnvelopeInput {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
-  rollover: boolean;
   archived: boolean;
   archivedAt?: IsoDate | null;
 }
@@ -748,9 +747,7 @@ export interface CurrencyBudgetPoolDto {
   cashPool: WireDecimal;
   reservedTotal: WireDecimal;
   readyToAssign: WireDecimal;
-  overspentTotal: WireDecimal | null;
   isComplete: boolean;
-  sweptBackTotal: WireDecimal;
   unbudgetedOutflowTotal: WireDecimal;
   unbudgetedItems: UnbudgetedOutflowItemDto[];
 }
@@ -771,7 +768,6 @@ export interface BudgetEnvelopeEvaluationDto {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
-  rollover: boolean;
   archived: boolean;
   archivedAt?: IsoDate | null;
   periodStart: IsoDate | null;
@@ -782,7 +778,6 @@ export interface BudgetEnvelopeEvaluationDto {
   periodActivityTxIds: EntityId[];
   cumulativeAssigned: WireDecimal;
   cumulativeActivity: WireDecimal | null;
-  sweptBack: WireDecimal;
   scheduledInPeriod: WireDecimal;
   available: WireDecimal | null;
   underfunded: WireDecimal;
@@ -1024,7 +1019,6 @@ export type ResolutionStatus =
   | 'unbudgeted'
   | 'needsSplit'
   | 'needsValue'
-  | 'unsettled'
   | 'settled'
   | 'needsReview'
   | 'refund'

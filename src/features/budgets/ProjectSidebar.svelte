@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { BudgetEnvelopeEvaluationDto, ProjectBudgetSummaryDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import { isNegativeWire, isZeroWire } from '../../lib/decimal';
+  import { isZeroWire } from '../../lib/decimal';
 
   let {
     projects,
@@ -21,44 +21,32 @@
 
   let closedExpanded = $state(false);
 
-  type ScopeHealth = 'overspent' | 'underfunded' | 'funded' | 'idle';
+  type ScopeHealth = 'underfunded' | 'funded' | 'idle';
 
   function evaluateScopeHealth(scopeProject: string | null): {
     health: ScopeHealth;
     activeCount: number;
-    overspentCount: number;
     underfundedCount: number;
   } {
     let activeCount = 0;
-    let overspentCount = 0;
     let underfundedCount = 0;
 
     for (const env of envelopes) {
       if (env.project !== scopeProject || env.archived) continue;
       activeCount++;
-      if (env.available !== null && isNegativeWire(env.available)) {
-        overspentCount++;
-      } else if (!isZeroWire(env.underfunded)) {
+      if (!isZeroWire(env.underfunded)) {
         underfundedCount++;
       }
     }
 
     const health: ScopeHealth =
-      overspentCount > 0
-        ? 'overspent'
-        : underfundedCount > 0
-          ? 'underfunded'
-          : activeCount > 0
-            ? 'funded'
-            : 'idle';
+      underfundedCount > 0 ? 'underfunded' : activeCount > 0 ? 'funded' : 'idle';
 
-    return { health, activeCount, overspentCount, underfundedCount };
+    return { health, activeCount, underfundedCount };
   }
 
   function healthDotClass(health: ScopeHealth): string {
     switch (health) {
-      case 'overspent':
-        return 'bg-negative';
       case 'underfunded':
         return 'bg-warning';
       case 'funded':
@@ -142,13 +130,7 @@
           class="flex flex-wrap items-center justify-between gap-1.5 pl-3.5 text-note text-ink-muted"
         >
           <span>Everyday &amp; savings</span>
-          {#if generalStats.overspentCount > 0}
-            <span
-              class="num rounded-[1.5px] bg-negative-soft px-1 py-[0.5px] text-caption font-bold text-negative"
-            >
-              {generalStats.overspentCount} overspent
-            </span>
-          {:else if generalStats.underfundedCount > 0}
+          {#if generalStats.underfundedCount > 0}
             <span
               class="num rounded-[1.5px] bg-warning-soft px-1 py-[0.5px] text-caption font-bold text-warning"
             >
@@ -207,11 +189,7 @@
                 class="flex flex-wrap items-center justify-between gap-1.5 pl-3.5 text-caption text-ink-muted"
               >
                 <span class="num">{dateLabel ?? 'Open dates'}</span>
-                {#if stats.overspentCount > 0}
-                  <span class="num shrink-0 font-bold text-negative">
-                    {stats.overspentCount} over
-                  </span>
-                {:else if stats.underfundedCount > 0}
+                {#if stats.underfundedCount > 0}
                   <span class="num shrink-0 font-bold text-warning">
                     {stats.underfundedCount} under
                   </span>

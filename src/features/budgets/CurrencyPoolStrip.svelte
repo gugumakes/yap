@@ -229,13 +229,11 @@
     <div class="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
       {#each pools as pool (pool.currency)}
         {@const isFocused = selectedCurrency === pool.currency}
-        {@const hasOverspent = pool.overspentTotal !== null && !isZeroWire(pool.overspentTotal)}
         {@const shortfall = isNegativeWire(pool.readyToAssign)}
-        {@const isWarning = hasOverspent || shortfall}
         {@const hasUnbudgeted = pool.unbudgetedItems.length > 0}
         <div
           data-testid={`pool-card-${pool.currency}`}
-          class="flex flex-col justify-between rounded-[2px] border bg-slip p-3 {isWarning
+          class="flex flex-col justify-between rounded-[2px] border bg-slip p-3 {shortfall
             ? 'border-negative border-t-2'
             : isFocused
               ? 'border-ink border-t-2 shadow-[0_1px_3px_rgba(28,25,22,0.08)]'
@@ -291,7 +289,7 @@
 
               <div class="text-right">
                 <div
-                  class="text-caption font-bold uppercase tracking-[0.06em] {isWarning
+                  class="text-caption font-bold uppercase tracking-[0.06em] {shortfall
                     ? 'text-negative'
                     : 'text-ink-muted'}"
                 >
@@ -299,7 +297,7 @@
                 </div>
                 <div
                   data-testid={`pool-reserved-${pool.currency}`}
-                  class="ink-display num mt-0.5 text-amount leading-tight {isWarning
+                  class="ink-display num mt-0.5 text-amount leading-tight {shortfall
                     ? 'text-negative'
                     : 'text-positive'}"
                 >
@@ -325,12 +323,7 @@
                 {/each}
               </details>
             {/if}
-            {#if hasOverspent}
-              <div class="flex items-center justify-between font-bold text-negative">
-                <span>Overspent Envelopes</span>
-                <span class="num">-{fmt(pool.overspentTotal, pool.currency)}</span>
-              </div>
-            {/if}
+
             {#if hasUnbudgeted}
               <div class="pt-0.5">
                 <button

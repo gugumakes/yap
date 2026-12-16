@@ -221,6 +221,13 @@ pub fn validate_resolutions(records: &[RawBudgetResolution]) -> Result<(), Strin
             {
                 return Err("VALUE_REQUIRED only priced foreign payments can be settled".into());
             }
+            if p.kind == PartKind::Expense
+                && p.target_amount.is_some()
+                && p.paid_currency != p.target_currency
+                && !p.settled
+            {
+                return Err("INVALID_SPLIT priced foreign payments must be settled".into());
+            }
             let refund = p.kind == PartKind::Refund;
             if refund != p.original_transaction_id.is_some()
                 || refund != p.original_part_id.is_some()

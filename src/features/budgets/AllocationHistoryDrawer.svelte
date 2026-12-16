@@ -5,7 +5,7 @@
     BudgetEnvelopeEvaluationDto,
   } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import { defaultDisplayDecimals, formatAmountDisplay, isZeroWire } from '../../lib/decimal';
+  import { defaultDisplayDecimals, formatAmountDisplay } from '../../lib/decimal';
   import { ledger } from '../../state/ledger.svelte';
 
   let {
@@ -202,12 +202,6 @@
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto p-3">
-      {#each related.filter((e) => e.sweptBack && !isZeroWire(e.sweptBack)) as env (env.id)}
-        <p class="mb-2 text-note text-ink-secondary">
-          Period returns · {env.name} · {env.sweptBack}
-          {env.currency}
-        </p>
-      {/each}
       {#each confirmed as row}
         <button
           type="button"

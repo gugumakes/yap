@@ -370,7 +370,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     store.destroy();
   });
 
-  test('renders onboarding banner when zero on-budget accounts, covers overspent envelope with live warning, and triggers New Project from Command Palette', async () => {
+  test('renders onboarding banner when zero on-budget accounts, funds an envelope with live warning, and triggers New Project from Command Palette', async () => {
     const target = mountTarget();
     const inst = mount(App, { target });
     mountedApps.push(inst);
@@ -394,7 +394,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     flushSync();
     expect(document.querySelector('[data-testid="project-form-modal"]')).toBeNull();
 
-    // Create an overspent scenario by spending more than Food & Dining's available balance
+    // Create a funding gap by spending more than Food & Dining's available balance
     await ledger.setBudgetAsOfDate('2026-12-10');
     await ledger.saveTransaction({
       id: null,
@@ -425,15 +425,15 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     });
     await flushAsync();
 
-    // Food & Dining (2026090180000102) is now overspent and displays a "Cover" button
-    const overspentFood = ledger.budgetOverview!.envelopes.find((e) => e.id === 2026090180000102)!;
-    const expectedDeficit = negWireDecimal(overspentFood.available);
+    // Food & Dining (2026090180000102) can be funded with one allocation
+    const foodWithGap = ledger.budgetOverview!.envelopes.find((e) => e.id === 2026090180000102)!;
+    const expectedDeficit = foodWithGap.underfunded;
     expect(expectedDeficit).toBe('1374.80');
 
     const coverBtn = target.querySelector<HTMLButtonElement>(
       '[data-testid="envelope-allocate-2026090180000102"]',
     )!;
-    expect(coverBtn.textContent?.trim()).toBe('Cover');
+    expect(coverBtn.textContent?.trim()).toBe('Allocate');
     coverBtn.click();
     flushSync();
 
@@ -449,8 +449,10 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     flushSync();
     expect(document.querySelector('[data-testid="allocation-live-warning"]')).toBeTruthy();
 
-    // Click quick Cover Overspent button to restore exact deficit and save
-    document.querySelector<HTMLButtonElement>('[data-testid="quick-cover-overspent-btn"]')!.click();
+    // Click quick fill button to restore exact deficit and save
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="quick-fill-underfunded-btn"]')!
+      .click();
     flushSync();
     expect(allocAmtInput.value).toBe(expectedDeficit);
     document.querySelector<HTMLButtonElement>('[data-testid="save-allocation-btn"]')!.click();
@@ -618,7 +620,6 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       matchAllOutflows: false,
       cadence: { kind: 'total', start: '2026-10-01', end: '2026-10-31' },
       target: '200.00',
-      rollover: true,
       archived: false,
     });
     await ledger.saveTransaction({
@@ -1507,7 +1508,54 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
   });
 });
 
-test('a foreign payment requires pricing and a current settlement preview', async () => {
+test('a payment with an explicit CNY expense needs no confirmation in the envelope details', async () => {
+  await ledger.init();
+  await ledger.navigate('budgets');
+  await ledger.setBudgetAsOfDate('2026-12-10');
+  const target = mountTarget();
+  mountedApps.push(mount(BudgetsPage, { target }));
+  await ledger.saveTransaction({
+    id: null,
+    date: '2026-12-09',
+    kind: 'exchange',
+    status: 'cleared',
+    project: null,
+    tags: [],
+    memo: 'Dinner',
+    postings: [
+      {
+        account: 'Assets:Bank:USD',
+        amount: '-6',
+        currency: 'USD',
+        payee: null,
+        tags: [],
+        memo: null,
+      },
+      {
+        account: 'Expenses:Food:Dining',
+        amount: '40',
+        currency: 'CNY',
+        payee: null,
+        tags: [],
+        memo: null,
+      },
+    ],
+  });
+  await flushAsync();
+  target
+    .querySelector<HTMLButtonElement>('[data-testid="envelope-payments-2026090180000102"]')!
+    .click();
+  await flushAsync(10);
+  expect(document.querySelector('[data-testid="automatic-settlement"]')?.textContent).toContain(
+    '2026-12-09',
+  );
+  expect(document.querySelector('[data-testid="settlement-confirm"]')).toBeNull();
+  expect(
+    document.querySelector('[data-testid="settlement-modal"] input[type=checkbox]'),
+  ).toBeNull();
+});
+
+test('pricing a foreign payment settles it in a single confirmation', async () => {
   await ledger.init();
   await ledger.navigate('budgets');
   await ledger.setBudgetAsOfDate('2026-11-30');
@@ -1525,14 +1573,17 @@ test('a foreign payment requires pricing and a current settlement preview', asyn
     '[data-testid="settlement-target-amount"]',
   )!;
   expect(amount.value).toBe('');
+  const effective = document.querySelector<HTMLInputElement>(
+    '[data-testid="settlement-modal"] input[type=date]',
+  )!;
+  effective.value = '2026-12-13';
+  effective.dispatchEvent(new Event('input', { bubbles: true }));
   amount.value = '280';
   amount.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
-  const settle = document.querySelector<HTMLInputElement>(
-    '[data-testid="settlement-modal"] input[type=checkbox]',
-  )!;
-  settle.click();
-  flushSync();
+  expect(
+    document.querySelector('[data-testid="settlement-modal"] input[type=checkbox]'),
+  ).toBeNull();
   const confirm = document.querySelector<HTMLButtonElement>('[data-testid="settlement-confirm"]')!;
   expect(confirm.disabled).toBe(true);
   await new Promise((r) => setTimeout(r, 160));
@@ -1544,6 +1595,9 @@ test('a foreign payment requires pricing and a current settlement preview', asyn
   confirm.click();
   await flushAsync(12);
   expect(document.querySelector('[data-testid="settlement-modal"]')).toBeNull();
+  expect(
+    (await ledger.api.getBudgetOverview({ asOfDate: '2026-12-12' })).pendingCounts.needsValue,
+  ).toBe(1);
   expect(
     (await ledger.api.getBudgetOverview({ asOfDate: '2026-12-13' })).pendingCounts.needsValue,
   ).toBeUndefined();

@@ -10,8 +10,13 @@
   } from '../../api/types';
   import ModalShell from '../../lib/components/ModalShell.svelte';
   import { todayIso } from '../../lib/date';
-  import { isNegativeWire, negWireDecimal, subWireDecimals, isZeroWire } from '../../lib/decimal';
-  import { rateAmount, pricePart, excludedPart } from '../../lib/ledger/budgetSettlement';
+  import { isNegativeWire, subWireDecimals, isZeroWire } from '../../lib/decimal';
+  import {
+    rateAmount,
+    pricePart,
+    isSettledExpense,
+    excludedPart,
+  } from '../../lib/ledger/budgetSettlement';
   import { ledger } from '../../state/ledger.svelte';
 
   let {
@@ -41,12 +46,19 @@
   const locked = $derived(
     ledger.isMutationsLocked || ledger.budgetSnapshotStale || ledger.budgetLoading || saving,
   );
+  const autoSettled = $derived(
+    selected &&
+      !selected.history.length &&
+      !selected.conflict &&
+      selected.statuses.includes('settled') &&
+      selected.statuses.every((s) => s === 'settled' || s === 'direct' || s === 'unbudgeted') &&
+      JSON.stringify(parts) === JSON.stringify(selected.parts),
+  );
   const labels = {
     direct: 'Direct',
     unbudgeted: 'Unbudgeted',
     needsSplit: 'Split or link',
     needsValue: 'Price required',
-    unsettled: 'Unsettled',
     settled: 'Settled',
     needsReview: 'Review',
     refund: 'Refund',
@@ -216,8 +228,10 @@
     request = null;
     error = '';
     if (!item || !current.length || !item.sourceHash || saving) return;
+    if (autoSettled) return;
     const changes: ResolutionRequest['changes'] = [];
     for (const p of current) {
+      p.settled = isSettledExpense(p);
       if (p.kind === 'refund' && !p.originalPartId && p.originalTransactionId) {
         const original = sources.find((i) => i.transactionId === p.originalTransactionId);
         if (original && !changes.some((c) => c.transactionId === original.transactionId))
@@ -294,7 +308,7 @@
           ><tr
             ><th class="text-left">Currency</th><th>True assigned</th><th>True spent</th><th
               >True available</th
-            ><th>Unsettled</th></tr
+            ><th>Unpriced</th></tr
           ></thead
         >
         <tbody
@@ -348,14 +362,20 @@
                 void ledger.openBudgetTransaction(item.transactionId);
               }}>Transaction #{item.transactionId} ↗</button
             >
-            <label
-              >Effective <input
-                type="date"
-                min={item.date}
-                max={todayIso()}
-                bind:value={effectiveDate}
-              /></label
-            >
+            {#if autoSettled}
+              <span class="text-positive" data-testid="automatic-settlement"
+                >Automatically settled on {item.date}</span
+              >
+            {:else}
+              <label
+                >Effective <input
+                  type="date"
+                  min={item.date}
+                  max={todayIso()}
+                  bind:value={effectiveDate}
+                /></label
+              >
+            {/if}
           </div>
           {#if item.conflict}<p class="text-negative">{item.conflict}</p>{/if}
           <div class="space-y-1 border-y border-dashed border-border py-2">
@@ -501,16 +521,13 @@
                         /></label
                       >
                     {/if}
-                    {#if !refund && p.paidCurrency && p.paidCurrency !== p.targetCurrency}
-                      <label class="pb-1 font-bold"
-                        ><input
-                          type="checkbox"
-                          disabled={!p.targetAmount || item.statuses[i] === 'refunded'}
-                          bind:checked={p.settled}
-                        />
-                        Settle {remainingPaid(p, item)}
-                        {p.paidCurrency}</label
-                      >
+                    {#if !refund && p.paidCurrency && p.paidCurrency !== p.targetCurrency && p.targetAmount}
+                      <span class="pb-1 font-bold">
+                        {remainingPaid(p, item)}
+                        {p.paidCurrency} · {item.statuses[i] === 'settled'
+                          ? 'Settled'
+                          : 'Settles on confirmation'}
+                      </span>
                     {/if}
                   </div>
                   {#if p.id && item.refunded[p.id] && !isZeroWire(item.refunded[p.id]!)}<p>
@@ -569,9 +586,7 @@
                 {@const old = preview.before.envelopes.find((b) => b.id === e.id)!}
                 <p class="num">
                   {e.name} · reserve {old.reserved} → {e.reserved}
-                  {e.currency} · {e.available && isNegativeWire(e.available)
-                    ? 'overspent ' + negWireDecimal(e.available)
-                    : 'available ' + (e.available ?? 'pending')}
+                  {e.currency} · available {e.available ?? 'pending'}
                 </p>
                 {@const release = subWireDecimals(old.reserved, e.reserved)}
                 {#if !isNegativeWire(release)}<p>Releases {release} {e.currency}</p>{/if}
@@ -592,16 +607,18 @@
       </section>
     </div>
   </div>
-  <footer class="flex items-center justify-end gap-4 border-t border-border p-3 text-note">
-    <button type="button" disabled={saving} onclick={onClose}>Cancel</button>
-    <button
-      type="button"
-      data-testid="settlement-confirm"
-      disabled={!preview || !request || locked}
-      class="rounded-[2px] bg-ink px-4 py-2 font-bold text-slip disabled:opacity-40"
-      onclick={() => void submit()}>Confirm payments</button
-    >
-  </footer>
+  {#if !autoSettled}
+    <footer class="flex items-center justify-end gap-4 border-t border-border p-3 text-note">
+      <button type="button" disabled={saving} onclick={onClose}>Cancel</button>
+      <button
+        type="button"
+        data-testid="settlement-confirm"
+        disabled={!preview || !request || locked}
+        class="rounded-[2px] bg-ink px-4 py-2 font-bold text-slip disabled:opacity-40"
+        onclick={() => void submit()}>Confirm payments</button
+      >
+    </footer>
+  {/if}
 </ModalShell>
 
 <style>
@@ -609,7 +626,7 @@
     color: var(--color-ink-secondary);
     font-size: var(--text-note);
   }
-  input:not([type='checkbox']),
+  input,
   select {
     display: block;
     max-width: 100%;

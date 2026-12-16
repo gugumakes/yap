@@ -1401,7 +1401,6 @@ pub fn parse_budget_envelopes_file(content: &str) -> WorkspaceResult<BudgetEnvel
                 "match_all_outflows",
                 "cadence",
                 "target",
-                "rollover",
                 "archived",
                 "archived_at",
             ],
@@ -1418,7 +1417,6 @@ pub fn parse_budget_envelopes_file(content: &str) -> WorkspaceResult<BudgetEnvel
             match_all_outflows: opt_bool(tbl, "match_all_outflows", BUDGET_ENVELOPES_TOML, &ctx)?,
             cadence: parse_budget_cadence(tbl, BUDGET_ENVELOPES_TOML, &ctx)?,
             target: req_exact_decimal(tbl, "target", BUDGET_ENVELOPES_TOML, &ctx)?,
-            rollover: opt_bool_default(tbl, "rollover", true, BUDGET_ENVELOPES_TOML, &ctx)?,
             archived: opt_bool(tbl, "archived", BUDGET_ENVELOPES_TOML, &ctx)?,
             archived_at: opt_date(tbl, "archived_at", BUDGET_ENVELOPES_TOML, &ctx)?,
         };
@@ -1895,7 +1893,6 @@ pub(crate) fn format_budget_envelopes_slices(
         }
         let _ = writeln!(out, "cadence = {}", format_budget_cadence_inline(&env.cadence));
         let _ = writeln!(out, "target = {}", escape_toml_str(&env.target.to_string()));
-        let _ = writeln!(out, "rollover = {}", env.rollover);
         if env.archived {
             out.push_str("archived = true\n");
             if let Some(ad) = env.archived_at {

@@ -101,7 +101,6 @@
     untrack(() => (initial?.cadence.kind === 'total' ? (initial.cadence.end ?? '') : '')),
   );
   let target = $state<string>(untrack(() => initial?.target ?? '0.00'));
-  let rollover = $state<boolean>(untrack(() => initial?.rollover ?? true));
   let archived = $state<boolean>(untrack(() => initial?.archived ?? false));
 
   let error = $state<string | null>(null);
@@ -275,7 +274,6 @@
         matchAllOutflows,
         cadence,
         target: formatExactDecimal(parsedTarget.value),
-        rollover: cadenceKind === 'total' ? true : rollover,
         archived,
         archivedAt: archived ? (initial?.archivedAt ?? asOfDate) : null,
       });
@@ -594,22 +592,9 @@
       </div>
 
       {#if cadenceKind !== 'total'}
-        <label
-          class="flex cursor-pointer items-start gap-2 rounded-[2px] border border-border bg-paper px-2.5 py-2 text-note"
-        >
-          <input
-            type="checkbox"
-            bind:checked={rollover}
-            data-testid="envelope-rollover-checkbox"
-            class="mt-0.5 accent-accent"
-          />
-          <span>
-            <strong class="text-ink">Rollover unused balance</strong>
-            <span class="block text-caption text-ink-muted">
-              Uncheck to virtually return positive end-of-cycle surplus to Ready to Assign.
-            </span>
-          </span>
-        </label>
+        <p class="text-caption text-ink-muted">
+          Unused funds carry into Assigned. Any unfunded spending carries into Spent.
+        </p>
       {/if}
     </div>
 

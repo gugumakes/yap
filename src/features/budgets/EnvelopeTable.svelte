@@ -37,7 +37,7 @@
       categories?: string[];
     }) => void;
     onEditEnvelope: (env: BudgetEnvelopeEvaluationDto) => void;
-    onAllocateEnvelope: (env: BudgetEnvelopeEvaluationDto, coverDeficit: boolean) => void;
+    onAllocateEnvelope: (env: BudgetEnvelopeEvaluationDto) => void;
     onOpenEnvelopeHistory: (env: BudgetEnvelopeEvaluationDto) => void;
     onToggleArchiveEnvelope: (env: BudgetEnvelopeEvaluationDto) => void;
     onDeleteEnvelope: (env: BudgetEnvelopeEvaluationDto) => void;
@@ -211,7 +211,6 @@
                   env.periodStart,
                   env.periodEnd,
                 )}
-                {@const isOverspent = env.available !== null && isNegativeWire(env.available)}
                 {@const isZeroAvail = env.available !== null && isZeroWire(env.available)}
                 {@const displayAssigned = env.periodAssigned}
                 {@const displayActivity = env.periodActivity}
@@ -238,15 +237,6 @@
                           class="num rounded-[1.5px] border border-border-strong bg-surface-subtle px-1 py-[0.5px] text-stamp font-bold uppercase text-ink-muted"
                         >
                           Archived
-                        </span>
-                      {/if}
-                      {#if env.cadence.kind !== 'total'}
-                        <span
-                          class="num rounded-[1.5px] border px-1 py-[0.5px] text-stamp font-bold uppercase {env.rollover
-                            ? 'border-border bg-paper text-ink-muted'
-                            : 'border-exchange/40 bg-exchange-soft text-exchange'}"
-                        >
-                          {env.rollover ? 'Rollover' : 'Resets'}
                         </span>
                       {/if}
                     </div>
@@ -295,16 +285,9 @@
                   <!-- Assigned -->
                   <td class="px-2.5 py-2.5 text-right align-top">
                     <div class="num text-ink">{fmt(displayAssigned, env.currency)}</div>
-                    {#if !isZeroWire(env.carryoverIn)}
+                    {#if env.cadence.kind !== 'total' && !isZeroWire(env.carryoverIn) && !isNegativeWire(env.carryoverIn)}
                       <div class="num text-caption text-ink-muted">
-                        Carry {formatAmountDisplay(env.carryoverIn, {
-                          showPlus: true,
-                          minDecimals: defaultDisplayDecimals(env.currency),
-                        })}
-                      </div>
-                    {:else if !isZeroWire(env.sweptBack)}
-                      <div class="num text-caption text-exchange">
-                        Swept {fmt(env.sweptBack, env.currency)}
+                        Includes {fmt(env.carryoverIn, env.currency)} carried
                       </div>
                     {/if}
                     {#if showLifetimeAssigned}
@@ -332,6 +315,11 @@
                     >
                       <span>{fmt(displayActivity, env.currency)}</span>
                     </button>
+                    {#if env.cadence.kind !== 'total' && isNegativeWire(env.carryoverIn)}
+                      <div class="num text-caption text-ink-muted">
+                        Includes {fmt(env.carryoverIn.slice(1), env.currency)} carried
+                      </div>
+                    {/if}
                     {#if displayActivity === null}<div class="text-caption text-warning">
                         {fmt(env.confirmedSpent, env.currency)} confirmed
                       </div>{/if}
@@ -372,11 +360,10 @@
                   <td class="px-2.5 py-2.5 text-right align-top">
                     <span
                       data-testid={`envelope-available-${env.id}`}
-                      class="num inline-flex items-center rounded-[2px] border px-2 py-0.5 text-compact font-bold {isOverspent
-                        ? 'border-negative/60 bg-negative-soft text-negative'
-                        : isZeroAvail || env.available === null
-                          ? 'border-border bg-surface-subtle text-ink-muted'
-                          : 'border-positive/45 bg-positive-soft text-positive'}"
+                      class="num inline-flex items-center rounded-[2px] border px-2 py-0.5 text-compact font-bold {isZeroAvail ||
+                      env.available === null
+                        ? 'border-border bg-surface-subtle text-ink-muted'
+                        : 'border-positive/45 bg-positive-soft text-positive'}"
                     >
                       {fmt(env.available, env.currency)}
                     </span>
@@ -391,12 +378,10 @@
                         type="button"
                         disabled={mutationsLocked}
                         data-testid={`envelope-allocate-${env.id}`}
-                        onclick={() => onAllocateEnvelope(env, isOverspent)}
-                        class="rounded-[1.5px] border px-2 py-0.5 text-caption font-bold disabled:opacity-40 {isOverspent
-                          ? 'border-negative bg-negative-soft text-negative hover:bg-negative hover:text-slip'
-                          : 'border-border-strong bg-paper text-ink hover:border-ink'}"
+                        onclick={() => onAllocateEnvelope(env)}
+                        class="rounded-[1.5px] border px-2 py-0.5 text-caption font-bold disabled:opacity-40 border-border-strong bg-paper text-ink hover:border-ink"
                       >
-                        {isOverspent ? 'Cover' : 'Allocate'}
+                        Allocate
                       </button>
 
                       <button

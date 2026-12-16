@@ -1211,7 +1211,7 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(bounded.upcomingExpensesTotal.amount).toBe('9911.00');
   });
 
-  test('zero-based multi-currency budget conservation, non-rollover virtual sweep, scheduled future postings & CRUD', async () => {
+  test('zero-based multi-currency budget conservation, net carryover, scheduled future postings & CRUD', async () => {
     const api = new DemoLedgerBackend();
     const overviewNov = await api.getBudgetOverview({ asOfDate: '2026-11-29' });
     expect(overviewNov.onBudgetAccounts).toEqual([
@@ -1234,16 +1234,17 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       ).toBe(true);
     }
 
-    // Commute & Transit (2026090180000103) is Every 2w (anchor 2026-11-02), rollover = false:
+    // Commute & Transit (2026090180000103) is Every 2w (anchor 2026-11-02):
     // Period [2026-11-16, 2026-11-29] had +300 assigned and 240 spent -> +60 available on 2026-11-29.
     const transitNov = overviewNov.envelopes.find((e) => e.id === 2026090180000103)!;
     expect(transitNov.available).toBe('60.00');
 
-    // In next period (2026-12-05), rollover = false sweeps the unused +60 back to ReadyToAssign!
+    // In next period (2026-12-05), the unused 60 stays reserved in the envelope.
     const overviewDec = await api.getBudgetOverview({ asOfDate: '2026-12-05' });
     const transitDec = overviewDec.envelopes.find((e) => e.id === 2026090180000103)!;
-    expect(transitDec.sweptBack).toBe('60.00');
-    expect(isZeroWire(transitDec.available)).toBe(true);
+    expect(transitDec.carryoverIn).toBe('60.00');
+    expect(transitDec.periodAssigned).toBe('60.00');
+    expect(transitDec.available).toBe('60.00');
 
     // Pure savings envelope (Emergency Reserve) retains 80,000.00 across periods
     const emergencyDec = overviewDec.envelopes.find((e) => e.id === 2026090180000104)!;
@@ -1314,7 +1315,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'months', count: 1, anchor: '2026-12-01' },
         target: '80.00',
-        rollover: true,
         archived: false,
       },
       (await api.getWorkspaceSummary()).snapshotVersion,
@@ -1486,7 +1486,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'months' as const, count: 1, anchor: '2026-01-01' },
         target: '0',
-        rollover: true,
         archived: false,
       },
       {
@@ -1498,7 +1497,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'months' as const, count: 1, anchor: '2026-01-01' },
         target: '0',
-        rollover: true,
         archived: false,
       },
     ];
@@ -1701,7 +1699,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'total', start: null, end: null },
         target: '0',
-        rollover: true,
         archived: true,
         archivedAt: '2026-11-01',
       },
@@ -1718,7 +1715,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'total', start: null, end: null },
         target: '100',
-        rollover: true,
         archived: false,
       },
       (await api.getWorkspaceSummary()).snapshotVersion,
@@ -1841,7 +1837,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
           matchAllOutflows: false,
           cadence: { kind: 'total' },
           target: '0',
-          rollover: true,
           archived: false,
           archivedAt: '2026-11-15',
         },
@@ -1873,7 +1868,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
             matchAllOutflows: false,
             cadence: hugeYears,
             target: '0',
-            rollover: true,
             archived: false,
           },
         ],
@@ -1958,7 +1952,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'total' as const, start: '2026-01-01', end: '2026-01-31' },
         target: '1000',
-        rollover: true,
         archived: false,
       },
     ];
@@ -2187,7 +2180,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
           matchAllOutflows: false,
           cadence: { kind: 'total', start: null, end: null },
           target: '500',
-          rollover: true,
           archived: false,
           archivedAt: null,
         },
@@ -2226,7 +2218,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'total', start: null, end: null },
         target: '100',
-        rollover: true,
         archived: true,
         archivedAt: '2026-11-30',
       },
@@ -2242,7 +2233,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: true,
         cadence: { kind: 'total', start: null, end: null },
         target: '100',
-        rollover: true,
         archived: false,
         archivedAt: null,
       },
@@ -2446,7 +2436,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
           matchAllOutflows: false,
           cadence: { kind: 'total', start: '2026-10-15', end: null },
           target: '5000.00',
-          rollover: true,
           archived: false,
         },
         (await api.getWorkspaceSummary()).snapshotVersion,
@@ -2464,7 +2453,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'total', start: '2026-07-01', end: null },
         target: '5000.00',
-        rollover: true,
         archived: false,
       },
       (await api.getWorkspaceSummary()).snapshotVersion,
@@ -2528,7 +2516,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'total', start: '2026-07-01', end: null },
         target: '5000.00',
-        rollover: true,
         archived: false,
       },
       (await api.getWorkspaceSummary()).snapshotVersion,
@@ -2670,7 +2657,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'months', count: 1, anchor: '2026-01-01' },
         target: '1000.00',
-        rollover: true,
         archived: false,
       },
       (await api.getWorkspaceSummary()).snapshotVersion,
@@ -2736,7 +2722,8 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const ovDec01 = await api.getBudgetOverview({ asOfDate: '2026-12-11' });
     expect(ovDec01.budgetStartDate).toBe('2026-12-01');
     expect(ovDec01.envelopes[0]!.periodActivity).toBe('72517.00');
-    expect(ovDec01.envelopes[0]!.available).toBe('-71517.00');
+    expect(ovDec01.envelopes[0]!.available).toBe('0');
+    expect(ovDec01.envelopes[0]!.underfunded).toBe('71517.00');
 
     await api.setBudgetStartDate(null, (await api.getWorkspaceSummary()).snapshotVersion);
     const ovCleared = await api.getBudgetOverview({ asOfDate: '2026-12-11' });

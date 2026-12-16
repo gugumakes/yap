@@ -107,6 +107,8 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
         (!p.targetAmount || p.targetCurrency === p.paidCurrency || p.kind !== 'expense')
       )
         throw Error('VALUE_REQUIRED Only priced foreign payments can be settled');
+      if (!p.settled && isSettledExpense(p))
+        throw Error('INVALID_SPLIT Priced foreign payments must be settled');
       if (
         (p.paymentIndex == null && p.expenseIndex == null) ||
         [p.originalPartId, p.originalTransactionId, p.reversedPaidAmount].some(
@@ -170,20 +172,31 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
   }
 }
 
+export function isSettledExpense(p: ResolutionPart): boolean {
+  return Boolean(
+    p.kind === 'expense' &&
+    p.envelopeId &&
+    p.paidCurrency &&
+    p.paidAmount &&
+    p.targetCurrency &&
+    p.targetAmount &&
+    p.paidCurrency !== p.targetCurrency,
+  );
+}
+
 export function pricePart(p: ResolutionPart) {
   if (p.kind !== 'expense') return;
   if (p.targetCurrency && p.targetCurrency === p.paidCurrency) {
     p.valueSource = 'payment';
     p.targetAmount = p.paidAmount;
-    p.settled = false;
   } else if (p.targetCurrency && p.targetCurrency === p.expenseCurrency) {
     p.valueSource = 'expense';
     p.targetAmount = p.expenseAmount;
   } else if (p.valueSource !== 'manual') {
     p.valueSource = 'pending';
     p.targetAmount = null;
-    p.settled = false;
   }
+  p.settled = isSettledExpense(p);
 }
 
 function infer(
@@ -483,9 +496,7 @@ export function resolveItems(
             ? 'needsValue'
             : p.paidCurrency === p.targetCurrency
               ? 'direct'
-              : p.settled
-                ? 'settled'
-                : 'unsettled';
+              : 'settled';
         });
   }
   return { items: items.reverse(), originals };
@@ -494,7 +505,7 @@ export function resolveItems(
 export function countPending(items: ResolutionItem[]) {
   const counts: Record<string, number> = {};
   for (const { statuses } of items)
-    for (const s of ['needsSplit', 'needsValue', 'unsettled', 'needsReview'] as const) {
+    for (const s of ['needsSplit', 'needsValue', 'needsReview'] as const) {
       const count = statuses.filter((status) => status === s).length;
       if (count) counts[s] = (counts[s] ?? 0) + (s === 'needsSplit' ? 1 : count);
     }

@@ -3757,7 +3757,7 @@ fn map_envelope_evaluation(eval: EnvelopeEvaluation) -> Result<BudgetEnvelopeEva
     Ok(BudgetEnvelopeEvaluationDto {
         reserved: eval.reserved.to_wire(),
         true_balances: eval.true_balances,
-        confirmed_spent: eval.cumulative_activity.to_wire(),
+        confirmed_spent: eval.period_activity.to_wire(),
         show_assigned: eval.show_assigned.to_wire(),
         is_complete: eval.is_complete,
         pending_counts: eval.pending_counts,
@@ -3770,7 +3770,6 @@ fn map_envelope_evaluation(eval: EnvelopeEvaluation) -> Result<BudgetEnvelopeEva
         match_all_outflows: eval.envelope.match_all_outflows,
         cadence: eval.envelope.cadence,
         target: eval.envelope.target.to_wire(),
-        rollover: eval.envelope.rollover,
         archived: eval.envelope.archived,
         archived_at: eval.envelope.archived_at.map(format_iso_date),
         period_start: eval.period_start.map(format_iso_date),
@@ -3781,7 +3780,6 @@ fn map_envelope_evaluation(eval: EnvelopeEvaluation) -> Result<BudgetEnvelopeEva
         period_activity_tx_ids,
         cumulative_assigned: eval.cumulative_assigned.to_wire(),
         cumulative_activity: (!eval.unknown).then(|| eval.cumulative_activity.to_wire()),
-        swept_back: eval.swept_back.to_wire(),
         scheduled_in_period: eval.scheduled_in_period.to_wire(),
         available: (!eval.unknown).then(|| eval.available.to_wire()),
         underfunded: eval.underfunded.to_wire(),
@@ -3827,7 +3825,7 @@ pub fn map_budget_snapshot(
     let as_of_date = snap.as_of_date;
     let mut pending_counts = std::collections::BTreeMap::new();
     for item in &snap.items {
-        for status in ["needsSplit", "needsValue", "unsettled", "needsReview"] {
+        for status in ["needsSplit", "needsValue", "needsReview"] {
             let count = item
                 .statuses
                 .iter()
@@ -3860,9 +3858,7 @@ pub fn map_budget_snapshot(
             cash_pool: pool.cash_pool.to_wire(),
             reserved_total: pool.reserved_total.to_wire(),
             ready_to_assign: pool.ready_to_assign.to_wire(),
-            overspent_total: (!pool.unknown).then(|| pool.overspent_total.to_wire()),
             is_complete: pool.is_complete,
-            swept_back_total: pool.swept_back_total.to_wire(),
             unbudgeted_outflow_total: pool.unbudgeted_outflow_total.to_wire(),
             unbudgeted_items,
         });

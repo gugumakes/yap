@@ -985,7 +985,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'months', count: 1, anchor: '2026-09-01' },
       target: '9200.00',
-      rollover: true,
       archived: false,
     },
     {
@@ -997,7 +996,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'months', count: 1, anchor: '2026-09-01' },
       target: '3500.00',
-      rollover: true,
       archived: false,
     },
     {
@@ -1009,7 +1007,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'weeks', count: 2, anchor: '2026-11-02' },
       target: '300.00',
-      rollover: false,
       archived: false,
     },
     {
@@ -1021,7 +1018,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'total' },
       target: '100000.00',
-      rollover: true,
       archived: false,
     },
     {
@@ -1033,7 +1029,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'months', count: 1, anchor: '2026-09-01' },
       target: '15000.00',
-      rollover: true,
       archived: false,
     },
     {
@@ -1045,7 +1040,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'months', count: 1, anchor: '2026-09-01' },
       target: '150.00',
-      rollover: false,
       archived: false,
     },
     {
@@ -1057,7 +1051,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'months', count: 1, anchor: '2026-09-01' },
       target: '400.00',
-      rollover: true,
       archived: false,
     },
     {
@@ -1069,7 +1062,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'total' },
       target: '25000.00',
-      rollover: true,
       archived: false,
     },
     {
@@ -1081,7 +1073,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: false,
       cadence: { kind: 'total' },
       target: '2000.00',
-      rollover: true,
       archived: false,
     },
     {
@@ -1093,7 +1084,6 @@ export function buildInitialBudgetEnvelopes(): StoredBudgetEnvelope[] {
       matchAllOutflows: true,
       cadence: { kind: 'total' },
       target: '1000.00',
-      rollover: true,
       archived: false,
     },
   ];

@@ -3558,7 +3558,6 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
                 anchor: d(2026, 1, 1),
             },
             target: dec("2000.00"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -3677,7 +3676,6 @@ fn misplaced_budget_allocation_year_migrates_on_writable_open_and_stays_readonly
                 end: None,
             },
             target: dec("1000"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -3836,7 +3834,6 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
                 end: None,
             },
             target: dec("5000.00"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -3857,7 +3854,6 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
                 end: None,
             },
             target: dec("2000.00"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -4041,7 +4037,6 @@ fn external_budget_edits_trigger_reload_lkg_protection_and_atomic_rejection_roll
                 anchor: d(2026, 5, 1),
             },
             target: dec("1500.00"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -4232,7 +4227,6 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
             end: None,
         },
         target: dec("0"),
-        rollover: true,
         archived: true,
         archived_at: Some(d(2026, 5, 1)),
     })
@@ -4251,7 +4245,6 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
             end: None,
         },
         target: dec("100.00"),
-        rollover: true,
         archived: false,
         archived_at: None,
     })
@@ -4326,7 +4319,6 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
         snap_close.envelopes[1].envelope.archived_at,
         Some(d(2026, 5, 15))
     );
-    assert_eq!(snap_close.pools["CNY"].overspent_total, dec("0"));
     assert_eq!(snap_close.pools["CNY"].ready_to_assign, dec("970.00"));
 
     // Late post-close expense on May 20 (> archived_at) must go to unbudgeted, NOT archived envelope!
@@ -4407,7 +4399,6 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
                 end: None,
             },
             target: dec("500.00"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -4466,7 +4457,6 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
             end: None,
         },
         target: dec("100.00"),
-        rollover: true,
         archived: false,
         archived_at: None,
     })
@@ -4502,7 +4492,6 @@ fn undo_allocation_delete_rejects_id_collision_with_external_shard_edit() {
             end: None,
         },
         target: dec("1000.00"),
-        rollover: true,
         archived: false,
         archived_at: None,
     })
@@ -4646,7 +4635,6 @@ fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
                 anchor: d(2026, 1, 1),
             },
             target: dec("100"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -4667,7 +4655,6 @@ fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
                 anchor: d(2026, 1, 1),
             },
             target: dec("100"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -4930,7 +4917,6 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
                 end: None,
             },
             target: dec("4000.00"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -4952,7 +4938,6 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
                 end: None,
             },
             target: dec("4000.00"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -5006,7 +4991,6 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
             end: None,
         },
         target: dec("4500.00"),
-        rollover: true,
         archived: false,
         archived_at: None,
     })
@@ -5271,7 +5255,6 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
                 end: None,
             },
             target: dec("100"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -5293,7 +5276,6 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
                 end: None,
             },
             target: dec("500"),
-            rollover: true,
             archived: false,
             archived_at: None,
         })
@@ -5436,7 +5418,6 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
             end: None,
         },
         target: dec("100"),
-        rollover: true,
         archived: false,
         archived_at: None,
     })
@@ -5542,7 +5523,7 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
     input.expected_version = mgr.version();
     input.changes[0].effective_date = today;
     input.changes[0].parts = preview.items[0].parts.clone();
-    input.changes[0].parts[0].settled = false;
+    input.changes[0].parts[0].target_amount = Some(dec("50"));
     fs::write(&journal, [bytes.as_slice(), b"\n# external\n"].concat()).unwrap();
     assert!(mgr.apply_budget_resolution(&input, today).is_err());
     assert!(!second.exists());
@@ -5550,7 +5531,7 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
     fs::write(&journal, &bytes).unwrap();
     mgr.apply_budget_resolution(&input, today).unwrap();
     assert_eq!(snapshot(&mgr, day), preview);
-    assert_eq!(snapshot(&mgr, today).envelopes[0].reserved, dec("100"));
+    assert_eq!(snapshot(&mgr, today).envelopes[0].reserved, dec("50"));
     let correction = fs::read(&second).unwrap();
     fs::write(&second, "invalid = [").unwrap();
     assert!(!mgr.reload_from_disk().is_valid);

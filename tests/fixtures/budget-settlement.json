@@ -19,7 +19,7 @@
       "assigned": "100",
       "direct": "10",
       "value": "40",
-      "before": "90",
+      "before": "50",
       "reserved": "50",
       "ready": [
         "90",
@@ -79,7 +79,7 @@
       "assigned": "40",
       "direct": "0",
       "value": "40",
-      "before": "40",
+      "before": "0",
       "reserved": "0",
       "ready": [
         "-10",
@@ -95,7 +95,7 @@
       "assigned": "100",
       "direct": "90",
       "value": "40",
-      "before": "10",
+      "before": "0",
       "reserved": "0",
       "ready": [
         "90",
@@ -111,11 +111,11 @@
       "assigned": "100",
       "direct": "0",
       "value": "40",
-      "before": "40",
-      "reserved": "0",
+      "before": "60",
+      "reserved": "60",
       "ready": [
         "90",
-        "200"
+        "140"
       ]
     },
     {
@@ -127,7 +127,7 @@
       "assigned": "100",
       "direct": "0",
       "value": "40",
-      "before": "100",
+      "before": "60",
       "reserved": "60",
       "ready": [
         "90",
@@ -164,7 +164,7 @@
       "assigned": "20",
       "direct": "0",
       "value": "40",
-      "before": "20",
+      "before": "0",
       "reserved": "0",
       "ready": [
         "90",

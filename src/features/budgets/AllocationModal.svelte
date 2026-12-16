@@ -22,6 +22,7 @@
     isValidCurrencyCode,
     isZeroWire,
     negWireDecimal,
+    subWireDecimals,
     parseExactDecimal,
     parseExactDecimalResult,
   } from '../../lib/decimal';
@@ -181,10 +182,11 @@
     if (previewError) return previewError;
     if (nextPool && impact) {
       const src = impact.after.envelopes.find((e) => e.id === fromEnvelopeObj?.id);
-      if (src?.available && isNegativeWire(src.available))
-        return (
-          src.name + ' will be overspent by ' + negWireDecimal(src.available) + ' ' + activeCurrency
-        );
+      if (src?.cumulativeActivity) {
+        const gap = subWireDecimals(src.cumulativeActivity, src.cumulativeAssigned);
+        if (!isNegativeWire(gap) && !isZeroWire(gap))
+          return src.name + ' will need ' + gap + ' ' + activeCurrency + ' to cover spending';
+      }
       const before = impact.before.pools.find((p) => p.currency === activeCurrency);
       if (
         before &&
@@ -430,17 +432,6 @@
           Amount ({activeCurrency})
         </label>
         <div class="flex flex-wrap items-center gap-1">
-          {#if toEnvelopeObj?.available && isNegativeWire(toEnvelopeObj.available)}
-            {@const deficit = negWireDecimal(toEnvelopeObj.available)}
-            <button
-              type="button"
-              data-testid="quick-cover-overspent-btn"
-              onclick={() => (amount = deficit)}
-              class="num rounded-[1.5px] border border-negative/55 bg-negative-soft px-1.5 py-[1px] text-caption font-bold text-negative"
-            >
-              Cover Overspent ({fmt(deficit, activeCurrency)})
-            </button>
-          {/if}
           {#if toEnvelopeObj && !isZeroWire(toEnvelopeObj.underfunded)}
             <button
               type="button"
@@ -451,13 +442,13 @@
               Fill Underfunded ({fmt(toEnvelopeObj.underfunded, activeCurrency)})
             </button>
           {/if}
-          {#if fromEnvelopeObj?.available && !isNegativeWire(fromEnvelopeObj.available) && !isZeroWire(fromEnvelopeObj.available)}
+          {#if fromEnvelopeObj && !isZeroWire(fromEnvelopeObj.sweepable)}
             <button
               type="button"
-              onclick={() => (amount = fromEnvelopeObj!.available!)}
+              onclick={() => (amount = fromEnvelopeObj!.sweepable)}
               class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
             >
-              Sweep Available ({fmt(fromEnvelopeObj.available, activeCurrency)})
+              Move All Reserved ({fmt(fromEnvelopeObj.sweepable, activeCurrency)})
             </button>
           {/if}
         </div>

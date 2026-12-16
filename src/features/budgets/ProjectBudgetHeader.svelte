@@ -6,7 +6,6 @@
     defaultDisplayDecimals,
     divRoundHalfToEven,
     formatAmountDisplay,
-    isNegativeWire,
     isPositiveExact,
     isZeroWire,
     parseExactDecimal,
@@ -157,9 +156,8 @@
               {summary.currency} Project Rollup
             </span>
             <span
-              class="num font-bold {summary.availableTotal !== null &&
-              isNegativeWire(summary.availableTotal)
-                ? 'text-negative'
+              class="num font-bold {summary.availableTotal === null
+                ? 'text-ink-muted'
                 : 'text-positive'}"
             >
               Reserved {fmt(summary.reservedTotal, summary.currency)} · Available {fmt(
