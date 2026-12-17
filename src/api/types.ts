@@ -1046,6 +1046,7 @@ export interface ResolutionRequest {
   }[];
 }
 export interface ResolutionFilter {
+  pending?: boolean;
   historyEnvelopeIds?: EntityId[];
   refundFor?: EntityId;
   asOfDate: IsoDate;
@@ -1056,6 +1057,9 @@ export interface ResolutionFilter {
   limit?: number;
 }
 export interface ResolutionPage {
+  memos: Record<number, string>;
+  matchedTotal: number;
+  pendingCount: number;
   snapshotVersion: number;
   asOfDate: IsoDate;
   total: number;

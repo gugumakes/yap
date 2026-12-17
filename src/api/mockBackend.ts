@@ -6,7 +6,7 @@ import type {
   ResolutionFilter,
   BudgetResolution,
 } from './types';
-import { sourceHash } from '../lib/ledger/budgetSettlement';
+import { paymentPending, sourceHash } from '../lib/ledger/budgetSettlement';
 /**
  * Full-featured in-memory v3.0 Ledger Engine for standalone Vite browser mode.
  * Mirrors every Rust `ledger-core` invariant using BigInt ExactDecimal (zero JS floats).
@@ -4671,12 +4671,22 @@ export class DemoLedgerBackend implements LedgerApi {
           )) &&
         (!input.status || i.statuses.includes(input.status)),
     );
+    const pendingCount = result.filter(paymentPending).length;
+    const filtered =
+      input.pending == null ? result : result.filter((i) => paymentPending(i) === input.pending);
     const start = input.offset ?? 0;
+    const rows = filtered.slice(start, start + Math.min(input.limit ?? 100, 200));
+    const ids = new Set(rows.map((i) => i.transactionId));
     return {
+      memos: Object.fromEntries(
+        this.transactions.filter((t) => ids.has(t.id)).map((t) => [t.id, t.memo]),
+      ),
+      matchedTotal: result.length,
+      pendingCount,
       snapshotVersion: overview.snapshotVersion,
       asOfDate: input.asOfDate,
-      total: result.length,
-      items: structuredClone(result.slice(start, start + Math.min(input.limit ?? 100, 200))),
+      total: filtered.length,
+      items: structuredClone(rows),
     };
   }
 

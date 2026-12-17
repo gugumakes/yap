@@ -1574,8 +1574,13 @@ test('a payment with an explicit CNY expense needs no confirmation in the envelo
     .click();
   await flushAsync(10);
   expect(document.querySelector('[data-testid="automatic-settlement"]')?.textContent).toContain(
-    '2026-12-09',
+    'Auto-settled',
   );
+  expect(
+    document.querySelector('[data-testid="settlement-modal"] time')?.getAttribute('datetime'),
+  ).toBe('2026-12-09');
+  expect(document.querySelector('[data-testid="settlement-modal"] input[type=date]')).toBeNull();
+  expect(document.querySelector('[data-testid="payment-balance"]')?.textContent).toContain('→');
   expect(document.querySelector('[data-testid="settlement-confirm"]')).toBeNull();
   expect(
     document.querySelector('[data-testid="settlement-modal"] input[type=checkbox]'),
@@ -1601,13 +1606,22 @@ test('pricing a foreign payment settles it in a single confirmation', async () =
     '[data-testid="settlement-target-amount"]',
   )!;
   expect(amount.value).toBe('');
+  const review = document.querySelector<HTMLButtonElement>('[data-testid="settlement-review"]')!;
+  expect(review.disabled).toBe(true);
+  amount.value = '280';
+  amount.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(document.querySelector('[data-testid="settlement-modal"] output')?.textContent).toContain(
+    '1 USD = 7 CNY',
+  );
+  expect(document.querySelector('[data-testid="settlement-confirm"]')).toBeNull();
+  review.click();
+  flushSync();
   const effective = document.querySelector<HTMLInputElement>(
     '[data-testid="settlement-modal"] input[type=date]',
   )!;
   effective.value = '2026-12-13';
   effective.dispatchEvent(new Event('input', { bubbles: true }));
-  amount.value = '280';
-  amount.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
   expect(
     document.querySelector('[data-testid="settlement-modal"] input[type=checkbox]'),
@@ -1668,4 +1682,101 @@ test('finds envelopes across projects, preserves folded groups and returns from 
   expect(target.querySelector('[data-testid="envelope-detail"] h1')?.textContent).toContain(
     'Commute',
   );
+});
+
+test('a foreign receipt stays pending until its payment shares balance and the review is confirmed', async () => {
+  await ledger.init();
+  await ledger.navigate('budgets');
+  await ledger.setBudgetAsOfDate('2026-12-13');
+  const target = mountTarget();
+  mountedApps.push(mount(BudgetsPage, { target }));
+  expect(
+    await ledger.saveTransaction({
+      id: null,
+      date: '2026-12-09',
+      kind: 'exchange',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Supermarket',
+      postings: [
+        { account: 'Assets:Bank:USD', amount: '-42', currency: 'USD' },
+        { account: 'Expenses:Food:Groceries', amount: '140', currency: 'CNY' },
+        { account: 'Expenses:Housing:Cleaning', amount: '60', currency: 'CNY' },
+      ].map((p) => ({ ...p, payee: null, tags: [], memo: null })),
+    }),
+  ).toBe(true);
+  await flushAsync();
+  const queue = target.querySelector('[data-testid="budget-resolution-queue"]')!;
+  queue.querySelector('summary')!.click();
+  [...queue.querySelectorAll('button')]
+    .find((b) => b.textContent?.includes('All payments'))!
+    .click();
+  await flushAsync(10);
+  const modal = document.querySelector('[data-testid="settlement-modal"]')!;
+  function clickButton(name: string) {
+    [...modal.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!.click();
+    flushSync();
+  }
+  const page = await ledger.api.getBudgetResolutionItems({
+    asOfDate: '2026-12-13',
+    pending: true,
+    limit: 1,
+  });
+  expect(page.pendingCount).toBe(2);
+  expect(page.total).toBe(2);
+  expect(page.memos[page.items[0]!.transactionId]).toBe('Supermarket');
+  clickButton('Pending 2');
+  await flushAsync(10);
+  expect(modal.textContent).toContain('Expense (CNY)');
+  expect(modal.textContent).toContain('Share (USD)');
+  clickButton('History +');
+  expect(modal.textContent).toContain('Expenses:Food:Groceries');
+  clickButton('History −');
+  expect(modal.textContent).not.toContain('Expenses:Food:Groceries');
+  clickButton('Split payment');
+  const shares = modal.querySelectorAll<HTMLInputElement>('table input');
+  expect(shares.length).toBe(2);
+  const review = modal.querySelector<HTMLButtonElement>('[data-testid="settlement-review"]')!;
+  expect(review.disabled).toBe(true);
+  clickButton('Split by cost');
+  expect([...shares].map((s) => s.value)).toEqual(['29.40', '12.60']);
+  expect(review.disabled).toBe(false);
+  const enter = (value: string) => {
+    shares[1]!.value = value;
+    shares[1]!.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  enter('13');
+  expect(modal.textContent?.replace(/\s+/g, ' ')).toContain('0.40 USD over');
+  expect(review.disabled).toBe(true);
+  enter('12');
+  expect(modal.textContent?.replace(/\s+/g, ' ')).toContain('0.60 USD left');
+  expect(review.disabled).toBe(true);
+  enter('12.60');
+  review.click();
+  flushSync();
+  clickButton('Edit split');
+  expect(modal.querySelector<HTMLInputElement>('table input')!.value).toBe('29.40');
+  clickButton('Review');
+  const date = modal.querySelector<HTMLInputElement>('input[type=date]')!;
+  date.value = '2026-12-13';
+  date.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 160));
+  await flushAsync();
+  const lookup = async () =>
+    (
+      await ledger.api.getBudgetResolutionItems({
+        asOfDate: '2026-12-13',
+        transactionId: page.items[0]!.transactionId,
+      })
+    ).items[0]!;
+  expect((await lookup()).history.length).toBe(0);
+  clickButton('Confirm');
+  await flushAsync(14);
+  const result = await lookup();
+  expect(result.statuses).toEqual(['settled', 'settled']);
+  expect(result.history.length).toBe(1);
+  expect(result.parts.map((p) => p.paidAmount)).toEqual(['29.40', '12.60']);
+  expect(result.parts.map((p) => p.expenseAmount)).toEqual(['140', '60']);
 });

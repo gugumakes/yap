@@ -2060,15 +2060,35 @@ pub fn get_budget_resolution_items(
                 })
                 && input.status.as_ref().is_none_or(|s| i.statuses.contains(s))
         });
+        // Count transactions, not parts, before applying the tab and pagination.
+        let matched_total = items.len();
+        let mut pending_count = 0;
+        items.retain(|item| {
+            let pending = item.statuses.iter().any(|s| {
+                matches!(s.as_str(), "needsSplit" | "needsValue" | "needsReview")
+            });
+            pending_count += usize::from(pending);
+            input.pending.is_none_or(|required| required == pending)
+        });
+        let total = items.len();
+        let items: Vec<_> = items
+            .into_iter()
+            .skip(input.offset.unwrap_or(0))
+            .take(input.limit.unwrap_or(100).min(200))
+            .collect();
+        let memos = items
+            .iter()
+            .filter_map(|item| ledger.transaction_by_id(item.transaction_id))
+            .map(|tx| (tx.id.raw(), tx.memo.clone()))
+            .collect();
         Ok(ResolutionPage {
+            memos,
+            matched_total,
+            pending_count,
             snapshot_version: validate_safe_int(version, "snapshotVersion")?,
             as_of_date: input.as_of_date,
-            total: items.len(),
-            items: items
-                .into_iter()
-                .skip(input.offset.unwrap_or(0))
-                .take(input.limit.unwrap_or(100).min(200))
-                .collect(),
+            total,
+            items,
         })
     })
 }

@@ -933,6 +933,7 @@ mod tests {
 #[derive(Debug, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionFilter {
+    pub pending: Option<bool>,
     pub history_envelope_ids: Option<Vec<EntityIdDto>>,
     pub refund_for: Option<EntityIdDto>,
     pub as_of_date: IsoDate,
@@ -945,6 +946,9 @@ pub struct ResolutionFilter {
 #[derive(Debug, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolutionPage {
+    pub memos: BTreeMap<EntityIdDto, String>,
+    pub matched_total: usize,
+    pub pending_count: usize,
     pub snapshot_version: u64,
     pub as_of_date: IsoDate,
     pub total: usize,

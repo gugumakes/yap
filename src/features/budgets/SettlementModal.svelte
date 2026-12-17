@@ -11,13 +11,14 @@
   import ModalShell from '../../lib/components/ModalShell.svelte';
   import { todayIso } from '../../lib/date';
   import { isNegativeWire, subWireDecimals, isZeroWire } from '../../lib/decimal';
-  import {
-    rateAmount,
-    pricePart,
-    isSettledExpense,
-    excludedPart,
-  } from '../../lib/ledger/budgetSettlement';
+  import { paymentPending, pricePart, isSettledExpense } from '../../lib/ledger/budgetSettlement';
   import { ledger } from '../../state/ledger.svelte';
+
+  import { fmt, stamp } from './budgetSeries';
+  import { isReceiptSplit, remainder, positiveAmount, exchangeRate } from './payment';
+  import PaymentSplit from './PaymentSplit.svelte';
+  import PaymentFields from './PaymentFields.svelte';
+  import PaymentBalance from './PaymentBalance.svelte';
 
   let {
     overview,
@@ -30,6 +31,14 @@
   } = $props();
   let items = $state.raw<ResolutionItem[]>([]);
   let originals = $state.raw<ResolutionItem[]>([]);
+  let memos = $state.raw<Record<number, string>>({});
+  function paymentTitle(item: ResolutionItem) {
+    return (
+      memos[item.transactionId]?.trim() ||
+      item.expenses[0]?.account.split(':').at(-1) ||
+      '#' + item.transactionId
+    );
+  }
   let total = $state(0);
   let offset = $state(0);
   let selected = $state.raw<ResolutionItem | null>(null);
@@ -46,25 +55,92 @@
   const locked = $derived(
     ledger.isMutationsLocked || ledger.budgetSnapshotStale || ledger.budgetLoading || saving,
   );
-  const autoSettled = $derived(
+  let mode = $state<'detail' | 'edit' | 'review'>('detail');
+  let tab = $state<'All' | 'Pending' | 'Settled'>('All');
+  let counts = $state({ All: 0, Pending: 0, Settled: 0 });
+  let historyOpen = $state(false);
+  let advanced = $state(false);
+  let list: HTMLDivElement;
+  let detail: HTMLElement;
+  let historyPanel = $state<HTMLDivElement>();
+  $effect(() => {
+    if (!selected || !detail) return;
+    if (mode === 'detail' && historyOpen && historyPanel) {
+      detail.scrollTop +=
+        historyPanel.getBoundingClientRect().top - detail.getBoundingClientRect().top;
+    } else detail.scrollTop = 0;
+  });
+  const source = $derived(selected?.payments[0]);
+  const split = $derived(selected && isReceiptSplit(selected) && !advanced);
+  const remaining = $derived(source ? remainder(parts, true, source.index, source.amount) : null);
+  const pending = $derived(selected && paymentPending(selected));
+  const canReview = $derived(
     selected &&
-      !selected.history.length &&
-      !selected.conflict &&
-      selected.statuses.includes('settled') &&
-      selected.statuses.every((s) => s === 'settled' || s === 'direct' || s === 'unbudgeted') &&
-      JSON.stringify(parts) === JSON.stringify(selected.parts),
+      parts.length &&
+      !locked &&
+      parts.every(
+        (p) =>
+          (p.paymentIndex === null ? !p.paidAmount : positiveAmount(p.paidAmount)) &&
+          (p.expenseIndex === null ? !p.expenseAmount : positiveAmount(p.expenseAmount)) &&
+          (p.kind !== 'expense' || (p.envelopeId && positiveAmount(p.targetAmount))) &&
+          (p.kind !== 'refund' ||
+            (p.originalTransactionId && positiveAmount(p.reversedPaidAmount))) &&
+          (!p.targetAmount || positiveAmount(p.targetAmount)),
+      ) &&
+      [true, false].every((pay) =>
+        (pay ? selected!.payments : selected!.expenses).every((l) => {
+          const diff = remainder(parts, pay, l.index, l.amount);
+          return diff !== null && isZeroWire(diff);
+        }),
+      ),
   );
-  const labels = {
-    direct: 'Direct',
-    unbudgeted: 'Unbudgeted',
-    needsSplit: 'Split or link',
-    needsValue: 'Price required',
-    settled: 'Settled',
-    needsReview: 'Review',
-    refund: 'Refund',
-    refunded: 'Refunded',
-  };
-
+  const stampText = $derived.by(() => {
+    if (!selected || pending) return '';
+    if (selected.statuses.includes('refund')) return 'Refund';
+    if (selected.statuses.includes('refunded')) return 'Refunded';
+    if (selected.statuses.every((s) => s === 'unbudgeted')) return 'Unbudgeted';
+    return selected.history.length ? 'Settled' : 'Auto-settled';
+  });
+  function edit(item: ResolutionItem) {
+    mode = 'edit';
+    historyOpen = false;
+    if (isReceiptSplit(item)) {
+      const pay = item.payments[0]!;
+      for (const p of parts) {
+        p.paymentIndex = pay.index;
+        p.paidCurrency = pay.currency;
+        pricePart(p);
+      }
+    } else if (
+      item.payments.length === 1 &&
+      parts.length === 1 &&
+      parts[0]!.paymentIndex === null
+    ) {
+      const p = parts[0]!,
+        pay = item.payments[0]!;
+      p.paymentIndex = pay.index;
+      p.paidCurrency = pay.currency;
+      p.paidAmount = pay.amount.replace(/^-/, '');
+      pricePart(p);
+    }
+    if (
+      item.parts.some((p) => p.kind === 'refund' || p.kind === 'inflow') &&
+      !originals.length &&
+      !loadingSources
+    )
+      void loadSources(item, 0);
+  }
+  function review() {
+    if (mode === 'edit' && canReview) mode = 'review';
+  }
+  function close() {
+    if (saving) return;
+    if (selected && mode === 'review') {
+      error = '';
+      mode = 'edit';
+    } else if (selected && mode === 'edit') select(selected, false);
+    else onClose();
+  }
   let sourceGen = 0;
   let moreSources = $state(false);
   let loadingSources = $state(false);
@@ -87,19 +163,25 @@
       if (gen === sourceGen) loadingSources = false;
     }
   }
-  function select(item: ResolutionItem) {
+  function select(item: ResolutionItem, openQueue = true) {
     sourceGen++;
     originals = [];
     moreSources = false;
     loadingSources = false;
-    if (item.parts.some((p) => p.kind === 'refund' || p.kind === 'inflow'))
-      void loadSources(item, 0);
     selected = item;
     error = '';
     preview = null;
     request = null;
     parts = structuredClone(item.parts);
     effectiveDate = todayIso();
+    mode = 'detail';
+    historyOpen = false;
+    advanced =
+      !isReceiptSplit(item) &&
+      (item.payments.length !== 1 ||
+        item.parts.length !== item.expenses.length ||
+        item.parts.some((p) => p.kind === 'excluded' || (item.parts.length > 1 && !p.paidAmount)));
+    if (openQueue && filter.status && item.sourceHash && !isReceiptSplit(item)) edit(item);
   }
   async function load(start: number) {
     sourceGen++;
@@ -110,6 +192,7 @@
     try {
       const page = await ledger.budgetPayments({
         ...filter,
+        pending: tab === 'All' ? undefined : tab === 'Pending',
         asOfDate: overview.asOfDate,
         offset: start,
         limit: 50,
@@ -117,7 +200,14 @@
       if (gen !== generation) return;
       offset = start;
       items = page.items;
+      memos = page.memos;
       total = page.total;
+      counts = {
+        All: page.matchedTotal,
+        Pending: page.pendingCount,
+        Settled: page.matchedTotal - page.pendingCount,
+      };
+      list.scrollTop = 0;
       if (items[0]) select(items[0]);
     } catch (e) {
       if (gen === generation) error = String(e);
@@ -135,89 +225,6 @@
       if (previous instanceof HTMLElement) previous.focus();
     };
   });
-  function linked(a: ResolutionItem, b: ResolutionItem) {
-    const links = new Set(
-      [...a.payments, ...a.expenses].flatMap((e) => e.links).filter((l) => l.startsWith('rf-')),
-    );
-    return [...b.payments, ...b.expenses].some((e) => e.links.some((l) => links.has(l)));
-  }
-  function choosePayment(p: ResolutionPart, value: string) {
-    const leg = selected?.payments.find((l) => String(l.index) === value);
-    if (!leg) return;
-    p.paymentIndex = leg.index;
-    p.paidCurrency = leg.currency;
-    p.paidAmount = leg.amount.replace(/^-/, '');
-    pricePart(p);
-  }
-  function chooseEnvelope(p: ResolutionPart, id: number) {
-    p.envelopeId = id || null;
-    p.targetCurrency = envelope(id)?.currency ?? null;
-    p.kind = id ? 'expense' : 'unbudgeted';
-    p.targetAmount = null;
-    p.valueSource = 'pending';
-    p.settled = false;
-    pricePart(p);
-  }
-  function linkRefund(p: ResolutionPart, key: string) {
-    if (!key) {
-      p.kind = 'inflow';
-      p.originalPartId = null;
-      p.originalTransactionId = null;
-      p.reversedPaidAmount = null;
-      p.targetCurrency = null;
-      p.envelopeId = null;
-      p.targetAmount = null;
-      p.valueSource = 'pending';
-      return;
-    }
-    const [id, index] = key.split('/').map(Number);
-    const item = originals.find((i) => i.transactionId === id)!;
-    const src = item.parts[index!]!;
-    p.kind = 'refund';
-    p.originalTransactionId = item.transactionId;
-    p.originalPartId = src.id;
-    p.reversedPaidAmount = src.paidCurrency === p.paidCurrency ? p.paidAmount : null;
-    p.targetCurrency = src.targetCurrency;
-    p.envelopeId = src.envelopeId;
-    p.targetAmount =
-      src.targetCurrency === p.expenseCurrency
-        ? p.expenseAmount
-        : src.targetCurrency === src.paidCurrency
-          ? p.reversedPaidAmount
-          : null;
-    p.valueSource = p.targetAmount ? 'manual' : 'pending';
-  }
-  function useRate(p: ResolutionPart, value: string) {
-    try {
-      p.targetAmount = rateAmount(p.paidAmount!, value);
-      p.valueSource = 'manual';
-      error = '';
-    } catch (e) {
-      p.targetAmount = null;
-      p.valueSource = 'pending';
-      error = String(e);
-    }
-  }
-  function remainingPaid(p: ResolutionPart, item: ResolutionItem) {
-    try {
-      return p.id ? subWireDecimals(p.paidAmount || '0', item.refunded[p.id] ?? '0') : p.paidAmount;
-    } catch {
-      return 'Invalid';
-    }
-  }
-  function remainder(pay: boolean, index: number, amount: string) {
-    try {
-      return parts
-        .filter((p) => (pay ? p.paymentIndex : p.expenseIndex) === index)
-        .reduce(
-          (n, p) => subWireDecimals(n, (pay ? p.paidAmount : p.expenseAmount) || '0'),
-          amount.replace(/^-/, ''),
-        )
-        .toString();
-    } catch {
-      return 'Invalid';
-    }
-  }
   $effect(() => {
     const item = selected;
     const current = $state.snapshot(parts);
@@ -226,9 +233,8 @@
     const sources = originals;
     preview = null;
     request = null;
+    if (!item || mode !== 'review' || !canReview || !item.sourceHash || saving) return;
     error = '';
-    if (!item || !current.length || !item.sourceHash || saving) return;
-    if (autoSettled) return;
     const changes: ResolutionRequest['changes'] = [];
     for (const p of current) {
       p.settled = isSettledExpense(p);
@@ -274,7 +280,7 @@
     };
   });
   async function submit() {
-    if (!request || !preview || locked) return;
+    if (mode !== 'review' || !request || !preview || locked || !canReview) return;
     saving = true;
     if (await ledger.applySettlement(request)) {
       onClose();
@@ -285,361 +291,449 @@
 </script>
 
 <ModalShell
-  ariaLabel="Budget payments"
+  ariaLabel="All payments"
   testId="settlement-modal"
-  maxWidthClass="max-w-5xl"
+  maxWidthClass="max-w-[872px]"
   focusDialogOnMount
-  onClose={() => {
-    if (!saving) onClose();
-  }}
-  onSubmit={() => void submit()}
+  onClose={close}
+  onSubmit={() => (mode === 'edit' ? review() : void submit())}
 >
   <header class="flex items-center justify-between border-b border-border px-5 py-3">
-    <h2 class="ink-display text-section">
-      {focus?.name ?? 'Budget payments'}
-      <span class="num text-note text-ink-muted">{overview.asOfDate}</span>
+    <h2 class="ink-display text-title">
+      All payments{focus ? ' · ' + focus.name : ''}
+      {#if filter.status}<span class="text-note text-ink-muted">
+          · {filter.status === 'needsValue'
+            ? 'Price'
+            : filter.status === 'needsSplit'
+              ? 'Split or link'
+              : 'Review'}</span
+        >{/if}
     </h2>
-    <button type="button" disabled={saving} onclick={onClose}>Close ×</button>
+    <button
+      type="button"
+      aria-label="Close payments"
+      class="px-1 text-amount text-ink-secondary"
+      disabled={saving}
+      onclick={onClose}>×</button
+    >
   </header>
-  <div class="overflow-auto p-4 text-note">
-    {#if focus}
-      <table class="num mb-4 w-full text-right">
-        <thead
-          ><tr
-            ><th class="text-left">Currency</th><th>True assigned</th><th>True spent</th><th
-              >True available</th
-            ><th>Unpriced</th></tr
-          ></thead
-        >
-        <tbody
-          >{#each focus.trueBalances as b (b.currency)}<tr
-              ><td class="text-left">{b.currency}</td><td>{b.assigned}</td><td>{b.spent}</td><td
-                >{b.available}</td
-              ><td>{b.overflow}</td></tr
-            >{/each}</tbody
-        >
-      </table>
-    {/if}
-    <div class="grid gap-4 md:grid-cols-[15rem_minmax(0,1fr)]">
-      <nav class="max-h-[55vh] overflow-y-auto border-r border-border pr-2">
-        {#if loading}Loading payments…{:else if !items.length}No matching payments.{/if}
-        {#each items as item (item.transactionId)}
-          <button
-            type="button"
-            class="mb-1 block w-full border-l-2 p-2 text-left hover:bg-paper {selected === item
-              ? 'border-accent bg-paper'
-              : 'border-transparent'}"
-            onclick={() => select(item)}
-          >
-            <span class="num text-ink-muted"
-              >{item.date} · {[...new Set(item.statuses)].map((s) => labels[s]).join(' / ')}</span
-            >
-            <strong class="mt-1 block"
-              >{item.expenses.map((e) => e.account).join(', ') || '#' + item.transactionId}</strong
-            >
-            <span class="num"
-              >{item.payments.map((p) => p.amount + ' ' + p.currency).join(' · ')}</span
-            >
-          </button>
-        {/each}
-        {#if total > 50}<button disabled={!offset} onclick={() => void load(offset - 50)}
-            >← Previous</button
-          >
-          ·
-          <button disabled={offset + 50 >= total} onclick={() => void load(offset + 50)}
-            >Next →</button
-          >{/if}
-      </nav>
-      <section class="min-w-0 space-y-3">
-        {#if selected}
-          {@const item = selected}
-          <div class="flex flex-wrap items-center justify-between gap-2">
+  <div class="sheet grid min-h-0 grid-cols-[35%_minmax(0,1fr)] text-compact">
+    <nav class="flex min-h-0 flex-col border-r border-border bg-paper" aria-label="Payments">
+      {#if !filter.status}
+        <div class="flex flex-wrap justify-between gap-1 p-3 text-note">
+          {#each ['All', 'Pending', 'Settled'] as name}
+            {@const key = name as keyof typeof counts}
             <button
               type="button"
-              class="font-bold text-accent underline"
+              class="rounded-[1.5px] px-1.5 py-1.5 {key === tab
+                ? 'bg-ink font-bold text-slip'
+                : 'text-ink-secondary hover:bg-surface-hover'}"
+              aria-pressed={key === tab}
+              disabled={saving}
               onclick={() => {
-                onClose();
-                void ledger.openBudgetTransaction(item.transactionId);
-              }}>Transaction #{item.transactionId} ↗</button
+                if (tab !== key) {
+                  tab = key;
+                  void load(0);
+                }
+              }}>{name} {counts[key]}</button
             >
-            {#if autoSettled}
-              <span class="text-positive" data-testid="automatic-settlement"
-                >Automatically settled on {item.date}</span
+          {/each}
+        </div>
+      {/if}
+      <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list}>
+        {#if loading}<p class="p-4 text-ink-muted">Loading payments…</p>
+        {:else if !items.length}<p class="p-4 text-ink-muted">No matching payments.</p>
+        {:else}
+          {#each items as item (item.transactionId)}
+            {@const pay = item.payments[0]}
+            {@const active = selected === item}
+            <button
+              type="button"
+              class="row {active
+                ? 'bg-surface-selected font-bold text-accent'
+                : 'hover:bg-surface-hover'}"
+              title={paymentTitle(item)}
+              disabled={saving}
+              aria-current={active}
+              onclick={() => {
+                if (!active) select(item);
+              }}
+            >
+              <span class="flex items-center gap-1 text-note font-normal text-ink-muted">
+                {#if paymentPending(item)}<span class="size-[5px] rounded-[1px] bg-warning"
+                    ><span class="sr-only">Pending</span></span
+                  >{:else}<span class="size-[5px]"></span>{/if}
+                {stamp(item.date)}
+              </span>
+              <span class="truncate text-left">{paymentTitle(item)}</span>
+              <strong class="num text-right"
+                >{#if pay}{fmt(pay.amount.replace(/^-/, ''), pay.currency)}
+                  {pay.currency}{#if item.payments.length > 1}
+                    +{item.payments.length - 1}{/if}{:else}—{/if}</strong
               >
-            {:else}
-              <label
-                >Effective <input
-                  type="date"
-                  min={item.date}
-                  max={todayIso()}
-                  bind:value={effectiveDate}
-                /></label
+            </button>
+          {/each}
+        {/if}
+      </div>
+      {#if total > 50}
+        <div class="flex justify-between border-t border-border px-3 py-2 text-note">
+          <button disabled={!offset || saving || loading} onclick={() => void load(offset - 50)}
+            >← Prev</button
+          >
+          <span>{offset + 1}–{Math.min(offset + 50, total)} / {total}</span>
+          <button
+            disabled={offset + 50 >= total || saving || loading}
+            onclick={() => void load(offset + 50)}>Next →</button
+          >
+        </div>
+      {/if}
+    </nav>
+    <section
+      class="flex min-h-0 flex-col overflow-auto scroll-pb-20 px-8"
+      aria-label="Payment details"
+      bind:this={detail}
+    >
+      {#if selected}
+        {@const item = selected}
+        {@const first = parts[0]}
+        {@const env = envelope(first?.envelopeId ?? null)}
+        {@const simple =
+          parts.length === 1 &&
+          first &&
+          env &&
+          (first.kind === 'expense' || first.kind === 'refund')}
+        {@const refund = first?.kind === 'refund' || first?.kind === 'inflow'}
+        <div class="border-b border-dashed border-border py-5">
+          <div class="flex items-baseline justify-between gap-4">
+            <h3 class="ink-display min-w-0 text-title">{paymentTitle(item)}</h3>
+            <time class="shrink-0 text-note text-ink-muted" datetime={item.date}
+              >{stamp(item.date, true)}</time
+            >
+          </div>
+          {#each item.payments as pay (pay.index)}
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <span class="num"
+                ><span class="ink-display text-hero leading-none"
+                  >{!isNegativeWire(pay.amount) ? '+' : ''}{fmt(
+                    pay.amount.replace(/^-/, ''),
+                    pay.currency,
+                  )}</span
+                > <strong class="text-note text-ink-muted">{pay.currency}</strong></span
+              >
+              <strong class="flex items-center gap-2 text-ink-secondary" title={pay.account}
+                ><span
+                  class="size-[5px] rounded-[1px] {pay.account.startsWith('Liabilities:')
+                    ? 'bg-negative'
+                    : 'bg-accent'}"
+                ></span>{pay.account.split(':').at(-1) === pay.currency
+                  ? pay.account.split(':').slice(-2).join(' · ')
+                  : pay.account.split(':').at(-1)}</strong
+              >
+            </div>
+          {/each}
+        </div>
+        <div class="my-auto py-4">
+          {#if item.conflict}<p class="mb-2 text-negative">{item.conflict}</p>{/if}
+          {#if split}
+            <PaymentSplit {item} {overview} bind:parts editing={mode === 'edit'} {remaining} />
+          {:else if mode === 'edit'}
+            <PaymentFields
+              {item}
+              {overview}
+              bind:parts
+              {originals}
+              {loadingSources}
+              {moreSources}
+              {advanced}
+              loadMore={() => void loadSources(item, originals.length)}
+            />
+          {:else if mode === 'detail' && !pending && simple && env}
+            <PaymentBalance {overview} {item} {env} />
+          {:else}
+            {#each parts as p, i (i)}
+              {@const leg = item.expenses.find((e) => e.index === p.expenseIndex)}
+              {@const rate = exchangeRate(p)}
+              <div class="flex flex-wrap items-baseline justify-between gap-2 py-1">
+                <strong
+                  >{envelope(p.envelopeId)?.name ??
+                    (p.kind === 'excluded'
+                      ? 'Transfer'
+                      : (leg?.account.split(':').at(-1) ?? 'Unbudgeted'))}</strong
+                >
+                <span class="num"
+                  >{#if p.kind === 'excluded'}{p.paidAmount} {p.paidCurrency}
+                  {:else if p.targetCurrency}{p.targetAmount
+                      ? fmt(p.targetAmount, p.targetCurrency)
+                      : '—'}
+                    {p.targetCurrency}
+                  {:else if leg}{fmt(p.expenseAmount, leg.currency)} {leg.currency}{/if}</span
+                >
+              </div>
+              {#if rate && p.paidCurrency !== p.targetCurrency}<p
+                  class="text-right text-note text-ink-muted"
+                >
+                  1 {p.paidCurrency} = {rate}
+                  {p.targetCurrency}
+                </p>{/if}
+            {/each}
+          {/if}
+          {#if mode === 'review'}
+            <label class="mt-3 flex items-center justify-between gap-2 text-note text-ink-muted"
+              >Effective
+              <input
+                type="date"
+                min={item.history.at(-1)?.date ?? item.date}
+                max={todayIso()}
+                bind:value={effectiveDate}
+                disabled={saving}
+              />
+            </label>
+            {#if preview}
+              <div
+                data-testid="settlement-preview"
+                class="num mt-3 space-y-1 border-t border-dashed border-border pt-3 text-note"
+              >
+                {#each preview.after.envelopes.filter( (e) => parts.some((p) => p.envelopeId === e.id) ) as e (e.id)}
+                  {@const old = preview.before.envelopes.find((b) => b.id === e.id)}
+                  {#if old && old.available !== e.available}
+                    <div class="flex flex-wrap justify-between">
+                      <span>{e.name} · Available</span><strong
+                        >{fmt(old.available, e.currency)} → {fmt(e.available, e.currency)}
+                        {e.currency}</strong
+                      >
+                    </div>
+                  {/if}
+                {/each}
+                {#each preview.after.pools as pool (pool.currency)}
+                  {@const old =
+                    preview.before.pools.find((b) => b.currency === pool.currency)?.readyToAssign ??
+                    '0'}
+                  {#if !isZeroWire(subWireDecimals(old, pool.readyToAssign))}
+                    <div class="flex flex-wrap justify-between">
+                      <span>Ready {pool.currency}</span><span
+                        >{fmt(old, pool.currency)} → {fmt(pool.readyToAssign, pool.currency)}</span
+                      >
+                    </div>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          {/if}
+        </div>
+        {#if mode === 'detail' && historyOpen}
+          <div
+            bind:this={historyPanel}
+            class="space-y-2 border-t border-dashed border-border py-3 text-note"
+          >
+            {#if item.sourceHash}
+              <button
+                class="font-bold text-accent"
+                onclick={() => {
+                  onClose();
+                  void ledger.openBudgetTransaction(item.transactionId);
+                }}>Transaction #{item.transactionId} →</button
               >
             {/if}
-          </div>
-          {#if item.conflict}<p class="text-negative">{item.conflict}</p>{/if}
-          <div class="space-y-1 border-y border-dashed border-border py-2">
             {#each [...item.payments, ...item.expenses] as leg (leg.index)}
-              {@const diff = remainder(item.payments.includes(leg), leg.index, leg.amount)}
-              <div class="flex justify-between gap-2">
+              <div class="flex flex-wrap justify-between gap-2">
                 <span>{leg.account}</span><span class="num"
-                  >{leg.amount}
-                  {leg.currency}
-                  {#if diff === 'Invalid' || !isZeroWire(diff)}<strong class="text-negative">
-                      · remaining {diff}
-                      {#if item.payments.includes(leg) && diff !== 'Invalid' && !isNegativeWire(diff)}
-                        <button
-                          type="button"
-                          class="underline"
-                          onclick={() => parts.push(excludedPart(leg, diff))}
-                          >Exclude transfer</button
-                        >
-                      {/if}</strong
-                    >{/if}</span
+                  >{fmt(leg.amount, leg.currency)} {leg.currency}</span
                 >
               </div>
             {/each}
-          </div>
-          {#each parts as p, i (i)}
-            {@const expense = item.expenses.find((e) => e.index === p.expenseIndex)}
-            {@const refund = p.kind === 'refund' || p.kind === 'inflow'}
-            <fieldset class="space-y-2 rounded-[2px] border border-border bg-paper p-3">
-              <legend class="font-bold">{expense?.account ?? 'Transfer'} · {i + 1}</legend>
-              {#if p.kind === 'excluded'}
-                <span class="num">{p.paidAmount} {p.paidCurrency} excluded from spending</span>
-              {:else}
-                <div class="flex flex-wrap items-end gap-2">
-                  <label
-                    >Payment<select
-                      value={p.paymentIndex ?? ''}
-                      onchange={(e) => choosePayment(p, e.currentTarget.value)}
+            {#each item.history as record (record.id)}
+              <div class="border-t border-border pt-2">
+                <strong>{stamp(record.date, true)}</strong>
+                {#each record.parts as p (p.id)}
+                  <div class="flex flex-wrap justify-between gap-2">
+                    <span>{envelope(p.envelopeId)?.name ?? p.kind}</span>
+                    <span class="num"
+                      >{p.paidAmount}
+                      {p.paidCurrency ?? ''}
+                      {#if p.targetCurrency && p.targetCurrency !== p.paidCurrency}
+                        → {p.targetAmount ?? 'Pending'} {p.targetCurrency}{/if}</span
                     >
-                      <option value="" disabled>Choose source</option>
-                      {#each item.payments as l (l.index)}<option value={l.index}
-                          >{l.account} · {l.currency}</option
-                        >{/each}
-                    </select></label
-                  >
-                  <label
-                    >Paid {p.paidCurrency ?? ''}<input
-                      class="num w-24"
-                      value={p.paidAmount ?? ''}
-                      oninput={(e) => {
-                        p.paidAmount = e.currentTarget.value;
-                        pricePart(p);
-                      }}
-                    /></label
-                  >
-                  <label
-                    >Expense {p.expenseCurrency ?? ''}<input
-                      class="num w-24"
-                      value={p.expenseAmount ?? ''}
-                      oninput={(e) => {
-                        p.expenseAmount = e.currentTarget.value;
-                        pricePart(p);
-                      }}
-                    /></label
-                  >
-                </div>
-                {#if refund}
-                  {#if loadingSources}Loading original payments…{:else if moreSources}
-                    <button
-                      type="button"
-                      class="underline"
-                      onclick={() => void loadSources(item, originals.length)}
-                      >Load earlier payments</button
-                    >
-                  {/if}
-                  <label
-                    >Original payment
-                    <select onchange={(e) => linkRefund(p, e.currentTarget.value)}>
-                      <option
-                        value=""
-                        disabled
-                        selected={p.kind === 'refund' && !p.originalTransactionId}
-                        >Choose payment</option
-                      >
-                      <option value="" selected={p.kind === 'inflow'}>Independent inflow</option>
-                      {#each originals.filter((o) => o.date <= item.date && o.transactionId !== item.transactionId) as o (o.transactionId)}
-                        {#each o.parts as src, j (j)}
-                          {#if src.kind === 'expense' && src.envelopeId && src.paidAmount && (src.id || o.parts.length === 1)}
-                            <option
-                              value={o.transactionId + '/' + j}
-                              selected={p.originalTransactionId === o.transactionId &&
-                                p.originalPartId === src.id}
-                              >{linked(item, o) ? 'Linked · ' : ''}{o.date} · {envelope(
-                                src.envelopeId,
-                              )?.name} · {src.paidAmount}
-                              {src.paidCurrency} · #{o.transactionId}/{j + 1}</option
-                            >
-                          {/if}
-                        {/each}
-                      {/each}
-                    </select>
-                  </label>
-                  {#if p.originalTransactionId}<label
-                      >Reverse original payment<input
-                        class="num"
-                        bind:value={p.reversedPaidAmount}
-                      /></label
-                    >{/if}
-                {:else}
-                  <label
-                    >Envelope<select
-                      value={p.envelopeId ?? 0}
-                      onchange={(e) => chooseEnvelope(p, Number(e.currentTarget.value))}
-                    >
-                      <option value={0}>Unbudgeted</option>
-                      {#each expense?.candidates ?? [] as id (id)}<option value={id}
-                          >{envelope(id)?.name} · {envelope(id)?.currency}</option
-                        >{/each}
-                    </select></label
-                  >
-                {/if}
-                {#if p.targetCurrency}
-                  {@const known =
-                    !refund && (p.valueSource === 'payment' || p.valueSource === 'expense')}
-                  <div class="flex flex-wrap items-end gap-2">
-                    <label
-                      >Target {p.targetCurrency} · {p.valueSource}
-                      <input
-                        data-testid="settlement-target-amount"
-                        class="num w-32"
-                        readonly={known}
-                        value={p.targetAmount ?? ''}
-                        oninput={(e) => {
-                          p.targetAmount = e.currentTarget.value || null;
-                          p.valueSource = p.targetAmount ? 'manual' : 'pending';
-                        }}
-                      />
-                    </label>
-                    {#if !known && !refund && p.paidCurrency}
-                      <label
-                        >1 {p.paidCurrency} in {p.targetCurrency}<input
-                          class="num w-24"
-                          onchange={(e) => useRate(p, e.currentTarget.value)}
-                        /></label
-                      >
-                    {/if}
-                    {#if !refund && p.paidCurrency && p.paidCurrency !== p.targetCurrency && p.targetAmount}
-                      <span class="pb-1 font-bold">
-                        {remainingPaid(p, item)}
-                        {p.paidCurrency} · {item.statuses[i] === 'settled'
-                          ? 'Settled'
-                          : 'Settles on confirmation'}
-                      </span>
-                    {/if}
                   </div>
-                  {#if p.id && item.refunded[p.id] && !isZeroWire(item.refunded[p.id]!)}<p>
-                      Refunded {item.refunded[p.id]}
-                      {p.paidCurrency}
-                    </p>{/if}
-                {/if}
-                <button
-                  type="button"
-                  class="font-bold text-accent"
-                  onclick={() =>
-                    parts.push({
-                      ...p,
-                      id: null,
-                      paidAmount: null,
-                      expenseAmount: null,
-                      targetAmount: null,
-                      settled: false,
-                    })}>+ Split payment</button
-                >
-              {/if}
-              {#if parts.length > 1}<button
-                  type="button"
-                  class="ml-3 text-negative"
-                  onclick={() => parts.splice(i, 1)}>Remove</button
-                >{/if}
-            </fieldset>
-          {/each}
-          {#if item.history.length}
-            <details>
-              <summary class="cursor-pointer font-bold"
-                >Confirmation history · {item.history.length}</summary
-              >
-              {#each item.history as r (r.id)}
-                {#each r.parts as p (p.id)}
-                  <p class="num">
-                    {r.date} · {p.kind === 'refund'
-                      ? 'Refund'
-                      : p.settled
-                        ? 'Settled'
-                        : 'Attributed'} · {p.paidAmount}
-                    {p.paidCurrency} → {p.targetAmount ?? 'Pending'}
-                    {p.targetCurrency ?? ''}
-                  </p>
                 {/each}
-              {/each}
-            </details>
-          {/if}
-          {#if preview}
-            <div
-              data-testid="settlement-preview"
-              class="space-y-1 border-l-2 border-accent bg-paper p-3"
-            >
-              <strong>After confirmation · {preview.asOfDate}</strong>
-              {#each preview.after.envelopes.filter( (e) => parts.some((p) => p.envelopeId === e.id) ) as e (e.id)}
-                {@const old = preview.before.envelopes.find((b) => b.id === e.id)!}
-                <p class="num">
-                  {e.name} · reserve {old.reserved} → {e.reserved}
-                  {e.currency} · available {e.available ?? 'pending'}
-                </p>
-                {@const release = subWireDecimals(old.reserved, e.reserved)}
-                {#if !isNegativeWire(release)}<p>Releases {release} {e.currency}</p>{/if}
-              {/each}
-              {#each preview.after.pools as pool (pool.currency)}
-                <p class="num">
-                  Ready {pool.currency} · {preview.before.pools.find(
-                    (b) => b.currency === pool.currency,
-                  )?.readyToAssign ?? '0'} → {pool.readyToAssign}
-                </p>
-              {/each}
-            </div>
-          {/if}
+              </div>
+            {/each}
+            {#each parts as p, i (i)}
+              {#if p.id && item.refunded[p.id] && !isZeroWire(item.refunded[p.id]!)}
+                <p>Refunded {item.refunded[p.id]} {p.paidCurrency}</p>
+              {/if}
+            {/each}
+            {#if focus}
+              <table class="num w-full text-right">
+                <thead
+                  ><tr
+                    ><th class="text-left">{focus.name}</th><th>Assigned</th><th>Spent</th><th
+                      >Available</th
+                    ><th>Unpriced</th></tr
+                  ></thead
+                >
+                <tbody
+                  >{#each focus.trueBalances as b (b.currency)}
+                    <tr
+                      ><th class="text-left">{b.currency}</th><td>{b.assigned}</td><td>{b.spent}</td
+                      ><td>{b.available}</td><td>{b.overflow}</td></tr
+                    >
+                  {/each}</tbody
+                >
+              </table>
+            {/if}
+          </div>
         {/if}
-        {#if error}<p data-testid="settlement-error" role="alert" class="text-negative">
+        {#if error}<p class="pb-2 text-negative" data-testid="settlement-error" role="alert">
             {error}
           </p>{/if}
-      </section>
-    </div>
+        <footer
+          class="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-slip py-4 font-bold"
+        >
+          {#if mode === 'edit'}
+            {#if split && source}
+              <span
+                class="num mr-auto text-note"
+                aria-live="polite"
+                class:text-negative={remaining === null || isNegativeWire(remaining)}
+                class:text-positive={remaining !== null && isZeroWire(remaining)}
+              >
+                {#if remaining === null || parts.some((p) => p.paidAmount && !positiveAmount(p.paidAmount))}Enter
+                  positive shares
+                {:else}{fmt(remaining.replace(/^-/, ''), source.currency)}
+                  {source.currency}
+                  {isNegativeWire(remaining) ? 'over' : 'left'}{/if}
+              </span>
+            {/if}
+            {#if !advanced && item.statuses.includes('needsSplit') && !refund && item.expenses.some((e) => e.currency !== source?.currency) && (!split || (parts.every( (p) => positiveAmount(p.paidAmount) ) && positiveAmount(remaining)))}
+              <button
+                type="button"
+                class="text-note text-accent hover:underline"
+                onclick={() => (advanced = true)}>Adjust sources</button
+              >
+            {/if}
+            <button type="button" class="secondary" onclick={close}>Cancel</button>
+            <button
+              type="button"
+              class="primary"
+              data-testid="settlement-review"
+              disabled={!canReview}
+              onclick={review}>Review</button
+            >
+          {:else if mode === 'review'}
+            <button class="mr-auto text-accent" disabled={saving} onclick={close}
+              >{split ? 'Edit split' : 'Edit'}</button
+            >
+            <button
+              class="primary"
+              data-testid="settlement-confirm"
+              disabled={!preview || !request || locked || !canReview}
+              onclick={() => void submit()}>Confirm</button
+            >
+          {:else}
+            {#if stampText}
+              <span
+                class="mr-auto rounded-[1.5px] border border-dashed border-positive bg-positive-soft px-2 py-1 text-stamp uppercase tracking-[0.06em] text-positive"
+                data-testid={stampText === 'Auto-settled' ? 'automatic-settlement' : undefined}
+                >{stampText}</span
+              >
+            {/if}
+            <button
+              class="text-accent hover:underline"
+              aria-expanded={historyOpen}
+              onclick={() => (historyOpen = !historyOpen)}>History {historyOpen ? '−' : '+'}</button
+            >
+            {#if item.sourceHash && parts.length}
+              <button
+                class={pending ? 'primary ml-auto' : 'text-accent hover:underline'}
+                onclick={() => edit(item)}
+              >
+                {split
+                  ? pending
+                    ? 'Split payment'
+                    : 'Edit split'
+                  : refund
+                    ? 'Link refund'
+                    : item.statuses.includes('needsValue')
+                      ? 'Set total'
+                      : 'Edit allocation'}
+              </button>
+            {/if}
+          {/if}
+        </footer>
+      {:else if error}
+        <p class="py-4 text-negative" role="alert">{error}</p>
+      {/if}
+    </section>
   </div>
-  {#if !autoSettled}
-    <footer class="flex items-center justify-end gap-4 border-t border-border p-3 text-note">
-      <button type="button" disabled={saving} onclick={onClose}>Cancel</button>
-      <button
-        type="button"
-        data-testid="settlement-confirm"
-        disabled={!preview || !request || locked}
-        class="rounded-[2px] bg-ink px-4 py-2 font-bold text-slip disabled:opacity-40"
-        onclick={() => void submit()}>Confirm payments</button
-      >
-    </footer>
-  {/if}
 </ModalShell>
 
 <style>
-  label {
-    color: var(--color-ink-secondary);
-    font-size: var(--text-note);
+  .sheet {
+    height: min(398px, calc(90vh - 60px));
   }
-  input,
-  select {
-    display: block;
-    max-width: 100%;
-    margin-top: 3px;
-    padding: 5px 7px;
-    background: var(--color-slip);
-    border: 1px solid var(--color-border-strong);
-    border-radius: 2px;
-    color: var(--color-ink);
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content);
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 6px 14px 6px 9px;
+    position: relative;
   }
-  th,
-  td {
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--color-border);
+  .row::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 20px;
+    right: 20px;
+    border-bottom: 1px solid var(--border-default);
+  }
+  .row strong {
+    max-width: 120px;
+    overflow-wrap: anywhere;
+  }
+  section {
+    overflow-wrap: anywhere;
+  }
+  .primary,
+  .secondary {
+    min-width: 100px;
+    padding: 7px 16px;
+    border-radius: 3px;
+    border: 1px solid var(--border-default);
+  }
+  .primary {
+    min-width: 120px;
+    color: var(--bg-slip);
+    background: var(--text-primary);
+    border-color: var(--text-primary);
+  }
+  button:disabled {
+    opacity: 0.42;
+    cursor: default;
+  }
+  .primary:hover:not(:disabled) {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+  }
+  .secondary:hover {
+    background: var(--bg-surface-hover);
+  }
+  @media (max-width: 760px) {
+    .sheet {
+      grid-template-columns: 1fr;
+      grid-template-rows: minmax(95px, 28%) 1fr;
+      height: calc(90vh - 60px);
+    }
+    section {
+      padding-inline: 16px;
+    }
+    nav {
+      border-bottom: 1px solid var(--border-default);
+    }
+    .row {
+      min-height: 36px;
+    }
   }
 </style>

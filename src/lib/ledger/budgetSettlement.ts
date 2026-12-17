@@ -502,6 +502,10 @@ export function resolveItems(
   return { items: items.reverse(), originals };
 }
 
+export function paymentPending(item: ResolutionItem) {
+  return item.statuses.some((s) => s === 'needsSplit' || s === 'needsValue' || s === 'needsReview');
+}
+
 export function countPending(items: ResolutionItem[]) {
   const counts: Record<string, number> = {};
   for (const { statuses } of items)
