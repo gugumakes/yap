@@ -197,7 +197,7 @@
     label: string,
     total: ValuedTotalDto,
     maxPx: number,
-    fontSize = 10.5,
+    fontSize = 12,
   ): string {
     const amount = formatValuedCompact(total);
     const suffix = ` · ${amount}`;
@@ -381,7 +381,7 @@
                 y={Math.max(11, y0 - 5)}
                 text-anchor="middle"
                 fill="var(--text-primary)"
-                font-size="10"
+                font-size="var(--text-caption)"
                 font-weight="700"
                 paint-order="stroke"
                 stroke="var(--bg-paper)"
@@ -389,7 +389,7 @@
                 stroke-linejoin="round"
                 class="num"
               >
-                {formatSankeyNodeText(node.label, node.total, isHub ? 160 : 140, 10)}
+                {formatSankeyNodeText(node.label, node.total, isHub ? 160 : 140)}
               </text>
             {:else if isLeft}
               <text
@@ -399,10 +399,10 @@
                 fill={node.id === 'income:drawdown'
                   ? 'var(--semantic-negative)'
                   : 'var(--text-primary)'}
-                font-size="10.5"
+                font-size="var(--text-caption)"
                 class="num"
               >
-                {formatSankeyNodeText(node.label, node.total, layout.padL - 10, 10.5)}
+                {formatSankeyNodeText(node.label, node.total, layout.padL - 10)}
               </text>
             {:else}
               <text
@@ -412,10 +412,10 @@
                 fill={node.column === 'savings'
                   ? 'var(--semantic-positive)'
                   : 'var(--text-primary)'}
-                font-size="10.5"
+                font-size="var(--text-caption)"
                 class="num"
               >
-                {formatSankeyNodeText(node.label, node.total, layout.padR - 10, 10.5)}
+                {formatSankeyNodeText(node.label, node.total, layout.padR - 10)}
               </text>
             {/if}
           {/snippet}

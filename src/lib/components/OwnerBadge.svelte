@@ -27,9 +27,9 @@
     size === 'sm' ? 'h-4 w-4' : size === 'lg' ? 'h-5 w-5' : 'h-[18px] w-[18px]',
   );
   const emojiTextClass = $derived(
-    size === 'sm' ? 'text-[12px]' : size === 'lg' ? 'text-[15px]' : 'text-[13.5px]',
+    size === 'sm' ? 'text-body' : size === 'lg' ? 'text-amount' : 'text-lead',
   );
-  const fallbackTextClass = $derived(size === 'sm' ? 'text-[8.5px]' : 'text-[9.5px]');
+  const fallbackTextClass = $derived(size === 'sm' ? 'text-stamp' : 'text-caption');
 </script>
 
 {#if info?.ownerEmoji}
@@ -51,14 +51,14 @@
   </span>
 {:else if showTrading && (info?.isTrading || tradingOverride)}
   <span
-    class="inline-flex shrink-0 items-center justify-center text-[10px] text-exchange {boxClass}"
+    class="inline-flex shrink-0 items-center justify-center text-caption text-exchange {boxClass}"
     title={info?.fullName}
   >
     ⇄
   </span>
 {:else if emptyPlaceholder === 'dot'}
   <span
-    class="inline-flex shrink-0 items-center justify-center font-mono text-[10px] text-ink-muted/35 {boxClass}"
+    class="inline-flex shrink-0 items-center justify-center font-mono text-caption text-ink-muted/35 {boxClass}"
   >
     ·
   </span>

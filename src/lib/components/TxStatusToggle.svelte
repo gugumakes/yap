@@ -16,8 +16,8 @@
   type="button"
   onclick={() => (status = status === 'cleared' ? 'pending' : 'cleared')}
   class="num inline-flex items-center gap-1.5 rounded-[1.5px] border border-dashed px-2 py-0.5 font-bold uppercase tracking-[0.06em] {compact
-    ? 'text-[9.5px]'
-    : 'text-[10px]'} {status === 'cleared'
+    ? 'text-caption'
+    : 'text-note'} {status === 'cleared'
     ? 'border-positive/55 bg-positive-soft text-positive'
     : 'border-warning/55 bg-warning-soft text-warning'}"
   {title}

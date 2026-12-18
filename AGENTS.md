@@ -7,6 +7,7 @@ YAP 是本地多币种复式记账桌面应用。用户工作区的 TOML 文件�
 | 任务 | 先读哪里 | 负责的边界 |
 | --- | --- | --- |
 | 金额、复式规则、查询和估值 | [ledger-core](crates/ledger-core/src/lib.rs) | 纯 Rust，无文件 I/O。`decimal.rs` 管金额与表达式，`model.rs` 管实体，`ledger.rs` 和 [batch.rs](crates/ledger-core/src/ledger/batch.rs) 编译与修改账本，`index.rs` 管索引，`display.rs` 管展示符号与估值。 |
+| 多币种预算 | [预算规则](BUDGET.md)、[求值器](crates/ledger-core/src/budget.rs)、[付款归属](crates/ledger-core/src/budget/activity.rs)、[核销](crates/ledger-core/src/budget/resolution.rs) | 资金池按币种扣正预留。演示端在 [budget.ts](src/lib/ledger/budget.ts) 和 [budgetSettlement.ts](src/lib/ledger/budgetSettlement.ts) 复现规则。两端共用 [测试数据](tests/fixtures/budget-settlement.json)。 |
 | 持久化、外部编辑、历史 | [WorkspaceManager](crates/ledger-workspace/src/manager.rs)、[codec.rs](crates/ledger-workspace/src/codec.rs) | manager 协调加载、写入、重载和撤销。codec 负责受管文件解析、迁移及规范化输出，[writer.rs](crates/ledger-workspace/src/writer.rs) 执行磁盘写入计划。 |
 | 桌面 IPC | [宿主入口](src-tauri/src/lib.rs)、[commands.rs](src-tauri/src/commands.rs)、[mapper.rs](src-tauri/src/mapper.rs) | `AppState` 持有 manager、watcher、事件订阅和 dashboard 缓存。命令读写 manager，mapper 构造概览、流水分页和补全目录。 |
 | 工作台与状态 | [App.svelte](src/App.svelte)、[LedgerStore](src/state/ledger.svelte.ts)、[client.ts](src/api/client.ts)、[src/lib/ledger/](src/lib/ledger/account.ts) | App 管全局快捷键、页面和弹窗，store 管全局筛选、快照及分页，`src/lib/ledger/` 放纯领域规则（账户展示、币种汇总、关联链接与自动配平）。桌面使用 IPC，单独运行 Vite 按需懒加载内存中的 [DemoLedgerBackend](src/api/mockBackend.ts)。 |
@@ -23,6 +24,7 @@ YAP 是本地多币种复式记账桌面应用。用户工作区的 TOML 文件�
 | `workspace.toml` | Schema 版本、展示币种、精度、汇率过期天数，以及可选的 `owner_mode` 和 `[owner_emojis]`。旧配置省略 `owner_mode` 时按 `false` 读取。 |
 | `accounts.toml`、`metadata/projects.toml`、`metadata/tags.toml` | 账户及可选的项目、标签目录。项目以名称引用。加载旧账本时，codec 将旧项目 slug 映射到名称，可写加载会重写受影响的流水和项目文件。 |
 | `journals/YYYY-MM.toml` | 按业务日期分月存放交易和余额断言。日期是 TOML 原生日期，实体 ID 是整数，金额和分录表达式是字符串。分录可以带 `links`，磁盘中存储的标识不带界面的 `^` 前缀。 |
+| `budgets/envelopes.toml`、`budgets/allocations/YYYY.toml`、`budgets/settlements/YYYY.toml` | 预算配置、普通分配、按生效日分年的确认版本。核销引用持久交易 ID、业务分录序号和来源摘要。 |
 | `prices/YYYY.toml` | 按年存放展示用汇率和可选 `source`。 |
 | `.ledger-state/app.lock` | 可写 manager 生命周期内持有的进程间独占锁。 |
 

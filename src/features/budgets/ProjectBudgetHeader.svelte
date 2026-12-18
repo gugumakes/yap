@@ -1,231 +1,267 @@
 <script lang="ts">
   import type { ProjectBudgetSummaryDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import {
-    compareExact,
-    defaultDisplayDecimals,
-    divRoundHalfToEven,
-    formatAmountDisplay,
-    isNegativeWire,
-    isPositiveExact,
-    isZeroWire,
-    parseExactDecimal,
-    pow10,
-  } from '../../lib/decimal';
+  import { fmt, stamp } from './budgetSeries';
 
   let {
     project,
+    count,
+    folded,
+    selected,
     selectedCurrency,
     mutationsLocked,
+    onFold,
     onEditProject,
     onCloseProject,
     onReopenProject,
+    onNewEnvelope,
   }: {
-    project: ProjectBudgetSummaryDto;
+    project: ProjectBudgetSummaryDto | null;
+    count: number;
+    folded: boolean;
+    selected: boolean;
     selectedCurrency: string | null;
     mutationsLocked: boolean;
+    onFold: () => void;
     onEditProject: () => void;
     onCloseProject: () => void;
     onReopenProject: () => void;
+    onNewEnvelope: () => void;
   } = $props();
 
-  const visibleCurrencies = $derived(
-    selectedCurrency
-      ? project.currencies.filter((c) => c.currency === selectedCurrency)
-      : project.currencies,
+  const name = $derived(project?.name ?? 'General');
+  const currencies = $derived(
+    project?.currencies.filter((c) => !selectedCurrency || c.currency === selectedCurrency) ?? [],
+  );
+  const caps = $derived(currencies.filter((c) => c.capTarget !== null));
+  const dates = $derived(
+    [project?.startDate, project?.endDate]
+      .filter(Boolean)
+      .map((d) => stamp(d!, true))
+      .join(' – '),
   );
 
-  function fmt(amount: string, currency: string): string {
-    return formatAmountDisplay(amount, {
-      minDecimals: defaultDisplayDecimals(currency),
-    });
-  }
-
-  /**
-   * Pure BigInt percentage (0..100 clamped for bar width, plus exact integer pct) without JS floats.
-   */
-  function computeProgressPct(
-    numeratorWire: string,
-    denominatorWire: string | null,
-  ): {
-    barWidthPct: number;
-    exactPct: number | null;
-    exceeded: boolean;
-  } {
-    if (!denominatorWire) return { barWidthPct: 0, exactPct: null, exceeded: false };
-    const num = parseExactDecimal(numeratorWire);
-    const den = parseExactDecimal(denominatorWire);
-    if (!num || !den || !isPositiveExact(den)) {
-      return { barWidthPct: 0, exactPct: null, exceeded: false };
-    }
-    if (num.mantissa <= 0n) {
-      return { barWidthPct: 0, exactPct: 0, exceeded: false };
-    }
-    const exceeded = compareExact(num, den) > 0;
-    const scaledNum = num.mantissa * 100n * pow10(den.scale);
-    const scaledDen = den.mantissa * pow10(num.scale);
-    const pct = Number(divRoundHalfToEven(scaledNum, scaledDen));
-    return {
-      barWidthPct: Math.max(0, Math.min(100, pct)),
-      exactPct: pct,
-      exceeded,
-    };
-  }
+  let showSummary = $state(false);
 </script>
 
-<section
-  data-testid="project-budget-header"
-  class="rounded-[2px] border border-border border-t-2 border-t-ink bg-slip p-3.5"
->
-  <div class="flex flex-wrap items-start justify-between gap-3">
-    <div class="min-w-0">
-      <div class="flex flex-wrap items-center gap-2">
-        <Icon name="folder" size={14} class="text-ink-secondary" />
-        <h2 class="ink-display text-[16px] leading-tight text-ink">{project.name}</h2>
-        <span
-          class="num rounded-[1.5px] border px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] {project.status ===
-          'active'
-            ? 'border-positive/45 bg-positive-soft text-positive'
-            : 'border-border-strong bg-surface-subtle text-ink-muted'}"
+<div data-testid={project && selected ? 'project-budget-header' : undefined}>
+  <div class="heading">
+    <button
+      class="fold"
+      type="button"
+      data-testid={project ? `scope-project-${name}` : 'scope-general'}
+      aria-expanded={!folded}
+      onclick={onFold}
+    >
+      <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} />
+      <span>{name}</span><small>{count}</small>
+    </button>
+    {#if project && project.status !== 'active'}<small>{project.status}</small>{/if}
+    {#if dates}<small class="dates">{dates}</small>{/if}
+    <div class="actions">
+      {#if project}
+        <button
+          type="button"
+          class="square"
+          title="Project totals"
+          aria-label={`Project totals for ${name}`}
+          aria-expanded={showSummary}
+          onclick={() => (showSummary = !showSummary)}
         >
-          {project.status}
-        </span>
-        {#if project.startDate || project.endDate}
-          <span class="num text-[11px] text-ink-muted">
-            {project.startDate ?? 'Start'} to {project.endDate ?? 'Ongoing'}
-          </span>
+          <Icon name="scale" size={14} />
+        </button>
+        <button
+          type="button"
+          class="square"
+          title="Edit project and caps"
+          aria-label={`Edit ${name}`}
+          data-testid={selected ? 'edit-project-btn' : undefined}
+          disabled={mutationsLocked}
+          onclick={onEditProject}
+        >
+          <Icon name="edit" size={14} />
+        </button>
+        {#if project.status === 'active'}
+          <button
+            type="button"
+            class="square"
+            title="Close project"
+            aria-label={`Close ${name}`}
+            data-testid={selected ? 'close-project-btn' : undefined}
+            disabled={mutationsLocked}
+            onclick={onCloseProject}
+          >
+            <Icon name="check-circle" size={14} />
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="square"
+            title="Reopen project"
+            aria-label={`Reopen ${name}`}
+            data-testid={selected ? 'reopen-project-btn' : undefined}
+            disabled={mutationsLocked}
+            onclick={onReopenProject}
+          >
+            <Icon name="refresh" size={14} />
+          </button>
         {/if}
-      </div>
-      {#if project.description}
-        <p class="mt-1 text-[11.5px] text-ink-secondary">{project.description}</p>
       {/if}
-    </div>
-
-    <div class="flex flex-wrap items-center gap-1.5">
       <button
         type="button"
+        class="add"
+        aria-label={`Add envelope to ${name}`}
         disabled={mutationsLocked}
-        data-testid="edit-project-btn"
-        onclick={onEditProject}
-        class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+        onclick={onNewEnvelope}
       >
-        <Icon name="edit" size={11.5} />
-        <span>Edit &amp; Caps</span>
+        <Icon name="plus" size={15} /><span>Envelope</span>
       </button>
-
-      {#if project.status === 'active'}
-        <button
-          type="button"
-          disabled={mutationsLocked}
-          data-testid="close-project-btn"
-          onclick={onCloseProject}
-          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-border-strong bg-paper px-2.5 text-[11px] font-bold text-ink hover:border-ink hover:bg-surface-hover disabled:opacity-40"
-        >
-          <Icon name="check-circle" size={11.5} />
-          <span>Close Project</span>
-        </button>
-      {:else}
-        <button
-          type="button"
-          disabled={mutationsLocked}
-          data-testid="reopen-project-btn"
-          onclick={onReopenProject}
-          class="inline-flex h-[26px] items-center gap-1 rounded-[2px] border border-ink bg-ink px-2.5 text-[11px] font-bold text-slip hover:opacity-90 disabled:opacity-40"
-        >
-          <Icon name="refresh" size={11.5} />
-          <span>Reopen Project</span>
-        </button>
-      {/if}
     </div>
   </div>
-
-  {#if visibleCurrencies.length > 0}
-    <div
-      class="mt-3 grid grid-cols-1 gap-2.5 border-t border-dashed border-border pt-3 lg:grid-cols-2"
-    >
-      {#each visibleCurrencies as summary (summary.currency)}
-        {@const capProg = computeProgressPct(summary.assignedTotal, summary.capTarget)}
-        {@const spentProg = computeProgressPct(summary.activityTotal, summary.assignedTotal)}
-        <div
-          data-testid={`project-cap-card-${summary.currency}`}
-          class="rounded-[2px] border border-border bg-paper p-2.5"
-        >
-          <div class="flex items-center justify-between gap-2 text-[11px]">
-            <span class="num font-bold uppercase tracking-[0.06em] text-ink">
-              {summary.currency} Project Rollup
-            </span>
-            <span
-              class="num font-bold {isNegativeWire(summary.availableTotal)
-                ? 'text-negative'
-                : 'text-positive'}"
-            >
-              Available: {fmt(summary.availableTotal, summary.currency)}
-              {summary.currency}
-            </span>
-          </div>
-
-          {#if summary.capTarget !== null}
-            <div class="mt-2">
-              <div class="flex items-center justify-between text-[10.5px]">
-                <span class="text-ink-secondary">Assigned vs Cap Target</span>
-                <span class="num {capProg.exceeded ? 'font-bold text-warning' : 'text-ink'}">
-                  {fmt(summary.assignedTotal, summary.currency)} / {fmt(
-                    summary.capTarget,
-                    summary.currency,
-                  )}
-                  {#if capProg.exactPct !== null}
-                    ({capProg.exactPct}%)
-                  {/if}
-                </span>
-              </div>
-              <div class="mt-1 h-[5px] w-full overflow-hidden rounded-[1px] bg-surface-subtle">
-                <div
-                  class="h-full {capProg.exceeded ? 'bg-warning' : 'bg-accent'}"
-                  style={`width: ${capProg.barWidthPct}%;`}
-                ></div>
-              </div>
-            </div>
-          {/if}
-
-          <div class="mt-2">
-            <div class="flex items-center justify-between text-[10.5px]">
-              <span class="text-ink-secondary">Spent vs Assigned</span>
-              <span class="num {spentProg.exceeded ? 'font-bold text-negative' : 'text-ink'}">
-                {fmt(summary.activityTotal, summary.currency)} / {fmt(
-                  summary.assignedTotal,
-                  summary.currency,
-                )}
-                {#if spentProg.exactPct !== null}
-                  ({spentProg.exactPct}%)
-                {/if}
-              </span>
-            </div>
-            <div class="mt-1 h-[5px] w-full overflow-hidden rounded-[1px] bg-surface-subtle">
-              <div
-                class="h-full {spentProg.exceeded ? 'bg-negative' : 'bg-positive'}"
-                style={`width: ${spentProg.barWidthPct}%;`}
-              ></div>
-            </div>
-          </div>
-
-          {#if !isZeroWire(summary.scheduledTotal) || !isZeroWire(summary.unbudgetedOutflowTotal)}
-            <div class="mt-1.5 flex flex-wrap items-center gap-3 text-[10px] text-ink-muted">
-              {#if !isZeroWire(summary.scheduledTotal)}
-                <span class="num">
-                  Scheduled: {fmt(summary.scheduledTotal, summary.currency)}
-                  {summary.currency}
-                </span>
-              {/if}
-              {#if !isZeroWire(summary.unbudgetedOutflowTotal)}
-                <span class="num font-bold text-warning">
-                  Unbudgeted: {fmt(summary.unbudgetedOutflowTotal, summary.currency)}
-                  {summary.currency}
-                </span>
-              {/if}
-            </div>
-          {/if}
+  {#if showSummary && project}
+    <div class="summary">
+      {#if project.description}<p>{project.description}</p>{/if}
+      {#each currencies as c (c.currency)}
+        <div class="totals" data-testid={`project-cap-card-${c.currency}`}>
+          <b>{c.currency}</b>
+          <span>Assigned {fmt(c.assignedTotal, c.currency)}</span>
+          <span>Spent {fmt(c.activityTotal, c.currency)}</span>
+          <span>Reserved {fmt(c.reservedTotal, c.currency)}</span>
+          <span>Available {fmt(c.availableTotal, c.currency)}</span>
+          <span>Scheduled {fmt(c.scheduledTotal, c.currency)}</span>
         </div>
+      {:else}
+        <p>No budget activity.</p>
       {/each}
     </div>
   {/if}
-</section>
+  {#if !folded && caps.length}
+    <div class="caps">
+      Assigned / cap
+      {#each caps as c (c.currency)}
+        <span>{c.currency} {fmt(c.assignedTotal, c.currency)} / {fmt(c.capTarget, c.currency)}</span
+        >
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .heading,
+  .actions,
+  button,
+  .caps,
+  .totals {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .heading {
+    min-height: 46px;
+  }
+  button {
+    cursor: pointer;
+    min-height: 28px;
+    gap: 7px;
+    font-weight: bold;
+  }
+  button:is(:hover, :focus-visible),
+  button[aria-expanded='true'].square {
+    color: var(--accent-primary);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .fold {
+    min-width: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    font-size: 17px;
+  }
+  small,
+  .caps,
+  .summary {
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .fold small {
+    margin: 2px 0 0 2px;
+  }
+  .actions {
+    margin-left: auto;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+  .square {
+    color: var(--text-muted);
+    justify-content: center;
+    width: 26px;
+  }
+  .add {
+    margin-left: 6px;
+    gap: 4px;
+    color: var(--accent-primary);
+    font-size: 12.5px;
+  }
+  .add:hover {
+    text-decoration: underline;
+  }
+  .summary,
+  .caps {
+    margin: -4px 0 12px 19px;
+    overflow-wrap: anywhere;
+  }
+  .caps,
+  .totals {
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+  .summary {
+    padding: 8px 10px;
+    border-left: 2px solid var(--border-strong);
+    background: var(--bg-slip);
+  }
+  @media (max-width: 1199px) {
+    .heading {
+      gap: 8px;
+    }
+    .dates {
+      font-size: 11px;
+    }
+    .fold {
+      font-size: 15px;
+    }
+    .add {
+      min-width: 26px;
+      justify-content: center;
+    }
+    .add span {
+      display: none;
+    }
+  }
+  @media (max-width: 960px) {
+    .dates {
+      display: none;
+    }
+  }
+  @media (max-width: 740px) {
+    .heading {
+      gap: 5px;
+      flex-wrap: wrap;
+      padding-block: 3px;
+    }
+    button {
+      min-height: 44px;
+    }
+    .actions {
+      gap: 0;
+    }
+    .square,
+    .add {
+      width: 40px;
+      margin-left: 0;
+    }
+  }
+</style>

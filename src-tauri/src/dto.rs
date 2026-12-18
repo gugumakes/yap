@@ -518,6 +518,7 @@ pub struct AutocompleteCatalogDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSummaryDto {
+    pub has_budget_resolutions: bool,
     pub workspace_path: String,
     pub display_currency: String,
     pub snapshot_version: u64,
@@ -766,11 +767,9 @@ pub struct UnbudgetedOutflowItemDto {
 pub struct CurrencyBudgetPoolDto {
     pub currency: String,
     pub cash_pool: WireDecimal,
-    pub assigned_available_total: WireDecimal,
+    pub reserved_total: WireDecimal,
     pub ready_to_assign: WireDecimal,
-    pub overspent_total: WireDecimal,
-    pub safe_to_assign: WireDecimal,
-    pub swept_back_total: WireDecimal,
+    pub is_complete: bool,
     pub unbudgeted_outflow_total: WireDecimal,
     pub unbudgeted_items: Vec<UnbudgetedOutflowItemDto>,
 }
@@ -778,6 +777,13 @@ pub struct CurrencyBudgetPoolDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetEnvelopeEvaluationDto {
+    pub reserved: WireDecimal,
+    pub true_balances: Vec<ledger_core::budget::TrueBalance>,
+    pub confirmed_spent: WireDecimal,
+    pub show_assigned: WireDecimal,
+    pub is_complete: bool,
+    pub pending_counts: BTreeMap<String, u32>,
+    pub sweepable: WireDecimal,
     pub id: EntityIdDto,
     pub name: String,
     pub project: Option<String>,
@@ -786,7 +792,6 @@ pub struct BudgetEnvelopeEvaluationDto {
     pub match_all_outflows: bool,
     pub cadence: BudgetCadence,
     pub target: WireDecimal,
-    pub rollover: bool,
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<IsoDate>,
@@ -794,26 +799,27 @@ pub struct BudgetEnvelopeEvaluationDto {
     pub period_end: Option<IsoDate>,
     pub carryover_in: WireDecimal,
     pub period_assigned: WireDecimal,
-    pub period_activity: WireDecimal,
+    pub period_activity: Option<WireDecimal>,
     pub period_activity_tx_ids: Vec<EntityIdDto>,
     pub cumulative_assigned: WireDecimal,
-    pub cumulative_activity: WireDecimal,
-    pub swept_back: WireDecimal,
+    pub cumulative_activity: Option<WireDecimal>,
     pub scheduled_in_period: WireDecimal,
-    pub available: WireDecimal,
+    pub available: Option<WireDecimal>,
     pub underfunded: WireDecimal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectBudgetCurrencySummaryDto {
+    pub reserved_total: WireDecimal,
+    pub is_complete: bool,
     pub currency: String,
     pub cap_target: Option<WireDecimal>,
     pub envelopes_target_total: WireDecimal,
     pub assigned_total: WireDecimal,
-    pub activity_total: WireDecimal,
+    pub activity_total: Option<WireDecimal>,
     pub scheduled_total: WireDecimal,
-    pub available_total: WireDecimal,
+    pub available_total: Option<WireDecimal>,
     pub unbudgeted_outflow_total: WireDecimal,
 }
 
@@ -831,6 +837,7 @@ pub struct ProjectBudgetSummaryDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetOverviewDto {
+    pub pending_counts: BTreeMap<String, u32>,
     pub snapshot_version: u64,
     pub as_of_date: IsoDate,
     pub budget_start_date: Option<IsoDate>,
@@ -921,4 +928,56 @@ mod tests {
         let typo_proj_caps = r#"{"project":{"name":"Trip","status":"active"},"budgetCaps":[]}"#;
         assert!(serde_json::from_str::<UpsertProjectWithCapsInputDto>(typo_proj_caps).is_err());
     }
+}
+
+#[derive(Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolutionFilter {
+    pub pending: Option<bool>,
+    pub history_envelope_ids: Option<Vec<EntityIdDto>>,
+    pub refund_for: Option<EntityIdDto>,
+    pub as_of_date: IsoDate,
+    pub envelope_id: Option<EntityIdDto>,
+    pub transaction_id: Option<EntityIdDto>,
+    pub status: Option<String>,
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
+}
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolutionPage {
+    pub memos: BTreeMap<EntityIdDto, String>,
+    pub matched_total: usize,
+    pub pending_count: usize,
+    pub snapshot_version: u64,
+    pub as_of_date: IsoDate,
+    pub total: usize,
+    pub items: Vec<ledger_core::budget::ResolutionItem>,
+}
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetPreview {
+    pub snapshot_version: u64,
+    pub as_of_date: IsoDate,
+    pub before: BudgetOverviewDto,
+    pub after: BudgetOverviewDto,
+    pub affected: Vec<EntityIdDto>,
+}
+#[derive(Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BudgetImpact {
+    pub expected_version: u64,
+    pub as_of_date: IsoDate,
+    pub kind: String,
+    pub payload: ImpactPayload,
+}
+#[derive(Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImpactPayload {
+    pub delete_id: Option<EntityIdDto>,
+    pub allocation: Option<RawBudgetAllocation>,
+    pub envelope: Option<RawBudgetEnvelope>,
+    pub transaction: Option<RawTransaction>,
+    pub start_date: Option<IsoDate>,
+    pub updates: Option<Vec<AccountOnBudgetUpdateDto>>,
 }

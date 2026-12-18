@@ -172,7 +172,7 @@ fn run_synthetic_benchmark(label: &str, years: u32, total_txs: usize, seed: u64)
     let mut e2e_save_ms = Vec::with_capacity(5);
     for i in 0..5u32 {
         let t0 = Instant::now();
-        mgr.upsert_transaction(RawTransaction {
+        mgr.upsert_transaction(mgr.version(), RawTransaction {
             id: EntityId::UNASSIGNED,
             date: NaiveDate::from_ymd_opt(2025, 12, 29).unwrap(),
             status: TransactionStatus::Cleared,

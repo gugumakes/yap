@@ -91,7 +91,7 @@
   class="rounded-[3px] border border-dashed border-border bg-paper px-2.5 py-2"
   data-testid={`fx-history-chart-${history.baseCurrency}`}
 >
-  <div class="mb-1 flex flex-wrap items-center justify-between gap-1.5 text-[9.5px]">
+  <div class="mb-1 flex flex-wrap items-center justify-between gap-1.5 text-caption">
     <span class="num font-bold uppercase tracking-[0.06em] text-ink">
       1 {history.baseCurrency} → {history.displayCurrency}
     </span>
@@ -114,7 +114,7 @@
   </div>
 
   {#if !geom}
-    <div class="py-4 text-center text-[10.5px] text-ink-muted">
+    <div class="py-4 text-center text-note text-ink-muted">
       No local FX quotes on or before {history.asOfDate}.
     </div>
   {:else}
@@ -141,7 +141,7 @@
           y={g.y + 3}
           text-anchor="end"
           fill="var(--text-muted)"
-          font-size="9.5"
+          font-size="var(--text-caption)"
           class="num"
         >
           {g.label}
@@ -209,7 +209,7 @@
         y={geom.H - 4}
         text-anchor="start"
         fill="var(--text-muted)"
-        font-size="9.5"
+        font-size="var(--text-caption)"
         class="num"
       >
         {geom.firstDate}
@@ -220,7 +220,7 @@
           y={geom.H - 4}
           text-anchor="end"
           fill="var(--text-muted)"
-          font-size="9.5"
+          font-size="var(--text-caption)"
           class="num"
         >
           {geom.lastDate}

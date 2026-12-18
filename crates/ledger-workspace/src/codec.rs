@@ -1401,7 +1401,6 @@ pub fn parse_budget_envelopes_file(content: &str) -> WorkspaceResult<BudgetEnvel
                 "match_all_outflows",
                 "cadence",
                 "target",
-                "rollover",
                 "archived",
                 "archived_at",
             ],
@@ -1418,7 +1417,6 @@ pub fn parse_budget_envelopes_file(content: &str) -> WorkspaceResult<BudgetEnvel
             match_all_outflows: opt_bool(tbl, "match_all_outflows", BUDGET_ENVELOPES_TOML, &ctx)?,
             cadence: parse_budget_cadence(tbl, BUDGET_ENVELOPES_TOML, &ctx)?,
             target: req_exact_decimal(tbl, "target", BUDGET_ENVELOPES_TOML, &ctx)?,
-            rollover: opt_bool_default(tbl, "rollover", true, BUDGET_ENVELOPES_TOML, &ctx)?,
             archived: opt_bool(tbl, "archived", BUDGET_ENVELOPES_TOML, &ctx)?,
             archived_at: opt_date(tbl, "archived_at", BUDGET_ENVELOPES_TOML, &ctx)?,
         };
@@ -1895,7 +1893,6 @@ pub(crate) fn format_budget_envelopes_slices(
         }
         let _ = writeln!(out, "cadence = {}", format_budget_cadence_inline(&env.cadence));
         let _ = writeln!(out, "target = {}", escape_toml_str(&env.target.to_string()));
-        let _ = writeln!(out, "rollover = {}", env.rollover);
         if env.archived {
             out.push_str("archived = true\n");
             if let Some(ad) = env.archived_at {
@@ -2021,7 +2018,29 @@ pub fn discover_canonical_prices(workspace_root: &Path) -> WorkspaceResult<Vec<S
 
 /// Discover canonical annual budget allocation files (`budgets/allocations/YYYY.toml`) on disk.
 /// Any file not strictly matching `YYYY.toml` is ignored. Symlinked `budgets/` or `budgets/allocations/` is rejected.
-pub fn discover_canonical_budget_allocations(workspace_root: &Path) -> WorkspaceResult<Vec<String>> {
+pub fn discover_canonical_budget_allocations(
+    workspace_root: &Path,
+) -> WorkspaceResult<Vec<String>> {
+    discover_budget_years(
+        workspace_root,
+        "allocations",
+        parse_canonical_budget_allocations_year,
+    )
+}
+pub fn discover_canonical_budget_settlements(
+    workspace_root: &Path,
+) -> WorkspaceResult<Vec<String>> {
+    discover_budget_years(
+        workspace_root,
+        "settlements",
+        crate::schema::parse_canonical_budget_settlements_year,
+    )
+}
+fn discover_budget_years(
+    workspace_root: &Path,
+    folder: &str,
+    parse: fn(&str) -> Option<i32>,
+) -> WorkspaceResult<Vec<String>> {
     let budgets_dir = workspace_root.join("budgets");
     match fs::symlink_metadata(&budgets_dir) {
         Ok(meta) if meta.file_type().is_symlink() => {
@@ -2036,12 +2055,12 @@ pub fn discover_canonical_budget_allocations(workspace_root: &Path) -> Workspace
         Err(e) => return Err(WorkspaceError::io(&budgets_dir, e)),
     }
 
-    let allocs_dir = budgets_dir.join("allocations");
+    let allocs_dir = budgets_dir.join(folder);
     match fs::symlink_metadata(&allocs_dir) {
         Ok(meta) if meta.file_type().is_symlink() => {
             return Err(WorkspaceError::UnsafePath {
-                path: "budgets/allocations".to_string(),
-                reason: "symlinked `budgets/allocations/` directory is forbidden".to_string(),
+                path: format!("budgets/{folder}"),
+                reason: format!("symlinked budgets/{folder} directory is forbidden"),
             });
         }
         Ok(meta) if !meta.is_dir() => return Ok(Vec::new()),
@@ -2061,8 +2080,8 @@ pub fn discover_canonical_budget_allocations(workspace_root: &Path) -> Workspace
         let entry = entry_res.map_err(|e| WorkspaceError::io(&allocs_dir, e))?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        let rel = format!("budgets/allocations/{name_str}");
-        if parse_canonical_budget_allocations_year(&rel).is_none() {
+        let rel = format!("budgets/{folder}/{name_str}");
+        if parse(&rel).is_none() {
             continue;
         }
         paths.push(rel);
@@ -2265,6 +2284,21 @@ pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspace
         budget_allocations.append(&mut af.allocations);
     }
 
+    let mut budget_resolutions = Vec::new();
+    let mut dirty_budget_settlements = BTreeSet::new();
+    for rel in discover_canonical_budget_settlements(workspace_root)? {
+        let path = resolve_contained_path(workspace_root, &rel, Some("budgets/settlements/"))?;
+        let bytes = fs::read(&path).map_err(|e| WorkspaceError::io(&path, e))?;
+        file_hashes.insert(rel.clone(), sha256_bytes(&bytes));
+        for record in parse_budget_settlements_file(&bytes, &rel)? {
+            let dest = crate::schema::budget_settlements_rel_path_for_date(record.date);
+            if dest != rel {
+                dirty_budget_settlements.insert(rel.clone());
+                dirty_budget_settlements.insert(dest);
+            }
+            budget_resolutions.push(record);
+        }
+    }
     Ok(RawWorkspaceData {
         config,
         data: LedgerData {
@@ -2278,12 +2312,14 @@ pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspace
             budget_project_caps: envelopes_file.project_caps,
             budget_envelopes: envelopes_file.envelopes,
             budget_allocations,
+            budget_resolutions,
         },
         file_hashes,
         rewrite_projects: !legacy_project_names.is_empty(),
         dirty_journals,
         dirty_prices,
         dirty_budget_allocations,
+        dirty_budget_settlements,
         misplaced_entity_files,
         misplaced_price_files,
         misplaced_allocation_files,
@@ -2324,6 +2360,13 @@ pub fn compute_managed_file_hashes(
             hashes.insert(rel, h);
         }
     }
+    for rel in discover_canonical_budget_settlements(workspace_root)? {
+        let p = resolve_contained_path(workspace_root, &rel, Some("budgets/settlements/"))?;
+        if let Some(h) = crate::atomic::sha256_file(&p)? {
+            hashes.insert(rel, h);
+        }
+    }
+
     for rel in discover_canonical_budget_allocations(workspace_root)? {
         let p = resolve_contained_path(workspace_root, &rel, Some("budgets/allocations/"))?;
         if let Some(h) = crate::atomic::sha256_file(&p)? {
@@ -2332,4 +2375,71 @@ pub fn compute_managed_file_hashes(
     }
 
     Ok(hashes)
+}
+
+use crate::schema::{
+    budget_settlements_rel_path_for_date, BudgetSettlementsFile, SettlementRecord,
+};
+use ledger_core::budget::RawBudgetResolution;
+pub fn parse_budget_settlements_file(
+    bytes: &[u8],
+    rel: &str,
+) -> WorkspaceResult<Vec<RawBudgetResolution>> {
+    let invalid = |message: String| WorkspaceError::SchemaValidation {
+        file: rel.into(),
+        message,
+    };
+    let s = std::str::from_utf8(bytes).map_err(|e| invalid(e.to_string()))?;
+    let file: BudgetSettlementsFile = toml::from_str(s).map_err(|e| invalid(e.to_string()))?;
+    if file.schema_version != CURRENT_SCHEMA_VERSION {
+        return Err(invalid("invalid schema_version".into()));
+    }
+    let mut rows = vec![];
+    for r in file.resolution {
+        rows.push(RawBudgetResolution {
+            id: r.id,
+            transaction_id: r.transaction_id,
+            source_hash: r.source_hash,
+            date: r
+                .date
+                .to_string()
+                .parse()
+                .map_err(|_| invalid("invalid date".into()))?,
+            parts: r.part.into_iter().map(Into::into).collect(),
+        });
+    }
+    ledger_core::budget::validate_resolutions(&rows).map_err(invalid)?;
+    Ok(rows)
+}
+pub fn format_budget_settlements_file(
+    records: &[RawBudgetResolution],
+    rel: &str,
+) -> WorkspaceResult<Vec<u8>> {
+    let mut rows: Vec<_> = records
+        .iter()
+        .filter(|r| budget_settlements_rel_path_for_date(r.date) == rel)
+        .collect();
+    rows.sort_by_key(|r| (r.date, r.id));
+    let resolution = rows
+        .into_iter()
+        .map(|r| SettlementRecord {
+            id: r.id,
+            transaction_id: r.transaction_id,
+            source_hash: r.source_hash.clone(),
+            date: r
+                .date
+                .to_string()
+                .parse::<toml::value::Datetime>()
+                .expect("validated ISO date")
+                .date
+                .unwrap(),
+            part: r.parts.iter().cloned().map(Into::into).collect(),
+        })
+        .collect();
+    toml::to_string_pretty(&BudgetSettlementsFile {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        resolution,
+    })
+    .map(String::into_bytes)
+    .map_err(|e| WorkspaceError::ValidationFailed(e.to_string()))
 }

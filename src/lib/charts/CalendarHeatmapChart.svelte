@@ -213,7 +213,7 @@
         x={grid.padL + ml.col * grid.step}
         y={11}
         fill="var(--text-muted)"
-        font-size="9.5"
+        font-size="var(--text-caption)"
         class="num"
       >
         {ml.label}
@@ -227,7 +227,7 @@
         y={grid.padT + wd.row * grid.step + grid.cellSize * 0.78}
         text-anchor="end"
         fill="var(--text-muted)"
-        font-size="9.5"
+        font-size="var(--text-caption)"
         class="num"
       >
         {wd.label}
@@ -314,7 +314,7 @@
   </svg>
 
   <!-- 5-Level Ink Density Key -->
-  <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-ink-muted">
+  <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-caption text-ink-muted">
     <span>Click any active date to view that day's journal entries.</span>
     <div class="num flex items-center gap-1.5">
       <span>Less</span>

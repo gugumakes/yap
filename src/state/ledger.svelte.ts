@@ -1,3 +1,9 @@
+import type {
+  BudgetImpact,
+  BudgetPreview,
+  ResolutionFilter,
+  ResolutionRequest,
+} from '../api/types';
 import { getLedgerClient, setDemoHealthMode } from '../api/client';
 import type { DemoHealthMode } from '../api/mockBackend';
 import {
@@ -2958,16 +2964,62 @@ export class LedgerStore {
       this.requestRefreshForVersion(res.snapshotVersion, refreshFailurePrefix);
       return true;
     } catch (err) {
-      this.pushToast('error', this.errMsg(err));
+      const message = this.errMsg(err);
+      if (message !== 'Change cancelled') this.pushToast('error', message);
+      if (/STALE_SNAPSHOT|SOURCE_CHANGED/.test(message)) void this.refreshBudgetOverview();
       this.busy = false;
       return false;
     }
   }
 
+  budgetImpact = $state.raw<BudgetPreview | null>(null);
+  private acceptImpact: ((answer: boolean) => void) | null = null;
+  finishBudgetImpact(answer: boolean) {
+    const accept = this.acceptImpact;
+    this.acceptImpact = null;
+    this.budgetImpact = null;
+    accept?.(answer);
+  }
+  private mutationVersion(snapshot: { snapshotVersion: number } | null = this.summary) {
+    if (!snapshot) throw Error('STALE_SNAPSHOT Load the workspace before saving');
+    return snapshot.snapshotVersion;
+  }
+
+  private async reviewBudgetChange(
+    kind: BudgetImpact['kind'],
+    payload: BudgetImpact['payload'],
+    expectedVersion: number,
+  ) {
+    if (kind === 'transaction') {
+      const id = payload.transaction?.id ?? payload.deleteId;
+      if (!id) return;
+      const page = await this.api.getBudgetResolutionItems({
+        asOfDate: todayIso(),
+        transactionId: id,
+        limit: 1,
+      });
+      if (!page.items[0]?.history.length) return;
+    }
+    const result = await this.api.previewBudgetImpact({
+      kind,
+      payload,
+      expectedVersion,
+      asOfDate: todayIso(),
+    });
+    if (!result.affected.length) return;
+    if (this.budgetImpact) throw Error('Another change is being reviewed');
+    this.budgetImpact = result;
+    const accepted = await new Promise<boolean>((resolve) => (this.acceptImpact = resolve));
+    if (!accepted) throw Error('Change cancelled');
+  }
+
   saveTransaction(input: UpsertTransactionInput): Promise<boolean> {
     return this.runMutation(
       async () => {
-        const res = await this.api.upsertTransaction(input);
+        const version = this.mutationVersion();
+        if (this.summary?.hasBudgetResolutions && input.id)
+          await this.reviewBudgetChange('transaction', { transaction: input }, version);
+        const res = await this.api.upsertTransaction(input, version);
         this.lastSavedEntityId = res.entityId ?? input.id;
         return res;
       },
@@ -2983,7 +3035,14 @@ export class LedgerStore {
   ): Promise<boolean> {
     return this.runMutation(
       async () => {
-        const res = await this.api.createTransactionsBatch(input);
+        const version = this.mutationVersion();
+        if (this.summary?.hasBudgetResolutions && input.sourceTxUpdate)
+          await this.reviewBudgetChange(
+            'transaction',
+            { transaction: input.sourceTxUpdate },
+            version,
+          );
+        const res = await this.api.createTransactionsBatch(input, version);
         this.lastSavedEntityId = res.entityIds[0] ?? null;
         return res;
       },
@@ -2999,7 +3058,12 @@ export class LedgerStore {
 
   async removeTransaction(id: EntityId): Promise<void> {
     await this.runMutation(
-      () => this.api.deleteTransaction(id),
+      async () => {
+        const version = this.mutationVersion();
+        if (this.summary?.hasBudgetResolutions)
+          await this.reviewBudgetChange('transaction', { deleteId: id }, version);
+        return this.api.deleteTransaction(id, version);
+      },
       'info',
       () => 'Transaction deleted',
       'Transaction deleted, but view refresh failed',
@@ -3380,7 +3444,58 @@ export class LedgerStore {
 
   // ---- Zero-Based Multi-Currency Budgets & Project Lifecycle ----
 
+  private detailRequest = 0;
+  private previewRequest = 0;
+  async budgetPayments(filter: ResolutionFilter) {
+    const request = ++this.detailRequest;
+    const page = await this.api.getBudgetResolutionItems(filter);
+    if (
+      request !== this.detailRequest ||
+      page.snapshotVersion !== this.budgetOverview?.snapshotVersion ||
+      page.asOfDate !== this.budgetAsOfDate
+    )
+      throw Error('STALE_SNAPSHOT Refresh payments');
+    return page;
+  }
+  async previewSettlement(input: ResolutionRequest) {
+    const request = ++this.previewRequest;
+    const result = await this.api.previewBudgetResolution(input);
+    if (
+      request !== this.previewRequest ||
+      result.snapshotVersion !== this.budgetOverview?.snapshotVersion ||
+      input.asOfDate !== this.budgetAsOfDate
+    )
+      throw Error('STALE_SNAPSHOT Refresh payments');
+    return result;
+  }
+  cancelSettlement() {
+    this.previewRequest++;
+    this.detailRequest++;
+  }
+  async applySettlement(input: ResolutionRequest) {
+    if (
+      this.busy ||
+      this.budgetSnapshotStale ||
+      this.isMutationsLocked ||
+      this.budgetOverview?.snapshotVersion !== input.expectedVersion
+    )
+      return false;
+    return this.runMutation(
+      () => this.api.applyBudgetResolution(input),
+      'success',
+      () => 'Budget payments updated',
+      'Payment saved, refresh failed',
+    );
+  }
+  async openBudgetTransaction(id: number) {
+    await this.drillToTransactions({
+      ...EMPTY_REGISTER_FILTER,
+      txIds: [id],
+      dateTo: this.budgetAsOfDate,
+    });
+  }
   private markBudgetStale(): void {
+    this.cancelSettlement();
     this.budgetGen++;
     this.budgetLoading = false;
     this.budgetStale = true;
@@ -3531,7 +3646,11 @@ export class LedgerStore {
       sweepRemainingBalances: Boolean(input.sweepRemainingBalances),
     };
     return this.runMutation(
-      () => this.api.closeProject(cleanInput),
+      () =>
+        this.api.closeProject(
+          cleanInput,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
+        ),
       'success',
       () =>
         cleanInput.status === 'archived'
@@ -3561,7 +3680,16 @@ export class LedgerStore {
     budgetStartDate?: IsoDate | null,
   ): Promise<boolean> {
     return this.runMutation(
-      () => this.api.setAccountsOnBudget(updates, budgetStartDate),
+      async () => {
+        const version = this.mutationVersion(this.budgetOverview ?? this.summary);
+        if (this.summary?.hasBudgetResolutions)
+          await this.reviewBudgetChange(
+            'accounts',
+            { updates, startDate: budgetStartDate },
+            version,
+          );
+        return this.api.setAccountsOnBudget(updates, budgetStartDate, version);
+      },
       'success',
       () =>
         updates.length === 1
@@ -3574,7 +3702,12 @@ export class LedgerStore {
   setBudgetStartDate(startDate: IsoDate | null): Promise<boolean> {
     const norm = startDate?.trim() || null;
     return this.runMutation(
-      () => this.api.setBudgetStartDate(norm),
+      async () => {
+        const version = this.mutationVersion(this.budgetOverview ?? this.summary);
+        if (this.summary?.hasBudgetResolutions)
+          await this.reviewBudgetChange('startDate', { startDate: norm }, version);
+        return this.api.setBudgetStartDate(norm, version);
+      },
       'success',
       () => (norm ? `Budget start date set to ${norm}` : 'Cleared budget start date (all history)'),
       'Budget start date saved, but view refresh failed',
@@ -3610,12 +3743,16 @@ export class LedgerStore {
               anchor: input.cadence.anchor,
             },
       target: input.target,
-      rollover: Boolean(input.rollover),
       archived,
       ...(archivedAt !== null ? { archivedAt } : {}),
     };
     return this.runMutation(
-      () => this.api.upsertBudgetEnvelope(cleanInput),
+      async () => {
+        const version = this.mutationVersion(this.budgetOverview ?? this.summary);
+        if (this.summary?.hasBudgetResolutions)
+          await this.reviewBudgetChange('envelope', { envelope: cleanInput }, version);
+        return this.api.upsertBudgetEnvelope(cleanInput, version);
+      },
       'success',
       () =>
         successMessage ??
@@ -3626,7 +3763,11 @@ export class LedgerStore {
 
   deleteBudgetEnvelope(id: EntityId, name?: string): Promise<boolean> {
     return this.runMutation(
-      () => this.api.deleteBudgetEnvelope(id),
+      () =>
+        this.api.deleteBudgetEnvelope(
+          id,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
+        ),
       'info',
       () => (name ? `Deleted envelope ${name}` : 'Deleted budget envelope'),
       'Budget envelope deleted, but view refresh failed',
@@ -3644,7 +3785,6 @@ export class LedgerStore {
       | 'matchAllOutflows'
       | 'cadence'
       | 'target'
-      | 'rollover'
       | 'archivedAt'
     >,
     archived = true,
@@ -3660,7 +3800,6 @@ export class LedgerStore {
         matchAllOutflows: env.matchAllOutflows,
         cadence: env.cadence,
         target: env.target,
-        rollover: env.rollover,
         archived,
         archivedAt: archived ? (env.archivedAt ?? defaultArchiveDate) : null,
       },
@@ -3706,7 +3845,11 @@ export class LedgerStore {
       memo: input.memo ?? null,
     };
     return this.runMutation(
-      () => this.api.upsertBudgetAllocation(cleanInput),
+      () =>
+        this.api.upsertBudgetAllocation(
+          cleanInput,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
+        ),
       'success',
       () =>
         successMessage ?? (isUpdate ? 'Budget allocation updated' : 'Budget allocation recorded'),
@@ -3716,7 +3859,11 @@ export class LedgerStore {
 
   deleteBudgetAllocation(id: EntityId): Promise<boolean> {
     return this.runMutation(
-      () => this.api.deleteBudgetAllocation(id),
+      () =>
+        this.api.deleteBudgetAllocation(
+          id,
+          this.mutationVersion(this.budgetOverview ?? this.summary),
+        ),
       'info',
       () => 'Budget allocation deleted',
       'Budget allocation deleted, but view refresh failed',
@@ -3738,10 +3885,13 @@ export class LedgerStore {
     }));
     return this.runMutation(
       () =>
-        this.api.createBudgetAllocationsBatch({
-          allocations: cleanAllocations,
-          description: description ?? null,
-        }),
+        this.api.createBudgetAllocationsBatch(
+          {
+            allocations: cleanAllocations,
+            description: description ?? null,
+          },
+          this.mutationVersion(this.budgetOverview ?? this.summary),
+        ),
       'success',
       (res) =>
         description ??

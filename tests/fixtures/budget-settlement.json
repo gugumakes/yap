@@ -1,0 +1,203 @@
+{
+  "today": "2026-12-13",
+  "currencies": [
+    "AUD",
+    "CNY"
+  ],
+  "sourceHash": "8598e7d6dc1e6efb063f5b4acdadfb4cc5f2e39cbe2edc5ec86396c773406703",
+  "opening": [
+    "100",
+    "200"
+  ],
+  "cases": [
+    {
+      "id": "F01",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "40",
+      "expenseCurrency": "CNY",
+      "assigned": "100",
+      "direct": "10",
+      "value": "40",
+      "before": "50",
+      "reserved": "50",
+      "ready": [
+        "90",
+        "140"
+      ]
+    },
+    {
+      "id": "F02",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "10",
+      "expenseCurrency": "AUD",
+      "assigned": "100",
+      "direct": "0",
+      "value": "45",
+      "before": "100",
+      "reserved": "55",
+      "ready": [
+        "90",
+        "145"
+      ]
+    },
+    {
+      "id": "F03",
+      "paid": "40",
+      "paidCurrency": "CNY",
+      "expense": "10",
+      "expenseCurrency": "AUD",
+      "assigned": "100",
+      "direct": "0",
+      "value": "40",
+      "before": "60",
+      "reserved": "60",
+      "ready": [
+        "100",
+        "100"
+      ]
+    },
+    {
+      "id": "F04",
+      "payments": [
+        "5",
+        "25"
+      ],
+      "expenses": [
+        "25",
+        "25"
+      ],
+      "status": "needsSplit"
+    },
+    {
+      "id": "F05",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "40",
+      "expenseCurrency": "CNY",
+      "assigned": "40",
+      "direct": "0",
+      "value": "40",
+      "before": "0",
+      "reserved": "0",
+      "ready": [
+        "-10",
+        "200"
+      ]
+    },
+    {
+      "id": "F06",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "40",
+      "expenseCurrency": "CNY",
+      "assigned": "100",
+      "direct": "90",
+      "value": "40",
+      "before": "0",
+      "reserved": "0",
+      "ready": [
+        "90",
+        "110"
+      ]
+    },
+    {
+      "id": "F07",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "40",
+      "expenseCurrency": "CNY",
+      "assigned": "100",
+      "direct": "0",
+      "value": "40",
+      "before": "60",
+      "reserved": "60",
+      "ready": [
+        "90",
+        "140"
+      ]
+    },
+    {
+      "id": "F08",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "40",
+      "expenseCurrency": "CNY",
+      "assigned": "100",
+      "direct": "0",
+      "value": "40",
+      "before": "60",
+      "reserved": "60",
+      "ready": [
+        "90",
+        "140"
+      ]
+    },
+    {
+      "id": "F09",
+      "paid": "0.000000000000000001",
+      "paidCurrency": "AUD",
+      "expense": "0.000000000000000001",
+      "expenseCurrency": "AUD",
+      "assigned": "20",
+      "direct": "0",
+      "value": "0.000000000000000001",
+      "before": "20",
+      "reserved": "19.999999999999999999",
+      "ready": [
+        "99.999999999999999999",
+        "180.000000000000000001"
+      ]
+    },
+    {
+      "id": "F10",
+      "future": "2027-01-01",
+      "spent": "0"
+    },
+    {
+      "id": "F11",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "40",
+      "expenseCurrency": "CNY",
+      "assigned": "20",
+      "direct": "0",
+      "value": "40",
+      "before": "0",
+      "reserved": "0",
+      "ready": [
+        "90",
+        "200"
+      ]
+    },
+    {
+      "id": "F12",
+      "years": [
+        2025,
+        2026
+      ],
+      "expected": "SOURCE_CHANGED"
+    },
+    {
+      "id": "F13",
+      "paid": "10",
+      "paidCurrency": "AUD",
+      "expense": "40",
+      "expenseCurrency": "CNY",
+      "assigned": "0",
+      "direct": "0",
+      "value": "40",
+      "before": "0",
+      "reserved": "0",
+      "ready": [
+        "90",
+        "200"
+      ]
+    },
+    {
+      "id": "F14",
+      "expected": "STALE_SNAPSHOT"
+    }
+  ]
+}

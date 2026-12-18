@@ -64,13 +64,13 @@
 >
   <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2.5">
     <div class="flex min-w-0 flex-wrap items-center gap-2">
-      <h3 class="num text-[10px] font-bold uppercase tracking-[0.06em] text-ink">{title}</h3>
+      <h3 class="num text-caption font-bold uppercase tracking-[0.06em] text-ink">{title}</h3>
       {#if subtitle}
-        <span class="num text-[10px] text-ink-muted">· {subtitle}</span>
+        <span class="num text-caption text-ink-muted">· {subtitle}</span>
       {/if}
       {#if stamp}
         <span
-          class="num rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] {stamp.tone ===
+          class="num rounded-[1.5px] border border-dashed px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] {stamp.tone ===
           'negative'
             ? 'border-negative/65 bg-negative-soft text-negative'
             : 'border-warning/65 bg-warning-soft text-warning'}"
@@ -95,7 +95,7 @@
 
   {#if empty}
     <div
-      class="rounded-[3px] border border-dashed border-border bg-surface-subtle/55 px-4 py-7 text-center text-[12px] text-ink-muted"
+      class="rounded-[3px] border border-dashed border-border bg-surface-subtle/55 px-4 py-7 text-center text-body text-ink-muted"
     >
       {emptyMessage}
     </div>

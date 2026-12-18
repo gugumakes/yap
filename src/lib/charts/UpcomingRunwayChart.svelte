@@ -215,7 +215,7 @@
           y={g.y + 3.5}
           text-anchor="end"
           fill="var(--text-muted)"
-          font-size="10"
+          font-size="var(--text-caption)"
           class="num"
         >
           {g.label}
@@ -295,7 +295,7 @@
             y={geom.H - 7}
             text-anchor="middle"
             fill={hoveredIdx === col.idx ? 'var(--text-primary)' : 'var(--text-muted)'}
-            font-size="10"
+            font-size="var(--text-caption)"
             class="num"
           >
             {col.label}

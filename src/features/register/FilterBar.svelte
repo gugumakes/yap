@@ -66,9 +66,9 @@
   data-testid="register-filter-bar"
   aria-label="Global filter bar"
 >
-  <div class="day-col-scroll flex flex-nowrap items-center gap-1 overflow-x-auto xl:gap-1.5">
+  <div class="flex flex-wrap items-center gap-1 xl:gap-1.5">
     <!-- Search -->
-    <div class="relative min-w-[116px] flex-1">
+    <div class="relative min-w-[116px] flex-1 max-[1150px]:basis-[70%]">
       <Icon
         name="search"
         size={12}
@@ -84,7 +84,7 @@
         spellcheck="false"
         writingsuggestions="false"
         placeholder="Search memo, account, payee, tag, amount..."
-        class="h-[26px] w-full rounded-[1.5px] border border-border bg-slip py-0.5 pl-6.5 pr-5 text-[11.5px] text-ink placeholder:text-ink-muted/75 focus:border-accent focus:outline-none xl:text-[12px]"
+        class="h-[26px] w-full rounded-[1.5px] border border-border bg-slip py-0.5 pl-6.5 pr-5 text-compact text-ink placeholder:text-ink-muted/75 focus:border-accent focus:outline-none xl:text-body"
       />
       {#if searchDraft}
         <button
@@ -100,7 +100,7 @@
 
     <!-- Date Range -->
     <div
-      class="flex h-[26px] shrink-0 items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1.5 text-[11px] focus-within:border-accent"
+      class="flex h-[26px] shrink-0 items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1.5 text-note focus-within:border-accent"
     >
       <DateInput
         ariaLabel="Date from"
@@ -109,7 +109,7 @@
         resetSeq={ledger.filterResetSeq}
         placeholder="YYYY-MM-DD"
         clearable={true}
-        inputClass="w-[100px] text-[11px]"
+        sizeClass="text-note"
         onChange={(val) => void ledger.setFilter({ dateFrom: val })}
       />
       <span class="select-none text-ink-muted">→</span>
@@ -120,7 +120,7 @@
         resetSeq={ledger.filterResetSeq}
         placeholder={ledger.registerCutoff ?? 'YYYY-MM-DD'}
         clearable={true}
-        inputClass="w-[100px] text-[11px]"
+        sizeClass="text-note"
         onChange={(val) => void ledger.setFilter({ dateTo: val })}
       />
     </div>
@@ -130,7 +130,7 @@
       aria-label="Filter by Account"
       value={ledger.filter.accountPrefix ?? ''}
       onchange={(e) => void ledger.setFilter({ accountPrefix: e.currentTarget.value || null })}
-      class="h-[26px] min-w-0 max-w-[106px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-40 xl:px-1.5 xl:text-[11.5px]"
+      class="h-[26px] min-w-0 max-w-[128px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-[144px] xl:px-1.5 xl:text-compact"
     >
       <option value="">All Accounts</option>
       {#if ledger.filter.accountPrefix && !ledger.filterCatalog.accounts.some((item) => item.name === ledger.filter.accountPrefix)}
@@ -148,7 +148,7 @@
       aria-label="Filter by Project"
       value={ledger.filter.project ?? ''}
       onchange={(e) => void ledger.setFilter({ project: e.currentTarget.value || null })}
-      class="h-[26px] min-w-0 max-w-[96px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-36 xl:px-1.5 xl:text-[11.5px]"
+      class="h-[26px] min-w-0 max-w-[128px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-[144px] xl:px-1.5 xl:text-compact"
     >
       <option value="">All Projects</option>
       {#if ledger.filter.project && !ledger.filterCatalog.projects.some((item) => item.name === ledger.filter.project)}
@@ -173,7 +173,7 @@
             tag: e.currentTarget.value || null,
             tagScope: e.currentTarget.value ? ledger.filter.tagScope : 'effective',
           })}
-        class="h-full min-w-0 max-w-[82px] bg-transparent px-1 text-[11px] text-ink focus:outline-none xl:max-w-32 xl:px-1.5 xl:text-[11.5px]"
+        class="h-full min-w-0 max-w-[98px] bg-transparent px-1 text-note text-ink focus:outline-none xl:max-w-[124px] xl:px-1.5 xl:text-compact"
       >
         <option value="">All Tags</option>
         {#if ledger.filter.tag && !ledger.filterCatalog.tags.some((item) => item.name === ledger.filter.tag)}
@@ -193,7 +193,7 @@
             void ledger.setFilter({
               tagScope: e.currentTarget.value as TagFilterScope,
             })}
-          class="h-full border-l border-border bg-surface-subtle px-1 text-[10.5px] font-bold text-ink-secondary focus:outline-none"
+          class="h-full border-l border-border bg-surface-subtle px-1 text-note font-bold text-ink-secondary focus:outline-none"
           title="Tag match granularity: Effective (Tx ∪ Posting), Transaction-only, or Posting-only"
         >
           <option value="effective">Tx ∪ Post</option>
@@ -208,7 +208,7 @@
       aria-label="Filter by Payee"
       value={ledger.filter.payee ?? ''}
       onchange={(e) => void ledger.setFilter({ payee: e.currentTarget.value || null })}
-      class="h-[26px] min-w-0 max-w-[88px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-32 xl:px-1.5 xl:text-[11.5px]"
+      class="h-[26px] min-w-0 max-w-[112px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-[124px] xl:px-1.5 xl:text-compact"
     >
       <option value="">All Payees</option>
       {#if ledger.filter.payee && !ledger.filterCatalog.payees.some((item) => item.name === ledger.filter.payee)}
@@ -229,7 +229,7 @@
         void ledger.setFilter({
           status: (e.currentTarget.value || null) as TxStatus | null,
         })}
-      class="h-[26px] min-w-0 max-w-[84px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-none xl:px-1.5 xl:text-[11.5px]"
+      class="h-[26px] min-w-0 max-w-[114px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-none xl:px-1.5 xl:text-compact"
     >
       <option value="">All Status</option>
       <option value="cleared">Cleared</option>
@@ -244,7 +244,7 @@
         void ledger.setFilter({
           kind: (e.currentTarget.value || null) as TxKind | null,
         })}
-      class="h-[26px] min-w-0 max-w-[80px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-[11px] text-ink focus:border-accent focus:outline-none xl:max-w-none xl:px-1.5 xl:text-[11.5px]"
+      class="h-[26px] min-w-0 max-w-[108px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-none xl:px-1.5 xl:text-compact"
     >
       <option value="">All Kinds</option>
       <option value="standard">Standard</option>
@@ -270,7 +270,7 @@
         data-testid="active-txids-filter-chip"
         onclick={() => void ledger.setFilter({ txIds: null })}
         title="Clear budget activity transaction slice"
-        class="num inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[1.5px] border border-accent/60 bg-accent-soft px-2 text-[10.5px] font-bold text-accent hover:border-accent"
+        class="num inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[1.5px] border border-accent/60 bg-accent-soft px-2 text-note font-bold text-accent hover:border-accent"
       >
         <span>
           Budget slice ({ledger.filter.txIds.length}
@@ -284,7 +284,7 @@
       <button
         type="button"
         onclick={clearAllFiltersImmediate}
-        class="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[1.5px] border border-dashed border-ink/55 bg-surface-subtle px-1.5 text-[10px] font-bold uppercase tracking-[0.06em] text-ink hover:bg-surface-hover"
+        class="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[1.5px] border border-dashed border-ink/55 bg-surface-subtle px-1.5 text-caption font-bold uppercase tracking-[0.06em] text-ink hover:bg-surface-hover"
       >
         <Icon name="x" size={11} />
         <span>Clear</span>

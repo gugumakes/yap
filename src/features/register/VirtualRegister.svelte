@@ -678,7 +678,7 @@
 >
   <!-- Register Meta Bar -->
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper px-3.5 py-1.5 text-[11px] text-ink-muted"
+    class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper px-3.5 py-1.5 text-note text-ink-muted"
   >
     <div class="flex min-w-0 flex-wrap items-center gap-2.5">
       <span class="num font-bold text-ink">
@@ -691,7 +691,7 @@
         {/if}
       </span>
       {#if isBooksMode && ledger.activeArchiveYearMonths.length > 0}
-        <span class="num text-[10px] uppercase tracking-[0.05em] text-ink-muted">
+        <span class="num text-caption uppercase tracking-[0.05em] text-ink-muted">
           · {ledger.activeArchiveYearMonths.length}
           {ledger.activeArchiveYearMonths.length === 1 ? 'book' : 'books'}
         </span>
@@ -700,7 +700,7 @@
         <button
           type="button"
           onclick={() => void ledger.openAccountView(ledger.filter.accountPrefix!)}
-          class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold text-ink hover:border-border-strong"
+          class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink hover:border-border-strong"
           title="Open Single Account statement with running balance"
         >
           <span>Statement view</span>
@@ -708,13 +708,13 @@
       {/if}
       {#if isBooksMode && ledger.archiveYearsForPager.length > 0}
         <div
-          class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+          class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
           role="group"
           aria-label="Archive year"
           data-testid="register-year-pager"
         >
           <span
-            class="select-none border-r border-border bg-surface-subtle px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+            class="select-none border-r border-border bg-surface-subtle px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
           >
             Year
           </span>
@@ -729,7 +729,7 @@
               aria-pressed={ledger.activeArchiveYear === year}
               data-archive-year={year}
               data-draft-year={isDraftYear ? 'true' : undefined}
-              class="num border-r border-border px-2 py-0.5 text-[10.5px] last:border-r-0 {ledger.activeArchiveYear ===
+              class="num border-r border-border px-2 py-0.5 text-note last:border-r-0 {ledger.activeArchiveYear ===
               year
                 ? isDraftYear
                   ? 'bg-accent font-bold text-slip'
@@ -744,7 +744,7 @@
         </div>
       {:else if !isBooksMode && ledger.registerTotalPages > 1}
         <div
-          class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1 py-0.5 text-[10.5px] text-ink-secondary"
+          class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1 py-0.5 text-note text-ink-secondary"
           data-testid="register-top-pager"
         >
           <button
@@ -777,7 +777,7 @@
           type="button"
           data-testid="auto-flatten-pill"
           onclick={() => ledger.overrideAutoFlattenToBooks()}
-          class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft/65 px-2 py-0.5 text-[10px] font-bold text-accent hover:border-accent"
+          class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft/65 px-2 py-0.5 text-caption font-bold text-accent hover:border-accent"
           title="Filtered results auto-expanded into day columns. Click to view monthly books."
         >
           <span>Auto-expanded</span>
@@ -787,7 +787,7 @@
       {/if}
       {#if ownerEmojiEntries.length > 0}
         <div
-          class="hidden items-center gap-2.5 text-[10.5px] text-ink-secondary xl:inline-flex"
+          class="hidden items-center gap-2.5 text-note text-ink-secondary xl:inline-flex"
           title="Configured in workspace.toml [owner_emojis]"
         >
           {#each ownerEmojiEntries as [owner, emoji] (owner)}
@@ -803,7 +803,7 @@
     <div class="flex flex-wrap items-center gap-2.5">
       <!-- Monthly Bookshelf vs Daily Columns view toggle -->
       <div
-        class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+        class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
         aria-label="Register view mode"
         data-testid="register-view-mode-toggle"
@@ -814,7 +814,7 @@
           aria-pressed={isBooksMode}
           data-view-mode="books"
           title="Monthly bound ledgers with yearly pagination"
-          class="border-r border-border px-2 py-0.5 text-[10.5px] {isBooksMode
+          class="border-r border-border px-2 py-0.5 text-note {isBooksMode
             ? 'bg-ink font-bold text-slip'
             : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
         >
@@ -826,7 +826,7 @@
           aria-pressed={!isBooksMode}
           data-view-mode="days"
           title="Continuous horizontal day columns"
-          class="px-2 py-0.5 text-[10.5px] {!isBooksMode
+          class="px-2 py-0.5 text-note {!isBooksMode
             ? 'bg-ink font-bold text-slip'
             : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
         >
@@ -838,7 +838,7 @@
       <button
         type="button"
         onclick={() => void ledger.toggleSortDirection()}
-        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
         title="Toggle chronological sort order"
       >
         <Icon name={ledger.sortDirection === 'desc' ? 'sort-desc' : 'sort-asc'} size={12} />
@@ -847,12 +847,12 @@
 
       <!-- Day column width selector -->
       <div
-        class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+        class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
         aria-label="Day column width"
       >
         <span
-          class="select-none border-r border-border bg-surface-subtle px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+          class="select-none border-r border-border bg-surface-subtle px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
           Folio
         </span>
@@ -861,7 +861,7 @@
             type="button"
             onclick={() => setColumnDensity(opt.id)}
             aria-pressed={columnDensity === opt.id}
-            class="border-r border-border px-2 py-0.5 text-[10.5px] last:border-r-0 {columnDensity ===
+            class="border-r border-border px-2 py-0.5 text-note last:border-r-0 {columnDensity ===
             opt.id
               ? 'bg-ink font-bold text-slip'
               : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
@@ -871,7 +871,7 @@
         {/each}
       </div>
 
-      <label class="inline-flex cursor-pointer select-none items-center gap-1.5 text-[10.5px]">
+      <label class="inline-flex cursor-pointer select-none items-center gap-1.5 text-note">
         <input
           type="checkbox"
           bind:checked={showAutoTrading}
@@ -885,10 +885,10 @@
   {#snippet pendingPasteSlot()}
     <div
       data-testid="pending-paste-slot"
-      class="flex items-center justify-between gap-2 rounded-[2px] border border-dashed border-accent/70 bg-accent-soft/65 px-2.5 py-2 text-[10.5px] font-bold text-accent select-none"
+      class="flex items-center justify-between gap-2 rounded-[2px] border border-dashed border-accent/70 bg-accent-soft/65 px-2.5 py-2 text-note font-bold text-accent select-none"
     >
       <span>⇢ Pending paste slot</span>
-      <span class="num text-[9.5px] uppercase tracking-[0.06em]">NO.80 PRESS</span>
+      <span class="num text-caption uppercase tracking-[0.06em]">NO.80 PRESS</span>
     </div>
   {/snippet}
 
@@ -935,15 +935,15 @@
           >
             <Icon name="filter" size={20} />
           </div>
-          <div class="ink-display text-[15px] text-ink">No matching register entries</div>
-          <p class="max-w-xs text-[12px] text-ink-muted">
+          <div class="ink-display text-amount text-ink">No matching register entries</div>
+          <p class="max-w-xs text-body text-ink-muted">
             Adjust your active filters or press New to type a transaction slip.
           </p>
           {#if ledger.hasActiveFilter}
             <button
               type="button"
               onclick={() => void ledger.resetFilter()}
-              class="mt-1 rounded-[1.5px] border border-border-strong bg-slip px-3 py-1 text-[11.5px] font-bold text-accent hover:bg-surface-hover"
+              class="mt-1 rounded-[1.5px] border border-border-strong bg-slip px-3 py-1 text-compact font-bold text-accent hover:bg-surface-hover"
             >
               Clear all filters
             </button>
@@ -976,7 +976,7 @@
                         type="button"
                         data-testid="skeleton-load-more"
                         onclick={() => loadChunkAt(item.startIndex)}
-                        class="pointer-events-auto num rounded-[1.5px] border border-border-strong bg-slip px-2.5 py-1 text-[10.5px] font-bold text-ink shadow-sm hover:border-accent hover:text-accent"
+                        class="pointer-events-auto num rounded-[1.5px] border border-border-strong bg-slip px-2.5 py-1 text-note font-bold text-ink shadow-sm hover:border-accent hover:text-accent"
                       >
                         Load next entries ({item.startIndex + 1}–{Math.min(
                           item.endIndex + 1,
@@ -999,10 +999,10 @@
                   >
                     <Icon name="alert-octagon" size={18} />
                   </div>
-                  <div class="ink-display text-[15px] text-ink">
+                  <div class="ink-display text-amount text-ink">
                     Failed to open {item.yearMonth} ledger
                   </div>
-                  <p class="num text-[11px] leading-[1.45] text-negative">
+                  <p class="num text-note leading-[1.45] text-negative">
                     {item.message}
                   </p>
                   <div class="mt-1 flex items-center justify-center gap-2">
@@ -1010,7 +1010,7 @@
                       type="button"
                       data-testid="opened-book-retry"
                       onclick={() => void ledger.reloadOpenArchiveMonth()}
-                      class="rounded-[1.5px] border border-border-strong bg-slip px-3 py-1 text-[11px] font-bold text-ink hover:bg-surface-hover"
+                      class="rounded-[1.5px] border border-border-strong bg-slip px-3 py-1 text-note font-bold text-ink hover:bg-surface-hover"
                     >
                       Retry
                     </button>
@@ -1018,7 +1018,7 @@
                       type="button"
                       data-testid="opened-book-fold"
                       onclick={() => ledger.closeArchiveMonth()}
-                      class="rounded-[1.5px] border border-border bg-paper px-3 py-1 text-[11px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+                      class="rounded-[1.5px] border border-border bg-paper px-3 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
                     >
                       Fold book
                     </button>
@@ -1056,7 +1056,7 @@
                   {#if isSpineJustLanded}
                     <span
                       data-testid="spine-landed-badge"
-                      class="animate-stamp-pop num pointer-events-none absolute -top-2 right-1 z-20 rounded-[2px] border border-positive bg-positive px-1.5 py-[1px] text-[10px] font-bold text-slip shadow-sm"
+                      class="animate-stamp-pop num pointer-events-none absolute -top-2 right-1 z-20 rounded-[2px] border border-positive bg-positive px-1.5 py-[1px] text-caption font-bold text-slip shadow-sm"
                     >
                       {lastPastedTx?.mutationKind === 'update' ? '✓' : '+1'}
                     </span>
@@ -1085,14 +1085,14 @@
                           ? 'border-accent bg-slip'
                           : 'border-border-strong bg-slip'}"
                     >
-                      <span class="num text-[9px] tracking-[0.08em] text-ink-muted">
+                      <span class="num text-stamp tracking-[0.08em] text-ink-muted">
                         {item.bucket.year}
                       </span>
-                      <span class="ink-display mt-0.5 text-[23px] leading-[1.08] text-ink">
+                      <span class="ink-display mt-0.5 text-total leading-[1.08] text-ink">
                         {String(item.bucket.month).padStart(2, '0')}
                       </span>
                       <span
-                        class="num mt-0.5 text-[9.5px] font-bold uppercase tracking-[0.14em] {isSpineDraftTarget
+                        class="num mt-0.5 text-caption font-bold uppercase tracking-[0.14em] {isSpineDraftTarget
                           ? 'text-accent'
                           : 'text-ink-secondary'}"
                       >
@@ -1102,7 +1102,7 @@
 
                     {#if isSpineDraftTarget}
                       <div
-                        class="num mt-1.5 rounded-[1.5px] border border-dashed border-accent bg-accent-soft px-1 py-[1px] text-center text-[8.5px] font-bold uppercase tracking-[0.08em] text-accent"
+                        class="num mt-1.5 rounded-[1.5px] border border-dashed border-accent bg-accent-soft px-1 py-[1px] text-center text-stamp font-bold uppercase tracking-[0.08em] text-accent"
                       >
                         {item.isDraftVolume ? 'NEW VOL' : 'TARGET'}
                       </div>
@@ -1111,7 +1111,7 @@
                     <!-- Vertical Spine Title -->
                     <div class="my-auto flex flex-1 items-center justify-center py-2">
                       <span
-                        class="num select-none text-[10px] tracking-[0.16em] {item.isDraftVolume
+                        class="num select-none text-caption tracking-[0.16em] {item.isDraftVolume
                           ? 'font-bold text-accent'
                           : 'text-ink-secondary'}"
                         style="writing-mode: vertical-rl;"
@@ -1141,13 +1141,13 @@
                         </div>
                       {/if}
                       <span
-                        class="num text-[10.5px] font-bold {item.isDraftVolume
+                        class="num text-note font-bold {item.isDraftVolume
                           ? 'text-accent'
                           : 'text-ink'}"
                       >
                         {item.isDraftVolume ? '0 tx' : `${totalEntries}`}
                       </span>
-                      <span class="num text-[9px] uppercase tracking-[0.06em] text-ink-muted">
+                      <span class="num text-stamp uppercase tracking-[0.06em] text-ink-muted">
                         {item.isDraftVolume ? 'empty' : `${item.bucket.dayCount}d`}
                       </span>
                     </div>
@@ -1183,7 +1183,7 @@
                 >
                   <span class="h-1.5 w-1.5 rounded-[1px] bg-border-strong"></span>
                   <span
-                    class="num text-[10px] font-bold uppercase tracking-[0.14em] text-ink-muted"
+                    class="num text-caption font-bold uppercase tracking-[0.14em] text-ink-muted"
                     style="writing-mode: vertical-rl;"
                   >
                     {item.label}
@@ -1201,22 +1201,22 @@
                   <header
                     class="accounting-double-rule flex shrink-0 items-baseline justify-between gap-2 bg-accent-soft/60 px-3 py-2 select-none"
                   >
-                    <div class="flex min-w-0 items-baseline gap-1.5">
+                    <div class="flex shrink-0 items-baseline gap-1.5">
                       <span
-                        class="ink-display text-[18px] leading-[1.15] tracking-[0.01em] text-ink"
+                        class="ink-display whitespace-nowrap text-title leading-[1.15] tracking-[0.01em] text-ink"
                       >
                         {item.date}
                       </span>
                       {#if draftWeekday}
                         <span
-                          class="num text-[10px] font-bold uppercase tracking-[0.06em] text-accent"
+                          class="num text-caption font-bold uppercase tracking-[0.06em] text-accent"
                         >
                           {draftWeekday}
                         </span>
                       {/if}
                     </div>
                     <span
-                      class="num rounded-[1.5px] border border-dashed border-accent/60 bg-slip px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-accent"
+                      class="num rounded-[1.5px] border border-dashed border-accent/60 bg-slip px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-accent"
                     >
                       Draft Folio
                     </span>
@@ -1226,7 +1226,7 @@
                     data-day-col-body={item.date}
                     class="day-col-scroll paper-ruled ledger-spine flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto py-2.5 pr-2.5"
                   >
-                    <div class="px-1 text-[11px] text-ink-muted">
+                    <div class="px-1 text-note text-ink-muted">
                       No entries recorded on {item.date} yet.
                     </div>
                     {@render pendingPasteSlot()}
@@ -1265,15 +1265,15 @@
                       ? 'bg-accent-soft/55'
                       : 'bg-paper'}"
                   >
-                    <div class="flex min-w-0 items-baseline gap-1.5">
+                    <div class="flex shrink-0 items-baseline gap-1.5">
                       <span
-                        class="ink-display text-[18px] leading-[1.15] tracking-[0.01em] text-ink"
+                        class="ink-display whitespace-nowrap text-title leading-[1.15] tracking-[0.01em] text-ink"
                       >
                         {item.date}
                       </span>
                       {#if weekday}
                         <span
-                          class="num text-[10px] font-bold uppercase tracking-[0.06em] {isDraftTarget
+                          class="num text-caption font-bold uppercase tracking-[0.06em] {isDraftTarget
                             ? 'text-accent'
                             : 'text-ink-secondary'}"
                         >
@@ -1283,7 +1283,7 @@
                     </div>
 
                     <div
-                      class="num flex shrink-0 items-baseline gap-1.5 text-[9.5px] uppercase tracking-[0.06em] text-ink-muted"
+                      class="num flex min-w-0 flex-wrap justify-end gap-x-1.5 text-right text-caption uppercase tracking-[0.06em] text-ink-muted"
                     >
                       <span>
                         {#if item.txCount > 0}
@@ -1346,16 +1346,18 @@
                                 tabindex="-1"
                                 data-row-index={entry.rowIndex}
                                 onmousedown={() => selectRowIndex(entry.rowIndex)}
-                                class="group flex flex-col gap-1 rounded-[1.5px] border border-dashed px-2.5 py-1.5 text-[11px] {bal.passed
+                                class="group flex flex-col gap-1 rounded-[1.5px] border border-dashed px-2.5 py-1.5 text-note {bal.passed
                                   ? 'border-positive/60 bg-positive-soft text-ink'
                                   : 'border-negative/65 bg-negative-soft text-ink'} {isSelected
                                   ? 'register-selected'
                                   : ''}"
                               >
-                                <div class="flex min-w-0 items-center justify-between gap-2">
+                                <div
+                                  class="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                                >
                                   <div class="flex min-w-0 items-center gap-1.5">
                                     <span
-                                      class="num inline-flex shrink-0 items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.06em] {bal.passed
+                                      class="num inline-flex shrink-0 items-center gap-1 text-caption font-bold uppercase tracking-[0.06em] {bal.passed
                                         ? 'text-positive'
                                         : 'text-negative'}"
                                     >
@@ -1379,13 +1381,13 @@
                                     </button>
                                   </div>
 
-                                  <div class="flex shrink-0 items-center gap-1.5">
-                                    <span class="num text-[11.5px] font-bold text-ink">
+                                  <div class="ml-auto flex shrink-0 items-center gap-1.5">
+                                    <span class="num text-compact font-bold text-ink">
                                       {formatAmountDisplay(bal.expected, {
                                         minDecimals: defaultDisplayDecimals(bal.currency),
                                       })}
                                       <span
-                                        class="ml-0.5 text-[9.5px] font-bold uppercase text-ink-muted"
+                                        class="ml-0.5 text-caption font-bold uppercase text-ink-muted"
                                       >
                                         {bal.currency}
                                       </span>
@@ -1410,7 +1412,7 @@
                                 </div>
 
                                 {#if !bal.passed}
-                                  <div class="num text-right text-[10.5px] font-bold text-negative">
+                                  <div class="num text-right text-note font-bold text-negative">
                                     actual {formatAmountDisplay(bal.actual)} (Δ {formatAmountDisplay(
                                       bal.difference,
                                       { showPlus: true },
@@ -1451,17 +1453,17 @@
                                   data-detached-slot="true"
                                   data-row-index={entry.rowIndex}
                                   onmousedown={() => selectRowIndex(entry.rowIndex)}
-                                  class="flex flex-col gap-1 rounded-[2px] border border-dashed border-accent bg-accent-soft/55 px-2.5 py-3 text-[11px] text-accent select-none"
+                                  class="flex flex-col gap-1 rounded-[2px] border border-dashed border-accent bg-accent-soft/55 px-2.5 py-3 text-note text-accent select-none"
                                 >
                                   <div class="flex items-center justify-between gap-2">
                                     <span
-                                      class="num text-[9.5px] font-bold uppercase tracking-[0.08em]"
+                                      class="num text-caption font-bold uppercase tracking-[0.08em]"
                                     >
                                       Detached for Editing
                                     </span>
-                                    <span class="num text-[9.5px]">id {tx.id}</span>
+                                    <span class="num text-caption">id {tx.id}</span>
                                   </div>
-                                  <div class="ink-display truncate text-[13px] text-ink/75">
+                                  <div class="ink-display truncate text-lead text-ink/75">
                                     {tx.memo || 'Editing in NO.80 PRESS →'}
                                   </div>
                                 </div>
@@ -1497,7 +1499,7 @@
                                       <div class="flex min-w-0 items-center gap-1.5">
                                         {#if tx.status === 'pending'}
                                           <span
-                                            class="num inline-flex shrink-0 items-center rounded-[1.5px] border border-dashed border-warning/55 bg-warning-soft px-1 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-warning"
+                                            class="num inline-flex shrink-0 items-center rounded-[1.5px] border border-dashed border-warning/55 bg-warning-soft px-1 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-warning"
                                             title="Pending"
                                           >
                                             Pending
@@ -1506,7 +1508,7 @@
 
                                         {#if tx.kind === 'exchange'}
                                           <span
-                                            class="num inline-flex shrink-0 items-center gap-0.5 rounded-[1.5px] border border-dashed border-exchange/55 bg-exchange-soft px-1 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-exchange"
+                                            class="num inline-flex shrink-0 items-center gap-0.5 rounded-[1.5px] border border-dashed border-exchange/55 bg-exchange-soft px-1 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-exchange"
                                           >
                                             <Icon name="arrows-exchange" size={9.5} />
                                             FX
@@ -1515,7 +1517,7 @@
 
                                         {#if tx.memo}
                                           <span
-                                            class="ink-display min-w-0 truncate text-[13.5px] leading-[1.35] text-ink"
+                                            class="ink-display min-w-0 line-clamp-2 wrap-anywhere text-lead leading-[1.35] text-ink"
                                             title={tx.memo}
                                           >
                                             {tx.memo}
@@ -1524,7 +1526,7 @@
 
                                         {#if hiddenAutoCount > 0}
                                           <span
-                                            class="num shrink-0 rounded-[1.5px] border border-dashed border-exchange/40 bg-exchange-soft px-1 py-[1px] text-[9.5px] font-bold text-exchange"
+                                            class="num shrink-0 rounded-[1.5px] border border-dashed border-exchange/40 bg-exchange-soft px-1 py-[1px] text-caption font-bold text-exchange"
                                             title="Symmetric auto-generated Equity:Trading legs ensuring per-currency zero sum"
                                           >
                                             +{hiddenAutoCount} trading
@@ -1590,8 +1592,8 @@
                                             }}
                                             title="Open Single Account view: {p.account}"
                                             class="max-w-[56%] shrink truncate text-left leading-[1.4] hover:text-accent {isCompactDensity
-                                              ? 'text-[11.5px]'
-                                              : 'text-[12px]'} {p.autoTrading
+                                              ? 'text-compact'
+                                              : 'text-body'} {p.autoTrading
                                               ? 'text-exchange'
                                               : 'text-ink'}"
                                           >
@@ -1600,7 +1602,7 @@
 
                                           {#if p.autoTrading}
                                             <span
-                                              class="num shrink-0 rounded-[1.5px] border border-dashed border-exchange/45 bg-exchange-soft px-1 text-[9.5px] font-bold uppercase text-exchange"
+                                              class="num shrink-0 rounded-[1.5px] border border-dashed border-exchange/45 bg-exchange-soft px-1 text-caption font-bold uppercase text-exchange"
                                             >
                                               auto
                                             </span>
@@ -1636,26 +1638,24 @@
                                               {#if hero.sign}
                                                 <span
                                                   class="mr-[0.5px] {isCompactDensity
-                                                    ? 'text-[12.5px]'
-                                                    : 'text-[13.5px]'}"
+                                                    ? 'text-body'
+                                                    : 'text-lead'}"
                                                 >
                                                   {hero.sign}
                                                 </span>
                                               {/if}
                                               <span
                                                 class={isCompactDensity
-                                                  ? 'text-[13.5px]'
+                                                  ? 'text-lead'
                                                   : isWideDensity
-                                                    ? 'text-[15.5px]'
-                                                    : 'text-[14.5px]'}
+                                                    ? 'text-amount'
+                                                    : 'text-section'}
                                               >
                                                 {hero.intPart}
                                               </span>
                                               {#if hero.fracPart}
                                                 <span
-                                                  class="{isCompactDensity
-                                                    ? 'text-[12px]'
-                                                    : 'text-[12.5px]'} {hero.fracIsZero
+                                                  class="text-body {hero.fracIsZero
                                                     ? 'opacity-55'
                                                     : 'opacity-90'}"
                                                 >
@@ -1664,7 +1664,7 @@
                                               {/if}
                                             </span>
                                             <span
-                                              class="ml-1 inline-block min-w-[23px] text-right text-[9.5px] font-bold uppercase tracking-[0.04em] text-ink-muted"
+                                              class="ml-1 inline-block min-w-[23px] text-right text-caption font-bold uppercase tracking-[0.04em] text-ink-muted"
                                             >
                                               {p.currency}
                                             </span>
@@ -1673,7 +1673,7 @@
 
                                         {#if hasSubLine}
                                           <div
-                                            class="flex min-w-0 flex-wrap items-center gap-1 pl-[11px] text-[10.5px] leading-[1.35] text-ink-muted"
+                                            class="flex min-w-0 flex-wrap items-center gap-1 pl-[11px] text-note leading-[1.35] text-ink-muted"
                                           >
                                             {#if p.payee}
                                               <button
@@ -1700,7 +1700,7 @@
                                                   });
                                                 }}
                                                 title="Posting-level Tag"
-                                                class="num shrink-0 rounded-[1.5px] bg-surface-subtle px-1 text-[9.5px] text-ink-muted hover:text-ink"
+                                                class="num shrink-0 rounded-[1.5px] bg-surface-subtle px-1 text-caption text-ink-muted hover:text-ink"
                                               >
                                                 #{pTag}
                                               </button>
@@ -1714,7 +1714,7 @@
 
                                             {#if hero.exprText}
                                               <span
-                                                class="num min-w-0 truncate text-[10px] text-warning"
+                                                class="num min-w-0 truncate text-caption text-warning"
                                                 title="Raw posting expression: {hero.exprText}"
                                               >
                                                 ({hero.exprText})
@@ -1742,7 +1742,7 @@
                                               e.stopPropagation();
                                               void ledger.setFilter({ tag, tagScope: 'effective' });
                                             }}
-                                            class="num inline-flex shrink-0 items-center rounded-[1.5px] border border-border bg-paper px-1 py-[1px] text-[9.5px] text-ink-secondary hover:border-border-strong hover:text-ink"
+                                            class="num inline-flex shrink-0 items-center rounded-[1.5px] border border-border bg-paper px-1 py-[1px] text-caption text-ink-secondary hover:border-border-strong hover:text-ink"
                                             title="Transaction-level Tag"
                                           >
                                             #{tag}
@@ -1761,7 +1761,7 @@
                                               e.stopPropagation();
                                               void ledger.setFilter({ project: tx.project });
                                             }}
-                                            class="num inline-flex max-w-full items-center gap-1 truncate rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1.5 py-[1px] text-[9.5px] font-bold text-accent hover:border-accent"
+                                            class="num inline-flex max-w-full items-center gap-1 truncate rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1.5 py-[1px] text-caption font-bold text-accent hover:border-accent"
                                             title="Transaction-level Project: {tx.project}"
                                           >
                                             <span
@@ -1792,7 +1792,7 @@
                               item.endIndex,
                               hasUnloadedContinuation,
                             )}
-                          class="num mt-0.5 flex items-center justify-center gap-1.5 rounded-[1.5px] border border-dashed border-border-strong bg-slip/85 px-2.5 py-1.5 text-[10.5px] font-bold text-ink-secondary hover:border-accent hover:text-accent"
+                          class="num mt-0.5 flex items-center justify-center gap-1.5 rounded-[1.5px] border border-dashed border-border-strong bg-slip/85 px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-accent hover:text-accent"
                         >
                           {#if remainingLoadedInDay > 0}
                             <span>
@@ -1842,14 +1842,14 @@
                   <div class="mx-1.5 h-[4px] w-[70%] border-y border-current/35"></div>
 
                   <div class="mt-1.5 flex flex-col items-center px-1 text-center">
-                    <span class="num text-[8.5px] opacity-70">
+                    <span class="num text-stamp opacity-70">
                       {openBookStickySpan.bucket.year}
                     </span>
-                    <span class="ink-display mt-0.5 text-[20px] leading-none">
+                    <span class="ink-display mt-0.5 text-total leading-none">
                       {String(openBookStickySpan.bucket.month).padStart(2, '0')}
                     </span>
                     <span
-                      class="num mt-0.5 text-[8.5px] font-bold uppercase tracking-[0.12em] opacity-85"
+                      class="num mt-0.5 text-stamp font-bold uppercase tracking-[0.12em] opacity-85"
                     >
                       {formatMonthShort(openBookStickySpan.bucket.month)}
                     </span>
@@ -1857,7 +1857,7 @@
 
                   <div class="my-auto flex flex-1 flex-col items-center justify-center gap-2 py-2">
                     <span
-                      class="num text-[9px] font-bold uppercase tracking-[0.14em] opacity-80 group-hover:opacity-100"
+                      class="num text-stamp font-bold uppercase tracking-[0.14em] opacity-80 group-hover:opacity-100"
                       style="writing-mode: vertical-rl;"
                     >
                       FOLD BOOK
@@ -1870,8 +1870,8 @@
                   </div>
 
                   <div class="flex flex-col items-center gap-0.5 pb-1">
-                    <span class="num text-[9.5px] font-bold">{openEntries}</span>
-                    <span class="num text-[8px] uppercase opacity-70">
+                    <span class="num text-caption font-bold">{openEntries}</span>
+                    <span class="num text-stamp uppercase opacity-70">
                       {openBookStickySpan.bucket.dayCount}d
                     </span>
                   </div>
@@ -1903,7 +1903,7 @@
           style="width: {columnWidthPx}px;"
         >
           <div
-            class="border-b border-dashed border-warning/55 bg-warning-soft px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-[0.06em] text-warning select-none"
+            class="border-b border-dashed border-warning/55 bg-warning-soft px-2.5 py-1 text-caption font-bold uppercase tracking-[0.06em] text-warning select-none"
           >
             Out of current filter/page · Read-only preview {activeDraftDate}
           </div>
@@ -1911,17 +1911,19 @@
           <header
             class="accounting-double-rule flex shrink-0 items-baseline justify-between gap-2 bg-paper px-3 py-2 select-none"
           >
-            <div class="flex min-w-0 items-baseline gap-1.5">
-              <span class="ink-display text-[18px] leading-[1.15] tracking-[0.01em] text-ink">
+            <div class="flex shrink-0 items-baseline gap-1.5">
+              <span
+                class="ink-display whitespace-nowrap text-title leading-[1.15] tracking-[0.01em] text-ink"
+              >
                 {activeDraftDate}
               </span>
               {#if previewWeekday}
-                <span class="num text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+                <span class="num text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
                   {previewWeekday}
                 </span>
               {/if}
             </div>
-            <span class="num text-[9.5px] font-bold uppercase text-ink-muted">
+            <span class="num text-caption font-bold uppercase text-ink-muted">
               {#if !preview || preview.loading}
                 Loading...
               {:else if preview.error}
@@ -1953,12 +1955,12 @@
                 <div
                   data-testid="folio-preview-error"
                   role="alert"
-                  class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-2 text-[11px] text-negative"
+                  class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-2 text-note text-negative"
                 >
                   Preview unavailable: {preview.error}
                 </div>
               {:else if preview.rows.length === 0}
-                <div class="px-1 text-[11px] text-ink-muted">
+                <div class="px-1 text-note text-ink-muted">
                   No existing ledger entries on {activeDraftDate}.
                 </div>
               {:else}
@@ -1971,7 +1973,7 @@
                     >
                       {#if pTx.memo}
                         <div
-                          class="ink-display truncate border-b border-dashed border-border pb-0.5 text-[12.5px] text-ink"
+                          class="ink-display truncate border-b border-dashed border-border pb-0.5 text-body text-ink"
                         >
                           {pTx.memo}
                         </div>
@@ -1983,7 +1985,7 @@
                           ownerEmojis,
                         )}
                         {@const pHero = formatHeroAmount(p.amount, p.currency)}
-                        <div class="flex min-w-0 items-baseline gap-1.5 text-[11.5px]">
+                        <div class="flex min-w-0 items-baseline gap-1.5 text-compact">
                           <span
                             class="h-[5px] w-[5px] shrink-0 self-center rounded-[1px] {rootDotClass(
                               pAccInfo.rootType,
@@ -1992,14 +1994,14 @@
                           <span class="truncate text-ink-secondary">{pAccInfo.shortName}</span>
                           <span class="slip-dots"></span>
                           <span
-                            class="ink-display num shrink-0 text-[13px] {pHero.tone === 'positive'
+                            class="ink-display num shrink-0 text-lead {pHero.tone === 'positive'
                               ? 'text-positive'
                               : pHero.tone === 'negative'
                                 ? 'text-negative'
                                 : 'text-ink-muted'}"
                           >
                             {pHero.plainText}
-                            <span class="num text-[9px] text-ink-muted">{p.currency}</span>
+                            <span class="num text-stamp text-ink-muted">{p.currency}</span>
                           </span>
                         </div>
                       {/each}
@@ -2007,7 +2009,7 @@
                   {:else if pRow.kind === 'balance' && pRow.balanceAssertion}
                     {@const pBal = pRow.balanceAssertion}
                     <div
-                      class="flex items-center justify-between gap-2 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-1 text-[10.5px]"
+                      class="flex items-center justify-between gap-2 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-1 text-note"
                     >
                       <span class="truncate font-bold text-ink">{pBal.account}</span>
                       <span class="num shrink-0 font-bold text-positive">

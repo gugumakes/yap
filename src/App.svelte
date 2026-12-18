@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import AccountsPage from './features/accounts/AccountsPage.svelte';
   import AnalyticsPage from './features/analytics/AnalyticsPage.svelte';
+  import ModalShell from './lib/components/ModalShell.svelte';
   import BudgetsPage from './features/budgets/BudgetsPage.svelte';
   import CommandPaletteModal from './features/command-palette/CommandPaletteModal.svelte';
   import BalanceAssertionModal from './features/entry-form/BalanceAssertionModal.svelte';
@@ -135,6 +136,14 @@
   }
 
   function handleGlobalKeyDown(e: KeyboardEvent) {
+    if (ledger.budgetImpact) {
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        ledger.finishBudgetImpact(false);
+      }
+      return;
+    }
     if (ledger.switchingWorkspace || isComposing(e)) return;
 
     if (e.key === 'Escape') {
@@ -450,17 +459,17 @@
           <div
             class="border-x border-border-strong border-t border-t-positive/40 bg-slip px-3 py-2.5 shadow-xl"
           >
-            <div class="flex items-center justify-between gap-2 text-[10px] text-positive">
+            <div class="flex items-center justify-between gap-2 text-caption text-positive">
               <span class="num font-bold uppercase tracking-[0.08em]">
                 {ghost.mutationKind === 'update' ? 'UPDATING LEDGER' : 'PASTING TO LEDGER'}
               </span>
               <span class="num font-bold">{ghost.date}</span>
             </div>
-            <div class="ink-display mt-1 truncate text-[13.5px] text-ink">
+            <div class="ink-display mt-1 truncate text-lead text-ink">
               {ghost.memo || 'Journal Entry'}
             </div>
             {#if ghost.summaryLine}
-              <div class="num mt-0.5 truncate text-[10.5px] text-ink-muted">
+              <div class="num mt-0.5 truncate text-note text-ink-muted">
                 {ghost.summaryLine}
               </div>
             {/if}
@@ -493,11 +502,11 @@
                 <div class="flex items-center gap-2">
                   <span class="h-[6px] w-[6px] rounded-[1px] bg-[#4ec493]/70"></span>
                   <span
-                    class="num text-[10px] font-bold uppercase tracking-[0.14em] text-[#efe9dc]"
+                    class="num text-caption font-bold uppercase tracking-[0.14em] text-[#efe9dc]"
                   >
                     NO.80 PRESS
                   </span>
-                  <span class="num text-[9.5px] uppercase tracking-[0.06em] text-[#8f8679]">
+                  <span class="num text-caption uppercase tracking-[0.06em] text-[#8f8679]">
                     · DOUBLE-ENTRY TICKET
                   </span>
                 </div>
@@ -589,6 +598,39 @@
     {/key}
   {/if}
 
+  {#if ledger.budgetImpact}
+    {@const impact = ledger.budgetImpact}
+    <ModalShell
+      ariaLabel="Review budget changes"
+      maxWidthClass="max-w-lg"
+      zIndexClass="z-[75]"
+      onClose={() => ledger.finishBudgetImpact(false)}
+      focusDialogOnMount
+    >
+      <section class="space-y-3 p-5 text-note">
+        <h2 class="ink-display text-section">Review budget changes</h2>
+        <p>
+          Saving will suspend confirmed payments for {impact.affected
+            .map((id) => '#' + id)
+            .join(', ')}. Review them under Budgets → Payments.
+        </p>
+        {#each impact.after.pools as pool (pool.currency)}
+          <div class="num">
+            Ready {pool.currency} · {impact.before.pools.find((b) => b.currency === pool.currency)
+              ?.readyToAssign ?? '0'} → {pool.readyToAssign}
+          </div>
+        {/each}
+        <div class="flex justify-end gap-3">
+          <button type="button" onclick={() => ledger.finishBudgetImpact(false)}>Cancel</button>
+          <button
+            type="button"
+            class="bg-ink px-3 py-2 text-slip"
+            onclick={() => ledger.finishBudgetImpact(true)}>Save changes</button
+          >
+        </div>
+      </section>
+    </ModalShell>
+  {/if}
   <!-- Command Palette layered independently on top (z-60) -->
   {#if ledger.commandPaletteOpen}
     <CommandPaletteModal />
@@ -609,7 +651,7 @@
     <div class="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col gap-2">
       {#each ledger.toasts as toast (toast.id)}
         <div
-          class="pointer-events-auto flex items-center gap-2 rounded-[3px] border border-t-2 px-3 py-2 text-[12px] shadow-lg {toast.tone ===
+          class="pointer-events-auto flex items-center gap-2 rounded-[3px] border border-t-2 px-3 py-2 text-body shadow-lg {toast.tone ===
           'error'
             ? 'border-negative/55 border-t-negative bg-negative-soft text-negative'
             : toast.tone === 'warning'

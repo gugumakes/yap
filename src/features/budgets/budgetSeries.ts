@@ -1,0 +1,345 @@
+import {
+  EMPTY_REGISTER_FILTER,
+  type LedgerApi,
+  type BudgetOverviewDto,
+  type CurrencyBudgetPoolDto,
+  type BudgetEnvelopeEvaluationDto,
+  type TransactionDto,
+  type BudgetAllocationDto,
+} from '../../api/types';
+import { nudgeIsoDate } from '../../lib/date';
+import {
+  addWireDecimals as add,
+  subWireDecimals as sub,
+  negWireDecimal as neg,
+  isNegativeWire,
+  isZeroWire,
+  parsePostingAmount,
+  formatExactDecimal,
+  defaultDisplayDecimals,
+  formatAmountDisplay,
+} from '../../lib/decimal';
+
+export interface Movement {
+  date: string;
+  name: string;
+  amount: string;
+  series: 0 | 1 | 2;
+  transactionId?: number;
+  estimate?: number;
+  pending?: boolean;
+}
+export interface Point {
+  date: string;
+  values: [string, string, string];
+}
+
+export function fmt(value: string | null, currency: string) {
+  return value === null
+    ? 'Pending'
+    : formatAmountDisplay(value, { minDecimals: defaultDisplayDecimals(currency) });
+}
+const short = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const long = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+export function stamp(iso: string, year = false) {
+  return (year ? long : short).format(new Date(iso + 'T00:00:00Z'));
+}
+export const positive = (v: string) => (isNegativeWire(v) ? '0' : v);
+export const maxAmount = (a: string, b: string) => (isNegativeWire(sub(a, b)) ? b : a);
+export const byDate = (a: Movement, b: Movement) => a.date.localeCompare(b.date);
+
+// Use exact ledger decimals until mapping the finished series onto screen coordinates.
+export function buildSeries(
+  events: readonly Movement[],
+  from: string,
+  asOf: string,
+  to: string,
+  opening: Point['values'] = ['0', '0', '0'],
+): Point[] {
+  const days = new Set([from, to]);
+  if (from <= asOf && asOf <= to) days.add(asOf);
+  for (const e of events) if (e.date >= from && e.date <= to) days.add(e.date);
+  const values: Point['values'] = [...opening];
+  let i = 0;
+  return [...days].sort().map((date) => {
+    while (i < events.length && events[i]!.date <= date) {
+      const e = events[i++]!;
+      values[e.series] = add(values[e.series], e.amount);
+    }
+    return { date, values: [...values] };
+  });
+}
+
+// Net the on-budget legs within each currency first. A transfer between two
+// participating accounts must not inflate both sides of the cash flow chart.
+export function cashMovements(tx: TransactionDto, accounts: Set<string>): [string, Movement][] {
+  const net = new Map<string, string>();
+  for (const p of tx.postings) {
+    if (!accounts.has(p.account) || p.autoTrading) continue;
+    const amount = parsePostingAmount(p.amount);
+    if (!amount) throw Error('Invalid posting amount');
+    net.set(p.currency, add(net.get(p.currency) ?? '0', formatExactDecimal(amount.sum)));
+  }
+  const name =
+    tx.memo ||
+    tx.postings.find((p) => p.payee)?.payee ||
+    tx.postings.find((p) => !accounts.has(p.account) && !p.autoTrading)?.account ||
+    'Transfer';
+  const rows: [string, Movement][] = [];
+  for (const [currency, value] of net) {
+    if (isZeroWire(value)) continue;
+    const out = isNegativeWire(value);
+    rows.push([
+      currency,
+      {
+        date: tx.date,
+        transactionId: tx.id,
+        name,
+        amount: out ? neg(value) : value,
+        series: out ? 2 : 0,
+      },
+    ]);
+  }
+  return rows;
+}
+
+function assignment(a: BudgetAllocationDto, into: boolean, name: string): Movement {
+  return { date: a.date, name: a.memo || name, amount: into ? a.amount : neg(a.amount), series: 1 };
+}
+
+export interface CashFlow {
+  opening: string;
+  activity: Movement[];
+  points: Point[];
+}
+
+export function cashFlowRange(asOf: string, horizon: number, budgetStart: string | null) {
+  const start = nudgeIsoDate(asOf, -horizon);
+  return {
+    from: budgetStart && budgetStart > start ? budgetStart : start,
+    to: nudgeIsoDate(asOf, horizon),
+  };
+}
+
+// Reverse each envelope's dated changes from the signed closing balance. A
+// deficit in one envelope can't cancel a positive reserve in another.
+export function reserveMovements(env: BudgetEnvelopeEvaluationDto, changes: Movement[]) {
+  let balance = env.trueBalances.find((b) => b.currency === env.currency)!.available;
+  const result: Movement[] = [];
+  for (const event of changes.sort(byDate).reverse()) {
+    const before = sub(balance, event.amount);
+    const amount = sub(positive(balance), positive(before));
+    if (!isZeroWire(amount)) result.push({ ...event, amount });
+    balance = before;
+  }
+  return result;
+}
+
+export function cashSeries(
+  pool: CurrencyBudgetPoolDto,
+  activity: Movement[],
+  reserves: Movement[],
+  from: string,
+  asOf: string,
+  to: string,
+): CashFlow {
+  // Activity lists actual transfers. The plot uses their effect on reserves.
+  const events = [...activity.filter((e) => e.series !== 1), ...reserves].sort(byDate);
+  let opening = pool.cashPool;
+  let reserved = pool.reservedTotal;
+  for (const e of events) {
+    if (e.date > asOf) break;
+    if (e.series === 1) reserved = sub(reserved, e.amount);
+    else opening = e.series === 0 ? sub(opening, e.amount) : add(opening, e.amount);
+  }
+  return {
+    opening,
+    activity: activity.sort(byDate),
+    points: buildSeries(events, from, asOf, to, [opening, reserved, '0']),
+  };
+}
+
+export async function loadCashFlow(
+  api: LedgerApi,
+  overview: BudgetOverviewDto,
+  horizon: number,
+  signal: AbortSignal,
+) {
+  const asOf = overview.asOfDate;
+  const { from, to } = cashFlowRange(asOf, horizon, overview.budgetStartDate);
+  const result = new Map<string, CashFlow>();
+  if (from > asOf) return result;
+  const accounts = new Set(overview.onBudgetAccounts);
+  const rows = new Map<string, Movement[]>();
+  const changes = new Map<number, Movement[]>();
+  function record(id: number, event: Movement) {
+    const list = changes.get(id) ?? [];
+    list.push(event);
+    changes.set(id, list);
+  }
+  for (const p of overview.pools) rows.set(p.currency, []);
+  const filter = { ...EMPTY_REGISTER_FILTER, dateFrom: from, dateTo: to };
+  const allocations = await api.getBudgetAllocations({ dateFrom: from, dateTo: asOf });
+  for (const a of allocations) {
+    if (a.date < from || a.date > asOf) continue;
+    if (a.fromEnvelope)
+      record(a.fromEnvelope, assignment(a, false, a.fromEnvelopeName ?? 'Allocation'));
+    if (a.toEnvelope) record(a.toEnvelope, assignment(a, true, a.toEnvelopeName ?? 'Allocation'));
+    if (a.fromEnvelope && a.toEnvelope) continue;
+    rows
+      .get(a.currency)
+      ?.push(assignment(a, !!a.toEnvelope, a.toEnvelopeName ?? a.fromEnvelopeName ?? 'Allocation'));
+  }
+  let offset = 0;
+  while (accounts.size) {
+    signal.throwIfAborted();
+    const page = await api.queryRegister({ filter, sortDirection: 'asc', limit: 500, offset });
+    if (page.snapshotVersion !== overview.snapshotVersion)
+      throw Error('Refresh the budget to see the latest cash flow.');
+    for (const row of page.rows)
+      if (row.transaction && row.transaction.date >= from && row.transaction.date <= to) {
+        for (const [currency, event] of cashMovements(row.transaction, accounts))
+          rows.get(currency)?.push(event);
+      }
+    offset += page.rows.length;
+    if (offset >= page.totalCount || !page.rows.length) break;
+  }
+  // Use the same settlement versions as the displayed budget. A posted expense
+  // releases its target currency's reserve, even if paid from a different pool.
+  offset = 0;
+  while (overview.envelopes.length && accounts.size) {
+    signal.throwIfAborted();
+    const page = await api.getBudgetResolutionItems({ asOfDate: asOf, offset, limit: 200 });
+    if (page.snapshotVersion !== overview.snapshotVersion || page.asOfDate !== asOf)
+      throw Error('Refresh the budget to see the latest cash flow.');
+    for (const item of page.items) {
+      if (item.conflict || item.date < from || item.date > asOf) continue;
+      for (const [index, p] of item.parts.entries()) {
+        const status = item.statuses[index];
+        if (
+          !p.envelopeId ||
+          !p.targetAmount ||
+          (status !== 'direct' &&
+            status !== 'settled' &&
+            status !== 'refunded' &&
+            status !== 'refund')
+        )
+          continue;
+        record(p.envelopeId, {
+          date: item.date,
+          series: 1,
+          name: 'Payment',
+          amount: status === 'refund' ? p.targetAmount : neg(p.targetAmount),
+        });
+      }
+    }
+    offset += page.items.length;
+    if (offset >= page.total || !page.items.length || page.items.at(-1)!.date < from) break;
+  }
+  const reserves = new Map<string, Movement[]>();
+  for (const env of overview.envelopes) {
+    const events = changes.get(env.id);
+    if (!events) continue;
+    const list = reserves.get(env.currency) ?? [];
+    for (const event of reserveMovements(env, events)) list.push(event);
+    reserves.set(env.currency, list);
+  }
+  for (const pool of overview.pools) {
+    result.set(
+      pool.currency,
+      cashSeries(pool, rows.get(pool.currency)!, reserves.get(pool.currency) ?? [], from, asOf, to),
+    );
+  }
+  return result;
+}
+
+export async function loadEnvelopeSeries(
+  api: LedgerApi,
+  overview: BudgetOverviewDto,
+  env: BudgetEnvelopeEvaluationDto,
+  signal: AbortSignal,
+  allPeriods = false,
+) {
+  const asOf = overview.asOfDate;
+  const from =
+    [allPeriods ? null : env.periodStart, overview.budgetStartDate]
+      .filter((d): d is string => !!d)
+      .sort()
+      .at(-1) ?? '0001-01-01';
+  const to = (allPeriods ? null : env.periodEnd) ?? '9999-12-31';
+  const events: Movement[] = [];
+  if (from > to) return events;
+  const allocations = await api.getBudgetAllocations({
+    envelopeId: env.id,
+    dateFrom: from,
+    dateTo: to,
+  });
+  for (const a of allocations) {
+    const into = a.toEnvelope === env.id;
+    events.push(
+      assignment(
+        a,
+        into,
+        into
+          ? 'From ' + (a.fromEnvelopeName ?? 'unassigned funds')
+          : 'To ' + (a.toEnvelopeName ?? 'unassigned funds'),
+      ),
+    );
+  }
+  // Preserve historical attribution. A confirmation after the selected day
+  // may change earlier payments and must never leak into their historical view.
+  async function payments(cutoff: string, future: boolean) {
+    let offset = 0;
+    while (true) {
+      signal.throwIfAborted();
+      const page = await api.getBudgetResolutionItems({
+        asOfDate: cutoff,
+        envelopeId: env.id,
+        offset,
+        limit: 200,
+      });
+      if (page.snapshotVersion !== overview.snapshotVersion || page.asOfDate !== cutoff)
+        throw Error('Refresh the budget to see the latest payments.');
+      for (const item of page.items) {
+        if (item.conflict || item.date < from || item.date > to || item.date > asOf !== future)
+          continue;
+        for (const [i, p] of item.parts.entries()) {
+          if (
+            p.envelopeId !== env.id ||
+            (!p.targetAmount && !allPeriods) ||
+            (p.kind !== 'expense' && p.kind !== 'refund')
+          )
+            continue;
+          if (p.kind === 'refund' && item.statuses[i] !== 'refund') continue;
+          const account =
+            item.expenses.find((e) => e.index === p.expenseIndex)?.account ?? env.name;
+          events.push({
+            date: item.date,
+            transactionId: item.transactionId,
+            name: account,
+            amount: p.targetAmount
+              ? p.kind === 'refund'
+                ? neg(p.targetAmount)
+                : p.targetAmount
+              : '0',
+            pending: !p.targetAmount,
+            series: 0,
+          });
+        }
+      }
+      offset += page.items.length;
+      if (offset >= page.total || !page.items.length || itemBefore(page.items.at(-1)?.date)) break;
+    }
+    function itemBefore(date?: string) {
+      return !!date && (date < from || (future && date <= asOf));
+    }
+  }
+  if (from <= asOf) await payments(asOf, false);
+  if (to > asOf) await payments(to, true);
+  return events.sort(byDate);
+}

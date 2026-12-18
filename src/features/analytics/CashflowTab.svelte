@@ -42,29 +42,29 @@
       data-testid="cashflow-kpi-strip"
     >
       <div>
-        <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+        <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
           Period Income
         </div>
-        <div class="ink-display num mt-1 text-[17px] leading-[1.1] text-positive">
+        <div class="ink-display num mt-1 text-title leading-[1.1] text-positive">
           {formatValuedFull(cf.totalIncome, { showPlus: true })}
         </div>
       </div>
 
       <div>
-        <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+        <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
           Period Expenses
         </div>
-        <div class="ink-display num mt-1 text-[17px] leading-[1.1] text-ink">
+        <div class="ink-display num mt-1 text-title leading-[1.1] text-ink">
           {formatValuedFull(cf.totalExpenses)}
         </div>
       </div>
 
       <div>
-        <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+        <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
           Net Savings
         </div>
         <div
-          class="ink-display num mt-1 text-[17px] leading-[1.1] {cf.netSavings.amount &&
+          class="ink-display num mt-1 text-title leading-[1.1] {cf.netSavings.amount &&
           isNegativeWire(cf.netSavings.amount)
             ? 'text-negative'
             : 'text-positive'}"
@@ -74,19 +74,19 @@
       </div>
 
       <div>
-        <div class="text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+        <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
           Savings Rate
         </div>
         <div class="mt-1 flex items-baseline gap-2">
           <span
-            class="ink-display num text-[17px] leading-[1.1] {cf.savingsRatePct !== null &&
+            class="ink-display num text-title leading-[1.1] {cf.savingsRatePct !== null &&
             cf.savingsRatePct < 0
               ? 'text-negative'
               : 'text-accent'}"
           >
             {formatSignedPct(cf.savingsRatePct)}
           </span>
-          <span class="num text-[10px] text-ink-muted">{cf.matchedTxCount} entries</span>
+          <span class="num text-caption text-ink-muted">{cf.matchedTxCount} entries</span>
         </div>
       </div>
     </div>
@@ -108,7 +108,7 @@
     >
       {#snippet controls()}
         <div
-          class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+          class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
           role="group"
           aria-label="Sankey account depth"
         >
@@ -157,7 +157,7 @@
       testId="cashflow-combo-frame"
     >
       {#snippet legend()}
-        <div class="num flex items-center gap-3 text-[10px] text-ink-muted">
+        <div class="num flex items-center gap-3 text-caption text-ink-muted">
           <span class="inline-flex items-center gap-1.5">
             <span class="h-2.5 w-2.5 bg-positive"></span>
             <span>Income</span>
@@ -209,7 +209,7 @@
             type="button"
             aria-pressed={showSavingsRate}
             onclick={() => (showSavingsRate = !showSavingsRate)}
-            class="num rounded-[1.5px] border px-2 py-0.5 text-[10px] font-bold {showSavingsRate
+            class="num rounded-[1.5px] border px-2 py-0.5 text-caption font-bold {showSavingsRate
               ? 'border-accent bg-accent-soft text-accent'
               : 'border-border bg-slip text-ink-secondary hover:text-ink'}"
           >
@@ -218,7 +218,7 @@
 
           {#if !ledger.filter.dateFrom}
             <div
-              class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+              class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
               role="group"
               aria-label="Cashflow window"
             >

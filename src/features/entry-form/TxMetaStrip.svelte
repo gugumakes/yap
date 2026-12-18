@@ -76,7 +76,7 @@
   }
 </script>
 
-<div class="border-b border-dashed border-border bg-paper/75 text-[11.5px]">
+<div class="border-b border-dashed border-border bg-paper/75 text-compact">
   <!-- Date Row -->
   <div
     class="flex min-h-[32px] items-center gap-1.5 border-b border-dashed border-border/80 px-3 py-1 focus-within:bg-slip"
@@ -86,7 +86,7 @@
     <SplitDateInput
       bind:this={splitDateRef}
       bind:value={date}
-      containerClass="flex w-full items-center gap-0.5 text-[12px] text-ink"
+      containerClass="flex w-full items-center gap-0.5 text-body text-ink"
       onNavigateUp={onDateNavigateUp}
       onNavigateDown={onDateNavigateDown}
     />
@@ -107,7 +107,7 @@
         items={projectItems}
         placeholder={projectPlaceholder}
         ariaLabel={projectAriaLabel}
-        inputClass="!border-0 !bg-transparent !p-0 !text-[11.5px]"
+        inputClass="!border-0 !bg-transparent !p-0 !text-compact"
         openOnFocus={false}
         {stopEscapePropagation}
         onKeyDown={onProjectKeyDown}
@@ -121,7 +121,7 @@
       <Icon name="tag" size={11.5} class="shrink-0 text-ink-muted" />
       {#each tags as tag (tag)}
         <span
-          class="num inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1 py-[1px] text-[9.5px] text-ink"
+          class="num inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border bg-slip px-1 py-[1px] text-caption text-ink"
         >
           #{tag}
           <button
@@ -141,7 +141,7 @@
           items={tagItems}
           placeholder={tagPlaceholder}
           ariaLabel={tagAriaLabel}
-          inputClass="!border-0 !bg-transparent !px-0.5 !py-0 !text-[11px]"
+          inputClass="!border-0 !bg-transparent !px-0.5 !py-0 !text-note"
           openOnFocus={false}
           {stopEscapePropagation}
           onSelect={(v) => addTag(v)}

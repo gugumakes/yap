@@ -117,12 +117,12 @@
               aria-selected={isActive}
               data-testid={`owner-tab-${tab.id}`}
               onclick={() => (ledger.accountsOwnerTab = tab.id)}
-              class="relative inline-flex items-center gap-1.5 rounded-t-[3px] px-2.5 text-[12px] {isActive
+              class="relative inline-flex items-center gap-1.5 rounded-t-[3px] px-2.5 text-body {isActive
                 ? '-mb-px h-8 border border-border border-t-2 border-b-paper border-t-ink bg-paper font-bold text-ink'
                 : 'h-7 border border-transparent text-ink-muted hover:border-border/75 hover:bg-surface-hover/60 hover:text-ink'}"
             >
               {#if tab.emoji}
-                <span class="text-[13px] leading-none">{tab.emoji}</span>
+                <span class="text-lead leading-none">{tab.emoji}</span>
               {/if}
               <span>{tab.label}</span>
             </button>
@@ -146,7 +146,7 @@
             writingsuggestions="false"
             placeholder="Filter accounts..."
             aria-label="Filter accounts"
-            class="h-[26px] w-full rounded-[1.5px] border border-border bg-slip py-0.5 pl-7 pr-6 text-[11.5px] text-ink placeholder:text-ink-muted/75 focus:border-accent focus:outline-none"
+            class="h-[26px] w-full rounded-[1.5px] border border-border bg-slip py-0.5 pl-7 pr-6 text-compact text-ink placeholder:text-ink-muted/75 focus:border-accent focus:outline-none"
           />
           {#if treeSearch}
             <button
@@ -163,7 +163,7 @@
         <button
           type="button"
           onclick={() => (showRawSign = !showRawSign)}
-          class="h-[26px] rounded-[1.5px] border px-2 text-[10.5px] font-bold {showRawSign
+          class="h-[26px] rounded-[1.5px] border px-2 text-note font-bold {showRawSign
             ? 'border-dashed border-exchange/55 bg-exchange-soft text-exchange'
             : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
           title="Toggle Display Sign vs Raw Double-Entry Sign"
@@ -172,7 +172,7 @@
         </button>
 
         <div
-          class="inline-flex h-[26px] overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+          class="inline-flex h-[26px] overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         >
           <button
             type="button"
@@ -196,7 +196,7 @@
           type="button"
           disabled={ledger.isMutationsLocked}
           onclick={() => ledger.openNewBalanceAssertion()}
-          class="inline-flex h-[26px] items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 text-[10.5px] font-bold text-ink hover:border-border-strong disabled:opacity-40"
+          class="inline-flex h-[26px] items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 text-note font-bold text-ink hover:border-border-strong disabled:opacity-40"
           title="New End-of-Day Balance Assertion"
         >
           <Icon name="scale" size={11.5} />
@@ -217,24 +217,24 @@
           >
             <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(root.rootType)}"
             ></span>
-            <span class="ink-display text-[16px] leading-tight {rootAccentClass(root.rootType)}">
+            <span class="ink-display text-amount leading-tight {rootAccentClass(root.rootType)}">
               {root.segment}
             </span>
           </button>
           <div class="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5">
             {#if balances.length === 0}
-              <span class="num text-[11.5px] text-ink-muted">0.00</span>
+              <span class="num text-compact text-ink-muted">0.00</span>
             {:else}
               {#each balances as bal (bal.currency)}
                 <span
-                  class="ink-display num text-[14px] {isNegativeWire(bal.amount)
+                  class="ink-display num text-section {isNegativeWire(bal.amount)
                     ? 'text-negative'
                     : 'text-ink'}"
                 >
                   {formatAmountDisplay(bal.amount, {
                     minDecimals: defaultDisplayDecimals(bal.currency),
                   })}
-                  <span class="num ml-0.5 text-[10px] font-bold uppercase text-ink-muted">
+                  <span class="num ml-0.5 text-caption font-bold uppercase text-ink-muted">
                     {bal.currency}
                   </span>
                 </span>
@@ -244,7 +244,7 @@
         </div>
 
         {#if root.children.length === 0}
-          <div class="py-2 text-[11.5px] text-ink-muted">No accounts</div>
+          <div class="py-2 text-compact text-ink-muted">No accounts</div>
         {:else}
           <div class="space-y-0.5">
             {#each root.children as child (child.name)}

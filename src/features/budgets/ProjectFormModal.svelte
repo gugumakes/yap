@@ -220,142 +220,115 @@
 <ModalShell
   ariaLabel={isEdit ? `Edit Project ${initial?.name}` : 'New Project'}
   testId="project-form-modal"
-  maxWidthClass="max-w-lg"
+  maxWidthClass="max-w-[514px]"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
   {onClose}
   onSubmit={() => void submit()}
 >
   <div
-    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-4 py-2.5"
+    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-[17px] py-[10px]"
   >
-    <div class="flex items-center gap-2">
-      <Icon name="folder" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-[15px] text-ink">
-        {isEdit ? 'Edit Project & Budget Caps' : 'New Project'}
-      </h2>
-    </div>
+    <h2 class="ink-display pt-[3px] text-[17px] leading-tight text-ink">
+      {isEdit ? 'Edit project' : 'New project'}
+    </h2>
     <button
       type="button"
       onclick={onClose}
       aria-label="Close project form"
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
-      <Icon name="x" size={14} />
+      <Icon name="x" size={16} />
     </button>
   </div>
 
-  <div class="space-y-3 overflow-y-auto bg-slip px-4 py-3.5">
-    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-      <div class="sm:col-span-2">
-        <label
-          for="proj-name-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Project Name
-        </label>
-        <input
-          id="proj-name-input"
-          bind:this={nameInputEl}
-          type="text"
-          bind:value={name}
-          disabled={isEdit}
-          data-testid="project-name-input"
-          placeholder="e.g. Kyoto Autumn 2027"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12.5px] text-ink focus:border-accent focus:outline-none disabled:bg-surface-subtle disabled:text-ink-secondary"
-        />
-      </div>
-
-      <div>
-        <label
-          for="proj-status-select"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Status
-        </label>
-        <select
-          id="proj-status-select"
-          bind:value={status}
-          data-testid="project-status-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-        >
-          <option value="active">Active</option>
-          <option value="completed">Completed</option>
-          <option value="archived">Archived</option>
-        </select>
-      </div>
+  <div
+    class="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-[12px] overflow-y-auto bg-slip px-[20px] pt-[17px] pb-[19px] text-[13px] max-[430px]:px-[14px]"
+  >
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-name-input">Name</label
+      ><input
+        id="proj-name-input"
+        bind:this={nameInputEl}
+        type="text"
+        bind:value={name}
+        disabled={isEdit}
+        data-testid="project-name-input"
+        placeholder="e.g. Kyoto Autumn 2027"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent disabled:bg-surface-subtle disabled:text-ink-secondary"
+      />
     </div>
-
-    <div class="grid grid-cols-2 gap-2.5">
-      <div>
-        <label
-          for="proj-start-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Start Date (Optional)
-        </label>
-        <input
-          id="proj-start-input"
-          type="text"
-          bind:value={startDate}
-          placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-        />
-      </div>
-
-      <div>
-        <label
-          for="proj-end-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          End Date (Optional)
-        </label>
-        <input
-          id="proj-end-input"
-          type="text"
-          bind:value={endDate}
-          placeholder="YYYY-MM-DD"
-          class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-        />
-      </div>
-    </div>
-
-    <div>
-      <label
-        for="proj-desc-input"
-        class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-status-select">Status</label
+      ><select
+        id="proj-status-select"
+        bind:value={status}
+        data-testid="project-status-select"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       >
-        Description (Optional)
-      </label>
-      <input
+        <option value="active">Active</option>
+        <option value="completed">Completed</option>
+        <option value="archived">Archived</option>
+      </select>
+    </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-start-input">Start</label
+      ><input
+        id="proj-start-input"
+        type="text"
+        bind:value={startDate}
+        placeholder="YYYY-MM-DD"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      />
+    </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-end-input">End</label><input
+        id="proj-end-input"
+        type="text"
+        bind:value={endDate}
+        placeholder="YYYY-MM-DD"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      />
+    </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-desc-input"
+        >Description</label
+      ><input
         id="proj-desc-input"
         type="text"
         bind:value={description}
         data-testid="project-description-input"
-        placeholder="Scope notes or deliverable summary"
-        class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
+        placeholder="Optional notes"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       />
     </div>
-
+    <hr class="my-[3px] border-dashed border-border" />
     <!-- Optional Per-Currency Project Budget Caps -->
-    <div class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3">
+    <div class="min-w-0">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <div class="text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink">
-            Overall Project Budget Caps (Optional)
-          </div>
-          <p class="text-[10.5px] text-ink-muted">
-            Tracks aggregate envelope assignments against an overall ceiling without double-counting
-            cash.
+          <div class="text-[12px] font-bold text-ink-secondary">Budget caps</div>
+          <p class="text-[12px] text-ink-muted">
+            Optional limit on total assignments per currency.
           </p>
         </div>
         <button
           type="button"
           data-testid="add-project-cap-btn"
           onclick={addCapRow}
-          class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2 py-1 text-[10.5px] font-bold text-ink hover:border-ink"
+          class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2 py-1 text-note font-bold text-ink hover:border-ink"
         >
           <Icon name="plus" size={11} />
-          <span>Add Cap</span>
+          <span>Add cap</span>
         </button>
       </div>
 
@@ -369,7 +342,7 @@
                 placeholder={displayCurrency}
                 aria-label={`Cap currency ${idx + 1}`}
                 data-testid={`project-cap-currency-${idx}`}
-                class="num w-20 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-center text-[12px] uppercase text-ink focus:border-accent focus:outline-none"
+                class="num h-[32px] min-w-0 w-[86px] rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent text-center uppercase"
               />
               <input
                 type="text"
@@ -378,7 +351,7 @@
                 inputmode="decimal"
                 aria-label={`Cap target amount ${idx + 1}`}
                 data-testid={`project-cap-target-${idx}`}
-                class="ink-display-input num flex-1 rounded-[1.5px] border border-border bg-slip px-2.5 py-1 text-right text-[13px] text-ink focus:border-accent focus:outline-none"
+                class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent flex-1 text-right font-bold"
               />
               <button
                 type="button"
@@ -396,7 +369,7 @@
 
     {#if error}
       <div
-        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={14} />
@@ -406,12 +379,12 @@
   </div>
 
   <div
-    class="accounting-double-rule-top flex items-center justify-end gap-1.5 bg-paper px-4 py-2.5"
+    class="accounting-double-rule-top flex items-center justify-end gap-[8px] bg-paper px-[18px] py-[11px]"
   >
     <button
       type="button"
       onclick={onClose}
-      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 min-h-[30px] text-[12px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -420,10 +393,10 @@
       disabled={saving}
       data-testid="save-project-btn"
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3.5 min-h-[30px] text-[12px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Saving...' : isEdit ? 'Save Project' : 'Create Project'}
-      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[9.5px] opacity-85">
+      {saving ? 'Saving…' : isEdit ? 'Save' : 'Create project'}
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[11px] opacity-85">
         {mod}↵
       </span>
     </button>

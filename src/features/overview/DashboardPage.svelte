@@ -312,7 +312,7 @@
             <!-- Hero Net Worth / Filtered Net Impact -->
             <div class="min-w-0">
               <div
-                class="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                class="flex items-center justify-between gap-2 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
                 <span>{ov.isFiltered ? 'Filtered Net Impact' : 'Net Worth'}</span>
                 <span class="num">
@@ -327,22 +327,20 @@
                 title={formatNativeList(heroTotal)}
               >
                 {#if heroSplit.isUnvalued}
-                  <span class="ink-display text-[28px] leading-[1.05] text-ink-muted">Unvalued</span
-                  >
+                  <span class="ink-display text-hero leading-[1.05] text-ink-muted">Unvalued</span>
                 {:else}
                   {#if heroSplit.sign}
-                    <span class="ink-display text-[28px] leading-[1.05]">{heroSplit.sign}</span>
+                    <span class="ink-display text-hero leading-[1.05]">{heroSplit.sign}</span>
                   {/if}
-                  <span class="ink-display text-[30px] leading-[1.05] tracking-[0.01em]">
+                  <span class="ink-display text-hero leading-[1.05] tracking-[0.01em]">
                     {heroSplit.symbol}{heroSplit.intPart}
                   </span>
                   {#if heroSplit.fracPart}
-                    <span class="ink-display text-[19px] leading-[1.05] text-ink-secondary"
+                    <span class="ink-display text-title leading-[1.05] text-ink-secondary"
                       >{heroSplit.fracPart}</span
                     >
                   {/if}
-                  <span
-                    class="ml-2 text-[11px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                  <span class="ml-2 text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
                     >{heroSplit.currency}</span
                   >
                 {/if}
@@ -350,7 +348,7 @@
 
               {#if !ov.isFiltered}
                 <div
-                  class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[11.5px] text-ink-secondary"
+                  class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-compact text-ink-secondary"
                 >
                   <button
                     type="button"
@@ -376,14 +374,14 @@
               {/if}
 
               {#if heroTotal && heroTotal.missingCurrencies.length > 0}
-                <div class="num mt-1.5 text-[10.5px] font-bold text-negative">
+                <div class="num mt-1.5 text-note font-bold text-negative">
                   Excluding unpriced: {heroTotal.missingCurrencies.join(', ')}
                 </div>
               {/if}
               {#if heroTotal && heroTotal.nativeBreakdown.length > 0}
                 <div
                   data-testid="dashboard-hero-native-breakdown"
-                  class="num mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[10.5px] leading-[1.35] text-ink-muted"
+                  class="num mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-note leading-[1.35] text-ink-muted"
                 >
                   {#each heroTotal.nativeBreakdown as leg (leg.currency)}
                     <span
@@ -394,7 +392,7 @@
                           minDecimals: defaultDisplayDecimals(leg.currency),
                         })}
                       </span>
-                      <span class="text-[9.5px] tracking-[0.03em] text-ink-muted">
+                      <span class="text-caption tracking-[0.03em] text-ink-muted">
                         {leg.currency}
                       </span>
                     </span>
@@ -408,19 +406,19 @@
               class="flex min-w-0 flex-col justify-between gap-2 md:border-l md:border-dashed md:border-border md:pl-5"
             >
               <div
-                class="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                class="flex items-center justify-between gap-2 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
                 <span>{flowTitle}</span>
                 {#if savingsRatePct !== null}
                   <span
-                    class="num rounded-[1.5px] border border-dashed border-positive/50 bg-positive-soft px-1.5 py-[1px] text-[9.5px] font-bold text-positive"
+                    class="num rounded-[1.5px] border border-dashed border-positive/50 bg-positive-soft px-1.5 py-[1px] text-caption font-bold text-positive"
                   >
                     {savingsRatePct}% saved
                   </span>
                 {/if}
               </div>
 
-              <div class="mt-1 space-y-1 text-[12px]">
+              <div class="mt-1 space-y-1 text-body">
                 <button
                   type="button"
                   onclick={() => void ledger.drillToTransactions({ accountPrefix: 'Income' })}
@@ -432,7 +430,7 @@
                     <span>Income</span>
                   </span>
                   <span class="slip-dots" aria-hidden="true"></span>
-                  <span class="ink-display num text-[14px] text-positive">
+                  <span class="ink-display num text-section text-positive">
                     {formatValued(ov.monthlyIncome, true)}
                   </span>
                 </button>
@@ -448,7 +446,7 @@
                     <span>Expenses</span>
                   </span>
                   <span class="slip-dots" aria-hidden="true"></span>
-                  <span class="ink-display num text-[14px] text-ink">
+                  <span class="ink-display num text-section text-ink">
                     {formatValued(ov.monthlyExpenses)}
                   </span>
                 </button>
@@ -457,7 +455,7 @@
                   <div class="flex items-baseline justify-between gap-2">
                     <span class="font-bold text-ink-secondary">Net Savings</span>
                     <span
-                      class="ink-display num text-[14.5px] {ov.monthlyNetSavings.amount &&
+                      class="ink-display num text-section {ov.monthlyNetSavings.amount &&
                       isNegativeWire(ov.monthlyNetSavings.amount)
                         ? 'text-negative'
                         : 'text-positive'}"
@@ -476,7 +474,7 @@
               <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2.5">
                 <div class="flex flex-wrap items-center gap-2">
                   <div
-                    class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+                    class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
                   >
                     <button
                       type="button"
@@ -505,7 +503,7 @@
 
                   {#if !ledger.filter.dateFrom}
                     <div
-                      class="num inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10px]"
+                      class="num inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
                       role="group"
                       aria-label="Dashboard chart range"
                     >
@@ -533,7 +531,7 @@
                       data-testid="dashboard-rate-toggle"
                       aria-pressed={showRateOverlay}
                       onclick={() => (showRateOverlay = !showRateOverlay)}
-                      class="num rounded-[1.5px] border px-2 py-0.5 text-[10px] {showRateOverlay
+                      class="num rounded-[1.5px] border px-2 py-0.5 text-caption {showRateOverlay
                         ? 'border-accent bg-accent-soft font-bold text-accent'
                         : 'border-border bg-slip text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                     >
@@ -544,7 +542,7 @@
 
                 <div class="flex flex-wrap items-center gap-3">
                   {#if effectiveChartMode === 'cashflow'}
-                    <div class="num flex items-center gap-3 text-[10px] text-ink-muted">
+                    <div class="num flex items-center gap-3 text-caption text-ink-muted">
                       <span class="inline-flex items-center gap-1.5">
                         <span class="h-2.5 w-2.5 bg-positive"></span>
                         <span>Income</span>
@@ -589,14 +587,14 @@
                       {/if}
                     </div>
                   {:else if hoveredPoint}
-                    <span class="num whitespace-nowrap text-[10px] text-ink-muted">
+                    <span class="num whitespace-nowrap text-caption text-ink-muted">
                       <strong class="text-ink">{hoveredPoint.month}</strong>
                       ·
                       <strong class="text-ink">{formatValued(hoveredPoint.netWorth)}</strong>
                     </span>
                   {:else}
                     <span
-                      class="num whitespace-nowrap text-[10px] uppercase tracking-[0.06em] text-ink-muted"
+                      class="num whitespace-nowrap text-caption uppercase tracking-[0.06em] text-ink-muted"
                     >
                       Month-end ({ov.displayCurrency})
                     </span>
@@ -609,7 +607,7 @@
                       void ledger.openAnalytics(
                         effectiveChartMode === 'networth' ? 'networth' : 'cashflow',
                       )}
-                    class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
+                    class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
                   >
                     Analytics →
                   </button>
@@ -647,7 +645,7 @@
                       y={g.y + 3.5}
                       text-anchor="end"
                       fill="var(--text-muted)"
-                      font-size="10"
+                      font-size="var(--text-caption)"
                       class="num"
                     >
                       {g.label}
@@ -698,7 +696,7 @@
                           text-anchor="middle"
                           class="num"
                           fill="var(--semantic-negative)"
-                          font-size="10"
+                          font-size="var(--text-caption)"
                           aria-label="Unvalued">?</text
                         >
                       {/if}
@@ -708,7 +706,7 @@
                           y={netWorthChart.H - 6}
                           text-anchor="middle"
                           fill={isHovered ? 'var(--text-primary)' : 'var(--text-muted)'}
-                          font-size="10"
+                          font-size="var(--text-caption)"
                           class="num"
                         >
                           {pt.label}
@@ -725,7 +723,7 @@
           <div class="pt-4">
             <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div
-                class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+                class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
               >
                 <button
                   type="button"
@@ -751,7 +749,7 @@
                 {/if}
               </div>
               <div class="flex items-center gap-3">
-                <span class="num text-[10px] uppercase tracking-[0.06em] text-ink-muted">
+                <span class="num text-caption uppercase tracking-[0.06em] text-ink-muted">
                   {effectiveBreakdownMode === 'expenses' ? flowTitle : `as of ${ov.asOfDate}`}
                 </span>
                 <button
@@ -761,7 +759,7 @@
                     void ledger.setAnalyticsBreakdownRoot(effectiveBreakdownMode);
                     void ledger.openAnalytics('breakdown');
                   }}
-                  class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
+                  class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
                 >
                   Treemap →
                 </button>
@@ -769,7 +767,7 @@
             </div>
 
             {#if activeBreakdownItems.length === 0}
-              <div class="py-6 text-[12px] text-ink-muted">
+              <div class="py-6 text-body text-ink-muted">
                 {effectiveBreakdownMode === 'expenses'
                   ? 'No expenses in this period.'
                   : 'No positive asset balances in this scope.'}
@@ -793,7 +791,7 @@
                     title="{item.account} · {formatNativeList(item.total)}"
                     class="group grid w-full grid-cols-[minmax(140px,auto)_minmax(110px,1fr)_auto_40px] items-center gap-3 rounded-[1.5px] py-1 text-left hover:bg-surface-hover/50"
                   >
-                    <span class="text-[12px] text-ink group-hover:underline">
+                    <span class="text-body text-ink group-hover:underline">
                       {item.label}
                     </span>
                     <span class="grid grid-cols-20 gap-[2px]" aria-hidden="true">
@@ -805,10 +803,10 @@
                         ></span>
                       {/each}
                     </span>
-                    <span class="num text-right text-[12px] font-bold text-ink">
+                    <span class="num text-right text-body font-bold text-ink">
                       {formatValued(item.total)}
                     </span>
-                    <span class="num text-right text-[10.5px] text-ink-muted">
+                    <span class="num text-right text-note text-ink-muted">
                       {item.pct !== null ? `${item.pct}%` : '--'}
                     </span>
                   </button>
@@ -839,7 +837,7 @@
               <div
                 class="mb-2 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5"
               >
-                <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink">
+                <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
                   FX QUOTE TAPE · {ov.displayCurrency}
                 </span>
                 <button
@@ -847,7 +845,7 @@
                   data-testid="fx-sync-btn"
                   disabled={ledger.fxSyncing || ledger.isMutationsLocked}
                   onclick={() => void ledger.syncLatestFxRates()}
-                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
+                  class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
                 >
                   <Icon name="refresh" size={10.5} class={ledger.fxSyncing ? 'animate-spin' : ''} />
                   <span>{ledger.fxSyncing ? 'Syncing…' : 'Sync rates'}</span>
@@ -857,7 +855,7 @@
               {#if ledger.lastFxSync}
                 <div
                   data-testid="fx-sync-status"
-                  class="mb-2 rounded-[1.5px] border border-dashed border-border bg-paper px-2 py-1.5 text-[10.5px] text-ink-secondary"
+                  class="mb-2 rounded-[1.5px] border border-dashed border-border bg-paper px-2 py-1.5 text-note text-ink-secondary"
                 >
                   <div class="num flex items-center justify-between gap-2">
                     <span>
@@ -879,12 +877,12 @@
 
               {#if ov.fxQuotes.length > 0}
                 <table
-                  class="w-full table-fixed border-collapse text-[11px]"
+                  class="w-full table-fixed border-collapse text-note"
                   data-testid="fx-quotes-table"
                 >
                   <thead>
                     <tr
-                      class="border-b border-dashed border-border text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                      class="border-b border-dashed border-border text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
                     >
                       <th class="w-[74px] pb-1.5 text-left">CCY</th>
                       <th class="pb-1.5 text-right">Rate</th>
@@ -916,7 +914,7 @@
                             <span>{q.currency}</span>
                             {#if q.isStale}
                               <span
-                                class="rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-1 text-[9.5px] font-bold uppercase text-warning"
+                                class="rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-1 text-caption font-bold uppercase text-warning"
                                 title="Stale FX quote"
                               >
                                 STALE
@@ -925,7 +923,7 @@
                           </button>
                         </td>
                         <td
-                          class="ink-display py-1.5 text-right text-[13px] {q.rate === null
+                          class="ink-display py-1.5 text-right text-lead {q.rate === null
                             ? 'text-ink-muted'
                             : 'text-ink'}"
                           aria-label={q.rate === null ? `No rate for ${q.currency}` : undefined}
@@ -933,7 +931,7 @@
                           {q.rate ?? ''}
                         </td>
                         <td
-                          class="py-1.5 text-right text-[10.5px] {q.isStale
+                          class="py-1.5 text-right text-note {q.isStale
                             ? 'font-bold text-warning'
                             : 'text-ink-muted'}"
                           title={q.isStale ? 'Stale quote' : undefined}
@@ -946,7 +944,7 @@
                           <td colspan="3" class="pt-1 pb-2.5">
                             {#if fxHistoryError}
                               <div
-                                class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1.5 text-[10px] text-negative"
+                                class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1.5 text-caption text-negative"
                               >
                                 {fxHistoryError}
                               </div>
@@ -954,7 +952,7 @@
                               <FxHistoryChart history={activeFxHistory} />
                             {:else if fxHistoryLoading}
                               <div
-                                class="rounded-[3px] border border-dashed border-border bg-paper px-2.5 py-4 text-center text-[10px] text-ink-muted"
+                                class="rounded-[3px] border border-dashed border-border bg-paper px-2.5 py-4 text-center text-caption text-ink-muted"
                               >
                                 Loading {q.currency} history…
                               </div>
@@ -969,7 +967,7 @@
 
               {#if ov.missingFxCurrencies.length > 0}
                 <div
-                  class="num mt-2 border-t border-dashed border-border pt-1.5 text-[10.5px] font-bold text-negative"
+                  class="num mt-2 border-t border-dashed border-border pt-1.5 text-note font-bold text-negative"
                 >
                   Unpriced currencies excluded from totals: {ov.missingFxCurrencies.join(', ')}
                 </div>
@@ -1013,10 +1011,10 @@
                 <div
                   class="mb-1.5 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5 pr-6"
                 >
-                  <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink">
+                  <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
                     Audit Stamps
                   </span>
-                  <span class="num text-[10px] text-ink-muted">
+                  <span class="num text-caption text-ink-muted">
                     {attentionCount}
                     {attentionCount === 1 ? 'notice' : 'notices'}
                   </span>
@@ -1028,7 +1026,7 @@
                       type="button"
                       data-testid="dashboard-pending-attention"
                       onclick={() => void ledger.drillToTransactions({ status: 'pending' })}
-                      class="group flex w-full items-center justify-between gap-2 rounded-[1.5px] px-1 py-2 text-left text-[11.5px] text-ink hover:bg-surface-hover/55"
+                      class="group flex w-full items-center justify-between gap-2 rounded-[1.5px] px-1 py-2 text-left text-compact text-ink hover:bg-surface-hover/55"
                     >
                       <span class="flex items-center gap-2">
                         <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-warning"></span>
@@ -1039,7 +1037,7 @@
                         </span>
                       </span>
                       <span
-                        class="num text-[10px] font-bold uppercase text-ink-muted group-hover:text-ink group-hover:underline"
+                        class="num text-caption font-bold uppercase text-ink-muted group-hover:text-ink group-hover:underline"
                         >Review →</span
                       >
                     </button>
@@ -1049,11 +1047,11 @@
                     <button
                       type="button"
                       onclick={() => void ledger.openAccountView(a.account)}
-                      class="group flex w-full flex-col gap-0.5 rounded-[1.5px] px-1 py-2 text-left text-[11px] text-ink hover:bg-surface-hover/55"
+                      class="group flex w-full flex-col gap-0.5 rounded-[1.5px] px-1 py-2 text-left text-note text-ink hover:bg-surface-hover/55"
                     >
                       <div class="flex w-full items-center justify-between gap-2">
                         <span
-                          class="flex min-w-0 items-center gap-1.5 text-[10.5px] font-bold text-ink-secondary"
+                          class="flex min-w-0 items-center gap-1.5 text-note font-bold text-ink-secondary"
                         >
                           <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-negative/80"
                           ></span>
@@ -1064,7 +1062,7 @@
                           {a.currency}
                         </span>
                       </div>
-                      <div class="truncate pl-[11px] text-[10.5px] text-ink-muted">
+                      <div class="truncate pl-[11px] text-note text-ink-muted">
                         {a.account} <span class="num">({a.date})</span>
                       </div>
                     </button>

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use chrono::NaiveDate;
 use ledger_core::budget::{
+    prepare_resolutions, validate_resolutions, ResolutionRequest,
     evaluate_budgets, evaluate_budgets_with_overrides, evaluate_project_close_sweep_snapshot,
     is_valid_persisted_date, RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap,
 };
@@ -24,6 +25,7 @@ use ledger_core::model::{
 
 use crate::atomic::ensure_dir_synced;
 use crate::codec::{
+    format_budget_settlements_file,
     compute_managed_file_hashes, discover_canonical_budget_allocations, format_accounts_file,
     format_budget_allocations_file, format_budget_envelopes_slices, format_journal_file,
     format_journal_records, format_prices_file, format_projects_file, format_tags_file,
@@ -38,6 +40,7 @@ use crate::conflict::{resolve_contained_path, scan_sync_conflicts};
 use crate::error::{WorkspaceError, WorkspaceResult};
 use crate::lock::WorkspaceFileLock;
 use crate::schema::{
+    budget_settlements_rel_path_for_date,
     budget_allocations_rel_path_for_date, journal_rel_path_for_date, parse_canonical_journal_month,
     prices_rel_path_for_date, AccountsFile, BudgetAllocationsFile, JournalFile, LedgerData,
     PricesFile, ProjectsFile, RawWorkspaceData, TagsFile, WorkspaceConfig, CURRENT_SCHEMA_VERSION,
@@ -624,14 +627,23 @@ impl WorkspaceManager {
     // ========================================================================
 
     /// Create a brand-new transaction atomically under the workspace write lock.
-    pub fn create_transaction(&self, tx: RawTransaction) -> WorkspaceResult<MutationOutcome> {
-        self.write_transactions(None, vec![tx], None)
+    pub fn create_transaction(
+        &self,
+        expected_version: u64,
+        tx: RawTransaction,
+    ) -> WorkspaceResult<MutationOutcome> {
+        self.write_transactions(expected_version, None, vec![tx], None)
             .map(|outcome| outcome.into_single(None))
     }
 
     /// Update an existing transaction atomically under the workspace write lock.
-    pub fn update_transaction(&self, tx: RawTransaction) -> WorkspaceResult<MutationOutcome> {
+    pub fn update_transaction(
+        &self,
+        expected_version: u64,
+        tx: RawTransaction,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.write_transactions(
+            expected_version,
             Some(TransactionEdit::Update {
                 tx,
                 allow_insert: false,
@@ -643,8 +655,13 @@ impl WorkspaceManager {
     }
 
     /// Insert or update a transaction, including cross-month moves and exchange trading legs.
-    pub fn upsert_transaction(&self, tx: RawTransaction) -> WorkspaceResult<MutationOutcome> {
+    pub fn upsert_transaction(
+        &self,
+        expected_version: u64,
+        tx: RawTransaction,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.write_transactions(
+            expected_version,
             Some(TransactionEdit::Update {
                 tx,
                 allow_insert: true,
@@ -656,29 +673,39 @@ impl WorkspaceManager {
     }
 
     /// Delete an existing transaction by its immutable `EntityId`.
-    pub fn delete_transaction(&self, id: u64) -> WorkspaceResult<MutationOutcome> {
+    pub fn delete_transaction(
+        &self,
+        expected_version: u64,
+        id: u64,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
         let entity_id =
             EntityId::new(id).map_err(|e| WorkspaceError::ValidationFailed(e.to_string()))?;
-        self.write_transactions(Some(TransactionEdit::Delete(entity_id)), Vec::new(), None)
-            .map(|outcome| outcome.into_single(Some(id)))
+        self.write_transactions(
+            expected_version,
+            Some(TransactionEdit::Delete(entity_id)),
+            Vec::new(),
+            None,
+        )
+        .map(|outcome| outcome.into_single(Some(id)))
     }
 
     /// Create one or more transactions and optionally update their source in one write and undo entry.
     pub fn create_transactions_batch(
         &self,
+        expected_version: u64,
         source_update: Option<RawTransaction>,
         new_transactions: Vec<RawTransaction>,
         description: Option<String>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
         if new_transactions.is_empty() {
-            let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-            self.require_writable()?;
+            let _io = self.lock_for_mutation(expected_version)?;
             return Err(WorkspaceError::ValidationFailed(
                 "batch must contain at least one new transaction".to_string(),
             ));
         }
         self.write_transactions(
+            expected_version,
             source_update.map(|tx| TransactionEdit::Update {
                 tx,
                 allow_insert: false,
@@ -690,13 +717,12 @@ impl WorkspaceManager {
 
     fn write_transactions(
         &self,
+        expected_version: u64,
         edit: Option<TransactionEdit>,
         mut transactions: Vec<RawTransaction>,
         description: Option<String>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         let (before, updated_id, created_count, catalog, generation, prepared, plan) = {
             let st = self.inner.state.read().expect("state poisoned");
@@ -1626,11 +1652,10 @@ impl WorkspaceManager {
     /// Atomically update workspace-level `start_date` in `budgets/envelopes.toml`.
     pub fn set_budget_start_date(
         &self,
+        expected_version: u64,
         start_date: Option<NaiveDate>,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if let Some(sd) = start_date {
             if !is_valid_persisted_date(sd) {
@@ -1702,27 +1727,27 @@ impl WorkspaceManager {
     /// Atomically update `on_budget` flags for one or more accounts in `accounts.toml`.
     pub fn set_accounts_on_budget(
         &self,
+        expected_version: u64,
         updates: Vec<(String, bool)>,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.set_accounts_on_budget_with_start_date(updates, None)
+        self.set_accounts_on_budget_with_start_date(expected_version, updates, None)
     }
 
     /// Atomically update `on_budget` account flags in `accounts.toml` and optionally update
     /// workspace `budget_start_date` in `budgets/envelopes.toml` in a single `WritePlan` and `UndoEntry`.
     pub fn set_accounts_on_budget_with_start_date(
         &self,
+        expected_version: u64,
         updates: Vec<(String, bool)>,
         budget_start_date: Option<Option<NaiveDate>>,
     ) -> WorkspaceResult<MutationOutcome> {
         if updates.is_empty() {
             if let Some(target_sd) = budget_start_date {
-                return self.set_budget_start_date(target_sd);
+                return self.set_budget_start_date(expected_version, target_sd);
             }
         }
 
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if updates.is_empty() {
             return Err(WorkspaceError::ValidationFailed(
@@ -1856,11 +1881,10 @@ impl WorkspaceManager {
     /// Insert or update a budget envelope in `budgets/envelopes.toml` (assigning a new `EntityId` when `id == 0`).
     pub fn upsert_budget_envelope(
         &self,
+        expected_version: u64,
         mut envelope: RawBudgetEnvelope,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         envelope.name = envelope.name.trim().to_owned();
         envelope.project = envelope
@@ -1891,6 +1915,18 @@ impl WorkspaceManager {
                     .map(|idx| ledger.budget_envelopes()[idx].clone())
             };
 
+            if before_env
+                .as_ref()
+                .is_some_and(|e| e.currency != envelope.currency)
+                && ledger
+                    .budget_resolutions()
+                    .iter()
+                    .any(|r| r.parts.iter().any(|p| p.envelope_id == Some(envelope.id)))
+            {
+                return Err(WorkspaceError::ValidationFailed(
+                    "archive an envelope with history before changing currency".into(),
+                ));
+            }
             validate_budget_envelope_for_codec(&envelope, BUDGET_ENVELOPES_TOML)?;
 
             let mut after_envelopes = ledger.raw_budget_envelopes();
@@ -1965,10 +2001,12 @@ impl WorkspaceManager {
 
     /// Delete a budget envelope by ID. Rejects deletion if any allocation references it,
     /// instructing the caller to archive the envelope instead.
-    pub fn delete_budget_envelope(&self, id: EntityId) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+    pub fn delete_budget_envelope(
+        &self,
+        expected_version: u64,
+        id: EntityId,
+    ) -> WorkspaceResult<MutationOutcome> {
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if id.is_unassigned() {
             return Err(WorkspaceError::ValidationFailed(
@@ -1987,6 +2025,15 @@ impl WorkspaceManager {
                 .map(|idx| ledger.budget_envelopes()[idx].clone())
                 .ok_or_else(|| WorkspaceError::NotFound(format!("budget envelope {id}")))?;
 
+            if ledger
+                .budget_resolutions()
+                .iter()
+                .any(|r| r.parts.iter().any(|p| p.envelope_id == Some(id)))
+            {
+                return Err(WorkspaceError::ValidationFailed(
+                    "archive an envelope referenced by settlements".into(),
+                ));
+            }
             let ref_count = ledger
                 .budget_allocations()
                 .iter()
@@ -2243,11 +2290,10 @@ impl WorkspaceManager {
     /// (assigning a new `EntityId` when `id == 0` and handling cross-year date moves atomically).
     pub fn upsert_budget_allocation(
         &self,
+        expected_version: u64,
         mut allocation: RawBudgetAllocation,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         allocation.currency = allocation.currency.trim().to_ascii_uppercase();
         allocation.memo = allocation
@@ -2277,6 +2323,7 @@ impl WorkspaceManager {
 
             let mut next_allocs = ledger.raw_budget_allocations();
             next_allocs.retain(|a| a.id != allocation.id);
+            validate_returns(ledger, &next_allocs, std::slice::from_ref(&allocation))?;
             next_allocs.push(allocation.clone());
 
             ledger
@@ -2349,10 +2396,12 @@ impl WorkspaceManager {
     }
 
     /// Delete an existing budget allocation by ID from `budgets/allocations/YYYY.toml`.
-    pub fn delete_budget_allocation(&self, id: EntityId) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+    pub fn delete_budget_allocation(
+        &self,
+        expected_version: u64,
+        id: EntityId,
+    ) -> WorkspaceResult<MutationOutcome> {
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if id.is_unassigned() {
             return Err(WorkspaceError::ValidationFailed(
@@ -2427,20 +2476,20 @@ impl WorkspaceManager {
     /// Create multiple budget allocations atomically across one or more annual shards as a single Undo step.
     pub fn create_budget_allocations_batch(
         &self,
+        expected_version: u64,
         allocations: Vec<RawBudgetAllocation>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
-        self.create_budget_allocations_batch_with_description(allocations, None)
+        self.create_budget_allocations_batch_with_description(expected_version, allocations, None)
     }
 
     /// Create multiple budget allocations atomically with an optional custom Undo/Redo label.
     pub fn create_budget_allocations_batch_with_description(
         &self,
+        expected_version: u64,
         mut allocations: Vec<RawBudgetAllocation>,
         description: Option<String>,
     ) -> WorkspaceResult<BatchMutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         if allocations.is_empty() {
             return Err(WorkspaceError::ValidationFailed(
@@ -2484,6 +2533,7 @@ impl WorkspaceManager {
             }
 
             let mut next_allocs = ledger.raw_budget_allocations();
+            validate_returns(ledger, &next_allocs, &allocations)?;
             next_allocs.extend(allocations.iter().cloned());
 
             ledger
@@ -2559,15 +2609,14 @@ impl WorkspaceManager {
     /// `budgets/envelopes.toml`.
     pub fn close_project(
         &self,
+        expected_version: u64,
         name: &str,
         status: ProjectStatus,
         end_date: Option<NaiveDate>,
         close_date: NaiveDate,
         sweep_remaining: bool,
     ) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         let norm_name = name.trim();
         if norm_name.is_empty() {
@@ -2665,7 +2714,7 @@ impl WorkspaceManager {
 
                 for eval in &archived_snap.envelopes {
                     if eval.envelope.project.as_deref() == Some(norm_name)
-                        && eval.available.is_positive()
+                        && eval.sweepable.is_positive()
                     {
                         let alloc_id = self.next_unique_entity_id(ledger, &used_ids);
                         used_ids.insert(alloc_id);
@@ -2676,7 +2725,7 @@ impl WorkspaceManager {
                             currency: eval.envelope.currency.clone(),
                             from_envelope: Some(eval.envelope.id),
                             to_envelope: None,
-                            amount: eval.available,
+                            amount: eval.sweepable,
                             memo: Some(format!(
                                 "Close project {norm_name}: sweep {}",
                                 eval.envelope.name
@@ -2721,23 +2770,22 @@ impl WorkspaceManager {
                 };
 
                 for eval in &post_snap.envelopes {
-                    if swept_ids.contains(&eval.envelope.id) && !eval.available.is_zero() {
+                    if swept_ids.contains(&eval.envelope.id) && !eval.reserved.is_zero() {
                         return Err(WorkspaceError::ValidationFailed(format!(
                             "close_project sweep invariant failed: envelope '{}' ({}) retained non-zero balance {} at {close_date}",
-                            eval.envelope.name, eval.envelope.id, eval.available
+                            eval.envelope.name, eval.envelope.id, eval.reserved
                         )));
                     }
                 }
                 if let Some(ref pre_snap) = pre_snap {
-                    for (ccy, post_pool) in &post_snap.pools {
-                        let pre_over = pre_snap
-                            .pools
-                            .get(ccy)
-                            .map_or(ExactDecimal::ZERO, |p| p.overspent_total);
-                        if post_pool.overspent_total > pre_over {
+                    // A capped, non-negative display allowance cannot reveal
+                    // a funding deficit introduced by changes to attribution.
+                    let prior = funding_deficits(pre_snap)?;
+                    for (ccy, after) in funding_deficits(&post_snap)? {
+                        let before = prior.get(ccy).copied().unwrap_or_default();
+                        if after > before {
                             return Err(WorkspaceError::ValidationFailed(format!(
-                                "close_project archiving introduced unexpected overspending in {ccy} ({pre_over} -> {})",
-                                post_pool.overspent_total
+                                "close_project archiving introduced unexpected overspending in {ccy} ({before} -> {after})"
                             )));
                         }
                     }
@@ -3212,6 +3260,22 @@ impl WorkspaceManager {
                         WorkspaceError::ValidationFailed(format_core_diagnostics(&diags))
                     })?;
             }
+            MetaUndoKind::BudgetResolutionsBatch { added } => {
+                let st = self.inner.state.read().expect("state poisoned");
+                let (ledger, _) = require_valid_ref(&st)?;
+                if compute_managed_file_hashes(&self.inner.root)? != st.file_hashes {
+                    return Err(WorkspaceError::ValidationFailed(
+                        "SOURCE_CHANGED reload workspace".into(),
+                    ));
+                }
+                let mut candidate = ledger.budget_resolutions().to_vec();
+                if is_undo {
+                    candidate.retain(|r| !added.contains(r))
+                } else {
+                    candidate.extend_from_slice(added)
+                }
+                validate_resolutions(&candidate).map_err(WorkspaceError::ValidationFailed)?;
+            }
             MetaUndoKind::BudgetAllocationsBatch { before, after } => {
                 let (remove_list, restore_list) = if is_undo {
                     (after.as_slice(), before.as_slice())
@@ -3585,6 +3649,21 @@ impl WorkspaceManager {
                 let events = self.take_transition_events(&st, Some(out_version));
                 (out_version, events)
             }
+            MetaUndoKind::BudgetResolutionsBatch { added } => {
+                let mut st = self.inner.state.write().expect("state poisoned");
+                let ledger = st.ledger.as_mut().expect("valid ledger");
+                let mut candidate = ledger.budget_resolutions().to_vec();
+                if is_undo {
+                    candidate.retain(|r| !added.contains(r))
+                } else {
+                    candidate.extend_from_slice(added)
+                }
+                ledger.replace_resolutions_unchecked(candidate);
+                apply_receipt_hashes(&mut st.file_hashes, &receipt);
+                st.version += 1;
+                let events = self.take_transition_events(&st, Some(st.version));
+                (st.version, events)
+            }
             MetaUndoKind::BudgetAllocationsBatch { before, after } => {
                 let (remove_list, restore_list) = if is_undo {
                     (after.as_slice(), before.as_slice())
@@ -3684,11 +3763,30 @@ impl WorkspaceManager {
             let collides = ledger.contains_entity_id(eid)
                 || ledger.contains_budget_envelope_id(eid)
                 || ledger.contains_budget_allocation_id(eid)
+                || ledger
+                    .budget_resolutions()
+                    .iter()
+                    .any(|r| r.id == eid || r.parts.iter().any(|p| p.id == Some(eid)))
                 || extra_used.contains(&eid);
             if !collides {
                 return eid;
             }
         }
+    }
+
+    /// Check the preview version inside the same critical section as the write.
+    fn lock_for_mutation(
+        &self,
+        expected_version: u64,
+    ) -> WorkspaceResult<std::sync::MutexGuard<'_, ()>> {
+        let io = self.inner.io_lock.lock().expect("io_lock poisoned");
+        self.require_writable()?;
+        if expected_version != self.version() {
+            return Err(WorkspaceError::ValidationFailed(
+                "STALE_SNAPSHOT refresh before saving".into(),
+            ));
+        }
+        Ok(io)
     }
 
     fn require_writable(&self) -> WorkspaceResult<()> {
@@ -3998,6 +4096,19 @@ fn build_prices_file_preserving_sources(
     pf
 }
 
+/// Give transaction previews the same implicit account and project declarations as writes.
+pub fn extend_preview_catalog(
+    ledger: &Ledger,
+    data: &mut LedgerData,
+    tx: &RawTransaction,
+) -> WorkspaceResult<()> {
+    let additions = missing_transaction_catalog(ledger, std::slice::from_ref(tx))?;
+    data.accounts.extend(additions.accounts);
+    data.projects.extend(additions.projects);
+    data.tags.extend(additions.tags);
+    Ok(())
+}
+
 fn missing_transaction_catalog(
     ledger: &Ledger,
     transactions: &[RawTransaction],
@@ -4117,6 +4228,7 @@ fn prepare_transaction_catalog_write(
         budget_project_caps: ledger.raw_budget_project_caps(),
         budget_envelopes: ledger.raw_budget_envelopes(),
         budget_allocations: ledger.raw_budget_allocations(),
+        budget_resolutions: ledger.budget_resolutions().to_vec(),
     };
     if is_undo {
         data.accounts
@@ -4222,12 +4334,14 @@ fn normalize_workspace_files(
     dirty_journals: &BTreeSet<String>,
     dirty_prices: &BTreeSet<String>,
     dirty_budget_allocations: &BTreeSet<String>,
+    dirty_budget_settlements: &BTreeSet<String>,
     rewrite_projects: bool,
     file_hashes: &mut BTreeMap<String, String>,
 ) -> WorkspaceResult<()> {
     if dirty_journals.is_empty()
         && dirty_prices.is_empty()
         && dirty_budget_allocations.is_empty()
+        && dirty_budget_settlements.is_empty()
         && !rewrite_projects
     {
         return Ok(());
@@ -4262,6 +4376,13 @@ fn normalize_workspace_files(
         }
     }
 
+    for rel in dirty_budget_settlements {
+        plan = plan.write_file(
+            rel.clone(),
+            format_budget_settlements_file(ledger.budget_resolutions(), rel)?,
+            Some(file_hashes.get(rel).cloned()),
+        );
+    }
     if !dirty_budget_allocations.is_empty() {
         let all_allocs = ledger.raw_budget_allocations();
         for rel in dirty_budget_allocations {
@@ -4583,6 +4704,7 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
         rewrite_projects,
         dirty_prices,
         dirty_budget_allocations,
+        dirty_budget_settlements,
         misplaced_entity_files,
         misplaced_price_files,
         misplaced_allocation_files,
@@ -4597,6 +4719,7 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
                     &dirty_journals,
                     &dirty_prices,
                     &dirty_budget_allocations,
+                    &dirty_budget_settlements,
                     rewrite_projects,
                     &mut file_hashes,
                 ) {
@@ -4637,5 +4760,137 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
                 warnings,
             }
         }
+    }
+}
+
+fn funding_deficits(
+    snapshot: &ledger_core::budget::BudgetSnapshot,
+) -> WorkspaceResult<BTreeMap<&str, ExactDecimal>> {
+    let mut totals = BTreeMap::new();
+    for e in &snapshot.envelopes {
+        if e.cumulative_activity > e.cumulative_assigned {
+            let total = totals
+                .entry(e.envelope.currency.as_str())
+                .or_insert(ExactDecimal::ZERO);
+            *total = e
+                .cumulative_activity
+                .checked_sub(e.cumulative_assigned)
+                .and_then(|gap| total.checked_add(gap))
+                .map_err(|err| WorkspaceError::ValidationFailed(err.to_string()))?;
+        }
+    }
+    Ok(totals)
+}
+
+fn validate_returns(
+    ledger: &Ledger,
+    existing: &[RawBudgetAllocation],
+    added: &[RawBudgetAllocation],
+) -> WorkspaceResult<()> {
+    if !added.iter().any(|a| a.from_envelope.is_some()) {
+        return Ok(());
+    }
+    let mut all = existing.to_vec();
+    let mut sorted = added.to_vec();
+    sorted.sort_by_key(|a| a.date);
+    for a in sorted {
+        if let Some(id) = a.from_envelope {
+            let snapshot =
+                evaluate_budgets_with_overrides(ledger, a.date, None, None, None, Some(&all))
+                    .map_err(|e| WorkspaceError::ValidationFailed(e.to_string()))?;
+            if snapshot
+                .envelopes
+                .iter()
+                .find(|e| e.envelope.id == id)
+                .is_some_and(|e| {
+                    e.reserved < a.amount
+                        || e.pending_counts.contains_key("needsSplit")
+                        || e.pending_counts.contains_key("needsReview")
+                })
+            {
+                return Err(WorkspaceError::ValidationFailed(
+                    "RETURN_EXCEEDS_RESERVED insufficient unambiguous reserve".into(),
+                ));
+            }
+        }
+        all.push(a)
+    }
+    Ok(())
+}
+
+impl WorkspaceManager {
+    pub fn apply_budget_resolution(
+        &self,
+        input: &ResolutionRequest,
+        today: NaiveDate,
+    ) -> WorkspaceResult<MutationOutcome> {
+        let _io = self.lock_for_mutation(input.expected_version)?;
+        let (candidate, added, plan) = {
+            let st = self.inner.state.read().expect("state poisoned");
+            let (ledger, _) = require_valid_ref(&st)?;
+            let (candidate, _) = prepare_resolutions(ledger, input, today)
+                .map_err(WorkspaceError::ValidationFailed)?;
+            if compute_managed_file_hashes(&self.inner.root)? != st.file_hashes {
+                return Err(WorkspaceError::ValidationFailed(
+                    "SOURCE_CHANGED reload workspace".into(),
+                ));
+            }
+            let added = candidate[ledger.budget_resolutions().len()..].to_vec();
+            if added.is_empty() {
+                let entity_id = (input.changes.len() == 1)
+                    .then(|| {
+                        candidate
+                            .iter()
+                            .filter(|r| r.transaction_id == input.changes[0].transaction_id)
+                            .max_by_key(|r| (r.date, r.id))
+                            .map(|r| r.id.raw())
+                    })
+                    .flatten();
+                return Ok(MutationOutcome {
+                    version: st.version,
+                    tx_id: String::new(),
+                    entity_id,
+                });
+            }
+            let mut plan = WritePlan::new();
+            for rel in added
+                .iter()
+                .map(|r| budget_settlements_rel_path_for_date(r.date))
+                .collect::<BTreeSet<_>>()
+            {
+                plan = plan.write_file(
+                    rel.clone(),
+                    format_budget_settlements_file(&candidate, &rel)?,
+                    Some(st.file_hashes.get(&rel).cloned()),
+                );
+            }
+            (candidate, added, plan)
+        };
+        let receipt = plan.apply(&self.inner.root)?;
+        let (version, events) = {
+            let mut st = self.inner.state.write().expect("state poisoned");
+            st.ledger
+                .as_mut()
+                .expect("valid ledger")
+                .replace_resolutions_unchecked(candidate);
+            apply_receipt_hashes(&mut st.file_hashes, &receipt);
+            st.version += 1;
+            (
+                st.version,
+                self.take_transition_events(&st, Some(st.version)),
+            )
+        };
+        let entity_id = (input.changes.len() == 1).then(|| added[0].id.raw());
+        let tx_id = self.record_meta_change(
+            "Resolve budget payments".into(),
+            MetaUndoKind::BudgetResolutionsBatch { added },
+            receipt,
+        );
+        self.emit_all(events);
+        Ok(MutationOutcome {
+            version,
+            tx_id,
+            entity_id,
+        })
     }
 }

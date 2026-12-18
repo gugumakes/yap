@@ -55,6 +55,18 @@
   --color-warning-soft: var(--semantic-warning-soft);
   --color-exchange: var(--semantic-exchange);
   --color-exchange-soft: var(--semantic-exchange-soft);
+  --text-stamp: 11px;
+  --text-caption: 12px;
+  --text-note: 13px;
+  --text-compact: 14px;
+  --text-body: 15px;
+  --text-lead: 16px;
+  --text-section: 17px;
+  --text-amount: 19px;
+  --text-title: 22px;
+  --text-total: 26px;
+  --text-hero: 34px;
+
   --font-display: var(--font-ink-display);
   --font-mono: var(--font-ink-mono);
   --font-sans: var(--font-ink-sans);
@@ -146,6 +158,11 @@
   --paperclip-shadow: rgba(0, 0, 0, 0.5);
 }
 
+/* Preserve the compact rem-based spacing independently of the type scale. */
+html {
+  font-size: 12.5px;
+}
+
 html,
 body,
 #app {
@@ -154,12 +171,13 @@ body,
   margin: 0;
   padding: 0;
   font-family: var(--font-ink-mono);
-  font-size: 12.5px;
   line-height: 1.45;
   background-color: var(--bg-desk);
   color: var(--text-primary);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-size: var(--text-body);
 }
 
 svg [role='button']:focus-visible,
@@ -399,10 +417,10 @@ textarea:focus-visible {
   align-items: center;
   justify-content: center;
   min-width: 1.25rem;
-  height: 1.15rem;
+  height: 1.4rem;
   padding: 0 0.28rem;
   font-family: var(--font-ink-mono);
-  font-size: 9.5px;
+  font-size: var(--text-caption);
   font-weight: 700;
   line-height: 1;
   color: var(--text-secondary);

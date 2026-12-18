@@ -680,6 +680,7 @@ pub struct Ledger {
     budget_project_caps: Vec<RawProjectBudgetCap>,
     budget_envelopes: Vec<RawBudgetEnvelope>,
     budget_allocations: Vec<RawBudgetAllocation>,
+    budget_resolutions: Vec<crate::budget::RawBudgetResolution>,
     budget_allocation_ids: HashSet<EntityId>,
     entity_ids: HashSet<EntityId>,
     account_tree: AccountTree,
@@ -836,6 +837,12 @@ impl Ledger {
             }
         };
 
+        if let Err(msg) = crate::budget::validate_resolutions(&data.budget_resolutions) {
+            errors.push(Diagnostic::error(
+                DiagnosticCode::InvalidBudgetAllocation,
+                msg,
+            ));
+        }
         // 5b. Validate budget caps, envelopes, and allocations
         if let Err(mut budget_errs) = validate_budget_state(
             &accounts,
@@ -933,6 +940,7 @@ impl Ledger {
             budget_project_caps,
             budget_envelopes,
             budget_allocations,
+            budget_resolutions: data.budget_resolutions,
             budget_allocation_ids,
             entity_ids,
             account_tree,
@@ -1264,6 +1272,15 @@ impl Ledger {
     }
 
     #[inline]
+    pub fn budget_resolutions(&self) -> &[crate::budget::RawBudgetResolution] {
+        &self.budget_resolutions
+    }
+    pub fn replace_resolutions_unchecked(
+        &mut self,
+        records: Vec<crate::budget::RawBudgetResolution>,
+    ) {
+        self.budget_resolutions = records;
+    }
     pub fn budget_allocations(&self) -> &[RawBudgetAllocation] {
         &self.budget_allocations
     }
@@ -3224,6 +3241,7 @@ impl Ledger {
             budget_project_caps: self.budget_project_caps.clone(),
             budget_envelopes: self.budget_envelopes.clone(),
             budget_allocations: self.budget_allocations.clone(),
+            budget_resolutions: self.budget_resolutions.clone(),
         }
     }
 

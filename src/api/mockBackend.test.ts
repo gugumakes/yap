@@ -34,16 +34,19 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         payee: null,
       })),
     );
-    await api.upsertTransaction({
-      id: null,
-      date,
-      kind: 'standard',
-      status: 'cleared',
-      project: filter.project,
-      tags: [],
-      memo: 'Fractional display amounts',
-      postings,
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date,
+        kind: 'standard',
+        status: 'cleared',
+        project: filter.project,
+        tags: [],
+        memo: 'Fractional display amounts',
+        postings,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     const cashflow = await api.getCashflowAnalytics({ asOfDate: date, filter });
     expect(cashflow.totalExpenses).toMatchObject({
       amount: '0.01',
@@ -71,33 +74,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const api = new DemoLedgerBackend();
     const date = '2027-01-03';
     const project = 'Refund Review';
-    await api.upsertTransaction({
-      id: null,
-      date,
-      kind: 'standard',
-      status: 'cleared',
-      project,
-      tags: [],
-      memo: 'Refund',
-      postings: [
-        {
-          account: 'Expenses:Review',
-          currency: 'CNY',
-          amount: '-25',
-          memo: null,
-          payee: null,
-          tags: [],
-        },
-        {
-          account: 'Assets:Review',
-          currency: 'CNY',
-          amount: '25',
-          memo: null,
-          payee: null,
-          tags: [],
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date,
+        kind: 'standard',
+        status: 'cleared',
+        project,
+        tags: [],
+        memo: 'Refund',
+        postings: [
+          {
+            account: 'Expenses:Review',
+            currency: 'CNY',
+            amount: '-25',
+            memo: null,
+            payee: null,
+            tags: [],
+          },
+          {
+            account: 'Assets:Review',
+            currency: 'CNY',
+            amount: '25',
+            memo: null,
+            payee: null,
+            tags: [],
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     const cf = await api.getCashflowAnalytics({
       asOfDate: date,
       filter: { ...EMPTY_REGISTER_FILTER, project },
@@ -156,14 +162,20 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     };
 
     // 2^53 = 9007199254740992 must be rejected
-    await expect(api.upsertTransaction({ ...baseInput, id: 9007199254740992 })).rejects.toThrow(
-      /safe integer/i,
-    );
+    await expect(
+      api.upsertTransaction(
+        { ...baseInput, id: 9007199254740992 },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
+    ).rejects.toThrow(/safe integer/i);
 
     // Non-existent ID in update intent must throw (never silently create or collide)
-    await expect(api.upsertTransaction({ ...baseInput, id: 123456789 })).rejects.toThrow(
-      /does not exist/i,
-    );
+    await expect(
+      api.upsertTransaction(
+        { ...baseInput, id: 123456789 },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
+    ).rejects.toThrow(/does not exist/i);
   });
 
   test('P1.9: base-currency display banker rounding & displayed Net Worth === Assets - Liabilities', async () => {
@@ -179,33 +191,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     );
 
     // Add a base-currency 1.005 CNY transaction and ensure base currency rounds to 2 decimals (banker's rounding)
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Sub-cent CNY test',
-      postings: [
-        {
-          account: 'Assets:Wallet:Alipay',
-          amount: '1.005',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Income:Interest',
-          amount: '-1.005',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Sub-cent CNY test',
+        postings: [
+          {
+            account: 'Assets:Wallet:Alipay',
+            amount: '1.005',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Income:Interest',
+            amount: '-1.005',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const ov1 = await api.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
     // Display total is strictly rounded to 2 decimal places (CNY display scale)
@@ -232,62 +247,68 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const api = new DemoLedgerBackend();
 
     await expect(
-      api.upsertTransaction({
+      api.upsertTransaction(
+        {
+          id: null,
+          date: '2026-11-29',
+          kind: 'standard',
+          status: 'cleared',
+          project: null,
+          tags: [],
+          memo: 'Unbalanced',
+          postings: [
+            {
+              account: 'Assets:Bank:CMB',
+              amount: '-100.00',
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+            },
+            {
+              account: 'Expenses:Food:Dining',
+              amount: '99.99',
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+            },
+          ],
+        },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
+    ).rejects.toThrow(/balance to zero/);
+
+    const exRes = await api.upsertTransaction(
+      {
         id: null,
         date: '2026-11-29',
-        kind: 'standard',
+        kind: 'exchange',
         status: 'cleared',
         project: null,
-        tags: [],
-        memo: 'Unbalanced',
+        tags: ['fx-transfer'],
+        memo: 'FX test',
         postings: [
           {
-            account: 'Assets:Bank:CMB',
-            amount: '-100.00',
-            currency: 'CNY',
-            payee: null,
+            account: 'Assets:Bank:USD',
+            amount: '-50.00',
+            currency: 'USD',
+            payee: 'Wise',
             tags: [],
             memo: null,
           },
           {
-            account: 'Expenses:Food:Dining',
-            amount: '99.99',
+            account: 'Assets:Bank:CMB',
+            amount: '362.25',
             currency: 'CNY',
-            payee: null,
+            payee: 'Wise',
             tags: [],
             memo: null,
           },
         ],
-      }),
-    ).rejects.toThrow(/balance to zero/);
-
-    const exRes = await api.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'exchange',
-      status: 'cleared',
-      project: null,
-      tags: ['fx-transfer'],
-      memo: 'FX test',
-      postings: [
-        {
-          account: 'Assets:Bank:USD',
-          amount: '-50.00',
-          currency: 'USD',
-          payee: 'Wise',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '362.25',
-          currency: 'CNY',
-          payee: 'Wise',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const page = await api.queryRegister({
       filter: { ...EMPTY_REGISTER_FILTER, search: 'FX test' },
@@ -398,9 +419,12 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         },
       ],
     };
-    await api.createTransactionsBatch({
-      transactions: [transaction, { ...transaction, date: '2026-11-01' }],
-    });
+    await api.createTransactionsBatch(
+      {
+        transactions: [transaction, { ...transaction, date: '2026-11-01' }],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     const names = async () => {
       const { accounts, projects, tags } = await api.getAutocompleteCatalog();
       return [
@@ -453,33 +477,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const api = new DemoLedgerBackend();
 
     // P1.1: Book 10^37 CNY on 2026-08-01 (when Liabilities are 0.00!)
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-08-01',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: '10^37 CNY with zero liabilities',
-      postings: [
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '10000000000000000000000000000000000000',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Equity:OpeningBalances',
-          amount: '-10000000000000000000000000000000000000',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-08-01',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: '10^37 CNY with zero liabilities',
+        postings: [
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '10000000000000000000000000000000000000',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Equity:OpeningBalances',
+            amount: '-10000000000000000000000000000000000000',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const ov = await api.getOverview({ asOfDate: '2026-08-01', month: '2026-08' });
     expect(ov.assets.amount).toBe('10000000000000000000000000000000000000');
@@ -488,33 +515,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     // P1.2: Book -1 CNY tx + (-2^127) CNY assertion on 2026-07-01 (diff = 2^127 - 1, valid),
     // then deleting that -1 CNY tx makes diff = 0 - (-2^127) = +2^127 (overflow!) -> must reject atomically!
     const api2 = new DemoLedgerBackend();
-    const txRes = await api2.upsertTransaction({
-      id: null,
-      date: '2026-07-01',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Minus 1 CNY',
-      postings: [
-        {
-          account: 'Assets:Wallet:Alipay',
-          amount: '-1',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '1',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    const txRes = await api2.upsertTransaction(
+      {
+        id: null,
+        date: '2026-07-01',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Minus 1 CNY',
+        postings: [
+          {
+            account: 'Assets:Wallet:Alipay',
+            amount: '-1',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '1',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api2.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const i128Min = (-(1n << 127n)).toString();
     await api2.createBalanceAssertion({
@@ -525,7 +555,9 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     });
 
     const beforeDel = await api2.getWorkspaceSummary();
-    await expect(api2.deleteTransaction(txRes.entityId!)).rejects.toThrow(/overflow/i);
+    await expect(
+      api2.deleteTransaction(txRes.entityId!, (await api2.getWorkspaceSummary()).snapshotVersion),
+    ).rejects.toThrow(/overflow/i);
     const afterDel = await api2.getWorkspaceSummary();
     expect(afterDel.txCount).toBe(beforeDel.txCount);
     expect(afterDel.snapshotVersion).toBe(beforeDel.snapshotVersion);
@@ -538,63 +570,69 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     // Adding i128::MAX to existing positive Assets:Bank:CMB overflows i128 -> rejected cleanly
     const i128Max = ((1n << 127n) - 1n).toString();
     await expect(
-      api.upsertTransaction({
+      api.upsertTransaction(
+        {
+          id: null,
+          date: '2026-11-29',
+          kind: 'standard',
+          status: 'cleared',
+          project: null,
+          tags: [],
+          memo: 'Overflowing running balance',
+          postings: [
+            {
+              account: 'Assets:Bank:CMB',
+              amount: i128Max,
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+            },
+            {
+              account: 'Equity:OpeningBalances',
+              amount: `-${i128Max}`,
+              currency: 'CNY',
+              payee: null,
+              tags: [],
+              memo: null,
+            },
+          ],
+        },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
+    ).rejects.toThrow(/overflow/i);
+
+    // Representable 10^36 CNY (scale 2 fits i128) & 10^37 JPY (scale 0 fits i128) succeed without padding overflow!
+    await api.upsertTransaction(
+      {
         id: null,
         date: '2026-11-29',
         kind: 'standard',
         status: 'cleared',
         project: null,
         tags: [],
-        memo: 'Overflowing running balance',
+        memo: 'Large representable JPY balance',
         postings: [
           {
-            account: 'Assets:Bank:CMB',
-            amount: i128Max,
-            currency: 'CNY',
+            account: 'Assets:Cash:JPY',
+            amount: '10000000000000000000000000000000000000',
+            currency: 'JPY',
             payee: null,
             tags: [],
             memo: null,
           },
           {
             account: 'Equity:OpeningBalances',
-            amount: `-${i128Max}`,
-            currency: 'CNY',
+            amount: '-10000000000000000000000000000000000000',
+            currency: 'JPY',
             payee: null,
             tags: [],
             memo: null,
           },
         ],
-      }),
-    ).rejects.toThrow(/overflow/i);
-
-    // Representable 10^36 CNY (scale 2 fits i128) & 10^37 JPY (scale 0 fits i128) succeed without padding overflow!
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Large representable JPY balance',
-      postings: [
-        {
-          account: 'Assets:Cash:JPY',
-          amount: '10000000000000000000000000000000000000',
-          currency: 'JPY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Equity:OpeningBalances',
-          amount: '-10000000000000000000000000000000000000',
-          currency: 'JPY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const ov = await api.getOverview({ asOfDate: '2026-11-29', month: '2026-11' });
     expect(ov.assets.amount).not.toBeNull();
@@ -614,33 +652,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     // Let's check: on 2026-09-02, Assets has CNY, USD, JPY, EUR (unpriced). If we book a
     // Liabilities:Card:Chase -36500 USD and Assets:Bank:USD +0 -> net USD becomes 0!
     // Even cleaner: book an offset on 2026-09-01/02 so USD net = 0 and verify USD is NOT in netWorth.missingCurrencies!
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-09-02',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Cancel USD net exposure',
-      postings: [
-        {
-          account: 'Liabilities:Card:Chase',
-          amount: '-36500.00',
-          currency: 'USD',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Equity:OpeningBalances',
-          amount: '36500.00',
-          currency: 'USD',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-09-02',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Cancel USD net exposure',
+        postings: [
+          {
+            account: 'Liabilities:Card:Chase',
+            amount: '-36500.00',
+            currency: 'USD',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Equity:OpeningBalances',
+            amount: '36500.00',
+            currency: 'USD',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const ov = await api.getOverview({ asOfDate: '2026-09-02', month: '2026-09' });
     // Assets still has unpriced USD, Liabilities has unpriced USD, but NET USD = 0!
@@ -653,33 +694,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const api = new DemoLedgerBackend();
     const beforeCount = (await api.getWorkspaceSummary()).txCount;
 
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'standard',
-      status: 'pending',
-      project: null,
-      tags: [],
-      memo: 'Coffee',
-      postings: [
-        {
-          account: 'Assets:Wallet:Alipay',
-          amount: '-32.00',
-          currency: 'CNY',
-          payee: 'Manner',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '32.00',
-          currency: 'CNY',
-          payee: 'Manner',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'pending',
+        project: null,
+        tags: [],
+        memo: 'Coffee',
+        postings: [
+          {
+            account: 'Assets:Wallet:Alipay',
+            amount: '-32.00',
+            currency: 'CNY',
+            payee: 'Manner',
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '32.00',
+            currency: 'CNY',
+            payee: 'Manner',
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     expect((await api.getWorkspaceSummary()).txCount).toBe(beforeCount + 1);
 
     await api.undoLastAction();
@@ -705,33 +749,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(cmb0.autofillCurrency).toBe('CNY');
 
     // Save a transaction with a +/- posting expression on a newer date in CNY
-    const created = await api.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Receipt split',
-      postings: [
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-44.7',
-          currency: 'CNY',
-          payee: 'Cafe',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '22.3 + 22.4',
-          currency: 'CNY',
-          payee: 'Cafe',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    const created = await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Receipt split',
+        postings: [
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-44.7',
+            currency: 'CNY',
+            payee: 'Cafe',
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '22.3 + 22.4',
+            currency: 'CNY',
+            payee: 'Cafe',
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     // Preserves raw expression text in register while computing exact sum in balances
     const page = await api.queryRegister({
@@ -766,33 +813,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const api = new DemoLedgerBackend();
 
     // Add a transaction with an unsupported custom currency XYZ
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-11-29',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Custom token',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '10',
-          currency: 'XYZ',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Equity:OpeningBalances',
-          amount: '-10',
-          currency: 'XYZ',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-29',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Custom token',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '10',
+            currency: 'XYZ',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Equity:OpeningBalances',
+            amount: '-10',
+            currency: 'XYZ',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const syncRes = await api.syncLatestFxRates();
     expect(syncRes.syncedCount).toBe(3); // EUR, JPY, USD
@@ -859,33 +909,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
   test('getOverview reports partial when some totals are valued and one is unvalued, and unvalued only when nothing non-empty is valued', async () => {
     const partialApi = new DemoLedgerBackend();
-    await partialApi.upsertTransaction({
-      id: null,
-      date: '2026-12-05',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Unpriced December expense',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '25.00',
-          currency: 'XYZ',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Equity:OpeningBalances',
-          amount: '-25.00',
-          currency: 'XYZ',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await partialApi.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-05',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Unpriced December expense',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '25.00',
+            currency: 'XYZ',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Equity:OpeningBalances',
+            amount: '-25.00',
+            currency: 'XYZ',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await partialApi.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const partialOv = await partialApi.getOverview({ asOfDate: '2026-12-15', month: '2026-12' });
     expect(partialOv.assets.amount).not.toBeNull();
@@ -900,33 +953,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       balanceAssertions: [],
       fxQuotes: [],
     });
-    await unvaluedApi.upsertTransaction({
-      id: null,
-      date: '2026-12-05',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Only unpriced currency',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '40.00',
-          currency: 'XYZ',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Wallet:Cash',
-          amount: '-40.00',
-          currency: 'XYZ',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await unvaluedApi.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-05',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Only unpriced currency',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '40.00',
+            currency: 'XYZ',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Wallet:Cash',
+            amount: '-40.00',
+            currency: 'XYZ',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await unvaluedApi.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const unvaluedOv = await unvaluedApi.getOverview({ asOfDate: '2026-12-15', month: '2026-12' });
     expect(unvaluedOv.assets.status).toBe('unvalued');
@@ -937,143 +993,155 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
   test('getOverview collects upcoming expenses within 6M horizon, classifies links, skips refunds, and honors slice filters', async () => {
     const api = new DemoLedgerBackend();
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-12-18',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Studio monitor installment',
-      postings: [
-        {
-          account: 'Expenses:Tech:Cloud',
-          amount: '600.00',
-          currency: 'CNY',
-          payee: 'Apple Store',
-          tags: [],
-          links: ['inst-monitor'],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-600.00',
-          currency: 'CNY',
-          payee: 'Apple Store',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-      ],
-    });
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-12-14',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: '',
-      postings: [
-        {
-          account: 'Expenses:Housing:Rent',
-          amount: '9200.00',
-          currency: 'CNY',
-          payee: 'Landlord Chen',
-          tags: [],
-          links: ['rep-rent'],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-9200.00',
-          currency: 'CNY',
-          payee: 'Landlord Chen',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-18',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Studio monitor installment',
+        postings: [
+          {
+            account: 'Expenses:Tech:Cloud',
+            amount: '600.00',
+            currency: 'CNY',
+            payee: 'Apple Store',
+            tags: [],
+            links: ['inst-monitor'],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-600.00',
+            currency: 'CNY',
+            payee: 'Apple Store',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-14',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: '',
+        postings: [
+          {
+            account: 'Expenses:Housing:Rent',
+            amount: '9200.00',
+            currency: 'CNY',
+            payee: 'Landlord Chen',
+            tags: [],
+            links: ['rep-rent'],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-9200.00',
+            currency: 'CNY',
+            payee: 'Landlord Chen',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     // Negative future expense (refund) should be skipped
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-12-15',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Refund credit',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '-80.00',
-          currency: 'CNY',
-          payee: 'Cafe',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '80.00',
-          currency: 'CNY',
-          payee: 'Cafe',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-15',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Refund credit',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '-80.00',
+            currency: 'CNY',
+            payee: 'Cafe',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '80.00',
+            currency: 'CNY',
+            payee: 'Cafe',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     // Mixed-sign multi-currency future tx: +1 CNY expense + -10 USD refund leg -> only +1 CNY
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-12-16',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Mixed-sign adjustment',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '1.00',
-          currency: 'CNY',
-          payee: 'Adjuster',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-1.00',
-          currency: 'CNY',
-          payee: 'Adjuster',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '-10.00',
-          currency: 'USD',
-          payee: 'Adjuster',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:USD',
-          amount: '10.00',
-          currency: 'USD',
-          payee: 'Adjuster',
-          tags: [],
-          links: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-16',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Mixed-sign adjustment',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '1.00',
+            currency: 'CNY',
+            payee: 'Adjuster',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-1.00',
+            currency: 'CNY',
+            payee: 'Adjuster',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '-10.00',
+            currency: 'USD',
+            payee: 'Adjuster',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:USD',
+            amount: '10.00',
+            currency: 'USD',
+            payee: 'Adjuster',
+            tags: [],
+            links: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const ov = await api.getOverview({ asOfDate: '2026-12-11', month: '2026-12' });
     expect(ov.upcomingExpensesCount).toBe(3);
@@ -1104,35 +1172,38 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     // Bounded top-12 retention across 14 total future items
     for (let i = 1; i <= 11; i++) {
       const day = String(19 + Math.floor(i / 2)).padStart(2, '0');
-      await api.upsertTransaction({
-        id: null,
-        date: `2026-12-${day}`,
-        kind: 'standard',
-        status: 'cleared',
-        project: null,
-        tags: [],
-        memo: `Scheduled #${String(i).padStart(2, '0')}`,
-        postings: [
-          {
-            account: 'Expenses:Food:Dining',
-            amount: '10.00',
-            currency: 'CNY',
-            payee: 'Vendor',
-            tags: [],
-            links: [],
-            memo: null,
-          },
-          {
-            account: 'Assets:Bank:CMB',
-            amount: '-10.00',
-            currency: 'CNY',
-            payee: 'Vendor',
-            tags: [],
-            links: [],
-            memo: null,
-          },
-        ],
-      });
+      await api.upsertTransaction(
+        {
+          id: null,
+          date: `2026-12-${day}`,
+          kind: 'standard',
+          status: 'cleared',
+          project: null,
+          tags: [],
+          memo: `Scheduled #${String(i).padStart(2, '0')}`,
+          postings: [
+            {
+              account: 'Expenses:Food:Dining',
+              amount: '10.00',
+              currency: 'CNY',
+              payee: 'Vendor',
+              tags: [],
+              links: [],
+              memo: null,
+            },
+            {
+              account: 'Assets:Bank:CMB',
+              amount: '-10.00',
+              currency: 'CNY',
+              payee: 'Vendor',
+              tags: [],
+              links: [],
+              memo: null,
+            },
+          ],
+        },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      );
     }
     const bounded = await api.getOverview({ asOfDate: '2026-12-11', month: '2026-12' });
     expect(bounded.upcomingExpensesCount).toBe(14);
@@ -1140,7 +1211,7 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(bounded.upcomingExpensesTotal.amount).toBe('9911.00');
   });
 
-  test('zero-based multi-currency budget conservation, non-rollover virtual sweep, scheduled future postings & CRUD', async () => {
+  test('zero-based multi-currency budget conservation, net carryover, scheduled future postings & CRUD', async () => {
     const api = new DemoLedgerBackend();
     const overviewNov = await api.getBudgetOverview({ asOfDate: '2026-11-29' });
     expect(overviewNov.onBudgetAccounts).toEqual([
@@ -1152,38 +1223,28 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     ]);
 
     for (const pool of overviewNov.pools) {
-      const envAvailSum = sumWireDecimals(
-        overviewNov.envelopes.filter((e) => e.currency === pool.currency).map((e) => e.available),
+      const reservedSum = sumWireDecimals(
+        overviewNov.envelopes.filter((e) => e.currency === pool.currency).map((e) => e.reserved),
       );
-      expect(isZeroWire(subWireDecimals(pool.assignedAvailableTotal, envAvailSum))).toBe(true);
+      expect(isZeroWire(subWireDecimals(pool.reservedTotal, reservedSum))).toBe(true);
       expect(
         isZeroWire(
-          subWireDecimals(
-            pool.readyToAssign,
-            subWireDecimals(pool.cashPool, pool.assignedAvailableTotal),
-          ),
-        ),
-      ).toBe(true);
-      expect(
-        isZeroWire(
-          subWireDecimals(
-            pool.safeToAssign,
-            subWireDecimals(pool.readyToAssign, pool.overspentTotal),
-          ),
+          subWireDecimals(pool.readyToAssign, subWireDecimals(pool.cashPool, pool.reservedTotal)),
         ),
       ).toBe(true);
     }
 
-    // Commute & Transit (2026090180000103) is Every 2w (anchor 2026-11-02), rollover = false:
+    // Commute & Transit (2026090180000103) is Every 2w (anchor 2026-11-02):
     // Period [2026-11-16, 2026-11-29] had +300 assigned and 240 spent -> +60 available on 2026-11-29.
     const transitNov = overviewNov.envelopes.find((e) => e.id === 2026090180000103)!;
     expect(transitNov.available).toBe('60.00');
 
-    // In next period (2026-12-05), rollover = false sweeps the unused +60 back to ReadyToAssign!
+    // In next period (2026-12-05), the unused 60 stays reserved in the envelope.
     const overviewDec = await api.getBudgetOverview({ asOfDate: '2026-12-05' });
     const transitDec = overviewDec.envelopes.find((e) => e.id === 2026090180000103)!;
-    expect(transitDec.sweptBack).toBe('60.00');
-    expect(isZeroWire(transitDec.available)).toBe(true);
+    expect(transitDec.carryoverIn).toBe('60.00');
+    expect(transitDec.periodAssigned).toBe('60.00');
+    expect(transitDec.available).toBe('60.00');
 
     // Pure savings envelope (Emergency Reserve) retains 80,000.00 across periods
     const emergencyDec = overviewDec.envelopes.find((e) => e.id === 2026090180000104)!;
@@ -1195,60 +1256,74 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(isZeroWire(dcaNov.available)).toBe(true);
 
     // Scheduled future outflow inside active December period appears in scheduledInPeriod without reducing available
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-12-20',
-      kind: 'standard',
-      status: 'pending',
-      project: null,
-      tags: [],
-      memo: 'Scheduled December team dinner',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '320.00',
-          currency: 'CNY',
-          payee: 'Bistro',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Liabilities:Card:CMB',
-          amount: '-320.00',
-          currency: 'CNY',
-          payee: 'Bistro',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-20',
+        kind: 'standard',
+        status: 'pending',
+        project: null,
+        tags: [],
+        memo: 'Scheduled December team dinner',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '320.00',
+            currency: 'CNY',
+            payee: 'Bistro',
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Liabilities:Card:CMB',
+            amount: '-320.00',
+            currency: 'CNY',
+            payee: 'Bistro',
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     const afterScheduled = await api.getBudgetOverview({ asOfDate: '2026-12-05' });
     const foodDec = afterScheduled.envelopes.find((e) => e.id === 2026090180000102)!;
     expect(foodDec.scheduledInPeriod).toBe('320.00');
 
     // Reject marking Expenses account on-budget
     await expect(
-      api.setAccountsOnBudget([{ name: 'Expenses:Food:Dining', onBudget: true }]),
+      api.setAccountsOnBudget(
+        [{ name: 'Expenses:Food:Dining', onBudget: true }],
+        undefined,
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
     ).rejects.toThrow(/only Assets and Liabilities/i);
 
     // Reject deleting an envelope referenced by allocations
-    await expect(api.deleteBudgetEnvelope(2026090180000104)).rejects.toThrow(/archive/i);
+    await expect(
+      api.deleteBudgetEnvelope(2026090180000104, (await api.getWorkspaceSummary()).snapshotVersion),
+    ).rejects.toThrow(/archive/i);
 
     // Unreferenced envelope can be created and deleted cleanly
-    const createdEnv = await api.upsertBudgetEnvelope({
-      id: null,
-      name: 'Books & Research',
-      project: null,
-      currency: 'USD',
-      categories: ['Expenses:Home:Supplies'],
-      matchAllOutflows: false,
-      cadence: { kind: 'months', count: 1, anchor: '2026-12-01' },
-      target: '80.00',
-      rollover: true,
-      archived: false,
-    });
+    const createdEnv = await api.upsertBudgetEnvelope(
+      {
+        id: null,
+        name: 'Books & Research',
+        project: null,
+        currency: 'USD',
+        categories: ['Expenses:Home:Supplies'],
+        matchAllOutflows: false,
+        cadence: { kind: 'months', count: 1, anchor: '2026-12-01' },
+        target: '80.00',
+        archived: false,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     expect(createdEnv.entityId).toBeGreaterThan(0);
-    await api.deleteBudgetEnvelope(createdEnv.entityId!);
+    await api.deleteBudgetEnvelope(
+      createdEnv.entityId!,
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
   });
 
   test('closeProject sweeps remaining balances back to ReadyToAssign and supports single-step undo/redo', async () => {
@@ -1257,25 +1332,28 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const cnyBefore = before.pools.find((p) => p.currency === 'CNY')!;
     const usdBefore = before.pools.find((p) => p.currency === 'USD')!;
 
-    // Home Renovation 2026 has 12,670 + 1,300 = 13,970 CNY and 479.50 USD remaining on 2026-11-30
+    // The unpriced USD payment leaves the CNY materials reserve untouched.
     const projCnyEnvs = before.envelopes.filter(
       (e) => e.project === 'Home Renovation 2026' && e.currency === 'CNY',
     );
     const projUsdEnvs = before.envelopes.filter(
       (e) => e.project === 'Home Renovation 2026' && e.currency === 'USD',
     );
-    const expectedCnySweep = sumWireDecimals(projCnyEnvs.map((e) => e.available));
-    const expectedUsdSweep = sumWireDecimals(projUsdEnvs.map((e) => e.available));
-    expect(expectedCnySweep).toBe('13970.00');
-    expect(expectedUsdSweep).toBe('479.50');
+    const expectedCnySweep = sumWireDecimals(projCnyEnvs.map((e) => e.sweepable));
+    const expectedUsdSweep = sumWireDecimals(projUsdEnvs.map((e) => e.sweepable));
+    expect(expectedCnySweep).toBe('1300.00');
+    expect(expectedUsdSweep).toBe('519.50');
 
-    await api.closeProject({
-      name: 'Home Renovation 2026',
-      status: 'completed',
-      endDate: '2026-11-30',
-      closeDate: '2026-11-30',
-      sweepRemainingBalances: true,
-    });
+    await api.closeProject(
+      {
+        name: 'Home Renovation 2026',
+        status: 'completed',
+        endDate: '2026-11-30',
+        closeDate: '2026-11-30',
+        sweepRemainingBalances: true,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const afterClose = await api.getBudgetOverview({ asOfDate: '2026-11-30' });
     const projSummary = afterClose.projects.find((p) => p.name === 'Home Renovation 2026')!;
@@ -1284,7 +1362,10 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
     for (const env of afterClose.envelopes.filter((e) => e.project === 'Home Renovation 2026')) {
       expect(env.archived).toBe(true);
-      expect(isZeroWire(env.available)).toBe(true);
+      if (env.pendingCounts.needsValue) {
+        expect(env.available).toBeNull();
+        expect(env.reserved).toBe(before.envelopes.find((e) => e.id === env.id)!.reserved);
+      } else expect(isZeroWire(env.sweepable)).toBe(true);
     }
 
     const cnyAfter = afterClose.pools.find((p) => p.currency === 'CNY')!;
@@ -1405,7 +1486,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'months' as const, count: 1, anchor: '2026-01-01' },
         target: '0',
-        rollover: true,
         archived: false,
       },
       {
@@ -1417,7 +1497,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'months' as const, count: 1, anchor: '2026-01-01' },
         target: '0',
-        rollover: true,
         archived: false,
       },
     ];
@@ -1501,6 +1580,8 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     ];
 
     const s1 = evaluateBudgetsInMemory({
+      records: [],
+      hashes: new Map(),
       asOfDate: '2026-01-05',
       accounts,
       projects: [],
@@ -1520,6 +1601,8 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
     // Normal investment transfer (-5000 Bank -> +5000 Broker) and refund (+1200 Bank <- -1200 Broker)
     const s2 = evaluateBudgetsInMemory({
+      records: [],
+      hashes: new Map(),
       asOfDate: '2026-01-15',
       accounts,
       projects: [],
@@ -1589,9 +1672,10 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       allocations: [],
     });
     expect(s2.pools[0]!.cashPool).toBe('46200');
-    expect(s2.envelopes[0]!.periodActivity).toBe('3800');
-    expect(s2.envelopes[0]!.available).toBe('-3800');
-    expect(s2.envelopes[0]!.periodActivityTxIds).toEqual([3, 4]);
+    expect(s2.envelopes[0]!.periodActivity).toBeNull();
+    expect(s2.envelopes[0]!.confirmedSpent).toBe('5000');
+    expect(s2.envelopes[0]!.pendingCounts.needsSplit).toBe(1);
+    expect(s2.envelopes[0]!.periodActivityTxIds).toEqual([3]);
   });
 
   test('P0 #2: archived envelope cutoff, recency tie-break, and closeProject sweep stability', async () => {
@@ -1605,78 +1689,91 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     });
 
     // Envelope 1: archived earlier with smaller ID sharing prefix `Expenses:Food`
-    const env1Res = await api.upsertBudgetEnvelope({
-      id: null,
-      name: 'Legacy Summit Food',
-      project: 'Astra Summit',
-      currency: 'CNY',
-      categories: ['Expenses:Food'],
-      matchAllOutflows: false,
-      cadence: { kind: 'total', start: null, end: null },
-      target: '0',
-      rollover: true,
-      archived: true,
-      archivedAt: '2026-11-01',
-    });
+    const env1Res = await api.upsertBudgetEnvelope(
+      {
+        id: null,
+        name: 'Legacy Summit Food',
+        project: 'Astra Summit',
+        currency: 'CNY',
+        categories: ['Expenses:Food'],
+        matchAllOutflows: false,
+        cadence: { kind: 'total', start: null, end: null },
+        target: '0',
+        archived: true,
+        archivedAt: '2026-11-01',
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     // Envelope 2: active with larger ID sharing prefix `Expenses:Food`
-    const env2Res = await api.upsertBudgetEnvelope({
-      id: null,
-      name: 'Active Summit Food',
-      project: 'Astra Summit',
-      currency: 'CNY',
-      categories: ['Expenses:Food'],
-      matchAllOutflows: false,
-      cadence: { kind: 'total', start: null, end: null },
-      target: '100',
-      rollover: true,
-      archived: false,
-    });
+    const env2Res = await api.upsertBudgetEnvelope(
+      {
+        id: null,
+        name: 'Active Summit Food',
+        project: 'Astra Summit',
+        currency: 'CNY',
+        categories: ['Expenses:Food'],
+        matchAllOutflows: false,
+        cadence: { kind: 'total', start: null, end: null },
+        target: '100',
+        archived: false,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     expect(env2Res.entityId!).toBeGreaterThan(env1Res.entityId!);
 
-    await api.upsertBudgetAllocation({
-      id: null,
-      date: '2026-11-02',
-      currency: 'CNY',
-      fromEnvelope: null,
-      toEnvelope: env2Res.entityId!,
-      amount: '100',
-      memo: null,
-    });
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-11-10',
-      kind: 'standard',
-      status: 'cleared',
-      project: 'Astra Summit',
-      tags: [],
-      memo: 'Summit lunch',
-      postings: [
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-30',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '30',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertBudgetAllocation(
+      {
+        id: null,
+        date: '2026-11-02',
+        currency: 'CNY',
+        fromEnvelope: null,
+        toEnvelope: env2Res.entityId!,
+        amount: '100',
+        memo: null,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-10',
+        kind: 'standard',
+        status: 'cleared',
+        project: 'Astra Summit',
+        tags: [],
+        memo: 'Summit lunch',
+        postings: [
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-30',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '30',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
-    await api.closeProject({
-      name: 'Astra Summit',
-      status: 'completed',
-      endDate: '2026-11-15',
-      closeDate: '2026-11-15',
-      sweepRemainingBalances: true,
-    });
+    await api.closeProject(
+      {
+        name: 'Astra Summit',
+        status: 'completed',
+        endDate: '2026-11-15',
+        closeDate: '2026-11-15',
+        sweepRemainingBalances: true,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const atClose = await api.getBudgetOverview({ asOfDate: '2026-11-15' });
     const e1 = atClose.envelopes.find((e) => e.id === env1Res.entityId)!;
@@ -1686,33 +1783,36 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(e2.archivedAt).toBe('2026-11-15');
 
     // Post-close spend after archivedAt goes to unbudgeted instead of archived envelope!
-    const lateTx = await api.upsertTransaction({
-      id: null,
-      date: '2026-11-20',
-      kind: 'standard',
-      status: 'cleared',
-      project: 'Astra Summit',
-      tags: [],
-      memo: 'Late summit coffee',
-      postings: [
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-25',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '25',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    const lateTx = await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-20',
+        kind: 'standard',
+        status: 'cleared',
+        project: 'Astra Summit',
+        tags: [],
+        memo: 'Late summit coffee',
+        postings: [
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-25',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '25',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     const afterLate = await api.getBudgetOverview({ asOfDate: '2026-11-25' });
     expect(isZeroWire(afterLate.envelopes.find((e) => e.id === env1Res.entityId)!.available)).toBe(
       true,
@@ -1727,19 +1827,21 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
     // Validation rejects archived=false with non-null archivedAt
     await expect(
-      api.upsertBudgetEnvelope({
-        id: null,
-        name: 'BadUnarchived',
-        project: null,
-        currency: 'CNY',
-        categories: [],
-        matchAllOutflows: false,
-        cadence: { kind: 'total' },
-        target: '0',
-        rollover: true,
-        archived: false,
-        archivedAt: '2026-11-15',
-      }),
+      api.upsertBudgetEnvelope(
+        {
+          id: null,
+          name: 'BadUnarchived',
+          project: null,
+          currency: 'CNY',
+          categories: [],
+          matchAllOutflows: false,
+          cadence: { kind: 'total' },
+          target: '0',
+          archived: false,
+          archivedAt: '2026-11-15',
+        },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
     ).rejects.toThrow(/archivedAt/i);
   });
 
@@ -1766,7 +1868,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
             matchAllOutflows: false,
             cadence: hugeYears,
             target: '0',
-            rollover: true,
             archived: false,
           },
         ],
@@ -1790,15 +1891,18 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     // 3. Year 10000, year 0000, and project endDate < startDate rejected
     const api = new DemoLedgerBackend();
     await expect(
-      api.upsertBudgetAllocation({
-        id: null,
-        date: '10000-01-01',
-        currency: 'CNY',
-        fromEnvelope: null,
-        toEnvelope: 2026090180000101,
-        amount: '10',
-        memo: null,
-      }),
+      api.upsertBudgetAllocation(
+        {
+          id: null,
+          date: '10000-01-01',
+          currency: 'CNY',
+          fromEnvelope: null,
+          toEnvelope: 2026090180000101,
+          amount: '10',
+          memo: null,
+        },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
     ).rejects.toThrow(/date/i);
     await expect(
       api.upsertProject({
@@ -1848,7 +1952,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
         matchAllOutflows: false,
         cadence: { kind: 'total' as const, start: '2026-01-01', end: '2026-01-31' },
         target: '1000',
-        rollover: true,
         archived: false,
       },
     ];
@@ -1918,6 +2021,8 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     ];
 
     const beforeWin = evaluateBudgetsInMemory({
+      records: [],
+      hashes: new Map(),
       asOfDate: '2025-12-15',
       accounts: totalAccounts,
       projects: [],
@@ -1933,6 +2038,8 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(beforeWin.available).toBe('250');
 
     const insideWin = evaluateBudgetsInMemory({
+      records: [],
+      hashes: new Map(),
       asOfDate: '2026-01-15',
       accounts: totalAccounts,
       projects: [],
@@ -1949,6 +2056,8 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(insideWin.available).toBe('450');
 
     const afterWin = evaluateBudgetsInMemory({
+      records: [],
+      hashes: new Map(),
       asOfDate: '2026-12-20',
       accounts: totalAccounts,
       projects: [],
@@ -1986,6 +2095,8 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
 
     // 6. P1 #1 recheck: cash-funded transfer with Equity:Adjustment leg (+1) counts Broker +99 outflow
     const equityAdjSnap = evaluateBudgetsInMemory({
+      records: [],
+      hashes: new Map(),
       asOfDate: '2026-01-15',
       accounts: [
         {
@@ -2069,7 +2180,6 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
           matchAllOutflows: false,
           cadence: { kind: 'total', start: null, end: null },
           target: '500',
-          rollover: true,
           archived: false,
           archivedAt: null,
         },
@@ -2098,92 +2208,108 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
       endDate: null,
       description: null,
     });
-    const foodEnvRes = await api.upsertBudgetEnvelope({
-      id: null,
-      name: 'Archived Food',
-      project: 'PreviewParityProj',
-      currency: 'CNY',
-      categories: ['Expenses:Food'],
-      matchAllOutflows: false,
-      cadence: { kind: 'total', start: null, end: null },
-      target: '100',
-      rollover: true,
-      archived: true,
-      archivedAt: '2026-11-30',
-    });
-    const catchAllRes = await api.upsertBudgetEnvelope({
-      id: null,
-      name: 'Active CatchAll',
-      project: 'PreviewParityProj',
-      currency: 'CNY',
-      categories: [],
-      matchAllOutflows: true,
-      cadence: { kind: 'total', start: null, end: null },
-      target: '100',
-      rollover: true,
-      archived: false,
-      archivedAt: null,
-    });
-    await api.upsertBudgetAllocation({
-      id: null,
-      date: '2026-11-02',
-      currency: 'CNY',
-      fromEnvelope: null,
-      toEnvelope: foodEnvRes.entityId!,
-      amount: '100',
-      memo: null,
-    });
-    await api.upsertBudgetAllocation({
-      id: null,
-      date: '2026-11-02',
-      currency: 'CNY',
-      fromEnvelope: null,
-      toEnvelope: catchAllRes.entityId!,
-      amount: '100',
-      memo: null,
-    });
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-11-10',
-      kind: 'standard',
-      status: 'cleared',
-      project: 'PreviewParityProj',
-      tags: [],
-      memo: 'Food spend',
-      postings: [
-        {
-          account: 'Expenses:Food:Dining',
-          amount: '30',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          links: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:CMB',
-          amount: '-30',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          links: [],
-          memo: null,
-        },
-      ],
-    });
+    const foodEnvRes = await api.upsertBudgetEnvelope(
+      {
+        id: null,
+        name: 'Archived Food',
+        project: 'PreviewParityProj',
+        currency: 'CNY',
+        categories: ['Expenses:Food'],
+        matchAllOutflows: false,
+        cadence: { kind: 'total', start: null, end: null },
+        target: '100',
+        archived: true,
+        archivedAt: '2026-11-30',
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    const catchAllRes = await api.upsertBudgetEnvelope(
+      {
+        id: null,
+        name: 'Active CatchAll',
+        project: 'PreviewParityProj',
+        currency: 'CNY',
+        categories: [],
+        matchAllOutflows: true,
+        cadence: { kind: 'total', start: null, end: null },
+        target: '100',
+        archived: false,
+        archivedAt: null,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertBudgetAllocation(
+      {
+        id: null,
+        date: '2026-11-02',
+        currency: 'CNY',
+        fromEnvelope: null,
+        toEnvelope: foodEnvRes.entityId!,
+        amount: '100',
+        memo: null,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertBudgetAllocation(
+      {
+        id: null,
+        date: '2026-11-02',
+        currency: 'CNY',
+        fromEnvelope: null,
+        toEnvelope: catchAllRes.entityId!,
+        amount: '100',
+        memo: null,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-11-10',
+        kind: 'standard',
+        status: 'cleared',
+        project: 'PreviewParityProj',
+        tags: [],
+        memo: 'Food spend',
+        postings: [
+          {
+            account: 'Expenses:Food:Dining',
+            amount: '30',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            links: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:CMB',
+            amount: '-30',
+            currency: 'CNY',
+            payee: null,
+            tags: [],
+            links: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     const preview = await api.previewCloseProject({
       name: 'PreviewParityProj',
       closeDate: '2026-11-20',
       endDate: '2026-11-20',
     });
     const previewById = new Map(preview.map((e) => [e.id, e.available]));
-    await api.closeProject({
-      name: 'PreviewParityProj',
-      status: 'completed',
-      endDate: '2026-11-20',
-      closeDate: '2026-11-20',
-      sweepRemainingBalances: true,
-    });
+    await api.closeProject(
+      {
+        name: 'PreviewParityProj',
+        status: 'completed',
+        endDate: '2026-11-20',
+        closeDate: '2026-11-20',
+        sweepRemainingBalances: true,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     const sweepAllocs = (await api.getBudgetAllocations({ project: 'PreviewParityProj' })).filter(
       (a) => a.toEnvelope === null && a.date === '2026-11-20',
     );
@@ -2300,33 +2426,37 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     // 2. Effective Total cadence [start, end] validation on envelope AND project mutations
     // (a) Reject Total envelope starting Oct 15 (blank end) on project ending Sep 30
     await expect(
-      api.upsertBudgetEnvelope({
+      api.upsertBudgetEnvelope(
+        {
+          id: null,
+          name: 'Late Contractor',
+          project: 'Renovation Phase B',
+          currency: 'CNY',
+          categories: [],
+          matchAllOutflows: false,
+          cadence: { kind: 'total', start: '2026-10-15', end: null },
+          target: '5000.00',
+          archived: false,
+        },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
+    ).rejects.toThrow(/2026-10-15.*2026-09-30/);
+
+    // (b) Valid inherited bounds (July 1 .. inherited Sep 30) succeed
+    const validEnv = await api.upsertBudgetEnvelope(
+      {
         id: null,
-        name: 'Late Contractor',
+        name: 'July Contractor',
         project: 'Renovation Phase B',
         currency: 'CNY',
         categories: [],
         matchAllOutflows: false,
-        cadence: { kind: 'total', start: '2026-10-15', end: null },
+        cadence: { kind: 'total', start: '2026-07-01', end: null },
         target: '5000.00',
-        rollover: true,
         archived: false,
-      }),
-    ).rejects.toThrow(/2026-10-15.*2026-09-30/);
-
-    // (b) Valid inherited bounds (July 1 .. inherited Sep 30) succeed
-    const validEnv = await api.upsertBudgetEnvelope({
-      id: null,
-      name: 'July Contractor',
-      project: 'Renovation Phase B',
-      currency: 'CNY',
-      categories: [],
-      matchAllOutflows: false,
-      cadence: { kind: 'total', start: '2026-07-01', end: null },
-      target: '5000.00',
-      rollover: true,
-      archived: false,
-    });
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     expect(validEnv.entityId).toBeGreaterThan(0);
 
     // (c) Shortening project's endDate to June 30 when Total envelope starts July 1 -> rejected across upsertProject, upsertProjectWithCaps, previewCloseProject, and closeProject!
@@ -2362,29 +2492,34 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     ).rejects.toThrow(/2026-07-01.*2026-06-30/);
 
     await expect(
-      api.closeProject({
-        name: 'Renovation Phase B',
-        status: 'completed',
-        endDate: '2026-06-30',
-        closeDate: '2026-06-30',
-        sweepRemainingBalances: false,
-      }),
+      api.closeProject(
+        {
+          name: 'Renovation Phase B',
+          status: 'completed',
+          endDate: '2026-06-30',
+          closeDate: '2026-06-30',
+          sweepRemainingBalances: false,
+        },
+        (await api.getWorkspaceSummary()).snapshotVersion,
+      ),
     ).rejects.toThrow(/2026-07-01.*2026-06-30/);
 
     // Verify envelope rename & cap edit undo/redo keep zero transaction clones in history
     const txCountBefore = (await api.getWorkspaceSummary()).txCount;
-    await api.upsertBudgetEnvelope({
-      id: validEnv.entityId!,
-      name: 'July Contractor Renamed',
-      project: 'Renovation Phase B',
-      currency: 'CNY',
-      categories: [],
-      matchAllOutflows: false,
-      cadence: { kind: 'total', start: '2026-07-01', end: null },
-      target: '5000.00',
-      rollover: true,
-      archived: false,
-    });
+    await api.upsertBudgetEnvelope(
+      {
+        id: validEnv.entityId!,
+        name: 'July Contractor Renamed',
+        project: 'Renovation Phase B',
+        currency: 'CNY',
+        categories: [],
+        matchAllOutflows: false,
+        cadence: { kind: 'total', start: '2026-07-01', end: null },
+        target: '5000.00',
+        archived: false,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     await api.upsertProjectBudgetCap({
       project: 'Renovation Phase B',
       currency: 'CNY',
@@ -2411,71 +2546,79 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(initialOv.budgetStartDate).toBeNull();
 
     for (const alloc of await api.getBudgetAllocations()) {
-      await api.deleteBudgetAllocation(alloc.id);
+      await api.deleteBudgetAllocation(alloc.id, (await api.getWorkspaceSummary()).snapshotVersion);
     }
     for (const env of initialOv.envelopes) {
-      await api.deleteBudgetEnvelope(env.id);
+      await api.deleteBudgetEnvelope(env.id, (await api.getWorkspaceSummary()).snapshotVersion);
     }
     await api.setAccountsOnBudget(
       initialOv.onBudgetAccounts.map((name) => ({ name, onBudget: false })),
+      undefined,
+      (await api.getWorkspaceSummary()).snapshotVersion,
     );
 
     // Seed an AUD checking account with 89,665.43 AUD historical inflow and 72,467.00 AUD historical outflow
     // leaving 17,198.43 AUD cash on 2026-12-11.
-    await api.upsertTransaction({
-      id: null,
-      date: '2025-06-15',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Historical AUD salary',
-      postings: [
-        {
-          account: 'Assets:Bank:AUD',
-          amount: '89665.43',
-          currency: 'AUD',
-          payee: 'Employer',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Income:Salary:AUD',
-          amount: '-89665.43',
-          currency: 'AUD',
-          payee: 'Employer',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-12-05',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Early December historical AUD spend',
-      postings: [
-        {
-          account: 'Expenses:Food:AUD',
-          amount: '72467.00',
-          currency: 'AUD',
-          payee: 'Grocer',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:AUD',
-          amount: '-72467.00',
-          currency: 'AUD',
-          payee: 'Grocer',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2025-06-15',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Historical AUD salary',
+        postings: [
+          {
+            account: 'Assets:Bank:AUD',
+            amount: '89665.43',
+            currency: 'AUD',
+            payee: 'Employer',
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Income:Salary:AUD',
+            amount: '-89665.43',
+            currency: 'AUD',
+            payee: 'Employer',
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-05',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Early December historical AUD spend',
+        postings: [
+          {
+            account: 'Expenses:Food:AUD',
+            amount: '72467.00',
+            currency: 'AUD',
+            payee: 'Grocer',
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:AUD',
+            amount: '-72467.00',
+            currency: 'AUD',
+            payee: 'Grocer',
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const vBeforeOnboard = (await api.getWorkspaceSummary()).snapshotVersion;
 
@@ -2483,6 +2626,7 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     const onboardRes = await api.setAccountsOnBudget(
       [{ name: 'Assets:Bank:AUD', onBudget: true }],
       '2026-12-11',
+      (await api.getWorkspaceSummary()).snapshotVersion,
     );
     expect(onboardRes.snapshotVersion).toBe(vBeforeOnboard + 1);
 
@@ -2503,54 +2647,62 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     await api.redoLastAction();
 
     // 2. Fund a new AUD Food envelope with 1,000 and record a 50 AUD expense on 2026-12-11
-    const envRes = await api.upsertBudgetEnvelope({
-      id: null,
-      name: 'AUD Food',
-      project: null,
-      currency: 'AUD',
-      categories: ['Expenses:Food:AUD'],
-      matchAllOutflows: false,
-      cadence: { kind: 'months', count: 1, anchor: '2026-01-01' },
-      target: '1000.00',
-      rollover: true,
-      archived: false,
-    });
-    await api.upsertBudgetAllocation({
-      id: null,
-      date: '2026-12-11',
-      currency: 'AUD',
-      fromEnvelope: null,
-      toEnvelope: envRes.entityId!,
-      amount: '1000.00',
-      memo: 'Initial funding',
-    });
-    await api.upsertTransaction({
-      id: null,
-      date: '2026-12-11',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: 'Lunch after enabling budget',
-      postings: [
-        {
-          account: 'Expenses:Food:AUD',
-          amount: '50.00',
-          currency: 'AUD',
-          payee: 'Cafe',
-          tags: [],
-          memo: null,
-        },
-        {
-          account: 'Assets:Bank:AUD',
-          amount: '-50.00',
-          currency: 'AUD',
-          payee: 'Cafe',
-          tags: [],
-          memo: null,
-        },
-      ],
-    });
+    const envRes = await api.upsertBudgetEnvelope(
+      {
+        id: null,
+        name: 'AUD Food',
+        project: null,
+        currency: 'AUD',
+        categories: ['Expenses:Food:AUD'],
+        matchAllOutflows: false,
+        cadence: { kind: 'months', count: 1, anchor: '2026-01-01' },
+        target: '1000.00',
+        archived: false,
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertBudgetAllocation(
+      {
+        id: null,
+        date: '2026-12-11',
+        currency: 'AUD',
+        fromEnvelope: null,
+        toEnvelope: envRes.entityId!,
+        amount: '1000.00',
+        memo: 'Initial funding',
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
+    await api.upsertTransaction(
+      {
+        id: null,
+        date: '2026-12-11',
+        kind: 'standard',
+        status: 'cleared',
+        project: null,
+        tags: [],
+        memo: 'Lunch after enabling budget',
+        postings: [
+          {
+            account: 'Expenses:Food:AUD',
+            amount: '50.00',
+            currency: 'AUD',
+            payee: 'Cafe',
+            tags: [],
+            memo: null,
+          },
+          {
+            account: 'Assets:Bank:AUD',
+            amount: '-50.00',
+            currency: 'AUD',
+            payee: 'Cafe',
+            tags: [],
+            memo: null,
+          },
+        ],
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
 
     const ovAfterSpend = await api.getBudgetOverview({ asOfDate: '2026-12-11' });
     const foodEnv = ovAfterSpend.envelopes.find((e) => e.id === envRes.entityId!)!;
@@ -2566,13 +2718,14 @@ describe('DemoLedgerBackend v3.0 invariants', () => {
     expect(ovBeforeStart.pools.find((p) => p.currency === 'AUD')!.readyToAssign).toBe('17198.43');
 
     // 4. Move budgetStartDate earlier to 2026-12-01, then clear to null, and undo/redo
-    await api.setBudgetStartDate('2026-12-01');
+    await api.setBudgetStartDate('2026-12-01', (await api.getWorkspaceSummary()).snapshotVersion);
     const ovDec01 = await api.getBudgetOverview({ asOfDate: '2026-12-11' });
     expect(ovDec01.budgetStartDate).toBe('2026-12-01');
     expect(ovDec01.envelopes[0]!.periodActivity).toBe('72517.00');
-    expect(ovDec01.envelopes[0]!.available).toBe('-71517.00');
+    expect(ovDec01.envelopes[0]!.available).toBe('0');
+    expect(ovDec01.envelopes[0]!.underfunded).toBe('71517.00');
 
-    await api.setBudgetStartDate(null);
+    await api.setBudgetStartDate(null, (await api.getWorkspaceSummary()).snapshotVersion);
     const ovCleared = await api.getBudgetOverview({ asOfDate: '2026-12-11' });
     expect(ovCleared.budgetStartDate).toBeNull();
 

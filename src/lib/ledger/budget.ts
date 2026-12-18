@@ -1,3 +1,6 @@
+import type { BudgetResolution, ResolutionItem, TrueBalance } from '../../api/types';
+import { resolveItems, countPending } from './budgetSettlement';
+import { parseExactDecimal } from '../decimal';
 import type {
   AccountDto,
   BudgetAllocationDto,
@@ -18,6 +21,7 @@ import type {
 import { daysBetweenIso, daysInMonth, formatShortMonth } from '../date';
 import {
   addExact,
+  compareExact,
   formatExactDecimal,
   isNegativeExact,
   isPositiveExact,
@@ -80,7 +84,6 @@ export interface StoredBudgetEnvelope {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
-  rollover: boolean;
   archived: boolean;
   archivedAt?: IsoDate | null;
 }
@@ -113,7 +116,7 @@ function monthStepStart(anchor: IsoDate, stepMonths: number, k: number): IsoDate
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function periodicStartForIndex(cadence: BudgetCadence, k: number): IsoDate | null {
+export function periodicStartForIndex(cadence: BudgetCadence, k: number): IsoDate | null {
   switch (cadence.kind) {
     case 'total':
       return null;
@@ -630,6 +633,8 @@ function matchEnvelopeIndex(
 }
 
 export function evaluateBudgetsInMemory(params: {
+  records: BudgetResolution[];
+  hashes: Map<number, string>;
   asOfDate: IsoDate;
   budgetStartDate?: IsoDate | null;
   accounts: readonly AccountDto[];
@@ -639,6 +644,9 @@ export function evaluateBudgetsInMemory(params: {
   envelopes: readonly StoredBudgetEnvelope[];
   allocations: readonly StoredBudgetAllocation[];
 }): {
+  items: ResolutionItem[];
+  fundingGaps: Map<string, ExactDecimal>;
+  pendingCounts: Record<string, number>;
   budgetStartDate: IsoDate | null;
   onBudgetAccounts: string[];
   pools: CurrencyBudgetPoolDto[];
@@ -719,6 +727,11 @@ export function evaluateBudgetsInMemory(params: {
   });
 
   const envEvents = sortedEnvelopes.map(() => ({
+    direct: ZERO_DECIMAL,
+    settled: ZERO_DECIMAL,
+    foreign: new Map<string, { assigned: ExactDecimal; spent: ExactDecimal }>(),
+    counts: {} as Record<string, number>,
+    unknown: false,
     allocs: [] as { date: IsoDate; amount: ExactDecimal }[],
     activities: [] as { date: IsoDate; amount: ExactDecimal; txId: EntityId }[],
     scheduledInPeriod: ZERO_DECIMAL,
@@ -756,167 +769,124 @@ export function evaluateBudgetsInMemory(params: {
     }
   >();
 
-  // 2. Scan live transactions for budget-crossing postings
-  if (onBudgetSet.size > 0) {
-    interface TxCcyBoundary {
-      hasOn: boolean;
-      hasOff: boolean;
-      hasExpenses: boolean;
-      onBudgetNet: ExactDecimal;
-      nonTradingEquityNet: ExactDecimal;
+  const txById = new Map(sortedTxs.map((t) => [t.id, t]));
+  const targets = new Set(sortedEnvelopes.map((e) => e.currency));
+  const { items: allItems, originals } = resolveItems(
+    sortedTxs,
+    onBudgetSet,
+    sortedEnvelopes,
+    asOfDate,
+    budgetStartDate,
+    params.records,
+    params.hashes,
+    (tx, account, ccy) => {
+      const candidates: StoredBudgetEnvelope[] = [];
+      for (const currency of targets) {
+        const indices = envelopesByScope.get(scopeKey(tx.project, currency));
+        if (!indices) continue;
+        const i = matchEnvelopeIndex(sortedEnvelopes, indices, account, tx.date);
+        if (i !== null) candidates.push(sortedEnvelopes[i]!);
+      }
+      const length = (e: StoredBudgetEnvelope) =>
+        Math.max(
+          0,
+          ...e.categories.filter((c) => accountMatchesPrefix(account, c)).map((c) => c.length),
+        );
+      const rank = (a: StoredBudgetEnvelope, b: StoredBudgetEnvelope) =>
+        Number(a.archived) - Number(b.archived) ||
+        length(b) - length(a) ||
+        Number(b.currency === ccy) - Number(a.currency === ccy);
+      candidates.sort(rank);
+      return candidates
+        .filter((e) => rank(e, candidates[0]!) === 0)
+        .map((e) => e.id)
+        .sort((a, b) => a - b);
+    },
+  );
+  const items = allItems.filter((i) => i.date <= asOfDate);
+  for (const item of allItems) {
+    const { date, transactionId: txId } = item;
+    const marked = new Set<number>();
+    function pending(id: number, status: string, unknown: boolean) {
+      const idx = envIdxById.get(id);
+      if (idx === undefined) return;
+      const ev = envEvents[idx]!;
+      if (status !== 'needsSplit' || !marked.has(id))
+        ev.counts[status] = (ev.counts[status] ?? 0) + 1;
+      if (status === 'needsSplit') marked.add(id);
+      ev.unknown ||= unknown;
     }
-
-    const isEquityFundedOffBudgetAl = (b: TxCcyBoundary, amt: ExactDecimal): boolean => {
-      if (isZeroExact(b.nonTradingEquityNet)) return false;
-      const sameSign = (x: ExactDecimal, y: ExactDecimal) =>
-        (isPositiveExact(x) && isPositiveExact(y)) || (isNegativeExact(x) && isNegativeExact(y));
-      const oppSign = (x: ExactDecimal, y: ExactDecimal) =>
-        (isPositiveExact(x) && isNegativeExact(y)) || (isNegativeExact(x) && isPositiveExact(y));
-      const absGe = (x: ExactDecimal, y: ExactDecimal) => {
-        const ax = isNegativeExact(x) ? negExact(x) : x;
-        const ay = isNegativeExact(y) ? negExact(y) : y;
-        return !isNegativeExact(subExact(ax, ay));
-      };
-
-      // A: Equity stands directly opposite `amt` with enough magnitude to cover it.
-      if (oppSign(amt, b.nonTradingEquityNet) && absGe(b.nonTradingEquityNet, amt)) {
-        return true;
-      }
-      if (!b.hasExpenses) {
-        // B: On-budget cash moved in the same direction as `amt` (cash did not fund it).
-        if (!isZeroExact(b.onBudgetNet) && sameSign(amt, b.onBudgetNet)) {
-          return true;
-        }
-        // C: Equity fully offsets the on-budget cash change (multi-account opening balance).
-        if (
-          !isZeroExact(b.onBudgetNet) &&
-          oppSign(b.nonTradingEquityNet, b.onBudgetNet) &&
-          absGe(b.nonTradingEquityNet, b.onBudgetNet)
-        ) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    for (const tx of sortedTxs) {
-      if (budgetStartDate !== null && tx.date < budgetStartDate) continue;
-      let anyOn = false;
-      let anyOff = false;
-      const ccyFlags = new Map<string, TxCcyBoundary>();
-
-      for (const p of tx.postings) {
-        const parsed = parsePostingAmount(p.amount);
-        if (!parsed || isZeroExact(parsed.sum)) continue;
-        const amt = parsed.sum;
-
-        const isOn = onBudgetSet.has(p.account);
-        const root = accountRootType(p.account, 'equity');
-        const isExpense = !isOn && root === 'expenses';
-        const isNonTradingEquity =
-          !isOn &&
-          root === 'equity' &&
-          !p.autoTrading &&
-          p.account !== 'Equity:Trading' &&
-          !p.account.startsWith('Equity:Trading:');
-
-        if (isOn) anyOn = true;
-        else anyOff = true;
-
-        const existing = ccyFlags.get(p.currency);
-        if (existing) {
-          if (isOn) {
-            existing.hasOn = true;
-            existing.onBudgetNet = addExact(existing.onBudgetNet, amt);
-          } else {
-            existing.hasOff = true;
-            if (isExpense) existing.hasExpenses = true;
-            if (isNonTradingEquity) {
-              existing.nonTradingEquityNet = addExact(existing.nonTradingEquityNet, amt);
-            }
-          }
-        } else {
-          ccyFlags.set(p.currency, {
-            hasOn: isOn,
-            hasOff: !isOn,
-            hasExpenses: isExpense,
-            onBudgetNet: isOn ? amt : ZERO_DECIMAL,
-            nonTradingEquityNet: isNonTradingEquity ? amt : ZERO_DECIMAL,
-          });
-        }
-      }
-
-      if (!anyOn) continue;
-      if (!anyOff) {
-        if (tx.date <= asOfDate) {
-          for (const ccy of ccyFlags.keys()) relevantCurrencies.add(ccy);
+    if (item.conflict) {
+      const affected = new Set([
+        ...item.expenses.flatMap((e) => e.candidates),
+        ...(item.history.at(-1)?.parts ?? []).map((p) => p.envelopeId),
+      ]);
+      for (const id of affected) if (id) pending(id, 'needsReview', true);
+      continue;
+    }
+    if (date <= asOfDate) for (const p of item.payments) relevantCurrencies.add(p.currency);
+    for (const [index, p] of item.parts.entries()) {
+      const status = item.statuses[index]!;
+      const e = item.expenses.find((l) => l.index === p.expenseIndex);
+      const idx = envIdxById.get(p.envelopeId!);
+      const amount = p.targetAmount ? parseExactDecimal(p.targetAmount)! : ZERO_DECIMAL;
+      if (date > asOfDate) {
+        if (idx !== undefined) {
+          const { start, end } = envelopePeriods[idx]!;
+          const ev = envEvents[idx]!;
+          if ((!start || date >= start) && (!end || date <= end))
+            ev.scheduledInPeriod = addExact(ev.scheduledInPeriod, amount);
         }
         continue;
       }
-
-      for (const p of tx.postings) {
-        const parsed = parsePostingAmount(p.amount);
-        if (!parsed || isZeroExact(parsed.sum)) continue;
-        const amt = parsed.sum;
-
-        if (onBudgetSet.has(p.account)) {
-          if (tx.date <= asOfDate) relevantCurrencies.add(p.currency);
-          continue;
-        }
-
-        const flags = ccyFlags.get(p.currency);
-        if (!flags || !flags.hasOn || !flags.hasOff) continue;
-
-        const root = accountRootType(p.account, 'equity');
-        if (root !== 'expenses' && root !== 'assets' && root !== 'liabilities') continue;
-        if (
-          (root === 'assets' || root === 'liabilities') &&
-          isEquityFundedOffBudgetAl(flags, amt)
-        ) {
-          continue;
-        }
-
-        if (tx.date <= asOfDate) {
-          relevantCurrencies.add(p.currency);
-        }
-
-        const indices = envelopesByScope.get(scopeKey(tx.project, p.currency));
-        const matchedIdx = indices
-          ? matchEnvelopeIndex(sortedEnvelopes, indices, p.account, tx.date)
-          : null;
-
-        if (tx.date <= asOfDate) {
-          if (matchedIdx !== null) {
-            envEvents[matchedIdx]!.activities.push({ date: tx.date, amount: amt, txId: tx.id });
-          } else {
-            const uKey = `${p.currency}\u0000${tx.project ?? ''}\u0000${p.account}`;
-            let entry = unbudgetedMap.get(uKey);
-            if (!entry) {
-              entry = {
-                currency: p.currency,
-                project: tx.project,
-                account: p.account,
-                amount: ZERO_DECIMAL,
-                txIds: new Set(),
-              };
-              unbudgetedMap.set(uKey, entry);
-            }
-            entry.amount = addExact(entry.amount, amt);
-            entry.txIds.add(tx.id);
-          }
-        } else if (matchedIdx !== null) {
-          const { start: periodStart, end: periodEnd } = envelopePeriods[matchedIdx]!;
-          if (
-            (periodStart === null || tx.date >= periodStart) &&
-            (periodEnd === null || tx.date <= periodEnd)
-          ) {
-            envEvents[matchedIdx]!.scheduledInPeriod = addExact(
-              envEvents[matchedIdx]!.scheduledInPeriod,
-              amt,
-            );
-          }
-        }
+      if (status === 'unbudgeted' && e) {
+        relevantCurrencies.add(e.currency);
+        const project = txById.get(txId)!.project;
+        const key = JSON.stringify([e.currency, project, e.account]);
+        const entry = unbudgetedMap.get(key) ?? {
+          currency: e.currency,
+          project,
+          account: e.account,
+          amount: ZERO_DECIMAL,
+          txIds: new Set<number>(),
+        };
+        entry.amount = addExact(entry.amount, parseExactDecimal(p.expenseAmount!)!);
+        entry.txIds.add(txId);
+        unbudgetedMap.set(key, entry);
+        continue;
       }
+      if (status === 'needsSplit') {
+        for (const id of e?.candidates ?? []) {
+          pending(id, status, !p.targetAmount || p.kind === 'refund');
+          if (p.targetAmount && p.kind !== 'refund')
+            envEvents[envIdxById.get(id)!]!.activities.push({ date, amount, txId });
+        }
+        continue;
+      }
+      if (idx === undefined) continue;
+      const ev = envEvents[idx]!;
+      if (status === 'needsValue') pending(p.envelopeId!, status, !p.targetAmount);
+      const src = status === 'refund' ? originals.get(p.originalPartId!)!.part : p;
+      const signed = status === 'refund' ? negExact(amount) : amount;
+      ev.activities.push({ date, amount: signed, txId });
+      if (src.paidCurrency === src.targetCurrency) {
+        ev.direct = addExact(ev.direct, signed);
+        continue;
+      }
+      const paid =
+        status === 'refund'
+          ? negExact(parseExactDecimal(p.reversedPaidAmount!)!)
+          : parseExactDecimal(p.paidAmount!)!;
+      const f = ev.foreign.get(src.paidCurrency!) ?? {
+        assigned: ZERO_DECIMAL,
+        spent: ZERO_DECIMAL,
+      };
+      f.spent = addExact(f.spent, paid);
+      if (src.settled) {
+        f.assigned = addExact(f.assigned, paid);
+        ev.settled = addExact(ev.settled, signed);
+      }
+      ev.foreign.set(src.paidCurrency!, f);
     }
   }
 
@@ -930,11 +900,13 @@ export function evaluateBudgetsInMemory(params: {
     cumulativeAssigned: ExactDecimal;
     cumulativeActivity: ExactDecimal;
     scheduledInPeriod: ExactDecimal;
+    reserved: ExactDecimal;
+    incomplete: boolean;
+    unknown: boolean;
     available: ExactDecimal;
   }[] = [];
-  const availableSumByCcy = new Map<string, ExactDecimal>();
-  const overspentSumByCcy = new Map<string, ExactDecimal>();
-  const sweptSumByCcy = new Map<string, ExactDecimal>();
+  const fundingGaps = new Map<string, ExactDecimal>();
+  const reservedByCcy = new Map<string, ExactDecimal>();
 
   sortedEnvelopes.forEach((env, idx) => {
     const { start: periodStart, end: periodEnd } = envelopePeriods[idx]!;
@@ -943,145 +915,85 @@ export function evaluateBudgetsInMemory(params: {
     const targetExact = targetDec.ok ? targetDec.value : ZERO_DECIMAL;
 
     let cumulativeAssigned = ZERO_DECIMAL;
-    for (const a of events.allocs) cumulativeAssigned = addExact(cumulativeAssigned, a.amount);
-
     let cumulativeActivity = ZERO_DECIMAL;
-    for (const a of events.activities) cumulativeActivity = addExact(cumulativeActivity, a.amount);
 
-    let carryoverIn: ExactDecimal;
-    let periodAssigned: ExactDecimal;
-    let periodActivity: ExactDecimal;
-    let sweptBack: ExactDecimal;
-    let available: ExactDecimal;
     const periodActivityTxSet = new Set<EntityId>();
-
-    if (env.cadence.kind === 'total') {
-      let preAlloc = ZERO_DECIMAL;
-      let curAlloc = ZERO_DECIMAL;
-      for (const a of events.allocs) {
-        if (periodStart !== null && a.date < periodStart) {
-          preAlloc = addExact(preAlloc, a.amount);
-        } else if (periodEnd === null || a.date <= periodEnd) {
-          curAlloc = addExact(curAlloc, a.amount);
-        }
-      }
-      let preAct = ZERO_DECIMAL;
-      let curAct = ZERO_DECIMAL;
-      for (const a of events.activities) {
-        if (periodStart !== null && a.date < periodStart) {
-          preAct = addExact(preAct, a.amount);
-        } else if (periodEnd === null || a.date <= periodEnd) {
-          curAct = addExact(curAct, a.amount);
-          periodActivityTxSet.add(a.txId);
-        }
-      }
-      carryoverIn = subExact(preAlloc, preAct);
-      periodAssigned = curAlloc;
-      periodActivity = curAct;
-      sweptBack = ZERO_DECIMAL;
-      available = subExact(cumulativeAssigned, cumulativeActivity);
-    } else {
-      const curBounds = periodicIndexAndBounds(env.cadence, asOfDate);
-      if (curBounds) {
-        const { k: curK, start: ps } = curBounds;
-        if (env.rollover) {
-          let preAlloc = ZERO_DECIMAL;
-          let curAlloc = ZERO_DECIMAL;
-          for (const a of events.allocs) {
-            if (a.date < ps) preAlloc = addExact(preAlloc, a.amount);
-            else curAlloc = addExact(curAlloc, a.amount);
-          }
-          let preAct = ZERO_DECIMAL;
-          let curAct = ZERO_DECIMAL;
-          for (const a of events.activities) {
-            if (a.date < ps) {
-              preAct = addExact(preAct, a.amount);
-            } else {
-              curAct = addExact(curAct, a.amount);
-              periodActivityTxSet.add(a.txId);
-            }
-          }
-          carryoverIn = subExact(preAlloc, preAct);
-          periodAssigned = curAlloc;
-          periodActivity = curAct;
-          sweptBack = ZERO_DECIMAL;
-          available = subExact(addExact(carryoverIn, periodAssigned), periodActivity);
-        } else {
-          const priorDeltas = new Map<number, ExactDecimal>();
-          let curAlloc = ZERO_DECIMAL;
-          let curAct = ZERO_DECIMAL;
-
-          for (const a of events.allocs) {
-            const b = periodicIndexAndBounds(env.cadence, a.date);
-            if (b && b.k < curK) {
-              priorDeltas.set(b.k, addExact(priorDeltas.get(b.k) ?? ZERO_DECIMAL, a.amount));
-            } else {
-              curAlloc = addExact(curAlloc, a.amount);
-            }
-          }
-          for (const a of events.activities) {
-            const b = periodicIndexAndBounds(env.cadence, a.date);
-            if (b && b.k < curK) {
-              priorDeltas.set(b.k, subExact(priorDeltas.get(b.k) ?? ZERO_DECIMAL, a.amount));
-            } else {
-              curAct = addExact(curAct, a.amount);
-              periodActivityTxSet.add(a.txId);
-            }
-          }
-
-          let carry = ZERO_DECIMAL;
-          let swept = ZERO_DECIMAL;
-          const sortedKs = [...priorDeltas.keys()].sort((a, b) => a - b);
-          for (const k of sortedKs) {
-            const delta = priorDeltas.get(k)!;
-            const endBal = addExact(carry, delta);
-            if (isPositiveExact(endBal)) {
-              swept = addExact(swept, endBal);
-              carry = ZERO_DECIMAL;
-            } else {
-              carry = endBal;
-            }
-          }
-
-          carryoverIn = carry;
-          periodAssigned = curAlloc;
-          periodActivity = curAct;
-          sweptBack = swept;
-          available = subExact(addExact(carryoverIn, periodAssigned), periodActivity);
-        }
-      } else {
-        carryoverIn = ZERO_DECIMAL;
-        periodAssigned = cumulativeAssigned;
-        periodActivity = cumulativeActivity;
-        sweptBack = ZERO_DECIMAL;
-        available = subExact(cumulativeAssigned, cumulativeActivity);
-        for (const a of events.activities) periodActivityTxSet.add(a.txId);
+    let preAlloc = ZERO_DECIMAL;
+    let curAlloc = ZERO_DECIMAL;
+    for (const a of events.allocs) {
+      cumulativeAssigned = addExact(cumulativeAssigned, a.amount);
+      if (periodStart && a.date < periodStart) preAlloc = addExact(preAlloc, a.amount);
+      else if (!periodEnd || a.date <= periodEnd) curAlloc = addExact(curAlloc, a.amount);
+    }
+    let preAct = ZERO_DECIMAL;
+    let curAct = ZERO_DECIMAL;
+    for (const a of events.activities) {
+      cumulativeActivity = addExact(cumulativeActivity, a.amount);
+      if (periodStart && a.date < periodStart) preAct = addExact(preAct, a.amount);
+      else if (!periodEnd || a.date <= periodEnd) {
+        curAct = addExact(curAct, a.amount);
+        periodActivityTxSet.add(a.txId);
       }
     }
 
-    const fundedBasis = env.cadence.kind === 'total' ? cumulativeAssigned : periodAssigned;
-    const rawShortfall = subExact(targetExact, fundedBasis);
-    const underfunded = isPositiveExact(rawShortfall) ? rawShortfall : ZERO_DECIMAL;
+    // Only the net opening balance crosses a period boundary.
+    const carryoverIn = subExact(preAlloc, preAct);
+    const periodic = env.cadence.kind !== 'total';
+    const periodAssigned =
+      periodic && !isNegativeExact(carryoverIn) ? addExact(curAlloc, carryoverIn) : curAlloc;
+    const periodActivity =
+      periodic && isNegativeExact(carryoverIn) ? subExact(curAct, carryoverIn) : curAct;
+    const funded = periodic ? periodAssigned : cumulativeAssigned;
+    const spent = periodic ? periodActivity : cumulativeActivity;
+    const limit =
+      periodic && isPositiveExact(targetExact) && compareExact(targetExact, funded) < 0
+        ? targetExact
+        : funded;
+    const remaining = subExact(limit, spent);
+    const available = isNegativeExact(remaining) ? ZERO_DECIMAL : remaining;
+    const shortfall = subExact(compareExact(targetExact, spent) > 0 ? targetExact : spent, funded);
+    const underfunded = isPositiveExact(shortfall) ? shortfall : ZERO_DECIMAL;
 
-    availableSumByCcy.set(
+    // Project closure checks the actual funding gap, even with a partial spending subtotal.
+    if (compareExact(cumulativeActivity, cumulativeAssigned) > 0) {
+      const gap = subExact(cumulativeActivity, cumulativeAssigned);
+      fundingGaps.set(env.currency, addExact(fundingGaps.get(env.currency) ?? ZERO_DECIMAL, gap));
+    }
+    const isComplete = Object.keys(events.counts).length === 0;
+
+    // Cash reservations reflect actual funds even when the spending limit is lower.
+    const showAssigned = cumulativeAssigned;
+    const assigned = subExact(showAssigned, events.settled);
+    const balance = subExact(assigned, events.direct);
+    const reserved = isPositiveExact(balance) ? balance : ZERO_DECIMAL;
+    const trueBalances: TrueBalance[] = [
+      {
+        currency: env.currency,
+        assigned: formatExactDecimal(assigned),
+        spent: formatExactDecimal(events.direct),
+        available: formatExactDecimal(balance),
+        overflow: '0',
+      },
+    ];
+    for (const [currency, f] of [...events.foreign].sort(([a], [b]) => a.localeCompare(b))) {
+      const net = subExact(f.assigned, f.spent);
+      trueBalances.push({
+        currency,
+        assigned: formatExactDecimal(f.assigned),
+        spent: formatExactDecimal(f.spent),
+        available: formatExactDecimal(net),
+        overflow: formatExactDecimal(negExact(net)),
+      });
+    }
+    reservedByCcy.set(
       env.currency,
-      addExact(availableSumByCcy.get(env.currency) ?? ZERO_DECIMAL, available),
+      addExact(reservedByCcy.get(env.currency) ?? ZERO_DECIMAL, reserved),
     );
-    if (isNegativeExact(available)) {
-      overspentSumByCcy.set(
-        env.currency,
-        addExact(overspentSumByCcy.get(env.currency) ?? ZERO_DECIMAL, negExact(available)),
-      );
-    }
-    if (!isZeroExact(sweptBack)) {
-      sweptSumByCcy.set(
-        env.currency,
-        addExact(sweptSumByCcy.get(env.currency) ?? ZERO_DECIMAL, sweptBack),
-      );
-    }
-
     if (env.project !== null) {
       evaluatedExactForProjects.push({
+        reserved,
+        incomplete: !isComplete,
+        unknown: events.unknown,
         project: env.project,
         currency: env.currency,
         archived: env.archived,
@@ -1094,6 +1006,13 @@ export function evaluateBudgetsInMemory(params: {
     }
 
     evaluatedEnvelopes.push({
+      showAssigned: formatExactDecimal(showAssigned),
+      reserved: formatExactDecimal(reserved),
+      trueBalances,
+      confirmedSpent: formatExactDecimal(periodActivity),
+      pendingCounts: events.counts,
+      isComplete,
+      sweepable: isComplete ? formatExactDecimal(reserved) : '0',
       id: env.id,
       name: env.name,
       project: env.project,
@@ -1109,20 +1028,18 @@ export function evaluateBudgetsInMemory(params: {
             }
           : { ...env.cadence },
       target: formatExactDecimal(targetExact),
-      rollover: env.rollover,
       archived: env.archived,
       ...(env.archivedAt ? { archivedAt: env.archivedAt } : {}),
       periodStart,
       periodEnd,
       carryoverIn: formatExactDecimal(carryoverIn),
       periodAssigned: formatExactDecimal(periodAssigned),
-      periodActivity: formatExactDecimal(periodActivity),
+      periodActivity: events.unknown ? null : formatExactDecimal(periodActivity),
       periodActivityTxIds: [...periodActivityTxSet].sort((a, b) => a - b),
       cumulativeAssigned: formatExactDecimal(cumulativeAssigned),
-      cumulativeActivity: formatExactDecimal(cumulativeActivity),
-      sweptBack: formatExactDecimal(sweptBack),
+      cumulativeActivity: events.unknown ? null : formatExactDecimal(cumulativeActivity),
       scheduledInPeriod: formatExactDecimal(events.scheduledInPeriod),
-      available: formatExactDecimal(available),
+      available: events.unknown ? null : formatExactDecimal(available),
       underfunded: formatExactDecimal(underfunded),
     });
   });
@@ -1171,21 +1088,17 @@ export function evaluateBudgetsInMemory(params: {
 
   const pools: CurrencyBudgetPoolDto[] = [...relevantCurrencies].sort().map((ccy) => {
     const cashPool = cashPoolByCcy.get(ccy) ?? ZERO_DECIMAL;
-    const assignedAvailableTotal = availableSumByCcy.get(ccy) ?? ZERO_DECIMAL;
-    const readyToAssign = subExact(cashPool, assignedAvailableTotal);
-    const overspentTotal = overspentSumByCcy.get(ccy) ?? ZERO_DECIMAL;
-    const safeToAssign = subExact(readyToAssign, overspentTotal);
-    const sweptBackTotal = sweptSumByCcy.get(ccy) ?? ZERO_DECIMAL;
+    const reservedTotal = reservedByCcy.get(ccy) ?? ZERO_DECIMAL;
+    const readyToAssign = subExact(cashPool, reservedTotal);
+    const related = evaluatedEnvelopes.filter((e) => e.currency === ccy);
     const unbudgeted = unbudgetedByCcy.get(ccy);
 
     return {
       currency: ccy,
       cashPool: formatExactDecimal(cashPool),
-      assignedAvailableTotal: formatExactDecimal(assignedAvailableTotal),
+      reservedTotal: formatExactDecimal(reservedTotal),
       readyToAssign: formatExactDecimal(readyToAssign),
-      overspentTotal: formatExactDecimal(overspentTotal),
-      safeToAssign: formatExactDecimal(safeToAssign),
-      sweptBackTotal: formatExactDecimal(sweptBackTotal),
+      isComplete: related.every((e) => e.isComplete),
       unbudgetedOutflowTotal: formatExactDecimal(unbudgeted?.total ?? ZERO_DECIMAL),
       unbudgetedItems: unbudgeted?.items ?? [],
     };
@@ -1193,6 +1106,9 @@ export function evaluateBudgetsInMemory(params: {
 
   // 5. Assemble Project budget summaries in O(C + E + U + P) time sorted by project name
   interface ProjectCurrencyAcc {
+    reserved: ExactDecimal;
+    incomplete: boolean;
+    unknown: boolean;
     capTarget: ExactDecimal | null;
     envelopesTargetTotal: ExactDecimal;
     assignedTotal: ExactDecimal;
@@ -1212,6 +1128,9 @@ export function evaluateBudgetsInMemory(params: {
     let acc = ccyMap.get(ccy);
     if (!acc) {
       acc = {
+        reserved: ZERO_DECIMAL,
+        incomplete: false,
+        unknown: false,
         capTarget: null,
         envelopesTargetTotal: ZERO_DECIMAL,
         assignedTotal: ZERO_DECIMAL,
@@ -1232,6 +1151,9 @@ export function evaluateBudgetsInMemory(params: {
 
   for (const evalEnv of evaluatedExactForProjects) {
     const acc = ensureProjCcy(evalEnv.project, evalEnv.currency);
+    acc.reserved = addExact(acc.reserved, evalEnv.reserved);
+    acc.incomplete ||= evalEnv.incomplete;
+    acc.unknown ||= evalEnv.unknown;
     if (!evalEnv.archived) {
       acc.envelopesTargetTotal = addExact(acc.envelopesTargetTotal, evalEnv.target);
     }
@@ -1256,12 +1178,14 @@ export function evaluateBudgetsInMemory(params: {
           const acc = ccyMap.get(ccy)!;
           return {
             currency: ccy,
+            reservedTotal: formatExactDecimal(acc.reserved),
+            isComplete: !acc.incomplete,
             capTarget: acc.capTarget ? formatExactDecimal(acc.capTarget) : null,
             envelopesTargetTotal: formatExactDecimal(acc.envelopesTargetTotal),
             assignedTotal: formatExactDecimal(acc.assignedTotal),
-            activityTotal: formatExactDecimal(acc.activityTotal),
+            activityTotal: acc.unknown ? null : formatExactDecimal(acc.activityTotal),
             scheduledTotal: formatExactDecimal(acc.scheduledTotal),
-            availableTotal: formatExactDecimal(acc.availableTotal),
+            availableTotal: acc.unknown ? null : formatExactDecimal(acc.availableTotal),
             unbudgetedOutflowTotal: formatExactDecimal(acc.unbudgetedOutflowTotal),
           };
         })
@@ -1278,6 +1202,9 @@ export function evaluateBudgetsInMemory(params: {
   });
 
   return {
+    items,
+    fundingGaps,
+    pendingCounts: countPending(items),
     budgetStartDate,
     onBudgetAccounts,
     pools,

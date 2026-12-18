@@ -534,6 +534,7 @@ export interface AutocompleteCatalogDto {
 }
 
 export interface WorkspaceSummaryDto {
+  hasBudgetResolutions: boolean;
   workspacePath: string;
   displayCurrency: string;
   snapshotVersion: number;
@@ -719,7 +720,6 @@ export interface UpsertBudgetEnvelopeInput {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
-  rollover: boolean;
   archived: boolean;
   archivedAt?: IsoDate | null;
 }
@@ -745,16 +745,21 @@ export interface UnbudgetedOutflowItemDto {
 export interface CurrencyBudgetPoolDto {
   currency: string;
   cashPool: WireDecimal;
-  assignedAvailableTotal: WireDecimal;
+  reservedTotal: WireDecimal;
   readyToAssign: WireDecimal;
-  overspentTotal: WireDecimal;
-  safeToAssign: WireDecimal;
-  sweptBackTotal: WireDecimal;
+  isComplete: boolean;
   unbudgetedOutflowTotal: WireDecimal;
   unbudgetedItems: UnbudgetedOutflowItemDto[];
 }
 
 export interface BudgetEnvelopeEvaluationDto {
+  showAssigned: WireDecimal;
+  confirmedSpent: WireDecimal;
+  reserved: WireDecimal;
+  trueBalances: TrueBalance[];
+  sweepable: WireDecimal;
+  isComplete: boolean;
+  pendingCounts: Record<string, number>;
   id: EntityId;
   name: string;
   project: string | null;
@@ -763,31 +768,31 @@ export interface BudgetEnvelopeEvaluationDto {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
-  rollover: boolean;
   archived: boolean;
   archivedAt?: IsoDate | null;
   periodStart: IsoDate | null;
   periodEnd: IsoDate | null;
   carryoverIn: WireDecimal;
   periodAssigned: WireDecimal;
-  periodActivity: WireDecimal;
+  periodActivity: WireDecimal | null;
   periodActivityTxIds: EntityId[];
   cumulativeAssigned: WireDecimal;
-  cumulativeActivity: WireDecimal;
-  sweptBack: WireDecimal;
+  cumulativeActivity: WireDecimal | null;
   scheduledInPeriod: WireDecimal;
-  available: WireDecimal;
+  available: WireDecimal | null;
   underfunded: WireDecimal;
 }
 
 export interface ProjectBudgetCurrencySummaryDto {
+  isComplete: boolean;
+  reservedTotal: WireDecimal;
   currency: string;
   capTarget: WireDecimal | null;
   envelopesTargetTotal: WireDecimal;
   assignedTotal: WireDecimal;
-  activityTotal: WireDecimal;
+  activityTotal: WireDecimal | null;
   scheduledTotal: WireDecimal;
-  availableTotal: WireDecimal;
+  availableTotal: WireDecimal | null;
   unbudgetedOutflowTotal: WireDecimal;
 }
 
@@ -801,6 +806,7 @@ export interface ProjectBudgetSummaryDto {
 }
 
 export interface BudgetOverviewDto {
+  pendingCounts: Record<string, number>;
   snapshotVersion: number;
   asOfDate: IsoDate;
   budgetStartDate: IsoDate | null;
@@ -883,9 +889,15 @@ export interface LedgerApi {
     asOfDate: IsoDate | null,
   ): Promise<RegisterFilterOptions>;
   getAutocompleteCatalog(): Promise<AutocompleteCatalogDto>;
-  upsertTransaction(input: UpsertTransactionInput): Promise<MutationResultDto>;
-  createTransactionsBatch(input: CreateTransactionsBatchInput): Promise<BatchMutationResultDto>;
-  deleteTransaction(id: EntityId): Promise<MutationResultDto>;
+  upsertTransaction(
+    input: UpsertTransactionInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto>;
+  createTransactionsBatch(
+    input: CreateTransactionsBatchInput,
+    expectedVersion: number,
+  ): Promise<BatchMutationResultDto>;
+  deleteTransaction(id: EntityId, expectedVersion: number): Promise<MutationResultDto>;
   createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto>;
   deleteBalanceAssertion(id: EntityId): Promise<MutationResultDto>;
   undoLastAction(): Promise<UndoRedoResultDto>;
@@ -902,27 +914,44 @@ export interface LedgerApi {
   resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto>;
   openWorkspaceInTerminal(): Promise<void>;
   openWorkspaceInFolder(): Promise<void>;
+  getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage>;
+  previewBudgetResolution(input: ResolutionRequest): Promise<BudgetPreview>;
+  applyBudgetResolution(input: ResolutionRequest): Promise<MutationResultDto>;
+  previewBudgetImpact(input: BudgetImpact): Promise<BudgetPreview>;
   getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto>;
   getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]>;
   upsertProject(input: RawProjectDto): Promise<MutationResultDto>;
   upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto>;
   previewCloseProject(input: PreviewCloseProjectInputDto): Promise<BudgetEnvelopeEvaluationDto[]>;
-  closeProject(input: CloseProjectInputDto): Promise<MutationResultDto>;
+  closeProject(input: CloseProjectInputDto, expectedVersion: number): Promise<MutationResultDto>;
   setAccountsOnBudget(
     updates: AccountOnBudgetUpdateDto[],
-    budgetStartDate?: IsoDate | null,
+    budgetStartDate: IsoDate | null | undefined,
+    expectedVersion: number,
   ): Promise<MutationResultDto>;
-  setBudgetStartDate(startDate: IsoDate | null): Promise<MutationResultDto>;
-  upsertBudgetEnvelope(input: UpsertBudgetEnvelopeInput): Promise<MutationResultDto>;
-  deleteBudgetEnvelope(id: EntityId): Promise<MutationResultDto>;
+  setBudgetStartDate(
+    startDate: IsoDate | null,
+    expectedVersion: number,
+  ): Promise<MutationResultDto>;
+  upsertBudgetEnvelope(
+    input: UpsertBudgetEnvelopeInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto>;
+  deleteBudgetEnvelope(id: EntityId, expectedVersion: number): Promise<MutationResultDto>;
   upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto>;
   deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto>;
-  upsertBudgetAllocation(input: UpsertBudgetAllocationInput): Promise<MutationResultDto>;
-  deleteBudgetAllocation(id: EntityId): Promise<MutationResultDto>;
-  createBudgetAllocationsBatch(params: {
-    allocations: UpsertBudgetAllocationInput[];
-    description?: string | null;
-  }): Promise<BatchMutationResultDto>;
+  upsertBudgetAllocation(
+    input: UpsertBudgetAllocationInput,
+    expectedVersion: number,
+  ): Promise<MutationResultDto>;
+  deleteBudgetAllocation(id: EntityId, expectedVersion: number): Promise<MutationResultDto>;
+  createBudgetAllocationsBatch(
+    params: {
+      allocations: UpsertBudgetAllocationInput[];
+      description?: string | null;
+    },
+    expectedVersion: number,
+  ): Promise<BatchMutationResultDto>;
   subscribeEvents(handlers: {
     onSnapshotPublished?: (evt: SnapshotPublishedEvent) => void;
     onValidityChanged?: (health: WorkspaceHealthDto) => void;
@@ -944,3 +973,115 @@ export const EMPTY_REGISTER_FILTER: RegisterFilter = {
   search: null,
   txIds: null,
 };
+
+export interface TrueBalance {
+  currency: string;
+  assigned: WireDecimal;
+  spent: WireDecimal;
+  available: WireDecimal;
+  overflow: WireDecimal;
+}
+export interface BudgetLeg {
+  index: number;
+  account: string;
+  currency: string;
+  amount: WireDecimal;
+  candidates: EntityId[];
+  links: string[];
+}
+export interface ResolutionPart {
+  id: EntityId | null;
+  kind: 'expense' | 'unbudgeted' | 'excluded' | 'refund' | 'inflow';
+  envelopeId: EntityId | null;
+  paymentIndex: number | null;
+  expenseIndex: number | null;
+  paidCurrency: string | null;
+  paidAmount: WireDecimal | null;
+  expenseCurrency: string | null;
+  expenseAmount: WireDecimal | null;
+  targetCurrency: string | null;
+  targetAmount: WireDecimal | null;
+  valueSource: 'payment' | 'expense' | 'manual' | 'pending';
+  settled: boolean;
+  originalTransactionId: EntityId | null;
+  originalPartId: EntityId | null;
+  reversedPaidAmount: WireDecimal | null;
+}
+export interface BudgetResolution {
+  id: EntityId;
+  transactionId: EntityId;
+  date: IsoDate;
+  sourceHash: string;
+  parts: ResolutionPart[];
+}
+export type ResolutionStatus =
+  | 'direct'
+  | 'unbudgeted'
+  | 'needsSplit'
+  | 'needsValue'
+  | 'settled'
+  | 'needsReview'
+  | 'refund'
+  | 'refunded';
+export interface ResolutionItem {
+  transactionId: EntityId;
+  date: IsoDate;
+  sourceHash: string;
+  payments: BudgetLeg[];
+  expenses: BudgetLeg[];
+  parts: ResolutionPart[];
+  statuses: ResolutionStatus[];
+  history: BudgetResolution[];
+  conflict: string | null;
+  refunded: Record<number, WireDecimal>;
+}
+export interface ResolutionRequest {
+  expectedVersion: number;
+  asOfDate: IsoDate;
+  changes: {
+    transactionId: EntityId;
+    effectiveDate: IsoDate;
+    sourceHash: string;
+    parts: ResolutionPart[];
+  }[];
+}
+export interface ResolutionFilter {
+  pending?: boolean;
+  historyEnvelopeIds?: EntityId[];
+  refundFor?: EntityId;
+  asOfDate: IsoDate;
+  envelopeId?: EntityId | null;
+  transactionId?: EntityId | null;
+  status?: ResolutionStatus | null;
+  offset?: number;
+  limit?: number;
+}
+export interface ResolutionPage {
+  memos: Record<number, string>;
+  matchedTotal: number;
+  pendingCount: number;
+  snapshotVersion: number;
+  asOfDate: IsoDate;
+  total: number;
+  items: ResolutionItem[];
+}
+export interface BudgetPreview {
+  snapshotVersion: number;
+  asOfDate: IsoDate;
+  before: BudgetOverviewDto;
+  after: BudgetOverviewDto;
+  affected: EntityId[];
+}
+export interface BudgetImpact {
+  expectedVersion: number;
+  asOfDate: IsoDate;
+  kind: 'allocation' | 'transaction' | 'accounts' | 'startDate' | 'envelope';
+  payload: {
+    deleteId?: EntityId;
+    allocation?: UpsertBudgetAllocationInput;
+    transaction?: UpsertTransactionInput;
+    envelope?: UpsertBudgetEnvelopeInput;
+    startDate?: IsoDate | null;
+    updates?: AccountOnBudgetUpdateDto[];
+  };
+}

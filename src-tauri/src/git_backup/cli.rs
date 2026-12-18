@@ -2182,6 +2182,21 @@ fn collect_existing_managed_rel_paths(root: &Path) -> Vec<String> {
             }
         }
     }
+    if let Ok(entries) = fs::read_dir(root.join("budgets").join("settlements")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_symlink() && path.is_file() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    let rel = format!("budgets/settlements/{name}");
+                    if ledger_workspace::parse_canonical_budget_settlements_year(&rel).is_some()
+                        && !paths.contains(&rel)
+                    {
+                        paths.push(rel);
+                    }
+                }
+            }
+        }
+    }
     paths.sort();
     paths
 }
@@ -2409,6 +2424,14 @@ mod tests {
     fn collect_existing_managed_rel_paths_includes_canonical_budgets_and_ignores_non_canonical() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
+        fs::create_dir_all(root.join("budgets/settlements")).unwrap();
+        for name in ["2026", "0000", "notes", "2026-extra", "10000"] {
+            fs::write(
+                root.join(format!("budgets/settlements/{name}.toml")),
+                "schema_version = 1\n",
+            )
+            .unwrap();
+        }
         fs::create_dir_all(root.join("budgets/allocations")).unwrap();
         fs::create_dir_all(root.join("journals")).unwrap();
         fs::create_dir_all(root.join("prices")).unwrap();
@@ -2435,6 +2458,7 @@ mod tests {
                 "accounts.toml".to_string(),
                 "budgets/allocations/2026.toml".to_string(),
                 "budgets/envelopes.toml".to_string(),
+                "budgets/settlements/2026.toml".to_string(),
                 "journals/2026-05.toml".to_string(),
                 "metadata/projects.toml".to_string(),
                 "prices/2026.toml".to_string(),

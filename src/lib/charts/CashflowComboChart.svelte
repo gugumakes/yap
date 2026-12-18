@@ -226,7 +226,7 @@
           y={g.y + 3.5}
           text-anchor="end"
           fill="var(--text-muted)"
-          font-size="10"
+          font-size="var(--text-caption)"
           class="num"
         >
           {g.label}
@@ -240,7 +240,7 @@
             y={rt.y + 3.5}
             text-anchor="start"
             fill="var(--accent-primary)"
-            font-size="9.5"
+            font-size="var(--text-caption)"
             class="num"
           >
             {rt.label}
@@ -322,7 +322,7 @@
               y={geom.H - 7}
               text-anchor="middle"
               fill={hoveredIdx === bar.idx ? 'var(--text-primary)' : 'var(--text-muted)'}
-              font-size="10"
+              font-size="var(--text-caption)"
               class="num"
             >
               {bar.label}

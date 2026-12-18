@@ -156,6 +156,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::set_accounts_on_budget,
             commands::set_budget_start_date,
             commands::get_budget_overview,
+            commands::preview_budget_impact,
+            commands::apply_budget_resolution,
+            commands::preview_budget_resolution,
+            commands::get_budget_resolution_items,
             commands::get_budget_allocations,
             commands::upsert_budget_envelope,
             commands::delete_budget_envelope,
@@ -441,6 +445,10 @@ mod tests {
             "set_accounts_on_budget",
             "set_budget_start_date",
             "get_budget_overview",
+            "preview_budget_impact",
+            "apply_budget_resolution",
+            "preview_budget_resolution",
+            "get_budget_resolution_items",
             "get_budget_allocations",
             "upsert_budget_envelope",
             "delete_budget_envelope",
@@ -611,6 +619,7 @@ mod tests {
         let (dir, state) = sample_disk_state();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -662,6 +671,7 @@ mod tests {
         // leg 2 has Expenses:Food:Groceries + Payee "Costco" + tag "daily".
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -772,6 +782,7 @@ mod tests {
         // Early May expense: 2026-05-10 ($30)
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 10),
@@ -792,6 +803,7 @@ mod tests {
         // Late May expense: 2026-05-25 ($70)
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 25),
@@ -892,6 +904,7 @@ mod tests {
         // First-time user can immediately save a transaction
         let res = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -923,7 +936,7 @@ mod tests {
         // Insert two same-day txs via manager with explicit seq values opposite to ID order
         let out_first_id = state
             .manager
-            .upsert_transaction(RawTransaction {
+            .upsert_transaction(state.manager.version(), RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date,
                 status: TransactionStatus::Cleared,
@@ -958,7 +971,7 @@ mod tests {
             .unwrap();
         let out_second_id = state
             .manager
-            .upsert_transaction(RawTransaction {
+            .upsert_transaction(state.manager.version(), RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date,
                 status: TransactionStatus::Cleared,
@@ -998,6 +1011,7 @@ mod tests {
         // Edit the seq=10 tx via IPC save_transaction -> must preserve seq=10!
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::new(id_seq10).unwrap(),
                 date: d(2026, 5, 14),
@@ -1040,7 +1054,7 @@ mod tests {
         ] {
             state
                 .manager
-                .upsert_transaction(RawTransaction {
+                .upsert_transaction(state.manager.version(), RawTransaction {
                     id: EntityId::UNASSIGNED,
                     date,
                     seq: None,
@@ -1128,7 +1142,7 @@ mod tests {
         ] {
             state
                 .manager
-                .upsert_transaction(RawTransaction {
+                .upsert_transaction(state.manager.version(), RawTransaction {
                     id: EntityId::UNASSIGNED,
                     date,
                     seq: Some(seq),
@@ -1200,6 +1214,7 @@ mod tests {
         let (_dir, state) = sample_disk_state();
         let created = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -1218,12 +1233,13 @@ mod tests {
         .unwrap();
         let deleted_id = created.entity_id.unwrap();
 
-        commands::remove_transaction(&state.manager, deleted_id).unwrap();
+        commands::remove_transaction(&state.manager, state.manager.version(), deleted_id).unwrap();
         assert_eq!(commands::workspace_summary(&state.manager).tx_count, 0);
 
         // Attempt stale edit with the deleted ID -> must fail cleanly, never resurrect!
         let err = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::new(deleted_id).unwrap(),
                 date: d(2026, 5, 14),
@@ -1273,6 +1289,7 @@ mod tests {
         // 1. Standard expense transaction (posting-level payee + tx & posting tags)
         let res = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -1302,6 +1319,7 @@ mod tests {
         // 2. Multi-currency exchange auto-generating & persisting Equity:Trading:<CCY>
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 15),
@@ -1399,6 +1417,7 @@ mod tests {
 
         let created_tx = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -1496,7 +1515,8 @@ mod tests {
         events.lock().unwrap().clear();
 
         // Deleting a transaction with unchanged health emits ONLY SnapshotPublished (no redundant ValidityChanged)
-        let del_tx = commands::remove_transaction(&state.manager, tx_id).unwrap();
+        let del_tx =
+            commands::remove_transaction(&state.manager, state.manager.version(), tx_id).unwrap();
         assert_eq!(
             *events.lock().unwrap(),
             vec![WorkspaceEvent::SnapshotPublished {
@@ -1599,6 +1619,7 @@ mod tests {
 
         let created = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -1631,7 +1652,7 @@ mod tests {
             .iter()
             .any(|t| t.name == "ephemeral-posting-tag" && t.usage_count == 1));
 
-        commands::remove_transaction(&state.manager, tx_id).unwrap();
+        commands::remove_transaction(&state.manager, state.manager.version(), tx_id).unwrap();
         let cat2 = commands::autocomplete_catalog(&state.manager).unwrap();
         assert!(!cat2.payees.iter().any(|p| p.name == "GhostVendor"));
         for name in ["ephemeral-tx-tag", "ephemeral-posting-tag"] {
@@ -1676,6 +1697,7 @@ mod tests {
         for day in [10, 12] {
             commands::save_transaction(
                 &state.manager,
+                state.manager.version(),
                 RawTransaction {
                     id: EntityId::UNASSIGNED,
                     date: d(2026, 4, day),
@@ -1702,6 +1724,7 @@ mod tests {
         // More recent USD posting in May -> recency wins for Expenses:Food:Groceries
         let usd_tx = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -1725,7 +1748,8 @@ mod tests {
         );
 
         // Deleting the May USD tx reverts autofill_currency back to CNY; undo restores USD
-        commands::remove_transaction(&state.manager, usd_tx.entity_id.unwrap()).unwrap();
+        commands::remove_transaction(&state.manager, state.manager.version(), usd_tx.entity_id.unwrap())
+            .unwrap();
         let cat3 = commands::autocomplete_catalog(&state.manager).unwrap();
         assert_eq!(
             find_acc(&cat3, "Expenses:Food:Groceries").autofill_currency.as_deref(),
@@ -1745,6 +1769,7 @@ mod tests {
 
         let saved = commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -1919,6 +1944,7 @@ mod tests {
         // Seed a transaction using an unsupported custom currency XYZ alongside USD.
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 12, 7),
@@ -2021,6 +2047,7 @@ mod tests {
 
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 4, 15),
@@ -2040,6 +2067,7 @@ mod tests {
 
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 10),
@@ -2148,6 +2176,7 @@ mod tests {
         // Unbounded date_to (None) accumulates all postings including future dates, whereas explicit date_to caps at that date
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 6, 15),
@@ -2188,6 +2217,7 @@ mod tests {
         // for the chart point.
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 20),
@@ -2232,6 +2262,7 @@ mod tests {
         let (_dir, state) = sample_disk_state();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2025, 11, 20),
@@ -2250,6 +2281,7 @@ mod tests {
         .unwrap();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 4, 10),
@@ -2268,6 +2300,7 @@ mod tests {
         .unwrap();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -2480,6 +2513,7 @@ mod tests {
             .unwrap();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 4, 10),
@@ -2498,6 +2532,7 @@ mod tests {
         .unwrap();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 4, 15),
@@ -2517,6 +2552,7 @@ mod tests {
         .unwrap();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 4, 20),
@@ -2568,6 +2604,7 @@ mod tests {
         // May includes a refund in a separate expense category.
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 12),
@@ -2631,6 +2668,7 @@ mod tests {
         // Direct posting on parent `Expenses:Food` (100 CNY) + child `Expenses:Food:Groceries` (300 CNY)
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -2681,6 +2719,7 @@ mod tests {
         // Add unpriced GBP asset + priced CNY asset -> Assets root is Partial, GBP leaf is Unvalued (amount == None, NOT "0")
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 15),
@@ -2699,6 +2738,7 @@ mod tests {
         .unwrap();
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 15),
@@ -2771,6 +2811,7 @@ mod tests {
 
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 14),
@@ -2845,6 +2886,7 @@ mod tests {
         legs.push(posting("Assets:Wallet:Checking", "10000", "CNY", None, &[]));
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 15),
@@ -2941,6 +2983,7 @@ mod tests {
         p_buy.links = vec!["rf-order1".into()];
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 10),
@@ -2968,6 +3011,7 @@ mod tests {
         p_refund.links = vec!["rf-order1".into()];
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 12),
@@ -2996,6 +3040,7 @@ mod tests {
         p_inst.links = vec!["inst-mac".into()];
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 6, 15),
@@ -3017,6 +3062,7 @@ mod tests {
         p_rep.links = vec!["rep-gym".into()];
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 6, 20),
@@ -3036,6 +3082,7 @@ mod tests {
 
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 7, 5),
@@ -3235,6 +3282,7 @@ mod tests {
         p_inst.links = vec!["inst-laptop".into()];
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 6, 6),
@@ -3263,6 +3311,7 @@ mod tests {
         p_rep.links = vec!["rep-gym".into()];
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 6, 3),
@@ -3283,6 +3332,7 @@ mod tests {
         // Future refund (negative expense -> MUST be excluded from upcoming expenses)
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 6, 4),
@@ -3310,6 +3360,7 @@ mod tests {
         // Only the positive +1 CNY obligation must be accumulated (never net negative).
         commands::save_transaction(
             &state.manager,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 6, 5),
@@ -3433,6 +3484,7 @@ mod tests {
             let seq = if i % 2 == 0 { Some(1) } else { Some(5) };
             commands::save_transaction(
                 &state.manager,
+                state.manager.version(),
                 RawTransaction {
                     id: EntityId::UNASSIGNED,
                     date: d(2026, 6, day),
@@ -3488,6 +3540,7 @@ mod tests {
         // 1. Configure on-budget accounts and verify autocomplete + account tree expose `onBudget`
         let on_budget_res = commands::set_accounts_on_budget_in_state(
             &state,
+            state.manager.version(),
             vec![
                 crate::dto::AccountOnBudgetUpdateDto {
                     name: "Assets:Bank:CNY".into(),
@@ -3506,6 +3559,10 @@ mod tests {
         )
         .unwrap();
         assert!(on_budget_res.snapshot_version >= 2);
+        let version = on_budget_res.snapshot_version;
+        let stale = commands::set_budget_start_date_in_state(&state, version - 1, None);
+        assert!(stale.unwrap_err().contains("STALE_SNAPSHOT"));
+        assert_eq!(state.manager.version(), version);
 
         let catalog = commands::autocomplete_catalog(&state.manager).unwrap();
         assert_no_underscore_keys(&serde_json::to_value(&catalog).unwrap(), "$");
@@ -3544,6 +3601,7 @@ mod tests {
 
         let food_env_id = commands::upsert_budget_envelope_in_state(
             &state,
+            state.manager.version(),
             ledger_core::RawBudgetEnvelope {
                 id: EntityId::UNASSIGNED,
                 name: "Groceries".into(),
@@ -3556,7 +3614,6 @@ mod tests {
                     anchor: d(2026, 5, 1),
                 },
                 target: dec("2000.00"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             },
@@ -3567,6 +3624,7 @@ mod tests {
 
         let trip_env_id = commands::upsert_budget_envelope_in_state(
             &state,
+            state.manager.version(),
             ledger_core::RawBudgetEnvelope {
                 id: EntityId::UNASSIGNED,
                 name: "Trip All-In".into(),
@@ -3579,7 +3637,6 @@ mod tests {
                     end: None,
                 },
                 target: dec("8000.00"),
-                rollover: true,
                 archived: false,
                 archived_at: None,
             },
@@ -3591,6 +3648,7 @@ mod tests {
         // 3. Fund cash pool + spend + allocate via batch & single upsert
         commands::upsert_transaction_in_state(
             &state,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 1),
@@ -3610,6 +3668,7 @@ mod tests {
 
         let batch_allocs = commands::create_budget_allocations_batch_in_state(
             &state,
+            state.manager.version(),
             vec![
                 ledger_core::RawBudgetAllocation {
                     id: EntityId::UNASSIGNED,
@@ -3637,6 +3696,7 @@ mod tests {
 
         commands::upsert_transaction_in_state(
             &state,
+            state.manager.version(),
             RawTransaction {
                 id: EntityId::UNASSIGNED,
                 date: d(2026, 5, 10),
@@ -3691,7 +3751,14 @@ mod tests {
             ov1.projects[0].currencies[0].cap_target.as_ref().unwrap().0,
             "8000.00"
         );
-        assert_eq!(ov1.projects[0].currencies[0].available_total.0, "2500.00");
+        assert_eq!(
+            ov1.projects[0].currencies[0]
+                .available_total
+                .as_ref()
+                .unwrap()
+                .0,
+            "2500.00"
+        );
 
         // 5. Query allocations sorted descending by (date, id) + filtered by project / generalOnly
         let all_allocs = commands::budget_allocations(&state.manager, None).unwrap();
@@ -3726,6 +3793,7 @@ mod tests {
         // 6. Close project with sweepRemainingBalances = true -> sweeps +2500 back to ReadyToAssign, invalidates cache, and supports 1-step undo!
         commands::close_project_in_state(
             &state,
+            state.manager.version(),
             crate::dto::CloseProjectInputDto {
                 name: "Kyoto Trip".into(),
                 status: ledger_core::ProjectStatus::Completed,
@@ -3770,7 +3838,8 @@ mod tests {
         assert_eq!(ov_reopened.budget_start_date, None);
 
         // 7. set_budget_start_date invalidates cache, serializes budgetStartDate in camelCase, and supports undo/redo
-        commands::set_budget_start_date_in_state(&state, Some("2026-05-25".into())).unwrap();
+        commands::set_budget_start_date_in_state(&state, state.manager.version(), Some("2026-05-25".into()))
+            .unwrap();
         let ov_with_start = commands::budget_overview_with_cache(
             &state.manager,
             Some("2026-05-25".into()),

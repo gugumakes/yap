@@ -279,30 +279,33 @@ describe('postingActions pure logic', () => {
     if (!srcTx) throw new Error('Expected a transaction in the demo register');
 
     const { link, sourceTxUpdate, draft } = buildRefundDraft(srcTx, 0, '2026-12-07');
-    const batchRes = await api.createTransactionsBatch({
-      sourceTxUpdate,
-      transactions: [
-        {
-          id: null,
-          date: draft.date,
-          kind: draft.kind,
-          status: draft.status,
-          project: draft.project,
-          tags: draft.tags,
-          memo: draft.memo,
-          postings: draft.postings.map((p) => ({
-            account: p.account,
-            amount: p.amount,
-            currency: p.currency,
-            payee: p.payee,
-            tags: p.tags,
-            links: p.links,
-            memo: p.memo,
-          })),
-        },
-      ],
-      description: 'Refund test',
-    });
+    const batchRes = await api.createTransactionsBatch(
+      {
+        sourceTxUpdate,
+        transactions: [
+          {
+            id: null,
+            date: draft.date,
+            kind: draft.kind,
+            status: draft.status,
+            project: draft.project,
+            tags: draft.tags,
+            memo: draft.memo,
+            postings: draft.postings.map((p) => ({
+              account: p.account,
+              amount: p.amount,
+              currency: p.currency,
+              payee: p.payee,
+              tags: p.tags,
+              links: p.links,
+              memo: p.memo,
+            })),
+          },
+        ],
+        description: 'Refund test',
+      },
+      (await api.getWorkspaceSummary()).snapshotVersion,
+    );
     expect(batchRes.entityIds).toHaveLength(1);
     expect(batchRes.updatedSourceId).toBe(srcTx.id);
 
@@ -424,8 +427,15 @@ describe('Mounted PostingActionsModal & InstallmentPlanModal', () => {
     await ledger.init();
     ledger.setRegisterViewPref('days');
     await ledger.navigate('transactions');
-    const firstRow = ledger.getRowAt(0);
-    const liveTx = firstRow?.kind === 'transaction' ? firstRow.transaction! : SAMPLE_TX;
+    // A balance assertion can be the first row. Repeat must update a persisted source.
+    const page = await ledger.api.queryRegister({
+      filter: EMPTY_REGISTER_FILTER,
+      offset: 0,
+      limit: 10,
+      sortDirection: 'desc',
+    });
+    const liveTx = page.rows.find((row) => row.kind === 'transaction')?.transaction;
+    if (!liveTx) throw Error('Expected a transaction in the demo register');
 
     // 1. Open PostingActionsModal and click Repeat button
     const paTarget = document.createElement('div');

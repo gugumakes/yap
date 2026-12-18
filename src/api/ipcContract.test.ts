@@ -26,6 +26,7 @@ function assertCamelCaseKeys(value: unknown, path = '$'): void {
 describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', () => {
   test('declares exact snake_case Tauri commands matching src-tauri/src/lib.rs and 3 event channels', () => {
     const expectedCommands = [
+      'apply_budget_resolution',
       'auto_balance_postings',
       'close_project',
       'create_balance_assertion',
@@ -41,6 +42,7 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'get_autocomplete_catalog',
       'get_budget_allocations',
       'get_budget_overview',
+      'get_budget_resolution_items',
       'get_cashflow_analytics',
       'get_fx_history',
       'get_git_backup_status',
@@ -53,6 +55,8 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'init_git_backup',
       'open_workspace_in_folder',
       'open_workspace_in_terminal',
+      'preview_budget_impact',
+      'preview_budget_resolution',
       'preview_close_project',
       'query_register',
       'redo_last_action',
@@ -153,14 +157,14 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
         },
       ],
     };
-    await client.upsertTransaction(txInput);
+    await client.upsertTransaction(txInput, 3);
     const batchInput = {
       sourceTxUpdate: null,
       transactions: [txInput],
       description: 'Installment plan',
     };
-    await client.createTransactionsBatch(batchInput);
-    await client.deleteTransaction(2026112912345001);
+    await client.createTransactionsBatch(batchInput, 3);
+    await client.deleteTransaction(2026112912345001, 3);
     const balInput = {
       date: '2026-11-29',
       account: 'Assets:Bank:CMB',
@@ -222,6 +226,34 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     await client.resolveGitConflict('merge');
     await client.openWorkspaceInTerminal();
     await client.openWorkspaceInFolder();
+    const detail = { asOfDate: '2026-11-30', status: 'needsValue' as const, limit: 50 };
+    const { items } = await new DemoLedgerBackend().getBudgetResolutionItems(detail);
+    const item = items[0]!;
+    const request = {
+      expectedVersion: 3,
+      asOfDate: detail.asOfDate,
+      changes: [
+        {
+          transactionId: item.transactionId,
+          sourceHash: item.sourceHash,
+          effectiveDate: detail.asOfDate,
+          parts: item.parts,
+        },
+      ],
+    };
+    const impact = {
+      expectedVersion: 3,
+      asOfDate: detail.asOfDate,
+      kind: 'startDate' as const,
+      payload: { startDate: null },
+    };
+    assertCamelCaseKeys(request);
+    expect(request.changes[0]!.parts[0]!.targetAmount).toBeNull();
+    expect(request.changes[0]!.parts[0]!.paidAmount).toBe('40.00');
+    await client.getBudgetResolutionItems(detail);
+    await client.previewBudgetResolution(request);
+    await client.applyBudgetResolution(request);
+    await client.previewBudgetImpact(impact);
     await client.getBudgetOverview({ asOfDate: '2026-11-29' });
     const allocFilter = { generalOnly: true, currency: 'CNY' };
     await client.getBudgetAllocations(allocFilter);
@@ -251,11 +283,11 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       closeDate: '2026-11-30',
       sweepRemainingBalances: true,
     };
-    await client.closeProject(closeProjectInput);
+    await client.closeProject(closeProjectInput, 3);
     const onBudgetUpdates = [{ name: 'Assets:Bank:CMB', onBudget: true }];
-    await client.setAccountsOnBudget(onBudgetUpdates);
-    await client.setAccountsOnBudget(onBudgetUpdates, '2026-12-11');
-    await client.setBudgetStartDate('2026-11-01');
+    await client.setAccountsOnBudget(onBudgetUpdates, undefined, 3);
+    await client.setAccountsOnBudget(onBudgetUpdates, '2026-12-11', 3);
+    await client.setBudgetStartDate('2026-11-01', 3);
     const envelopeInput = {
       id: null,
       name: 'Dining Out',
@@ -265,11 +297,10 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       matchAllOutflows: false,
       cadence: { kind: 'months' as const, count: 1, anchor: '2026-11-01' },
       target: '2000.00',
-      rollover: true,
       archived: false,
     };
-    await client.upsertBudgetEnvelope(envelopeInput);
-    await client.deleteBudgetEnvelope(2026112912345099);
+    await client.upsertBudgetEnvelope(envelopeInput, 3);
+    await client.deleteBudgetEnvelope(2026112912345099, 3);
     const capInput = {
       project: 'Home Renovation 2026',
       currency: 'CNY',
@@ -286,12 +317,15 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       amount: '2000.00',
       memo: 'Monthly dining funding',
     };
-    await client.upsertBudgetAllocation(allocInput);
-    await client.deleteBudgetAllocation(2026110112345002);
-    await client.createBudgetAllocationsBatch({
-      allocations: [allocInput],
-      description: 'Fund November targets',
-    });
+    await client.upsertBudgetAllocation(allocInput, 3);
+    await client.deleteBudgetAllocation(2026110112345002, 3);
+    await client.createBudgetAllocationsBatch(
+      {
+        allocations: [allocInput],
+        description: 'Fund November targets',
+      },
+      3,
+    );
 
     const unsub = await client.subscribeEvents({
       onSnapshotPublished: () => {},
@@ -311,9 +345,9 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       { cmd: 'get_register_archive_index', args: { request: archiveReq } },
       { cmd: 'get_register_filter_options', args: { filter: req.filter, asOfDate: null } },
       { cmd: 'get_autocomplete_catalog', args: undefined },
-      { cmd: 'upsert_transaction', args: { input: txInput } },
-      { cmd: 'create_transactions_batch', args: { input: batchInput } },
-      { cmd: 'delete_transaction', args: { id: 2026112912345001 } },
+      { cmd: 'upsert_transaction', args: { expectedVersion: 3, input: txInput } },
+      { cmd: 'create_transactions_batch', args: { expectedVersion: 3, input: batchInput } },
+      { cmd: 'delete_transaction', args: { expectedVersion: 3, id: 2026112912345001 } },
       { cmd: 'create_balance_assertion', args: { input: balInput } },
       { cmd: 'delete_balance_assertion', args: { id: 2026112912345002 } },
       { cmd: 'undo_last_action', args: undefined },
@@ -375,33 +409,41 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       { cmd: 'resolve_git_conflict', args: { action: 'merge' } },
       { cmd: 'open_workspace_in_terminal', args: undefined },
       { cmd: 'open_workspace_in_folder', args: undefined },
+      { cmd: 'get_budget_resolution_items', args: { input: detail } },
+      { cmd: 'preview_budget_resolution', args: { input: request } },
+      { cmd: 'apply_budget_resolution', args: { input: request } },
+      { cmd: 'preview_budget_impact', args: { input: impact } },
       { cmd: 'get_budget_overview', args: { asOfDate: '2026-11-29' } },
       { cmd: 'get_budget_allocations', args: { filter: allocFilter } },
       { cmd: 'upsert_project', args: { input: projectInput } },
       { cmd: 'upsert_project_with_caps', args: { input: projectWithCapsInput } },
       { cmd: 'preview_close_project', args: { input: previewCloseProjectInput } },
-      { cmd: 'close_project', args: { input: closeProjectInput } },
+      { cmd: 'close_project', args: { expectedVersion: 3, input: closeProjectInput } },
       {
         cmd: 'set_accounts_on_budget',
-        args: { updates: onBudgetUpdates, budgetStartDate: null },
+        args: { expectedVersion: 3, updates: onBudgetUpdates, budgetStartDate: null },
       },
       {
         cmd: 'set_accounts_on_budget',
-        args: { updates: onBudgetUpdates, budgetStartDate: '2026-12-11' },
+        args: { expectedVersion: 3, updates: onBudgetUpdates, budgetStartDate: '2026-12-11' },
       },
-      { cmd: 'set_budget_start_date', args: { startDate: '2026-11-01' } },
-      { cmd: 'upsert_budget_envelope', args: { input: envelopeInput } },
-      { cmd: 'delete_budget_envelope', args: { id: 2026112912345099 } },
+      { cmd: 'set_budget_start_date', args: { expectedVersion: 3, startDate: '2026-11-01' } },
+      { cmd: 'upsert_budget_envelope', args: { expectedVersion: 3, input: envelopeInput } },
+      { cmd: 'delete_budget_envelope', args: { expectedVersion: 3, id: 2026112912345099 } },
       { cmd: 'upsert_project_budget_cap', args: { input: capInput } },
       {
         cmd: 'delete_project_budget_cap',
         args: { project: 'Home Renovation 2026', currency: 'CNY' },
       },
-      { cmd: 'upsert_budget_allocation', args: { input: allocInput } },
-      { cmd: 'delete_budget_allocation', args: { id: 2026110112345002 } },
+      { cmd: 'upsert_budget_allocation', args: { expectedVersion: 3, input: allocInput } },
+      { cmd: 'delete_budget_allocation', args: { expectedVersion: 3, id: 2026110112345002 } },
       {
         cmd: 'create_budget_allocations_batch',
-        args: { allocations: [allocInput], description: 'Fund November targets' },
+        args: {
+          expectedVersion: 3,
+          allocations: [allocInput],
+          description: 'Fund November targets',
+        },
       },
     ]);
 

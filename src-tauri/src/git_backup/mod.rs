@@ -2659,6 +2659,7 @@ mod tests {
         configure_test_identity(dir.path());
         commands::upsert_transaction_in_state(
             &state,
+            state.manager.version(),
             sample_tx(None, d(2026, 5, 10), "25.00", "Local coffee"),
         )
         .unwrap();
@@ -2711,6 +2712,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             let res = commands::upsert_transaction_in_state(
                 &state_b,
+                state_b.manager.version(),
                 sample_tx(None, d(2026, 5, 12), "88.00", "From clone B"),
             )
             .unwrap();
@@ -2749,7 +2751,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(200_001),
                     d(2026, 5, 15),
                     "30.00",
@@ -2765,7 +2767,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(200_002),
                 d(2026, 6, 10),
                 "45.00",
@@ -2795,6 +2797,7 @@ mod tests {
         assert_eq!(
             commands::upsert_transaction_in_state(
                 &state_a,
+                state_a.manager.version(),
                 sample_tx(None, d(2026, 6, 11), "10.00", "Blocked"),
             )
             .unwrap_err(),
@@ -2803,6 +2806,7 @@ mod tests {
         assert_eq!(
             commands::create_transactions_batch_in_state(
                 &state_a,
+                state_a.manager.version(),
                 CreateTransactionsBatchInputDto {
                     source_tx_update: None,
                     transactions: vec![sample_tx(None, d(2026, 6, 11), "10.00", "Blocked")],
@@ -2813,7 +2817,8 @@ mod tests {
             LOCK_MSG_MERGEABLE
         );
         assert_eq!(
-            commands::delete_transaction_in_state(&state_a, 200_002).unwrap_err(),
+            commands::delete_transaction_in_state(&state_a, state_a.manager.version(), 200_002)
+                .unwrap_err(),
             LOCK_MSG_MERGEABLE
         );
         assert_eq!(
@@ -2851,7 +2856,10 @@ mod tests {
         assert_eq!(
             state_a
                 .manager
-                .create_transaction(sample_tx(None, d(2026, 6, 12), "10.00", "Direct blocked"))
+                .create_transaction(
+                    state_a.manager.version(),
+                    sample_tx(None, d(2026, 6, 12), "10.00", "Direct blocked"),
+                )
                 .unwrap_err()
                 .to_string(),
             LOCK_MSG_MERGEABLE
@@ -2859,6 +2867,7 @@ mod tests {
         assert_eq!(
             commands::save_transaction(
                 &state_a.manager,
+                state_a.manager.version(),
                 sample_tx(None, d(2026, 6, 12), "10.00", "Bypass blocked"),
             )
             .unwrap_err(),
@@ -2904,6 +2913,7 @@ mod tests {
             state_a.git_backup.init_backup(false).unwrap();
             let res = commands::upsert_transaction_in_state(
                 &state_a,
+                state_a.manager.version(),
                 sample_tx(None, d(2026, 5, 20), "50.00", "Original dinner"),
             )
             .unwrap();
@@ -2916,6 +2926,7 @@ mod tests {
             // Clone B modifies shared_id and pushes
             commands::upsert_transaction_in_state(
                 &state_b,
+                state_b.manager.version(),
                 sample_tx(Some(shared_id), d(2026, 5, 20), "65.00", "Edited in B"),
             )
             .unwrap();
@@ -2927,6 +2938,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         commands::upsert_transaction_in_state(
             &state_a,
+            state_a.manager.version(),
             sample_tx(Some(shared_id), d(2026, 5, 20), "75.00", "Edited in A"),
         )
         .unwrap();
@@ -2951,6 +2963,7 @@ mod tests {
         assert_eq!(
             commands::upsert_transaction_in_state(
                 &state_a,
+                state_a.manager.version(),
                 sample_tx(None, d(2026, 5, 21), "10.00", "Blocked on conflict"),
             )
             .unwrap_err(),
@@ -2978,7 +2991,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(400_001),
                     d(2026, 5, 10),
                     "20.00",
@@ -2993,7 +3006,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(400_001),
                 d(2026, 7, 10),
                 "99.00",
@@ -3032,7 +3045,7 @@ mod tests {
                 let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
                 state_b
                     .manager
-                    .create_transaction(sample_tx(
+                    .create_transaction(state_b.manager.version(), sample_tx(
                         Some(500_001),
                         d(2026, 5, 1),
                         "11.00",
@@ -3046,7 +3059,7 @@ mod tests {
             state_a.git_backup.init_backup(false).unwrap();
             state_a
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_a.manager.version(), sample_tx(
                     Some(500_001),
                     d(2026, 5, 1),
                     "22.00",
@@ -3097,7 +3110,7 @@ mod tests {
                 let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
                 state_b
                     .manager
-                    .create_transaction(sample_tx(
+                    .create_transaction(state_b.manager.version(), sample_tx(
                         Some(600_001),
                         d(2026, 5, 2),
                         "33.00",
@@ -3111,7 +3124,7 @@ mod tests {
             state_a.git_backup.init_backup(false).unwrap();
             state_a
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_a.manager.version(), sample_tx(
                     Some(600_001),
                     d(2026, 5, 2),
                     "44.00",
@@ -3217,7 +3230,7 @@ mod tests {
                 let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
                 state_b
                     .manager
-                    .create_transaction(sample_tx(
+                    .create_transaction(state_b.manager.version(), sample_tx(
                         Some(710_001),
                         d(2026, 5, 3),
                         "19.00",
@@ -3231,7 +3244,7 @@ mod tests {
             state_a.git_backup.init_backup(false).unwrap();
             state_a
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_a.manager.version(), sample_tx(
                     Some(710_001),
                     d(2026, 5, 3),
                     "29.00",
@@ -3316,7 +3329,7 @@ mod tests {
                 let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
                 state_b
                     .manager
-                    .create_transaction(sample_tx(
+                    .create_transaction(state_b.manager.version(), sample_tx(
                         Some(710_002),
                         d(2026, 5, 4),
                         "55.00",
@@ -3331,7 +3344,7 @@ mod tests {
                 state_a.git_backup.init_backup(false).unwrap();
                 state_a
                     .manager
-                    .create_transaction(sample_tx(
+                    .create_transaction(state_a.manager.version(), sample_tx(
                         Some(710_002),
                         d(2026, 5, 4),
                         "66.00",
@@ -3462,7 +3475,7 @@ mod tests {
                 let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
                 state_b
                     .manager
-                    .create_transaction(sample_tx(
+                    .create_transaction(state_b.manager.version(), sample_tx(
                         Some(720_001),
                         d(2026, 5, 10),
                         "12.00",
@@ -3473,7 +3486,7 @@ mod tests {
             }
             state_a
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_a.manager.version(), sample_tx(
                     Some(720_002),
                     d(2026, 6, 10),
                     "14.00",
@@ -3548,7 +3561,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(730_001),
                     d(2026, 5, 15),
                     "30.00",
@@ -3564,7 +3577,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(730_002),
                 d(2026, 6, 15),
                 "40.00",
@@ -3595,6 +3608,7 @@ mod tests {
             b2_tx.wait();
             commands::save_transaction(
                 &state_tx.manager,
+                state_tx.manager.version(),
                 sample_tx(None, d(2026, 6, 16), "99.00", "In-flight TOCTOU tx"),
             )
         });
@@ -3655,7 +3669,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(740_001),
                     d(2026, 5, 10),
                     "10.00",
@@ -3669,7 +3683,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(740_002),
                 d(2026, 6, 10),
                 "20.00",
@@ -3688,7 +3702,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(740_003),
                     d(2026, 7, 10),
                     "30.00",
@@ -3728,7 +3742,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(750_001),
                     d(2026, 5, 1),
                     "15.00",
@@ -3742,7 +3756,7 @@ mod tests {
             state_a.git_backup.init_backup(false).unwrap();
             state_a
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_a.manager.version(), sample_tx(
                     Some(750_001),
                     d(2026, 5, 1),
                     "25.00",
@@ -3808,7 +3822,7 @@ mod tests {
                 let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
                 state_b
                     .manager
-                    .create_transaction(sample_tx(
+                    .create_transaction(state_b.manager.version(), sample_tx(
                         Some(760_001),
                         d(2026, 5, 8),
                         "18.00",
@@ -3822,7 +3836,7 @@ mod tests {
             state_a.git_backup.init_backup(false).unwrap();
             state_a
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_a.manager.version(), sample_tx(
                     Some(760_002),
                     d(2026, 6, 8),
                     "28.00",
@@ -3876,6 +3890,7 @@ mod tests {
             .unwrap();
             commands::upsert_transaction_in_state(
                 &state,
+                state.manager.version(),
                 sample_tx(None, d(2026, 9, 1), "12.00", "September tx"),
             )
             .unwrap();
@@ -3925,6 +3940,7 @@ mod tests {
 
         commands::upsert_transaction_in_state(
             &state,
+            state.manager.version(),
             sample_tx(None, d(2026, 5, 25), "64.00", "Tracked on backup remote"),
         )
         .unwrap();
@@ -4022,6 +4038,7 @@ mod tests {
         let head_before = git_cmd(&clone_a, &["rev-parse", "HEAD"]);
         commands::upsert_transaction_in_state(
             &state_a,
+            state_a.manager.version(),
             sample_tx(None, d(2026, 5, 28), "17.00", "Edit on detached HEAD"),
         )
         .unwrap();
@@ -4101,7 +4118,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(810_001),
                     d(2026, 6, 1),
                     "42.00",
@@ -4122,7 +4139,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(810_002),
                 d(2026, 6, 2),
                 "55.00",
@@ -4204,7 +4221,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(820_001),
                     d(2026, 7, 1),
                     "10.00",
@@ -4217,7 +4234,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(820_001),
                 d(2026, 7, 1),
                 "20.00",
@@ -4299,6 +4316,7 @@ mod tests {
 
         commands::upsert_transaction_in_state(
             &state_a,
+            state_a.manager.version(),
             sample_tx(None, d(2026, 8, 5), "33.00", "Local only debounce commit"),
         )
         .unwrap();
@@ -4353,7 +4371,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(830_001),
                 d(2026, 8, 10),
                 "19.00",
@@ -4403,7 +4421,7 @@ mod tests {
         .unwrap();
 
         // Create a valid 2026-04 transaction, then rename the shard to a misplaced 2026-03.toml
-        mgr.create_transaction(sample_tx(
+        mgr.create_transaction(mgr.version(), sample_tx(
             Some(9001),
             d(2026, 4, 15),
             "10.00",
@@ -4434,7 +4452,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(840_001),
                     d(2026, 6, 12),
                     "15.00",
@@ -4447,7 +4465,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(840_002),
                 d(2026, 7, 12),
                 "25.00",
@@ -4484,7 +4502,7 @@ mod tests {
             let state_b = AppState::from_manager(WorkspaceManager::open(&clone_b).unwrap());
             state_b
                 .manager
-                .create_transaction(sample_tx(
+                .create_transaction(state_b.manager.version(), sample_tx(
                     Some(850_001),
                     d(2026, 6, 20),
                     "11.00",
@@ -4507,7 +4525,7 @@ mod tests {
         state_a.git_backup.init_backup(false).unwrap();
         state_a
             .manager
-            .create_transaction(sample_tx(
+            .create_transaction(state_a.manager.version(), sample_tx(
                 Some(850_002),
                 d(2026, 7, 20),
                 "22.00",

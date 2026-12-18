@@ -66,12 +66,10 @@
         <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {dotClass}"></span>
         <span
           class="truncate {isCanonicalRoot
-            ? 'text-[11.5px] font-bold uppercase tracking-[0.06em] ' + accentClass
+            ? 'text-compact font-bold uppercase tracking-[0.06em] ' + accentClass
             : node.isVirtual
-              ? 'text-[12px] font-bold text-ink-secondary'
-              : 'text-[12px] font-normal text-ink'} {node.isClosed
-            ? 'line-through opacity-55'
-            : ''}"
+              ? 'text-body font-bold text-ink-secondary'
+              : 'text-body font-normal text-ink'} {node.isClosed ? 'line-through opacity-55' : ''}"
         >
           {node.segment}
         </span>
@@ -111,18 +109,18 @@
     <!-- Exact multi-currency balances -->
     <div class="flex shrink-0 flex-col items-end">
       {#if balances.length === 0}
-        <span class="num text-[11px] text-ink-muted/60">--</span>
+        <span class="num text-note text-ink-muted/60">--</span>
       {:else}
         {#each balances as bal (bal.currency)}
           <span
-            class="num text-[12px] leading-tight {isCanonicalRoot || !node.isVirtual
+            class="num text-body leading-tight {isCanonicalRoot || !node.isVirtual
               ? 'font-bold'
               : ''} {isNegativeWire(bal.amount) ? 'text-negative' : 'text-ink'}"
           >
             {formatAmountDisplay(bal.amount, {
               minDecimals: defaultDisplayDecimals(bal.currency),
             })}
-            <span class="ml-0.5 text-[9.5px] font-bold uppercase text-ink-muted"
+            <span class="ml-0.5 text-caption font-bold uppercase text-ink-muted"
               >{bal.currency}</span
             >
           </span>

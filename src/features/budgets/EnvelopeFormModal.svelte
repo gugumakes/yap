@@ -101,7 +101,6 @@
     untrack(() => (initial?.cadence.kind === 'total' ? (initial.cadence.end ?? '') : '')),
   );
   let target = $state<string>(untrack(() => initial?.target ?? '0.00'));
-  let rollover = $state<boolean>(untrack(() => initial?.rollover ?? true));
   let archived = $state<boolean>(untrack(() => initial?.archived ?? false));
 
   let error = $state<string | null>(null);
@@ -275,7 +274,6 @@
         matchAllOutflows,
         cadence,
         target: formatExactDecimal(parsedTarget.value),
-        rollover: cadenceKind === 'total' ? true : rollover,
         archived,
         archivedAt: archived ? (initial?.archivedAt ?? asOfDate) : null,
       });
@@ -291,94 +289,171 @@
 <ModalShell
   ariaLabel={isEdit ? `Edit Envelope ${initial?.name}` : 'New Budget Envelope'}
   testId="envelope-form-modal"
-  maxWidthClass="max-w-xl"
+  maxWidthClass="max-w-[514px]"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
   {onClose}
   onSubmit={() => void submit()}
 >
   <div
-    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-4 py-2.5"
+    class="flex items-center justify-between border-b border-dashed border-border bg-paper px-[17px] py-[10px]"
   >
-    <div class="flex items-center gap-2">
-      <Icon name="tag" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-[15px] text-ink">
-        {isEdit ? `Edit Envelope: ${initial?.name}` : 'New Budget Envelope'}
-      </h2>
-    </div>
+    <h2 class="ink-display pt-[3px] text-[17px] leading-tight text-ink">
+      {isEdit ? 'Edit envelope' : 'New envelope'}
+    </h2>
     <button
       type="button"
       onclick={onClose}
       aria-label="Close envelope form"
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
-      <Icon name="x" size={14} />
+      <Icon name="x" size={16} />
     </button>
   </div>
 
-  <div class="space-y-3 overflow-y-auto bg-slip px-4 py-3.5">
-    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-6">
-      <div class="sm:col-span-3">
-        <label
-          for="env-name-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Envelope Name
-        </label>
+  <div
+    class="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-[12px] overflow-y-auto bg-slip px-[20px] pt-[17px] pb-[19px] text-[13px] max-[430px]:px-[14px]"
+  >
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="env-name-input">Name</label
+      ><input
+        id="env-name-input"
+        bind:this={nameInputEl}
+        type="text"
+        bind:value={name}
+        data-testid="envelope-name-input"
+        placeholder="e.g. Groceries & Dining"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      />
+    </div>
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="env-project-select"
+        >Project</label
+      ><select
+        id="env-project-select"
+        value={projectValue}
+        onchange={(e) => (projectValue = e.currentTarget.value)}
+        data-testid="envelope-project-select"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      >
+        <option value="">General (Everyday)</option>
+        {#each projects as proj (proj.name)}
+          <option value={proj.name}>{proj.name}</option>
+        {/each}
+      </select>
+    </div>
+    <hr class="my-[3px] border-dashed border-border" />
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="env-target-input">Target</label>
+      <div class="grid grid-cols-[minmax(0,1fr)_85px] items-center gap-[8px]">
         <input
-          id="env-name-input"
-          bind:this={nameInputEl}
+          id="env-target-input"
           type="text"
-          bind:value={name}
-          data-testid="envelope-name-input"
-          placeholder="e.g. Groceries & Dining"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12.5px] text-ink focus:border-accent focus:outline-none"
+          bind:value={target}
+          data-testid="envelope-target-input"
+          inputmode="decimal"
+          placeholder="0.00"
+          class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent text-right font-bold"
         />
-      </div>
-
-      <div class="sm:col-span-2">
-        <label
-          for="env-project-select"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Scope / Project
-        </label>
-        <select
-          id="env-project-select"
-          value={projectValue}
-          onchange={(e) => (projectValue = e.currentTarget.value)}
-          data-testid="envelope-project-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-        >
-          <option value="">General (Everyday)</option>
-          {#each projects as proj (proj.name)}
-            <option value={proj.name}>{proj.name}</option>
-          {/each}
-        </select>
-      </div>
-
-      <div class="sm:col-span-1">
-        <div class="mb-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
-          Currency
+        <div class="min-w-0">
+          <FuzzyCombobox
+            bind:value={currency}
+            items={currencyItems}
+            ariaLabel="Envelope currency"
+            placeholder={defaultCurrency}
+            showAllOnOpen={true}
+            limit={0}
+            inputClass="num uppercase text-center h-[32px] text-[13px] border-border-strong"
+          />
         </div>
-        <FuzzyCombobox
-          bind:value={currency}
-          items={currencyItems}
-          ariaLabel="Envelope currency"
-          placeholder={defaultCurrency}
-          showAllOnOpen={true}
-          limit={0}
-          inputClass="num uppercase text-center py-1.5"
-        />
       </div>
     </div>
-
-    <!-- Envelope Tracking Mode -->
-    <div>
-      <div class="mb-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
-        Outflow Matching Mode
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-kind">Period</label
+      ><select
+        id="env-cadence-kind"
+        value={cadenceKind}
+        onchange={(e) => (cadenceKind = e.currentTarget.value as CadenceKind)}
+        data-testid="envelope-cadence-select"
+        class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+      >
+        <option value="months">Months</option>
+        <option value="weeks">Weeks</option>
+        <option value="days">Days</option>
+        <option value="years">Years</option>
+        <option value="total">Total</option>
+      </select>
+    </div>
+    {#if cadenceKind !== 'total'}<div
+        class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+      >
+        <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-count">Every</label
+        >
+        <div class="flex items-center gap-[8px]">
+          <input
+            id="env-cadence-count"
+            type="text"
+            inputmode="numeric"
+            data-testid="envelope-cadence-count-input"
+            bind:value={cadenceCount}
+            class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent max-w-[57px] text-center"
+          /><span>{cadenceKind}</span>
+        </div>
       </div>
       <div
-        class="grid grid-cols-1 gap-1.5 sm:grid-cols-3"
+        class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+      >
+        <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-anchor"
+          >Starting</label
+        ><input
+          id="env-cadence-anchor"
+          type="text"
+          bind:value={cadenceAnchor}
+          placeholder="YYYY-MM-DD"
+          class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+        />
+      </div>
+      <p class="min-[431px]:ml-[94px] text-[12px] text-ink-muted">
+        Unused funds carry into Assigned. Unfunded spending carries into Spent.
+      </p>{:else}<div
+        class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+      >
+        <label class="text-[12px] font-bold text-ink-secondary" for="env-total-start">Start</label
+        ><input
+          id="env-total-start"
+          type="text"
+          bind:value={totalStart}
+          placeholder="YYYY-MM-DD"
+          class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+        />
+      </div>
+      <div
+        class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+      >
+        <label class="text-[12px] font-bold text-ink-secondary" for="env-total-end">End</label
+        ><input
+          id="env-total-end"
+          type="text"
+          bind:value={totalEnd}
+          placeholder="YYYY-MM-DD"
+          class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
+        />
+      </div>
+    {/if}
+    <hr class="my-[3px] border-dashed border-border" />
+    <div
+      class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
+    >
+      <strong class="text-[12px] font-bold text-ink-secondary">Track</strong>
+      <div
+        class="flex flex-wrap items-center justify-between gap-x-[8px] gap-y-1 text-[12px]"
         role="radiogroup"
         aria-label="Envelope matching mode"
       >
@@ -388,61 +463,45 @@
           aria-checked={mode === 'categories'}
           data-testid="envelope-mode-categories"
           onclick={() => (mode = 'categories')}
-          class="rounded-[2px] border px-2.5 py-2 text-left {mode === 'categories'
-            ? 'border-ink border-t-2 bg-paper'
-            : 'border-border bg-slip hover:border-border-strong'}"
-        >
-          <div class="text-[11.5px] font-bold text-ink">Category Prefixes</div>
-          <div class="text-[10px] text-ink-muted">
-            Match specific expense or off-budget accounts
-          </div>
-        </button>
-
-        <button
+          class="inline-flex min-h-[25px] items-center gap-[6px]"
+          ><span
+            class="h-[13px] w-[13px] rounded-full border {mode === 'categories'
+              ? 'border-[4px] border-accent'
+              : 'border-border-strong'}"
+          ></span>Categories</button
+        ><button
           type="button"
           role="radio"
           aria-checked={mode === 'catch-all'}
           data-testid="envelope-mode-catchall"
           onclick={() => (mode = 'catch-all')}
-          class="rounded-[2px] border px-2.5 py-2 text-left {mode === 'catch-all'
-            ? 'border-ink border-t-2 bg-paper'
-            : 'border-border bg-slip hover:border-border-strong'}"
-        >
-          <div class="text-[11.5px] font-bold text-ink">All Outflows in Scope</div>
-          <div class="text-[10px] text-ink-muted">
-            Catch-all for unmatched outflows in this scope
-          </div>
-        </button>
-
-        <button
+          class="inline-flex min-h-[25px] items-center gap-[6px]"
+          ><span
+            class="h-[13px] w-[13px] rounded-full border {mode === 'catch-all'
+              ? 'border-[4px] border-accent'
+              : 'border-border-strong'}"
+          ></span>Unmatched outflows</button
+        ><button
           type="button"
           role="radio"
           aria-checked={mode === 'savings'}
           data-testid="envelope-mode-savings"
           onclick={() => (mode = 'savings')}
-          class="rounded-[2px] border px-2.5 py-2 text-left {mode === 'savings'
-            ? 'border-ink border-t-2 bg-paper'
-            : 'border-border bg-slip hover:border-border-strong'}"
+          class="inline-flex min-h-[25px] items-center gap-[6px]"
+          ><span
+            class="h-[13px] w-[13px] rounded-full border {mode === 'savings'
+              ? 'border-[4px] border-accent'
+              : 'border-border-strong'}"
+          ></span>Savings</button
         >
-          <div class="text-[11.5px] font-bold text-ink">Pure Savings</div>
-          <div class="text-[10px] text-ink-muted">
-            No account link; holds earmarked cash in pool
-          </div>
-        </button>
       </div>
     </div>
-
-    {#if mode === 'categories'}
-      <div class="rounded-[2px] border border-dashed border-border-strong bg-paper p-2.5">
-        <div class="mb-1.5 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-muted">
-          Account / Category Prefixes (Longest Prefix Wins)
-        </div>
-
+    {#if mode === 'categories'}<div class="min-[431px]:ml-[94px]">
         {#if selectedCategories.length > 0}
-          <div class="mb-2 flex flex-wrap gap-1.5">
+          <div class="mb-2 flex max-h-[112px] flex-wrap gap-1.5 overflow-auto">
             {#each selectedCategories as cat (cat)}
               <span
-                class="num inline-flex items-center gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-[11px] text-ink"
+                class="num inline-flex max-w-full items-center wrap-anywhere gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-note text-ink"
               >
                 <span>{cat}</span>
                 <button
@@ -459,12 +518,12 @@
         {/if}
 
         <div class="flex items-center gap-1.5">
-          <div class="flex-1">
+          <div class="min-w-0 flex-1">
             <FuzzyCombobox
               bind:value={categoryDraft}
               items={eligiblePrefixItems}
               ariaLabel="Add category prefix"
-              placeholder="e.g. Expenses:Food or Assets:Broker:IndexFund"
+              placeholder="Search accounts"
               showAllOnOpen={true}
               limit={16}
               onSelect={(picked) => addCategoryPrefix(picked)}
@@ -474,7 +533,7 @@
             type="button"
             data-testid="add-category-prefix-btn"
             onclick={() => addCategoryPrefix(categoryDraft)}
-            class="h-[29px] shrink-0 rounded-[1.5px] border border-border-strong bg-slip px-2.5 text-[11px] font-bold text-ink hover:border-ink"
+            class="h-[29px] shrink-0 rounded-[1.5px] border border-border-strong bg-slip px-2.5 text-note font-bold text-ink hover:border-ink"
           >
             Add
           </button>
@@ -482,140 +541,9 @@
       </div>
     {/if}
 
-    <!-- Cadence & Target -->
-    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-      <div>
-        <label
-          for="env-cadence-kind"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Cadence
-        </label>
-        <select
-          id="env-cadence-kind"
-          value={cadenceKind}
-          onchange={(e) => (cadenceKind = e.currentTarget.value as CadenceKind)}
-          data-testid="envelope-cadence-select"
-          class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-        >
-          <option value="months">Months</option>
-          <option value="weeks">Weeks</option>
-          <option value="days">Days</option>
-          <option value="years">Years</option>
-          <option value="total">Total (Lifetime / Window)</option>
-        </select>
-      </div>
-
-      {#if cadenceKind !== 'total'}
-        <div>
-          <label
-            for="env-cadence-count"
-            class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-          >
-            Every N {cadenceKind}
-          </label>
-          <input
-            id="env-cadence-count"
-            type="text"
-            inputmode="numeric"
-            data-testid="envelope-cadence-count-input"
-            bind:value={cadenceCount}
-            class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-          />
-        </div>
-
-        <div>
-          <label
-            for="env-cadence-anchor"
-            class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-          >
-            Cycle Anchor Date
-          </label>
-          <input
-            id="env-cadence-anchor"
-            type="text"
-            bind:value={cadenceAnchor}
-            placeholder="YYYY-MM-DD"
-            class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-          />
-        </div>
-      {:else}
-        <div>
-          <label
-            for="env-total-start"
-            class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-          >
-            Window Start (Optional)
-          </label>
-          <input
-            id="env-total-start"
-            type="text"
-            bind:value={totalStart}
-            placeholder="YYYY-MM-DD"
-            class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-          />
-        </div>
-
-        <div>
-          <label
-            for="env-total-end"
-            class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-          >
-            Window End (Optional)
-          </label>
-          <input
-            id="env-total-end"
-            type="text"
-            bind:value={totalEnd}
-            placeholder="YYYY-MM-DD"
-            class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-[12px] text-ink focus:border-accent focus:outline-none"
-          />
-        </div>
-      {/if}
-    </div>
-
-    <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
-      <div>
-        <label
-          for="env-target-input"
-          class="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
-        >
-          Planned Target ({currency.trim().toUpperCase() || defaultCurrency})
-        </label>
-        <input
-          id="env-target-input"
-          type="text"
-          bind:value={target}
-          data-testid="envelope-target-input"
-          inputmode="decimal"
-          placeholder="0.00"
-          class="ink-display-input num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-right text-[14px] text-ink focus:border-accent focus:outline-none"
-        />
-      </div>
-
-      {#if cadenceKind !== 'total'}
-        <label
-          class="flex cursor-pointer items-start gap-2 rounded-[2px] border border-border bg-paper px-2.5 py-2 text-[11px]"
-        >
-          <input
-            type="checkbox"
-            bind:checked={rollover}
-            data-testid="envelope-rollover-checkbox"
-            class="mt-0.5 accent-accent"
-          />
-          <span>
-            <strong class="text-ink">Rollover unused balance</strong>
-            <span class="block text-[10px] text-ink-muted">
-              Uncheck to virtually return positive end-of-cycle surplus to Ready to Assign.
-            </span>
-          </span>
-        </label>
-      {/if}
-    </div>
-
     {#if error}
       <div
-        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-[11.5px] text-negative"
+        class="flex items-center gap-2 rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-3 py-2 text-compact text-negative"
         role="alert"
       >
         <Icon name="alert-octagon" size={14} />
@@ -625,12 +553,12 @@
   </div>
 
   <div
-    class="accounting-double-rule-top flex items-center justify-end gap-1.5 bg-paper px-4 py-2.5"
+    class="accounting-double-rule-top flex items-center justify-end gap-[8px] bg-paper px-[18px] py-[11px]"
   >
     <button
       type="button"
       onclick={onClose}
-      class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-[11.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+      class="rounded-[1.5px] border border-border bg-slip px-3 min-h-[30px] text-[12px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       Cancel
     </button>
@@ -639,10 +567,10 @@
       disabled={saving}
       data-testid="save-envelope-btn"
       onclick={() => void submit()}
-      class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-[11.5px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
+      class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3.5 min-h-[30px] text-[12px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Saving...' : isEdit ? 'Save Envelope' : 'Create Envelope'}
-      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[9.5px] opacity-85">
+      {saving ? 'Saving…' : isEdit ? 'Save' : 'Create envelope'}
+      <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[11px] opacity-85">
         {mod}↵
       </span>
     </button>

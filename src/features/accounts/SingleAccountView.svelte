@@ -343,7 +343,7 @@
     <div
       class="flex items-center gap-1.5 overflow-x-auto border-b border-dashed border-border bg-paper px-4 py-1.5"
     >
-      <span class="num shrink-0 text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+      <span class="num shrink-0 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
         Children
       </span>
       {#each accountNode.children as child (child.name)}
@@ -351,11 +351,11 @@
         <button
           type="button"
           onclick={() => void ledger.openAccountView(child.name)}
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[11px] hover:border-border-strong"
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note hover:border-border-strong"
           title={child.name}
         >
           <span class="font-semibold text-ink">{child.segment}</span>
-          <span class="num text-[10.5px] text-ink-secondary">
+          <span class="num text-note text-ink-secondary">
             {childBals.length > 0 ? formatCompactCurrencyList(childBals) : '0'}
           </span>
         </button>
@@ -369,7 +369,7 @@
 
   <!-- Statement Toolbar -->
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper px-4 py-1.5 text-[11px] text-ink-muted"
+    class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-paper px-4 py-1.5 text-note text-ink-muted"
   >
     <div class="flex items-center gap-3">
       <span class="num font-bold text-ink">
@@ -389,7 +389,7 @@
         <button
           type="button"
           onclick={() => (showChart = true)}
-          class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-[10px] font-bold text-ink-secondary hover:text-ink"
+          class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
         >
           Show chart
         </button>
@@ -399,7 +399,7 @@
     <div class="flex items-center gap-2.5">
       {#if isFlow && exactOpeningAllowed}
         <div
-          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+          class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
           role="group"
           aria-label="Cumulative column mode"
         >
@@ -427,14 +427,14 @@
       <button
         type="button"
         onclick={() => void ledger.toggleSortDirection()}
-        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+        class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
         title="Toggle chronological sort order"
       >
         <Icon name={ledger.sortDirection === 'desc' ? 'sort-desc' : 'sort-asc'} size={11.5} />
         <span>{ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest'}</span>
       </button>
 
-      <label class="inline-flex cursor-pointer select-none items-center gap-1 text-[10.5px]">
+      <label class="inline-flex cursor-pointer select-none items-center gap-1 text-note">
         <input
           type="checkbox"
           bind:checked={showAutoTrading}
@@ -444,7 +444,7 @@
       </label>
 
       <div
-        class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-[10.5px]"
+        class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
         aria-label="Account view mode"
       >
@@ -478,8 +478,8 @@
         <div class="rounded-[3px] border border-border bg-surface-subtle p-2.5 text-ink-muted">
           <Icon name="filter" size={18} />
         </div>
-        <div class="text-[13px] font-medium text-ink">No matching entries for {leafSegment}</div>
-        <p class="max-w-xs text-[11.5px] text-ink-muted">
+        <div class="text-lead font-medium text-ink">No matching entries for {leafSegment}</div>
+        <p class="max-w-xs text-compact text-ink-muted">
           Widen the time window (ALL) or record a new transaction.
         </p>
       </div>
@@ -490,7 +490,7 @@
         aria-label="Account Statement"
       >
         <thead
-          class="sticky top-0 z-10 border-b border-border bg-surface text-left font-mono text-[9.5px] font-semibold uppercase tracking-wider text-ink-muted"
+          class="sticky top-0 z-10 border-b border-border bg-surface text-left font-mono text-caption font-semibold uppercase tracking-wider text-ink-muted"
         >
           <tr>
             <th class="w-[106px] whitespace-nowrap py-2 pl-4 pr-2">Date</th>
@@ -520,7 +520,7 @@
           </tr>
         </thead>
 
-        <tbody class="divide-y divide-border/70 text-[12px]">
+        <tbody class="divide-y divide-border/70 text-body">
           {#if spacerTopPx > 0}
             <tr aria-hidden="true">
               <td colspan={isFlow ? 7 : 6} style="height: {spacerTopPx}px; padding: 0; border: 0;"
@@ -556,19 +556,19 @@
                   ? 'outline outline-1 -outline-offset-1 outline-accent'
                   : ''}"
               >
-                <td class="num whitespace-nowrap py-2 pl-4 pr-2.5 text-[11px] text-ink-secondary"
+                <td class="num whitespace-nowrap py-2 pl-4 pr-2.5 text-note text-ink-secondary"
                   >{bal.date}</td
                 >
                 <td class="px-2.5 py-2">
                   <div class="flex min-w-0 items-center gap-2">
                     <span
-                      class="num shrink-0 rounded-[2px] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider {bal.passed
+                      class="num shrink-0 rounded-[2px] px-1.5 py-0.5 text-caption font-bold uppercase tracking-wider {bal.passed
                         ? 'bg-positive-soft text-positive'
                         : 'bg-negative-soft text-negative'}"
                     >
                       {bal.passed ? 'EOD PASS' : 'MISMATCH'}
                     </span>
-                    <span class="truncate text-[11.5px] font-medium text-ink">
+                    <span class="truncate text-compact font-medium text-ink">
                       EOD Balance Assertion · {bal.account === accountName
                         ? 'Verified'
                         : bal.account}
@@ -576,15 +576,15 @@
                   </div>
                 </td>
                 {#if isFlow}
-                  <td class="px-2 py-2 text-center font-mono text-[10px] text-ink-muted">--</td>
+                  <td class="px-2 py-2 text-center font-mono text-caption text-ink-muted">--</td>
                 {/if}
-                <td class="num truncate px-2.5 py-2 text-[10.5px] text-ink-secondary">
+                <td class="num truncate px-2.5 py-2 text-note text-ink-secondary">
                   Exp {formatAmountDisplay(formatExactDecimal(expectedSigned), {
                     minDecimals: defaultDisplayDecimals(bal.currency),
                   })}
                 </td>
                 <td
-                  class="num whitespace-nowrap px-2.5 py-2 text-right text-[11.5px] font-bold {bal.passed
+                  class="num whitespace-nowrap px-2.5 py-2 text-right text-compact font-bold {bal.passed
                     ? 'text-positive'
                     : 'text-negative'}"
                 >
@@ -593,12 +593,12 @@
                     : `Δ ${formatAmountDisplay(bal.difference, { showPlus: true })}`}
                 </td>
                 <td
-                  class="num whitespace-nowrap px-2.5 py-2 text-right text-[12px] font-bold text-ink"
+                  class="num whitespace-nowrap px-2.5 py-2 text-right text-body font-bold text-ink"
                 >
                   {formatAmountDisplay(formatExactDecimal(actualSigned), {
                     minDecimals: defaultDisplayDecimals(bal.currency),
                   })}
-                  <span class="ml-0.5 text-[9.5px] font-semibold text-ink-muted"
+                  <span class="ml-0.5 text-caption font-semibold text-ink-muted"
                     >{bal.currency}</span
                   >
                 </td>
@@ -648,7 +648,7 @@
                   : 'hover:bg-surface-hover/60'}"
               >
                 <td
-                  class="num whitespace-nowrap py-2 pl-4 pr-2.5 align-top text-[11px] text-ink-secondary"
+                  class="num whitespace-nowrap py-2 pl-4 pr-2.5 align-top text-note text-ink-secondary"
                 >
                   <div class="flex items-center gap-1.5">
                     <span>{tx.date}</span>
@@ -669,7 +669,7 @@
                         {#each analyzed.selfPostings as sp, sIdx (sIdx)}
                           {@const disp = applyAccountSign(sp.exactAmount, rootType, showRawSign)}
                           {@const primaryLabel = formatSelfPostingPrimary(sp.posting, tx.memo)}
-                          <div class="flex items-baseline justify-between gap-2 text-[11.5px]">
+                          <div class="flex items-baseline justify-between gap-2 text-compact">
                             {#if primaryLabel}
                               <span class="truncate font-medium text-ink">
                                 {primaryLabel}
@@ -682,7 +682,7 @@
                             {:else}
                               <span class="num text-ink-muted/45">--</span>
                             {/if}
-                            <span class="num shrink-0 text-[10.5px] text-ink-secondary">
+                            <span class="num shrink-0 text-note text-ink-secondary">
                               {formatAmountDisplay(formatExactDecimal(disp), {
                                 minDecimals: defaultDisplayDecimals(sp.posting.currency),
                               })}
@@ -692,17 +692,17 @@
                       </div>
                       {#if tx.tags.length > 0 || tx.project}
                         <div
-                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted"
+                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-caption text-ink-muted"
                         >
                           {#each tx.tags as tag (tag)}
                             <span
-                              class="num rounded-[2px] border border-border bg-surface px-1 text-[9px] text-ink-secondary"
+                              class="num rounded-[2px] border border-border bg-surface px-1 text-stamp text-ink-secondary"
                               >#{tag}</span
                             >
                           {/each}
                           {#if tx.project}
                             <span
-                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-[9.5px] font-bold text-accent"
+                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-caption font-bold text-accent"
                               >{tx.project}</span
                             >
                           {/if}
@@ -720,13 +720,13 @@
                         {#if primaryLabel}
                           <span class="truncate font-medium text-ink">{primaryLabel}</span>
                           {#if tx.memo && sp?.posting.payee}
-                            <span class="truncate text-[11px] text-ink-secondary">· {tx.memo}</span>
+                            <span class="truncate text-note text-ink-secondary">· {tx.memo}</span>
                           {/if}
                         {:else}
                           <span class="num text-ink-muted/45">—</span>
                         {/if}
                         {#if isExpandable}
-                          <span class="num shrink-0 text-[9.5px] text-accent"
+                          <span class="num shrink-0 text-caption text-accent"
                             >[{isExpanded ? '▴' : '▾'}]</span
                           >
                         {/if}
@@ -734,7 +734,7 @@
                       {@const txLinks = [...new Set(tx.postings.flatMap((p) => p.links ?? []))]}
                       {#if (sp?.posting.memo && sp.posting.payee) || exprHero?.exprText || tx.tags.length > 0 || tx.project || txLinks.length > 0}
                         <div
-                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted"
+                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-caption text-ink-muted"
                         >
                           {#if sp?.posting.memo && sp.posting.payee}
                             <span class="truncate">{sp.posting.memo}</span>
@@ -754,13 +754,13 @@
                           {/each}
                           {#each tx.tags as tag (tag)}
                             <span
-                              class="num rounded-[2px] border border-border bg-surface px-1 text-[9px] text-ink-secondary"
+                              class="num rounded-[2px] border border-border bg-surface px-1 text-stamp text-ink-secondary"
                               >#{tag}</span
                             >
                           {/each}
                           {#if tx.project}
                             <span
-                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-[9.5px] font-bold text-accent"
+                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-caption font-bold text-accent"
                               >{tx.project}</span
                             >
                           {/if}
@@ -772,7 +772,7 @@
                   <td class="whitespace-nowrap px-2 py-2 text-center align-top">
                     {#if analyzed.topology === 'pool-m-n'}
                       <span
-                        class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-[9.5px] font-bold text-exchange"
+                        class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
                         data-testid="mn-pool-badge"
                         title="M:N balanced pool ({analyzed.sources.length} sources → {analyzed
                           .allocations.length} allocations) · click row to inspect"
@@ -781,21 +781,21 @@
                       </span>
                     {:else if analyzed.topology === 'fx-exchange'}
                       <span
-                        class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-[9.5px] font-bold text-exchange"
+                        class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
                         title="Multi-currency exchange · click row to inspect"
                       >
                         FX
                       </span>
                     {:else if analyzed.topology === 'star-1-n' || analyzed.topology === 'multi-self-1-other'}
                       <span
-                        class="num inline-flex items-center rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.2 text-[9.5px] font-semibold text-ink-secondary"
+                        class="num inline-flex items-center rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.2 text-caption font-semibold text-ink-secondary"
                         title="Split transaction ({analyzed.sources.length} → {analyzed.allocations
                           .length}) · click row to inspect"
                       >
                         {analyzed.sources.length}→{analyzed.allocations.length}
                       </span>
                     {:else}
-                      <span class="num text-[10px] text-ink-muted/40">—</span>
+                      <span class="num text-caption text-ink-muted/40">—</span>
                     {/if}
                   </td>
 
@@ -814,7 +814,7 @@
                             e.stopPropagation();
                             void ledger.openAccountView(accPath);
                           }}
-                          class="flex max-w-full items-center gap-1.5 text-left text-[11px] text-ink-secondary hover:text-accent"
+                          class="flex max-w-full items-center gap-1.5 text-left text-note text-ink-secondary hover:text-accent"
                           title="Open {accPath}"
                         >
                           <OwnerBadge info={accInfo} size="sm" emptyPlaceholder="none" />
@@ -828,7 +828,7 @@
                     {#if analyzed.topology === 'pool-m-n'}
                       <div class="flex min-w-0 items-center gap-1.5">
                         <span
-                          class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-[9px] font-bold uppercase text-exchange"
+                          class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-stamp font-bold uppercase text-exchange"
                           data-testid="mn-pool-badge"
                         >
                           {analyzed.sources.length}→{analyzed.allocations.length} POOL
@@ -847,29 +847,29 @@
                               )
                               .join(', ')}${analyzed.otherPostings.length > 2 ? '…' : ''}`}
                         </span>
-                        <span class="num shrink-0 text-[9.5px] text-accent"
+                        <span class="num shrink-0 text-caption text-accent"
                           >[{isExpanded ? '▴' : '▾'}]</span
                         >
                       </div>
-                      <div class="mt-0.5 truncate text-[10px] text-ink-muted">
+                      <div class="mt-0.5 truncate text-caption text-ink-muted">
                         Shared pool · {analyzed.coSideCount} co-leg · {analyzed.oppositeCount} opposite
                         legs
                       </div>
                     {:else if analyzed.topology === 'fx-exchange'}
                       <div class="flex min-w-0 items-center gap-1.5">
                         <span
-                          class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1 py-0.2 text-[9px] font-bold text-exchange"
+                          class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1 py-0.2 text-stamp font-bold text-exchange"
                         >
                           FX
                         </span>
                         <span class="truncate font-medium text-ink">
                           {tx.memo || 'Currency Exchange'}
                         </span>
-                        <span class="num shrink-0 text-[9.5px] text-accent"
+                        <span class="num shrink-0 text-caption text-accent"
                           >[{isExpanded ? '▴' : '▾'}]</span
                         >
                       </div>
-                      <div class="mt-0.5 truncate text-[10px] text-ink-muted">
+                      <div class="mt-0.5 truncate text-caption text-ink-muted">
                         {analyzed.otherPostings
                           .map(
                             (o) =>
@@ -888,23 +888,22 @@
                         : null}
                       <div class="flex min-w-0 items-center gap-1.5">
                         {#if firstInfo?.ownerEmoji}
-                          <span class="shrink-0 text-[12px] leading-none"
-                            >{firstInfo.ownerEmoji}</span
+                          <span class="shrink-0 text-body leading-none">{firstInfo.ownerEmoji}</span
                           >
                         {/if}
                         <span class="truncate font-medium text-ink">
                           {tx.memo || firstInfo?.shortName || 'Split'}
                         </span>
                         <span
-                          class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1 py-0.2 text-[9px] text-ink-secondary"
+                          class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1 py-0.2 text-stamp text-ink-secondary"
                         >
                           +{analyzed.otherPostings.length} legs
                         </span>
-                        <span class="num shrink-0 text-[9.5px] text-accent"
+                        <span class="num shrink-0 text-caption text-accent"
                           >[{isExpanded ? '▴' : '▾'}]</span
                         >
                       </div>
-                      <div class="mt-0.5 truncate text-[10px] text-ink-muted">
+                      <div class="mt-0.5 truncate text-caption text-ink-muted">
                         {analyzed.otherPostings
                           .map((o) =>
                             o.posting.payee
@@ -931,8 +930,7 @@
                         other?.posting.payee || analyzed.selfPostings[0]?.posting.payee}
                       <div class="flex min-w-0 items-center gap-1.5">
                         {#if otherInfo?.ownerEmoji}
-                          <span class="shrink-0 text-[12px] leading-none"
-                            >{otherInfo.ownerEmoji}</span
+                          <span class="shrink-0 text-body leading-none">{otherInfo.ownerEmoji}</span
                           >
                         {/if}
                         {#if other && otherInfo}
@@ -949,11 +947,11 @@
                           </button>
                         {/if}
                         {#if tx.memo}
-                          <span class="truncate text-[11px] text-ink-secondary">· {tx.memo}</span>
+                          <span class="truncate text-note text-ink-secondary">· {tx.memo}</span>
                         {/if}
                       </div>
                       {#if payee || other?.posting.memo}
-                        <div class="mt-0.5 flex items-center gap-1.5 text-[10px] text-ink-muted">
+                        <div class="mt-0.5 flex items-center gap-1.5 text-caption text-ink-muted">
                           {#if payee}
                             <button
                               type="button"
@@ -993,7 +991,7 @@
                             e.stopPropagation();
                             void ledger.setFilter({ tag, tagScope: 'effective' });
                           }}
-                          class="num rounded-[2px] border border-border bg-surface px-1 py-0.2 text-[9.5px] text-ink-secondary hover:border-border-strong hover:text-ink"
+                          class="num rounded-[2px] border border-border bg-surface px-1 py-0.2 text-caption text-ink-secondary hover:border-border-strong hover:text-ink"
                         >
                           #{tag}
                         </button>
@@ -1005,7 +1003,7 @@
                             e.stopPropagation();
                             void ledger.setFilter({ project: tx.project });
                           }}
-                          class="num max-w-full truncate rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1.5 py-[1px] text-[9.5px] font-bold text-accent hover:border-accent"
+                          class="num max-w-full truncate rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1.5 py-[1px] text-caption font-bold text-accent hover:border-accent"
                         >
                           {tx.project}
                         </button>
@@ -1024,7 +1022,7 @@
                     })}
                     {@const neg = isNegativeWire(formatExactDecimal(signed))}
                     <div
-                      class="whitespace-nowrap text-[12.5px] font-bold {isFlow
+                      class="whitespace-nowrap text-body font-bold {isFlow
                         ? neg
                           ? 'text-positive'
                           : 'text-ink'
@@ -1033,7 +1031,7 @@
                           : 'text-positive'}"
                     >
                       {formatted}
-                      <span class="ml-0.5 text-[9px] font-semibold text-ink-muted"
+                      <span class="ml-0.5 text-stamp font-semibold text-ink-muted"
                         >{itemAmt.currency}</span
                       >
                     </div>
@@ -1043,11 +1041,11 @@
                 <td class="num whitespace-nowrap px-2.5 py-2 text-right align-top">
                   <div class="space-y-0.5">
                     {#each runningList as rb (rb.currency)}
-                      <div class="whitespace-nowrap text-[12px] font-bold text-ink">
+                      <div class="whitespace-nowrap text-body font-bold text-ink">
                         {formatAmountDisplay(rb.amount, {
                           minDecimals: defaultDisplayDecimals(rb.currency),
                         })}
-                        <span class="ml-0.5 text-[9px] font-semibold text-ink-muted"
+                        <span class="ml-0.5 text-stamp font-semibold text-ink-muted"
                           >{rb.currency}</span
                         >
                       </div>
@@ -1092,7 +1090,7 @@
 
   <!-- Closing Reconciliation Equation + Pagination Footer -->
   <footer
-    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-1.5 text-[11px] text-ink-secondary"
+    class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle/50 px-4 py-1.5 text-note text-ink-secondary"
   >
     <div class="num flex flex-wrap items-center gap-2">
       {#if !isFlow && exactOpeningAllowed}
@@ -1126,7 +1124,7 @@
         onPageChange={goToPage}
       />
     {:else}
-      <span class="num text-[10px] text-ink-muted">Exact BigInt · Zero Rounding</span>
+      <span class="num text-caption text-ink-muted">Exact BigInt · Zero Rounding</span>
     {/if}
   </footer>
 </section>

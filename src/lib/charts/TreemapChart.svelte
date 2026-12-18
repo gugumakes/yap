@@ -188,7 +188,7 @@
 <div>
   <!-- Breadcrumb Bar -->
   <div
-    class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[1.5px] border border-dashed border-border bg-slip px-2.5 py-1.5 text-[11px]"
+    class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[1.5px] border border-dashed border-border bg-slip px-2.5 py-1.5 text-note"
     data-testid="treemap-breadcrumbs"
   >
     <div class="flex flex-wrap items-center gap-1">
@@ -212,14 +212,14 @@
     </div>
 
     <div class="flex items-center gap-2">
-      <span class="num text-[10.5px] font-bold text-ink">
+      <span class="num text-note font-bold text-ink">
         {formatValuedCompact(activeNode.total)}
       </span>
       {#if activeNode.depth > 0 && onDrillAccount}
         <button
           type="button"
           onclick={() => onDrillAccount(activeNode.account, false)}
-          class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[10px] font-bold text-accent hover:border-accent"
+          class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold text-accent hover:border-accent"
         >
           Drill branch →
         </button>
@@ -384,7 +384,7 @@
                 x="0"
                 y="12"
                 fill="var(--text-primary)"
-                font-size="11"
+                font-size="var(--text-caption)"
                 font-weight="700"
                 class="num"
               >
@@ -396,7 +396,7 @@
                 fill={tile.node.total.status === 'unvalued'
                   ? 'var(--semantic-negative)'
                   : 'var(--text-secondary)'}
-                font-size="10.5"
+                font-size="var(--text-caption)"
                 class="num"
               >
                 {formatValuedCompact(tile.node.total)}

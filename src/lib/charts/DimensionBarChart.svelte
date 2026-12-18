@@ -227,12 +227,12 @@
             : 'grid-cols-[minmax(148px,1fr)_minmax(110px,1fr)_148px]'}"
         >
           <span class="flex min-w-0 items-center gap-1.5">
-            <span class="truncate text-[12px] font-bold text-ink group-hover:underline">
+            <span class="truncate text-body font-bold text-ink group-hover:underline">
               {displayLabel(item)}
             </span>
             {#if item.status}
               <span
-                class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1 py-[1px] text-[9.5px] font-bold uppercase text-ink-muted"
+                class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1 py-[1px] text-caption font-bold uppercase text-ink-muted"
               >
                 {item.status}
               </span>
@@ -254,20 +254,20 @@
           <span class="num flex items-baseline justify-end gap-2 whitespace-nowrap text-right">
             {#if hasRefundOffset}
               <span
-                class="rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft px-1 text-[9.5px] font-bold text-accent"
+                class="rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft px-1 text-caption font-bold text-accent"
                 title="Refund offset from gross {formatValuedFull(item.grossExpenses)}"
               >
                 Gross {formatValuedCompact(item.grossExpenses)}
               </span>
             {/if}
             <span
-              class="text-[12px] font-bold {item.netExpenses.status === 'unvalued'
+              class="text-body font-bold {item.netExpenses.status === 'unvalued'
                 ? 'text-negative'
                 : 'text-ink'}"
             >
               {formatValuedFull(item.netExpenses)}
             </span>
-            <span class="w-[34px] text-[10px] text-ink-muted">
+            <span class="w-[34px] text-caption text-ink-muted">
               {item.txCount}tx
             </span>
           </span>
@@ -277,7 +277,7 @@
           <button
             type="button"
             onclick={() => onDrillDimension('project', item.key)}
-            class="num shrink-0 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-ink-secondary hover:border-border-strong hover:text-ink"
+            class="num shrink-0 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold uppercase text-ink-secondary hover:border-border-strong hover:text-ink"
             title="Filter journal to {item.label}"
           >
             Journal →
@@ -290,7 +290,7 @@
           class="mt-2 border-t border-dashed border-border pt-2.5"
           data-testid="project-detail-panel"
         >
-          <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-note">
             <div class="num flex flex-wrap items-center gap-3 text-ink-secondary">
               <span>
                 Gross: <strong class="text-ink"
@@ -306,7 +306,7 @@
                 </span>
               {/if}
             </div>
-            <span class="num text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+            <span class="num text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
               Cumulative Net Spend Curve
             </span>
           </div>
@@ -333,7 +333,7 @@
                   y={g.y + 3.5}
                   text-anchor="end"
                   fill="var(--text-muted)"
-                  font-size="9.5"
+                  font-size="var(--text-caption)"
                   class="num"
                 >
                   {g.label}
@@ -369,7 +369,7 @@
                     x={c.x}
                     y={projectCurve.H / 2}
                     text-anchor="middle"
-                    font-size="10"
+                    font-size="var(--text-caption)"
                     fill="var(--semantic-negative)"
                     class="num font-bold"
                     aria-label="Unvalued"
@@ -387,7 +387,7 @@
                   y={projectCurve.H - 5}
                   text-anchor="start"
                   fill="var(--text-muted)"
-                  font-size="9.5"
+                  font-size="var(--text-caption)"
                   class="num"
                 >
                   {first.pt.date}
@@ -398,7 +398,7 @@
                     y={projectCurve.H - 5}
                     text-anchor="end"
                     fill="var(--text-muted)"
-                    font-size="9.5"
+                    font-size="var(--text-caption)"
                     class="num"
                   >
                     {last.pt.date}
@@ -413,7 +413,7 @@
               class="mt-2 grid grid-cols-1 gap-1.5 border-t border-dashed border-border pt-2 sm:grid-cols-2"
             >
               {#each projectDetail.categoryBreakdown as cat (cat.account)}
-                <div class="flex items-baseline gap-1.5 text-[11px]">
+                <div class="flex items-baseline gap-1.5 text-note">
                   <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-warning"></span>
                   <span class="truncate text-ink-secondary">{cat.label}</span>
                   <span class="slip-dots" aria-hidden="true"></span>

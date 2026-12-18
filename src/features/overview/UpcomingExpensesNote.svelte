@@ -148,14 +148,14 @@
     </svg>
 
     <div class="flex items-center justify-between gap-2 pr-6">
-      <span class="num text-[10px] font-bold uppercase tracking-[0.08em] text-ink">
+      <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
         UPCOMING EXPENSES
       </span>
       <button
         type="button"
         data-testid="upcoming-runway-link"
         onclick={onOpenRunway}
-        class="num text-[10px] font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
+        class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
       >
         Runway →
       </button>
@@ -163,7 +163,7 @@
 
     <div class="mt-1.5 mb-2 border-b border-dashed border-border pb-2">
       <div class="flex items-baseline justify-between gap-2">
-        <span class="num text-[10px] text-ink-muted">
+        <span class="num text-caption text-ink-muted">
           6M · {totalCount === 0 ? 'Clear' : `${totalCount} due`}
         </span>
         <div class="flex items-baseline gap-1.5">
@@ -171,7 +171,7 @@
             <span
               data-testid="upcoming-valuation-stamp"
               title={totalStamp.detail ?? undefined}
-              class="num rounded-[1.5px] border border-dashed px-1 py-[1px] text-[9px] font-bold uppercase leading-none {totalStamp.tone ===
+              class="num rounded-[1.5px] border border-dashed px-1 py-[1px] text-stamp font-bold uppercase leading-none {totalStamp.tone ===
               'negative'
                 ? 'border-negative/60 bg-negative-soft text-negative'
                 : 'border-warning/60 bg-warning-soft text-warning'}"
@@ -180,7 +180,7 @@
             </span>
           {/if}
           <span
-            class="ink-display num text-[16px] leading-none {total.status === 'unvalued'
+            class="ink-display num text-amount leading-none {total.status === 'unvalued'
               ? 'text-ink-muted'
               : 'text-ink'}"
             data-testid="upcoming-expenses-total"
@@ -192,14 +192,17 @@
       </div>
 
       {#if totalCount > 0 && total.missingCurrencies.length > 0}
-        <div data-testid="upcoming-missing-fx" class="num mt-1 text-[10px] font-bold text-negative">
+        <div
+          data-testid="upcoming-missing-fx"
+          class="num mt-1 text-caption font-bold text-negative"
+        >
           Excluding unpriced: {total.missingCurrencies.join(', ')}
         </div>
       {/if}
     </div>
 
     {#if visibleItems.length === 0}
-      <div class="py-2 text-[11px] leading-[1.5]" data-testid="upcoming-expenses-empty">
+      <div class="py-2 text-note leading-[1.5]" data-testid="upcoming-expenses-empty">
         <p class="m-0 text-ink-secondary">
           No scheduled expenses after <span class="num">{asOfDate}</span>.
         </p>
@@ -208,7 +211,7 @@
           data-testid="upcoming-schedule-btn"
           disabled={mutationsLocked}
           onclick={() => onScheduleNew(nudgeIsoDate(asOfDate, 1))}
-          class="mt-2 inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border bg-paper px-2 py-1 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-45"
+          class="mt-2 inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border bg-paper px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-45"
         >
           <span>+ Schedule expense</span>
         </button>
@@ -231,15 +234,15 @@
                   class="h-[5px] w-[5px] shrink-0 rounded-[1px] {kindDotClass(item.kind)}"
                   aria-hidden="true"
                 ></span>
-                <span class="truncate text-[11.5px] font-bold text-ink group-hover:underline">
+                <span class="truncate text-compact font-bold text-ink group-hover:underline">
                   {item.label}
                 </span>
               </span>
-              <span class="num shrink-0 text-[11.5px] font-bold text-ink">
+              <span class="num shrink-0 text-compact font-bold text-ink">
                 {formatItemAmount(item.total)}
               </span>
             </div>
-            <div class="mt-0.5 flex items-center justify-between gap-2 pl-[11px] text-[9.5px]">
+            <div class="mt-0.5 flex items-center justify-between gap-2 pl-[11px] text-caption">
               <span class="flex min-w-0 items-center gap-1.5 text-ink-muted">
                 <span class="num shrink-0">{formatShortDate(item.date)}</span>
                 {#if badge}
@@ -264,7 +267,7 @@
 
       {#if hiddenLoadedCount > 0 || remainingBeyondLoaded > 0}
         <div
-          class="mt-1.5 flex items-center justify-between gap-2 border-t border-dashed border-border pt-1.5 text-[10px]"
+          class="mt-1.5 flex items-center justify-between gap-2 border-t border-dashed border-border pt-1.5 text-caption"
         >
           {#if hiddenLoadedCount > 0}
             <button

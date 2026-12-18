@@ -42,7 +42,7 @@
       onclick={() => (open = !open)}
       aria-expanded={open}
       data-testid="toolbar-diagnostics-trigger"
-      class="inline-flex h-7 items-center gap-1.5 rounded-[1.5px] border border-dashed px-2 text-[10px] font-bold uppercase tracking-[0.06em] {tone ===
+      class="inline-flex h-7 items-center gap-1.5 rounded-[1.5px] border border-dashed px-2 text-caption font-bold uppercase tracking-[0.06em] {tone ===
       'error'
         ? 'border-negative/60 bg-negative-soft text-negative hover:border-negative'
         : tone === 'warning'
@@ -97,8 +97,8 @@
                   ? 'bg-warning'
                   : 'bg-positive'}"
             ></span>
-            <span class="text-[12px] font-bold text-ink">Workspace Diagnostics</span>
-            <span class="num text-[10px] text-ink-muted"
+            <span class="text-body font-bold text-ink">Workspace Diagnostics</span>
+            <span class="num text-caption text-ink-muted"
               >v{ledger.summary?.snapshotVersion ?? 0}</span
             >
           </div>
@@ -107,7 +107,7 @@
             <button
               type="button"
               onclick={() => void ledger.reload()}
-              class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-[10.5px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
+              class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
             >
               <Icon name="refresh" size={11} />
               Reload
@@ -123,7 +123,7 @@
           </div>
         </div>
 
-        <div class="max-h-[340px] divide-y divide-border overflow-y-auto text-[11.5px]">
+        <div class="max-h-[340px] divide-y divide-border overflow-y-auto text-compact">
           {#if ledger.refreshError}
             <div
               class="flex items-start justify-between gap-2 bg-warning-soft px-3 py-2 text-warning"
@@ -136,7 +136,7 @@
                 <button
                   type="button"
                   onclick={() => void ledger.refreshAll()}
-                  class="rounded-[1.5px] border border-current/40 bg-slip px-1.5 py-0.5 text-[10.5px] font-bold hover:bg-paper"
+                  class="rounded-[1.5px] border border-current/40 bg-slip px-1.5 py-0.5 text-note font-bold hover:bg-paper"
                 >
                   Retry
                 </button>
@@ -158,7 +158,7 @@
                 <Icon name="lock" size={13} />
                 <span>Workspace Invalid · Viewing Last Known Good (LKG)</span>
               </div>
-              <p class="mt-0.5 text-[11px] opacity-90">
+              <p class="mt-0.5 text-note opacity-90">
                 Writes &amp; auto-balance are locked until external file errors are fixed and
                 reloaded.
               </p>
@@ -170,7 +170,7 @@
               <div class="font-bold">
                 Sync Conflict Files Excluded ({health.syncConflictFiles.length})
               </div>
-              <ul class="num mt-1 space-y-0.5 text-[10.5px] opacity-90">
+              <ul class="num mt-1 space-y-0.5 text-note opacity-90">
                 {#each health.syncConflictFiles as file (file)}
                   <li class="truncate" title={file}>{file}</li>
                 {/each}
@@ -181,7 +181,7 @@
           {#if health && health.diagnostics.length > 0}
             <div class="px-3 py-2">
               <div
-                class="mb-1.5 flex items-center justify-between font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-muted"
+                class="mb-1.5 flex items-center justify-between font-mono text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
                 <span>Diagnostics ({health.diagnostics.length})</span>
                 <span>Read-only check</span>
@@ -191,7 +191,7 @@
                   <li class="rounded-[1.5px] border border-border bg-paper px-2 py-1.5">
                     <div class="flex items-center gap-1.5">
                       <span
-                        class="num rounded-[1.5px] border border-dashed px-1 py-[1px] text-[9.5px] font-bold uppercase {diag.severity ===
+                        class="num rounded-[1.5px] border border-dashed px-1 py-[1px] text-caption font-bold uppercase {diag.severity ===
                         'error'
                           ? 'border-negative/50 bg-negative-soft text-negative'
                           : 'border-warning/50 bg-warning-soft text-warning'}"
@@ -199,10 +199,10 @@
                         {diag.code}
                       </span>
                       {#if diag.file}
-                        <span class="num truncate text-[10px] text-ink-muted">{diag.file}</span>
+                        <span class="num truncate text-caption text-ink-muted">{diag.file}</span>
                       {/if}
                     </div>
-                    <div class="mt-0.5 font-sans text-[11px] leading-snug text-ink-secondary">
+                    <div class="mt-0.5 font-sans text-note leading-snug text-ink-secondary">
                       {diag.message}
                     </div>
                   </li>
