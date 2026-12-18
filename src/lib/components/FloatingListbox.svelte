@@ -4,6 +4,7 @@
 
   let {
     id,
+    ariaLabel,
     reference,
     entries,
     activeIdx = $bindable(0),
@@ -15,6 +16,7 @@
     onPick,
   }: {
     id: string;
+    ariaLabel?: string;
     reference: HTMLElement | null | undefined;
     entries: readonly ScoredFuzzyItem<FuzzyItem>[];
     activeIdx?: number;
@@ -25,6 +27,9 @@
     formatLabel?: (item: FuzzyItem) => string;
     onPick: (value: string) => void;
   } = $props();
+  $effect(() => {
+    document.getElementById(`${id}-${activeIdx}`)?.scrollIntoView?.({ block: 'nearest' });
+  });
 </script>
 
 <div
@@ -37,21 +42,24 @@
     maxWidth,
     maxHeight,
   }}
+  style:max-height={`${maxHeight}px`}
   onmousedown={(e) => e.preventDefault()}
   class="z-[55] overflow-y-auto rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip p-1 shadow-lg"
   role="listbox"
+  aria-label={ariaLabel}
   tabindex="-1"
 >
   {#each entries as entry, idx (entry.item.value)}
     <button
       type="button"
+      id={`${id}-${idx}`}
       role="option"
+      tabindex="-1"
+      value={entry.item.value}
+      title={formatLabel(entry.item)}
       aria-selected={idx === activeIdx}
-      onmousedown={(e) => {
-        e.preventDefault();
-        onPick(entry.item.value);
-      }}
-      onmouseenter={() => (activeIdx = idx)}
+      onclick={() => onPick(entry.item.value)}
+      onmousemove={() => (activeIdx = idx)}
       class="flex w-full items-center justify-between gap-2 rounded-[1.5px] px-2 text-left {compact
         ? 'py-1 text-compact'
         : 'py-1.5 text-body'} {idx === activeIdx
@@ -65,5 +73,7 @@
         </span>
       {/if}
     </button>
+  {:else}
+    <div class="px-2 py-1 text-compact text-ink-muted" role="status">No matches</div>
   {/each}
 </div>
