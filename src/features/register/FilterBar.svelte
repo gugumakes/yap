@@ -4,7 +4,34 @@
   import DateInput from '../../lib/components/DateInput.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import LinkBadge from '../../lib/components/LinkBadge.svelte';
+  import type { FuzzyItem } from '../../lib/fuzzy';
   import { ledger } from '../../state/ledger.svelte';
+  import FilterCombobox from './FilterCombobox.svelte';
+
+  function filterItems(
+    items: readonly { name: string; usageCount: number; lastUsedDate?: string | null }[],
+    prefix = '',
+  ): FuzzyItem[] {
+    return items.map(({ name, usageCount, lastUsedDate }) => ({
+      value: name,
+      label: prefix + name,
+      usageCount,
+      lastUsedDate,
+    }));
+  }
+
+  const accounts = $derived.by(() => {
+    const items = filterItems(ledger.filterCatalog.accounts);
+    // Breadcrumbs may select an ancestor with no direct postings.
+    const prefix = ledger.filter.accountPrefix;
+    if (prefix && !items.some((item) => item.value === prefix)) {
+      items.unshift({ value: prefix });
+    }
+    return items;
+  });
+  const projects = $derived(filterItems(ledger.filterCatalog.projects));
+  const tags = $derived(filterItems(ledger.filterCatalog.tags, '#'));
+  const payees = $derived(filterItems(ledger.filterCatalog.payees, '@'));
 
   let searchDraft = $state(ledger.filter.search ?? '');
   let lastExternalSearch = ledger.filter.search ?? '';
@@ -125,131 +152,89 @@
       />
     </div>
 
-    <!-- Account (Subtree-level) -->
-    <select
-      aria-label="Filter by Account"
-      value={ledger.filter.accountPrefix ?? ''}
-      onchange={(e) => void ledger.setFilter({ accountPrefix: e.currentTarget.value || null })}
-      class="h-[26px] min-w-0 max-w-[128px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-[144px] xl:px-1.5 xl:text-compact"
-    >
-      <option value="">All Accounts</option>
-      {#if ledger.filter.accountPrefix && !ledger.filterCatalog.accounts.some((item) => item.name === ledger.filter.accountPrefix)}
-        <option value={ledger.filter.accountPrefix}>
-          {ledger.filter.accountPrefix}
-        </option>
-      {/if}
-      {#each ledger.filterCatalog.accounts as acc (acc.name)}
-        <option value={acc.name}>{acc.name}</option>
-      {/each}
-    </select>
+    <FilterCombobox
+      ariaLabel="Filter by Account"
+      allLabel="All Accounts"
+      value={ledger.filter.accountPrefix}
+      items={accounts}
+      resetSeq={ledger.filterResetSeq}
+      width="w-[128px] xl:w-[144px]"
+      onChange={(name) => void ledger.setFilter({ accountPrefix: name || null })}
+    />
+    <FilterCombobox
+      ariaLabel="Filter by Project"
+      allLabel="All Projects"
+      value={ledger.filter.project}
+      items={projects}
+      resetSeq={ledger.filterResetSeq}
+      width="w-[120px] xl:w-[144px]"
+      onChange={(name) => void ledger.setFilter({ project: name || null })}
+    />
 
-    <!-- Project (Tx-level) -->
-    <select
-      aria-label="Filter by Project"
-      value={ledger.filter.project ?? ''}
-      onchange={(e) => void ledger.setFilter({ project: e.currentTarget.value || null })}
-      class="h-[26px] min-w-0 max-w-[128px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-[144px] xl:px-1.5 xl:text-compact"
-    >
-      <option value="">All Projects</option>
-      {#if ledger.filter.project && !ledger.filterCatalog.projects.some((item) => item.name === ledger.filter.project)}
-        <option value={ledger.filter.project} disabled>
-          {ledger.filter.project} (no matches)
-        </option>
-      {/if}
-      {#each ledger.filterCatalog.projects as p (p.name)}
-        <option value={p.name}>{p.name}</option>
-      {/each}
-    </select>
-
-    <!-- Tag + Scope (Effective / Tx / Posting) -->
-    <div
-      class="flex h-[26px] shrink items-center overflow-hidden rounded-[1.5px] border border-border bg-slip focus-within:border-accent"
-    >
-      <select
-        aria-label="Filter by Tag"
-        value={ledger.filter.tag ?? ''}
-        onchange={(e) =>
+    <div class="flex items-center">
+      <FilterCombobox
+        ariaLabel="Filter by Tag"
+        allLabel="All Tags"
+        value={ledger.filter.tag}
+        items={tags}
+        resetSeq={ledger.filterResetSeq}
+        width="w-[92px] xl:w-[112px]"
+        onChange={(name) =>
           void ledger.setFilter({
-            tag: e.currentTarget.value || null,
-            tagScope: e.currentTarget.value ? ledger.filter.tagScope : 'effective',
+            tag: name || null,
+            tagScope: name ? ledger.filter.tagScope : 'effective',
           })}
-        class="h-full min-w-0 max-w-[98px] bg-transparent px-1 text-note text-ink focus:outline-none xl:max-w-[124px] xl:px-1.5 xl:text-compact"
-      >
-        <option value="">All Tags</option>
-        {#if ledger.filter.tag && !ledger.filterCatalog.tags.some((item) => item.name === ledger.filter.tag)}
-          <option value={ledger.filter.tag} disabled>
-            {ledger.filter.tag} (no matches)
-          </option>
-        {/if}
-        {#each ledger.filterCatalog.tags as t (t.name)}
-          <option value={t.name}>#{t.name}</option>
-        {/each}
-      </select>
+      />
       {#if ledger.filter.tag}
-        <select
-          aria-label="Tag filter scope"
+        <FilterCombobox
+          ariaLabel="Tag filter scope"
           value={ledger.filter.tagScope}
-          onchange={(e) =>
-            void ledger.setFilter({
-              tagScope: e.currentTarget.value as TagFilterScope,
-            })}
-          class="h-full border-l border-border bg-surface-subtle px-1 text-note font-bold text-ink-secondary focus:outline-none"
+          items={[
+            { value: 'effective', label: 'Tx ∪ Post' },
+            { value: 'transaction', label: 'Tx only' },
+            { value: 'posting', label: 'Post only' },
+          ]}
+          resetSeq={ledger.filterResetSeq}
+          width="w-[100px]"
           title="Tag match granularity: Effective (Tx ∪ Posting), Transaction-only, or Posting-only"
-        >
-          <option value="effective">Tx ∪ Post</option>
-          <option value="transaction">Tx only</option>
-          <option value="posting">Post only</option>
-        </select>
+          onChange={(scope) => void ledger.setFilter({ tagScope: scope as TagFilterScope })}
+        />
       {/if}
     </div>
 
-    <!-- Payee (Posting-level) -->
-    <select
-      aria-label="Filter by Payee"
-      value={ledger.filter.payee ?? ''}
-      onchange={(e) => void ledger.setFilter({ payee: e.currentTarget.value || null })}
-      class="h-[26px] min-w-0 max-w-[112px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-[124px] xl:px-1.5 xl:text-compact"
-    >
-      <option value="">All Payees</option>
-      {#if ledger.filter.payee && !ledger.filterCatalog.payees.some((item) => item.name === ledger.filter.payee)}
-        <option value={ledger.filter.payee} disabled>
-          {ledger.filter.payee} (no matches)
-        </option>
-      {/if}
-      {#each ledger.filterCatalog.payees as payee (payee.name)}
-        <option value={payee.name}>@{payee.name}</option>
-      {/each}
-    </select>
-
-    <!-- Status -->
-    <select
-      aria-label="Filter by Status"
-      value={ledger.filter.status ?? ''}
-      onchange={(e) =>
-        void ledger.setFilter({
-          status: (e.currentTarget.value || null) as TxStatus | null,
-        })}
-      class="h-[26px] min-w-0 max-w-[114px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-none xl:px-1.5 xl:text-compact"
-    >
-      <option value="">All Status</option>
-      <option value="cleared">Cleared</option>
-      <option value="pending">Pending</option>
-    </select>
-
-    <!-- Kind -->
-    <select
-      aria-label="Filter by Kind"
-      value={ledger.filter.kind ?? ''}
-      onchange={(e) =>
-        void ledger.setFilter({
-          kind: (e.currentTarget.value || null) as TxKind | null,
-        })}
-      class="h-[26px] min-w-0 max-w-[108px] shrink rounded-[1.5px] border border-border bg-slip px-1 text-note text-ink focus:border-accent focus:outline-none xl:max-w-none xl:px-1.5 xl:text-compact"
-    >
-      <option value="">All Kinds</option>
-      <option value="standard">Standard</option>
-      <option value="exchange">Exchange</option>
-    </select>
+    <FilterCombobox
+      ariaLabel="Filter by Payee"
+      allLabel="All Payees"
+      value={ledger.filter.payee}
+      items={payees}
+      resetSeq={ledger.filterResetSeq}
+      width="w-[108px] xl:w-[124px]"
+      onChange={(name) => void ledger.setFilter({ payee: name || null })}
+    />
+    <FilterCombobox
+      ariaLabel="Filter by Status"
+      allLabel="All Status"
+      value={ledger.filter.status}
+      items={[
+        { value: 'cleared', label: 'Cleared' },
+        { value: 'pending', label: 'Pending' },
+      ]}
+      resetSeq={ledger.filterResetSeq}
+      width="w-[106px] xl:w-[112px]"
+      onChange={(status) => void ledger.setFilter({ status: (status || null) as TxStatus | null })}
+    />
+    <FilterCombobox
+      ariaLabel="Filter by Kind"
+      allLabel="All Kinds"
+      value={ledger.filter.kind}
+      items={[
+        { value: 'standard', label: 'Standard' },
+        { value: 'exchange', label: 'Exchange' },
+      ]}
+      resetSeq={ledger.filterResetSeq}
+      width="w-[106px] xl:w-[108px]"
+      onChange={(kind) => void ledger.setFilter({ kind: (kind || null) as TxKind | null })}
+    />
 
     {#if ledger.filter.link}
       <div class="shrink-0">
