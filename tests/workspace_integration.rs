@@ -2340,14 +2340,14 @@ fn non_canonical_journals_are_ignored_and_misplaced_entries_relocated_on_load() 
                     base: "EUR".to_string(),
                     quote: "USD".to_string(),
                     rate: dec("1.08"),
-                    source: None,
+                    source: Some("moved".into()),
                 },
                 RawFxRate {
                     date: d(2026, 2, 1),
                     base: "EUR".to_string(),
                     quote: "USD".to_string(),
                     rate: dec("1.12"),
-                    source: None,
+                    source: Some("retained".into()),
                 },
             ],
         }),
@@ -2375,6 +2375,7 @@ fn non_canonical_journals_are_ignored_and_misplaced_entries_relocated_on_load() 
     .unwrap();
     assert_eq!(p2025.prices.len(), 1);
     assert_eq!(p2025.prices[0].date, d(2025, 6, 1));
+    assert_eq!(p2025.prices[0].source.as_deref(), Some("moved"));
     let p2026 = parse_prices_file(
         &fs::read_to_string(dir.path().join("prices/2026.toml")).unwrap(),
         "prices/2026.toml",
@@ -2382,6 +2383,7 @@ fn non_canonical_journals_are_ignored_and_misplaced_entries_relocated_on_load() 
     .unwrap();
     assert_eq!(p2026.prices.len(), 1);
     assert_eq!(p2026.prices[0].date, d(2026, 2, 1));
+    assert_eq!(p2026.prices[0].source.as_deref(), Some("retained"));
 
     // Verify files on disk were immediately rewritten to canonical YYYY-MM.toml shards.
     let jan_disk = parse_journal_file(
@@ -2640,6 +2642,43 @@ postings = [
     assert_eq!(parsed.transactions[0].postings[1].amount.to_string(), "22.3 + 22.4");
     let formatted = format_journal_file(&parsed);
     assert_eq!(format_journal_file(&parse_journal_file(&formatted, "journals/2026-05.toml").unwrap()), formatted);
+}
+
+#[test]
+fn single_price_edits_retain_other_quotes_sources_across_reload_and_history() {
+    let (dir, mgr) = setup_basic_workspace();
+    let path = "prices/2026.toml";
+    let read_quotes = || {
+        let text = fs::read_to_string(dir.path().join(path)).unwrap();
+        parse_prices_file(&text, path).unwrap().prices
+    };
+    let seed = RawFxRate {
+        date: d(2026, 5, 1),
+        base: "EUR".into(),
+        quote: "CNY".into(),
+        rate: dec("7.9"),
+        source: Some("provider".into()),
+    };
+    mgr.upsert_price(seed.clone()).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    let mut edit = RawFxRate {
+        date: d(2026, 5, 2),
+        source: Some("manual".into()),
+        ..seed.clone()
+    };
+    mgr.upsert_price(edit.clone()).unwrap();
+    assert_eq!(read_quotes(), [seed.clone(), edit.clone()]);
+
+    edit.rate = dec("8.1");
+    edit.source = None;
+    mgr.upsert_price(edit.clone()).unwrap();
+    assert_eq!(read_quotes(), [seed.clone(), edit.clone()]);
+    mgr.delete_price(edit.date, &edit.base, &edit.quote).unwrap();
+    assert_eq!(read_quotes(), [seed.clone()]);
+    mgr.undo().unwrap();
+    assert_eq!(read_quotes(), [seed.clone(), edit]);
+    mgr.redo().unwrap();
+    assert_eq!(read_quotes(), [seed]);
 }
 
 #[test]
@@ -3567,6 +3606,9 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
     let env_toml = fs::read_to_string(dir.path().join(BUDGET_ENVELOPES_TOML)).unwrap();
     let parsed_env = parse_budget_envelopes_file(&env_toml).unwrap();
     assert_eq!(format_budget_envelopes_file(&parsed_env), env_toml);
+    let legacy = env_toml.replace("[[envelope]]", "[[envelope]]\nrollover = true");
+    let error = parse_budget_envelopes_file(&legacy).unwrap_err();
+    assert!(error.to_string().contains("rollover"));
     assert_eq!(parsed_env.project_caps.len(), 1);
     assert_eq!(parsed_env.envelopes.len(), 1);
 

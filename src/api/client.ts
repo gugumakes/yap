@@ -75,6 +75,8 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && typeof window.__TAURI_INTERNALS__ !== 'undefined';
 }
 
+type CommandMethod = Exclude<keyof LedgerApi, 'mode' | 'subscribeEvents'>;
+
 export const TAURI_IPC_COMMANDS = {
   getWorkspaceSummary: 'get_workspace_summary',
   getOverview: 'get_overview',
@@ -125,7 +127,9 @@ export const TAURI_IPC_COMMANDS = {
   upsertBudgetAllocation: 'upsert_budget_allocation',
   deleteBudgetAllocation: 'delete_budget_allocation',
   createBudgetAllocationsBatch: 'create_budget_allocations_batch',
-} as const;
+} as const satisfies Record<CommandMethod, string>;
+
+type CommandName = (typeof TAURI_IPC_COMMANDS)[CommandMethod];
 
 export const TAURI_IPC_EVENTS = {
   snapshotPublished: 'ledger:snapshot-published',
@@ -136,7 +140,7 @@ export const TAURI_IPC_EVENTS = {
 export class TauriLedgerClient implements LedgerApi {
   readonly mode = 'tauri' as const;
 
-  private async invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  private async invokeCmd<T>(cmd: CommandName, args?: Record<string, unknown>): Promise<T> {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<T>(cmd, args);
   }

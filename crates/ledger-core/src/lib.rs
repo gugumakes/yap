@@ -10,6 +10,8 @@
 //! - [`index`]: Euler-tour `AccountTree`, multi-dimensional inverted indexes (`RoaringBitmap`), monthly `Arc` checkpoints, `nucleo-matcher` fuzzy search.
 //! - [`display`]: Raw-to-display sign conversion (`NetWorth = Assets_raw + Liabilities_raw`), read-only display-currency FX valuation (`Complete | Stale | Partial | Unvalued`).
 
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
+
 pub mod budget;
 pub mod decimal;
 pub mod display;

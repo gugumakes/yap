@@ -1393,13 +1393,16 @@ impl WorkspaceManager {
                 .cloned();
             all_fx_raw
                 .retain(|p| !(p.date == price.date && p.base == price.base && p.quote == price.quote));
+            // Only untouched quotes inherit disk metadata. An edit can clear its own source.
+            let mut after_file =
+                build_prices_file_preserving_sources(&self.inner.root, &all_fx_raw, &rel_path)?;
+            after_file.prices.push(price.clone());
             all_fx_raw.push(price.clone());
 
             ledger
                 .validate_fx_rates(&all_fx_raw)
                 .map_err(|diags| WorkspaceError::ValidationFailed(format_core_diagnostics(&diags)))?;
 
-            let after_file = build_prices_file_for_path(&all_fx_raw, &rel_path);
             let prices_bytes = format_prices_file(&after_file).into_bytes();
 
             let plan = WritePlan::new().write_file(
@@ -1511,7 +1514,7 @@ impl WorkspaceManager {
             let mut plan = WritePlan::new();
             for rel_path in touched_paths {
                 let after_file =
-                    build_prices_file_preserving_sources(&self.inner.root, &all_fx_raw, &rel_path);
+                    build_prices_file_preserving_sources(&self.inner.root, &all_fx_raw, &rel_path)?;
                 let prices_bytes = format_prices_file(&after_file).into_bytes();
                 plan = plan.write_file(
                     rel_path.clone(),
@@ -1594,7 +1597,8 @@ impl WorkspaceManager {
                 })?;
             all_fx_raw.retain(|p| !(p.date == date && p.base == base && p.quote == quote));
 
-            let after_file = build_prices_file_for_path(&all_fx_raw, &rel_path);
+            let after_file =
+                build_prices_file_preserving_sources(&self.inner.root, &all_fx_raw, &rel_path)?;
             let plan = WritePlan::new().write_file(
                 rel_path.clone(),
                 format_prices_file(&after_file).into_bytes(),
@@ -4058,42 +4062,53 @@ fn build_budget_allocations_file_for_path(
     }
 }
 
-fn build_prices_file_for_path(all_fx_raw: &[RawFxRate], rel_path: &str) -> PricesFile {
-    PricesFile {
+type PriceSources = BTreeMap<(NaiveDate, String, String), String>;
+
+fn price_sources(prices: &[RawFxRate]) -> PriceSources {
+    let mut sources = PriceSources::new();
+    for price in prices {
+        if let Some(source) = price.source.as_ref().filter(|s| !s.is_empty()) {
+            let key = (price.date, price.base.clone(), price.quote.clone());
+            sources.insert(key, source.clone());
+        }
+    }
+    sources
+}
+
+fn build_prices_file_for_path(
+    all_fx_raw: &[RawFxRate],
+    rel_path: &str,
+    sources: &PriceSources,
+) -> PricesFile {
+    let mut file = PricesFile {
         schema_version: CURRENT_SCHEMA_VERSION,
         prices: all_fx_raw
             .iter()
             .filter(|p| prices_rel_path_for_date(p.date) == rel_path)
             .cloned()
             .collect(),
+    };
+    for price in &mut file.prices {
+        if price.source.is_none() {
+            let key = (price.date, price.base.clone(), price.quote.clone());
+            price.source = sources.get(&key).cloned();
+        }
     }
+    file
 }
 
 fn build_prices_file_preserving_sources(
     root: &Path,
     all_fx_raw: &[RawFxRate],
     rel_path: &str,
-) -> PricesFile {
-    let mut existing_sources: BTreeMap<(NaiveDate, String, String), String> = BTreeMap::new();
-    if let Ok(content) = std::fs::read_to_string(root.join(rel_path)) {
-        if let Ok(existing) = parse_prices_file(&content, rel_path) {
-            for pr in existing.prices {
-                if let Some(src) = pr.source.filter(|s| !s.is_empty()) {
-                    existing_sources.insert((pr.date, pr.base, pr.quote), src);
-                }
-            }
-        }
-    }
-
-    let mut pf = build_prices_file_for_path(all_fx_raw, rel_path);
-    for pr in &mut pf.prices {
-        if pr.source.is_none() {
-            if let Some(src) = existing_sources.get(&(pr.date, pr.base.clone(), pr.quote.clone())) {
-                pr.source = Some(src.clone());
-            }
-        }
-    }
-    pf
+) -> WorkspaceResult<PricesFile> {
+    let path = resolve_contained_path(root, rel_path, Some("prices/"))?;
+    let sources = match std::fs::read_to_string(&path) {
+        Ok(content) => price_sources(&parse_prices_file(&content, rel_path)?.prices),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => PriceSources::new(),
+        Err(err) => return Err(WorkspaceError::io(path, err)),
+    };
+    Ok(build_prices_file_for_path(all_fx_raw, rel_path, &sources))
 }
 
 /// Give transaction previews the same implicit account and project declarations as writes.
@@ -4333,6 +4348,7 @@ fn normalize_workspace_files(
     ledger: &Ledger,
     dirty_journals: &BTreeSet<String>,
     dirty_prices: &BTreeSet<String>,
+    sources: &PriceSources,
     dirty_budget_allocations: &BTreeSet<String>,
     dirty_budget_settlements: &BTreeSet<String>,
     rewrite_projects: bool,
@@ -4370,7 +4386,7 @@ fn normalize_workspace_files(
     if !dirty_prices.is_empty() {
         let all_fx_raw = ledger.raw_fx_rates();
         for rel in dirty_prices {
-            let pf = build_prices_file_for_path(&all_fx_raw, rel);
+            let pf = build_prices_file_for_path(&all_fx_raw, rel, sources);
             let bytes = format_prices_file(&pf).into_bytes();
             plan = plan.write_file(rel.clone(), bytes, Some(file_hashes.get(rel).cloned()));
         }
@@ -4710,6 +4726,12 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
         misplaced_allocation_files,
     } = raw;
 
+    // Relocation can move a quote between years. Capture its metadata before compilation.
+    let sources = if !read_only && !dirty_prices.is_empty() {
+        price_sources(&data.fx_rates)
+    } else {
+        PriceSources::new()
+    };
     match Ledger::build(data) {
         Ok(ledger) => {
             if !read_only {
@@ -4718,6 +4740,7 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
                     &ledger,
                     &dirty_journals,
                     &dirty_prices,
+                    &sources,
                     &dirty_budget_allocations,
                     &dirty_budget_settlements,
                     rewrite_projects,

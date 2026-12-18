@@ -22,6 +22,7 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
+  aria-label="Edit transaction"
   title="Edit transaction (Enter / E)"
 >
   <Icon name="edit" size={iconSize} />
@@ -34,6 +35,7 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
+  aria-label="Duplicate transaction"
   title="Duplicate transaction (D)"
 >
   <Icon name="copy" size={iconSize} />
@@ -47,6 +49,7 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-accent disabled:opacity-40"
+  aria-label="Refund / Installment / Repeat"
   title="Refund / Installment / Repeat (R)"
 >
   <Icon name="split" size={iconSize} />
@@ -59,6 +62,7 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-negative disabled:opacity-40"
+  aria-label="Delete transaction"
   title="Delete transaction"
 >
   <Icon name="trash" size={iconSize} />

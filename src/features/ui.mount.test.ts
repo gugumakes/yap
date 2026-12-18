@@ -2825,6 +2825,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
         bubbles: true,
         cancelable: true,
       });
+      // Keep both gestures on the same clock, with an idle gap before the boundary hit.
+      Object.defineProperty(verticalHeadroomWheel, 'timeStamp', { value: 4000 });
       firstColBody.dispatchEvent(verticalHeadroomWheel);
       expect(verticalHeadroomWheel.defaultPrevented).toBe(false);
       expect(scroller.scrollLeft).toBe(90);

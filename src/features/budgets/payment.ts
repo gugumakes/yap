@@ -8,8 +8,11 @@ import type {
 import {
   addWireDecimals as add,
   subWireDecimals as sub,
+  type ExactDecimal,
+  equalsExact,
   parseExactDecimal,
   formatExactDecimal,
+  isValidCurrencyCode,
   isNegativeWire,
   isZeroWire,
   defaultDisplayDecimals,
@@ -56,27 +59,38 @@ export function exchangeRate(p: ResolutionPart) {
 // Work in integer payment units. Give leftover units to the largest fractional
 // remainders, with receipt order as the tie-breaker.
 export function proportionalShares(item: ResolutionItem): string[] | null {
-  if (
-    !isReceiptSplit(item) ||
-    !item.expenses.every((e) => e.currency === item.expenses[0]!.currency)
-  )
-    return null;
+  if (!isReceiptSplit(item)) return null;
   const source = item.payments[0]!;
+  const currency = item.expenses[0]!.currency;
+  if (!isValidCurrencyCode(source.currency) || !isValidCurrencyCode(currency)) return null;
+  const receipt = new Map(item.expenses.map((leg, order) => [leg.index, { leg, order }]));
+  const costs: { amount: ExactDecimal; order: number }[] = [];
+  for (const part of item.parts) {
+    if (part.expenseIndex === null) return null;
+    const row = receipt.get(part.expenseIndex);
+    if (!row || row.leg.currency !== currency || part.expenseCurrency !== currency) return null;
+    const amount = parseExactDecimal(part.expenseAmount ?? '');
+    const original = parseExactDecimal(row.leg.amount);
+    if (!amount || amount.mantissa <= 0n || !original || !equalsExact(amount, original))
+      return null;
+    costs.push({ amount, order: row.order });
+    receipt.delete(part.expenseIndex);
+  }
+
   const paid = parseExactDecimal(source.amount)!;
   const scale = Math.max(paid.scale, defaultDisplayDecimals(source.currency));
   const units = -paid.mantissa * pow10(scale - paid.scale);
-  const costs = item.parts.map((p) => parseExactDecimal(p.expenseAmount!)!);
-  const costScale = Math.max(...costs.map((c) => c.scale));
-  const weights = costs.map((c) => c.mantissa * pow10(costScale - c.scale));
+  const costScale = costs.reduce((max, c) => Math.max(max, c.amount.scale), 0);
+  const weights = costs.map(({ amount }) => amount.mantissa * pow10(costScale - amount.scale));
   const total = weights.reduce((s, w) => s + w, 0n);
   const shares = weights.map((w, index) => ({
-    index,
+    order: costs[index]!.order,
     units: (units * w) / total,
     remainder: (units * w) % total,
   }));
   const left = units - shares.reduce((s, v) => s + v.units, 0n);
   const ranked = [...shares].sort((a, b) =>
-    a.remainder === b.remainder ? 0 : a.remainder > b.remainder ? -1 : 1,
+    a.remainder === b.remainder ? a.order - b.order : a.remainder > b.remainder ? -1 : 1,
   );
   for (let i = 0; i < Number(left); i++) ranked[i]!.units++;
   if (shares.some((s) => s.units <= 0n || !isWithinI128(s.units))) return null;
