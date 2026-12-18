@@ -1,0 +1,307 @@
+{
+  "envelopes": [
+    {
+      "id": 20,
+      "name": "Other",
+      "project": null,
+      "currency": "CNY",
+      "categories": [],
+      "matchAllOutflows": false,
+      "cadence": {
+        "kind": "months",
+        "count": 1,
+        "anchor": "2026-01-01"
+      },
+      "target": "80",
+      "archived": false,
+      "autoAllocateRules": [
+        {
+          "from": "2026-01-01",
+          "target": "80"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Food",
+      "project": null,
+      "currency": "CNY",
+      "categories": ["Expenses:Food"],
+      "matchAllOutflows": false,
+      "cadence": {
+        "kind": "months",
+        "count": 1,
+        "anchor": "2026-01-01"
+      },
+      "target": "100",
+      "archived": false,
+      "autoAllocateRules": [
+        {
+          "from": "2026-01-01",
+          "target": "100"
+        },
+        {
+          "from": "2026-02-01",
+          "target": "120"
+        },
+        {
+          "from": "2026-03-01",
+          "target": null
+        }
+      ]
+    }
+  ],
+  "allocations": [
+    {
+      "id": 30,
+      "date": "2026-01-01",
+      "currency": "CNY",
+      "fromEnvelope": 10,
+      "toEnvelope": null,
+      "amount": "30",
+      "memo": null
+    },
+    {
+      "id": 31,
+      "date": "2026-01-04",
+      "currency": "CNY",
+      "fromEnvelope": 10,
+      "toEnvelope": 20,
+      "amount": "10",
+      "memo": null
+    },
+    {
+      "id": 32,
+      "date": "2026-02-01",
+      "currency": "CNY",
+      "fromEnvelope": null,
+      "toEnvelope": 20,
+      "amount": "5",
+      "memo": null
+    }
+  ],
+  "transactions": [
+    {
+      "id": 1,
+      "date": "2026-01-01",
+      "postings": [
+        {
+          "account": "Assets:Cash",
+          "currency": "CNY",
+          "amount": "120"
+        },
+        {
+          "account": "Equity:Opening",
+          "currency": "CNY",
+          "amount": "-120"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "date": "2026-01-02",
+      "postings": [
+        {
+          "account": "Assets:Cash",
+          "currency": "CNY",
+          "amount": "-40"
+        },
+        {
+          "account": "Expenses:Food",
+          "currency": "CNY",
+          "amount": "40"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "date": "2026-01-03",
+      "postings": [
+        {
+          "account": "Assets:Cash",
+          "currency": "CNY",
+          "amount": "100"
+        },
+        {
+          "account": "Equity:Opening",
+          "currency": "CNY",
+          "amount": "-100"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "date": "2026-02-01",
+      "postings": [
+        {
+          "account": "Assets:Cash",
+          "currency": "CNY",
+          "amount": "-10"
+        },
+        {
+          "account": "Expenses:Food",
+          "currency": "CNY",
+          "amount": "10"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "date": "2026-03-01",
+      "postings": [
+        {
+          "account": "Assets:Cash",
+          "currency": "CNY",
+          "amount": "20"
+        },
+        {
+          "account": "Equity:Opening",
+          "currency": "CNY",
+          "amount": "-20"
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "asOf": "2026-01-01",
+      "readyToAssign": "30",
+      "envelopes": [
+        {
+          "id": 10,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "100"
+            }
+          ],
+          "autoAllocationShortfall": "0",
+          "periodAssigned": "70",
+          "reserved": "70"
+        },
+        {
+          "id": 20,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "20"
+            }
+          ],
+          "autoAllocationShortfall": "60",
+          "periodAssigned": "20",
+          "reserved": "20"
+        }
+      ]
+    },
+    {
+      "asOf": "2026-01-31",
+      "readyToAssign": "130",
+      "envelopes": [
+        {
+          "id": 10,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "100"
+            }
+          ],
+          "autoAllocationShortfall": "0",
+          "periodAssigned": "60",
+          "reserved": "20"
+        },
+        {
+          "id": 20,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "20"
+            }
+          ],
+          "autoAllocationShortfall": "50",
+          "periodAssigned": "30",
+          "reserved": "30"
+        }
+      ]
+    },
+    {
+      "asOf": "2026-02-01",
+      "readyToAssign": "-5",
+      "envelopes": [
+        {
+          "id": 10,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "100"
+            },
+            {
+              "date": "2026-02-01",
+              "amount": "100"
+            }
+          ],
+          "autoAllocationShortfall": "0",
+          "periodAssigned": "120",
+          "reserved": "110"
+        },
+        {
+          "id": 20,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "20"
+            },
+            {
+              "date": "2026-02-01",
+              "amount": "30"
+            }
+          ],
+          "autoAllocationShortfall": "15",
+          "periodAssigned": "65",
+          "reserved": "65"
+        }
+      ]
+    },
+    {
+      "asOf": "2026-03-01",
+      "readyToAssign": "0",
+      "envelopes": [
+        {
+          "id": 10,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "100"
+            },
+            {
+              "date": "2026-02-01",
+              "amount": "100"
+            }
+          ],
+          "autoAllocationShortfall": "0",
+          "periodAssigned": "110",
+          "reserved": "110"
+        },
+        {
+          "id": 20,
+          "autoAllocations": [
+            {
+              "date": "2026-01-01",
+              "amount": "20"
+            },
+            {
+              "date": "2026-02-01",
+              "amount": "30"
+            },
+            {
+              "date": "2026-03-01",
+              "amount": "15"
+            }
+          ],
+          "autoAllocationShortfall": "0",
+          "periodAssigned": "80",
+          "reserved": "80"
+        }
+      ]
+    }
+  ]
+}

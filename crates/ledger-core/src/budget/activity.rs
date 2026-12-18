@@ -405,7 +405,12 @@ fn record(
         }
     };
     let amount = signed(p.target_amount.unwrap_or_default())?;
-    ev.activities.push((date, amount, tx));
+    ev.activities.push(Activity {
+        date,
+        amount,
+        tx_id: tx,
+        reduces_reserve: Some(paid_currency) == source.target_currency.as_ref() || source.settled,
+    });
     if Some(paid_currency) == source.target_currency.as_ref() {
         ev.direct = ev.direct.checked_add(amount)?;
     } else {
@@ -427,7 +432,7 @@ pub(super) fn collect(
     records: &[RawBudgetResolution],
     by_id: &HashMap<EntityId, usize>,
     events: &mut [EnvelopeDatedEvents],
-    periods: &[(Option<NaiveDate>, Option<NaiveDate>)],
+    periods: Option<&[(Option<NaiveDate>, Option<NaiveDate>)]>,
     currencies: &mut BTreeSet<String>,
     unbudgeted: &mut BTreeMap<(String, Option<String>, String), (Money, BTreeSet<EntityId>)>,
 ) -> Result<Vec<ResolutionItem>, DecimalError> {
@@ -453,7 +458,7 @@ pub(super) fn collect(
     let mut originals = HashMap::new();
     for tx in ledger.live_transactions() {
         if ledger.budget_start_date().is_some_and(|sd| tx.date < sd)
-            || tx.date > as_of && histories.contains_key(&tx.id)
+            || tx.date > as_of && (periods.is_none() || histories.contains_key(&tx.id))
         {
             continue;
         }
@@ -473,7 +478,7 @@ pub(super) fn collect(
             for p in parts {
                 if let (Some(id), Some(value)) = (p.envelope_id, p.target_amount) {
                     let i = by_id[&id];
-                    let (start, end) = periods[i];
+                    let (start, end) = periods.unwrap()[i];
                     if start.is_none_or(|s| s <= tx.date) && end.is_none_or(|e| e >= tx.date) {
                         events[i].scheduled_in_period =
                             events[i].scheduled_in_period.checked_add(value)?;
@@ -624,7 +629,12 @@ pub(super) fn collect(
                     }
                     if p.kind != PartKind::Refund {
                         if let Some(v) = p.target_amount {
-                            ev.activities.push((date, v, tx))
+                            ev.activities.push(Activity {
+                                date,
+                                amount: v,
+                                tx_id: tx,
+                                reduces_reserve: false,
+                            })
                         }
                     }
                 }

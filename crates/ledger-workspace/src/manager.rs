@@ -3756,8 +3756,23 @@ impl WorkspaceManager {
     // Internal Helpers
     // ========================================================================
 
+    /// Match the creation order of a new envelope without consuming an ID
+    /// when previewing competition for automatic grants.
+    pub fn preview_entity_id(&self, ledger: &Ledger) -> EntityId {
+        let mut gen = self.inner.id_gen.lock().expect("id_gen poisoned").clone();
+        Self::unique_entity_id(&mut gen, ledger, &BTreeSet::new())
+    }
+
     fn next_unique_entity_id(&self, ledger: &Ledger, extra_used: &BTreeSet<EntityId>) -> EntityId {
         let mut gen = self.inner.id_gen.lock().expect("id_gen poisoned");
+        Self::unique_entity_id(&mut gen, ledger, extra_used)
+    }
+
+    fn unique_entity_id(
+        gen: &mut IdGenerator,
+        ledger: &Ledger,
+        extra_used: &BTreeSet<EntityId>,
+    ) -> EntityId {
         loop {
             let eid = gen.next_now();
             let collides = ledger.contains_entity_id(eid)

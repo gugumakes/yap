@@ -535,6 +535,7 @@ export interface AutocompleteCatalogDto {
 
 export interface WorkspaceSummaryDto {
   hasBudgetResolutions: boolean;
+  hasAutoAllocateRules?: boolean;
   workspacePath: string;
   displayCurrency: string;
   snapshotVersion: number;
@@ -711,6 +712,18 @@ export interface ProjectBudgetCapDto {
   target: WireDecimal;
 }
 
+export interface AutoAllocateRule {
+  from: IsoDate;
+  /** Null disables funding from this period onward. */
+  target: WireDecimal | null;
+}
+
+/** Derived during evaluation, never a mutable allocation record. */
+export interface AutoAllocation {
+  date: IsoDate;
+  amount: WireDecimal;
+}
+
 export interface UpsertBudgetEnvelopeInput {
   id?: EntityId | null;
   name: string;
@@ -720,6 +733,7 @@ export interface UpsertBudgetEnvelopeInput {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
+  autoAllocateRules?: AutoAllocateRule[];
   archived: boolean;
   archivedAt?: IsoDate | null;
 }
@@ -768,6 +782,9 @@ export interface BudgetEnvelopeEvaluationDto {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
+  autoAllocateRules?: AutoAllocateRule[];
+  autoAllocations?: AutoAllocation[];
+  autoAllocationShortfall?: WireDecimal;
   archived: boolean;
   archivedAt?: IsoDate | null;
   periodStart: IsoDate | null;

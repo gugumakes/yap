@@ -430,6 +430,12 @@ pub fn workspace_summary(manager: &WorkspaceManager) -> WorkspaceSummaryDto {
         let owner_config = state.config.as_ref().filter(|config| config.owner_mode);
 
         WorkspaceSummaryDto {
+            has_auto_allocate_rules: state.ledger.as_ref().is_some_and(|ledger| {
+                ledger
+                    .budget_envelopes()
+                    .iter()
+                    .any(|e| !e.auto_allocate_rules.is_empty())
+            }),
             has_budget_resolutions: state
                 .ledger
                 .as_ref()
@@ -1989,9 +1995,8 @@ pub fn get_budget_resolution_items(
     let state = state.current()?;
     with_readable_ledger(&state.manager, |version, ledger, _| {
         let date = parse_iso_date(&input.as_of_date, "asOfDate")?;
-        let mut items = evaluate_budgets(ledger, date)
-            .map_err(|e| e.to_string())?
-            .items;
+        let mut items = ledger_core::budget::budget_resolution_items(ledger, date)
+            .map_err(|e| e.to_string())?;
         if let Some(ids) = input.history_envelope_ids {
             let ids: std::collections::HashSet<_> = ids.into_iter().collect();
             let latest = |item: &ledger_core::budget::ResolutionItem| {
@@ -2172,7 +2177,13 @@ pub fn preview_budget_impact(
     state: State<'_, DesktopWorkspaces>,
     input: BudgetImpact,
 ) -> Result<BudgetPreview, String> {
-    let state = state.current()?;
+    preview_budget_impact_in_state(&*state.current()?, input)
+}
+
+pub fn preview_budget_impact_in_state(
+    state: &AppState,
+    input: BudgetImpact,
+) -> Result<BudgetPreview, String> {
     with_readable_ledger(&state.manager, |version, ledger, config| {
         if input.expected_version != version {
             return Err("STALE_SNAPSHOT refresh before preview".into());
@@ -2240,9 +2251,21 @@ pub fn preview_budget_impact(
                     .or(p.delete_id)
                     .ok_or("missing envelope")?;
                 all.retain(|e| e.id.raw() != id);
-                if let Some(e) = p.envelope {
-                    all.push(e)
+                if let Some(mut e) = p.envelope {
+                    if e.id.is_unassigned() {
+                        e.id = state.manager.preview_entity_id(ledger);
+                    }
+                    all.push(e);
+                    all.sort_by_key(|env| env.id);
                 }
+                ledger
+                    .validate_budget_state_borrowed(
+                        None,
+                        ledger.budget_project_caps(),
+                        &all,
+                        ledger.budget_allocations(),
+                    )
+                    .map_err(|d| d[0].message.clone())?;
                 evaluate_budgets_with_overrides(ledger, date, None, None, Some(&all), None)
             }
             "transaction" | "accounts" | "startDate" => {

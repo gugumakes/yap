@@ -157,6 +157,7 @@ export class LedgerStore {
   budgetAsOfDate = $state<IsoDate>(todayIso());
   selectedBudgetProject = $state<string | null>(null);
   selectedBudgetCurrency = $state<string | null>(null);
+  budgetEnvelopeToOpen = $state<EntityId | null>(null);
   budgetProjectModalSignal = $state<number>(0);
   budgetModalOpen = $state<boolean>(false);
   readonly ownerMode = $derived(this.summary?.ownerMode ?? false);
@@ -3581,6 +3582,14 @@ export class LedgerStore {
     this.budgetProjectModalSignal++;
   }
 
+  async reviewBudgetEnvelope(env: BudgetEnvelopeEvaluationDto, date: IsoDate) {
+    await this.setBudgetAsOfDate(date);
+    this.selectedBudgetProject = env.project;
+    this.selectedBudgetCurrency = env.currency;
+    this.budgetEnvelopeToOpen = env.id;
+    await this.navigate('budgets');
+  }
+
   getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]> {
     if (typeof this.api.getBudgetAllocations !== 'function') {
       return Promise.resolve([]);
@@ -3743,6 +3752,14 @@ export class LedgerStore {
               anchor: input.cadence.anchor,
             },
       target: input.target,
+      ...(input.autoAllocateRules?.length
+        ? {
+            autoAllocateRules: input.autoAllocateRules.map(({ from, target }) => ({
+              from,
+              target,
+            })),
+          }
+        : {}),
       archived,
       ...(archivedAt !== null ? { archivedAt } : {}),
     };
@@ -3784,6 +3801,7 @@ export class LedgerStore {
       | 'categories'
       | 'matchAllOutflows'
       | 'cadence'
+      | 'autoAllocateRules'
       | 'target'
       | 'archivedAt'
     >,
@@ -3800,6 +3818,7 @@ export class LedgerStore {
         matchAllOutflows: env.matchAllOutflows,
         cadence: env.cadence,
         target: env.target,
+        autoAllocateRules: env.autoAllocateRules,
         archived,
         archivedAt: archived ? (env.archivedAt ?? defaultArchiveDate) : null,
       },

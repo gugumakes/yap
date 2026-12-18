@@ -9,6 +9,8 @@ import {
   reserveMovements,
   loadCashFlow,
   loadEnvelopeSeries,
+  projectedAllocations,
+  autoAllocationNotice,
   type Movement,
 } from './budgetSeries';
 import { isZeroWire, subWireDecimals } from '../../lib/decimal';
@@ -210,4 +212,62 @@ test('historical reserve points match daily balances in the demo ledger', async 
       expect(isZeroWire(subWireDecimals(point.values[1], reserved))).toBe(true);
     }
   }
+});
+
+test('automatic funding, manual returns and projected grants reconcile without writing history', async () => {
+  const api = new DemoLedgerBackend();
+  const opening = '2026-11-01';
+  const saved = await api.upsertBudgetEnvelope(
+    {
+      name: 'Moving costs',
+      project: null,
+      currency: 'CNY',
+      categories: [],
+      matchAllOutflows: false,
+      cadence: { kind: 'months', count: 1, anchor: opening },
+      target: '100',
+      autoAllocateRules: [{ from: opening, target: '100' }],
+      archived: false,
+    },
+    (await api.getWorkspaceSummary()).snapshotVersion,
+  );
+  const id = saved.entityId!;
+  const release = await api.upsertBudgetAllocation(
+    {
+      date: '2026-11-04',
+      currency: 'CNY',
+      fromEnvelope: id,
+      toEnvelope: null,
+      amount: '25',
+      memo: 'Return',
+    },
+    saved.snapshotVersion,
+  );
+  const snapshot = await api.getBudgetOverview({ asOfDate: '2026-11-30' });
+  const env = snapshot.envelopes.find((e) => e.id === id)!;
+  expect(autoAllocationNotice(env)).toBeNull();
+  expect(autoAllocationNotice({ ...env, periodAssigned: '-25' })).toEqual({
+    label: 'Negative assigned',
+    amount: '-25',
+  });
+  const signal = new AbortController().signal;
+  const events = await loadEnvelopeSeries(api, snapshot, env, signal, true);
+  expect(events).toEqual([
+    { date: opening, name: 'Autoallocate', series: 1, amount: '100' },
+    { date: '2026-11-04', name: 'Return', series: 1, amount: '-25' },
+  ]);
+  const series = (await loadCashFlow(api, snapshot, 60, signal)).get('CNY')!;
+  for (const date of [opening, '2026-11-04', snapshot.asOfDate]) {
+    const actual = series.points.find((p) => p.date === date)!.values[1];
+    const day = await api.getBudgetOverview({ asOfDate: date });
+    const expected = day.pools.find((p) => p.currency === 'CNY')!.reservedTotal;
+    expect(isZeroWire(subWireDecimals(actual, expected))).toBe(true);
+  }
+  expect(await projectedAllocations(api, snapshot, id, '2027-01-31')).toEqual([
+    { date: '2026-12-01', name: 'Autoallocate', series: 1, amount: '25' },
+  ]);
+  expect(await api.getBudgetAllocations({ envelopeId: id })).toHaveLength(1);
+  expect((await api.getWorkspaceSummary()).snapshotVersion).toBe(release.snapshotVersion);
+  await api.undoLastAction();
+  await expect(projectedAllocations(api, snapshot, id, '2027-01-31')).rejects.toThrow('Refresh');
 });
