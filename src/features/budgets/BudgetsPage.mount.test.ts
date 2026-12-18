@@ -1788,3 +1788,48 @@ test('a foreign receipt stays pending until its payment shares balance and the r
   expect(result.parts.map((p) => p.paidAmount)).toEqual(['29.40', '12.60']);
   expect(result.parts.map((p) => p.expenseAmount)).toEqual(['140', '60']);
 });
+
+test('projects overlapping the budget stay above folded out-of-period and closed projects', async () => {
+  await ledger.init();
+  await ledger.navigate('budgets');
+  await ledger.setBudgetAsOfDate('2026-11-30');
+  await ledger.setBudgetStartDate('2026-11-01');
+  for (const [name, startDate, endDate] of [
+    ['A future trip', '2026-12-01', null],
+    ['A past trip', '2026-09-01', '2026-10-31'],
+    ['First day', '2026-10-01', '2026-11-01'],
+    ['Last day', '2026-11-30', null],
+  ] as const) {
+    await ledger.upsertProject({ name, startDate, endDate, status: 'active', description: null });
+  }
+  const target = mountTarget();
+  mountedApps.push(mount(BudgetsPage, { target }));
+  await flushAsync();
+  const scope = (name: string) =>
+    target.querySelector<HTMLButtonElement>(`[data-testid="scope-project-${name}"]`)!;
+  const order = () => [...target.querySelectorAll('[data-testid^="scope-project-"]')];
+  for (const name of ['First day', 'Last day', 'Home Renovation 2026']) {
+    expect(scope(name).getAttribute('aria-expanded')).toBe('true');
+    expect(order().indexOf(scope(name))).toBeLessThan(order().indexOf(scope('A future trip')));
+  }
+  expect(order().at(-1)).toBe(scope('Tokyo Autumn Trip'));
+  for (const name of ['A future trip', 'A past trip', 'Tokyo Autumn Trip']) {
+    expect(scope(name).getAttribute('aria-expanded')).toBe('false');
+  }
+  const search = target.querySelector<HTMLInputElement>('[aria-label="Find project or envelope"]')!;
+  for (const value of ['Tokyo', '']) {
+    search.value = value;
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(scope('Tokyo Autumn Trip').getAttribute('aria-expanded')).toBe(String(!!value));
+  }
+  scope('A past trip').click();
+  flushSync();
+  expect(scope('A past trip').getAttribute('aria-expanded')).toBe('true');
+  await ledger.setBudgetAsOfDate('2026-12-01');
+  await flushAsync();
+  expect(scope('A future trip').getAttribute('aria-expanded')).toBe('true');
+  expect(order().indexOf(scope('A future trip'))).toBeLessThan(
+    order().indexOf(scope('A past trip')),
+  );
+});

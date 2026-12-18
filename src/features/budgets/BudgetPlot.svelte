@@ -1,5 +1,6 @@
 <script lang="ts">
   import { daysBetweenIso, nudgeIsoDate, todayIso } from '../../lib/date';
+  import { subWireDecimals as sub } from '../../lib/decimal';
   import { type Point, fmt, stamp } from './budgetSeries';
 
   let {
@@ -7,12 +8,14 @@
     asOf,
     currency,
     compact = false,
+    opening = null,
     highlight = $bindable(null),
   }: {
     points: Point[];
     asOf: string;
     currency: string;
     compact?: boolean;
+    opening?: string | null;
     highlight?: string | null;
   } = $props();
   const id = $props.id();
@@ -27,7 +30,7 @@
     compact ? 'var(--spent-ink)' : 'var(--text-muted)',
   ]);
   const labels = $derived(
-    compact ? ['Inflow', 'Assigned', 'Outflow'] : ['Spent', 'Assigned', 'Target'],
+    compact ? ['Funds', 'Reserved', 'Outflow'] : ['Spent', 'Assigned', 'Target'],
   );
   const keys = [0, 1, 2] as const;
   const compactNumber = new Intl.NumberFormat('en-US', {
@@ -64,7 +67,7 @@
     };
   });
   const right = $derived(Math.max(width - (compact ? 5 : 12), axis.left + 1));
-  const top = $derived(compact ? 12 : 32);
+  const top = $derived(compact ? 25 : 32);
   const bottom = $derived(Math.max(top + 1, height - (compact ? 26 : 31)));
   const x = (d: string) => axis.left + (daysBetweenIso(start, d) / span) * (right - axis.left);
   const y = (v: number) => top + ((axis.top - v) / (axis.top - axis.bottom)) * (bottom - top);
@@ -97,10 +100,16 @@
   const current = $derived(highlight && highlight >= start && highlight <= end ? highlight : asOf);
   const reversed = $derived([...points].reverse());
   const picked = $derived(reversed.find((p) => p.date <= current) ?? points[0]!);
+  const amount = (index: 0 | 1 | 2) =>
+    compact && index === 1 && current > asOf ? '—' : fmt(picked.values[index], currency);
+  const inflow = $derived(opening === null ? null : sub(picked.values[0], opening));
   const info = $derived(
     stamp(current, true) +
       ' · ' +
-      keys.map((i) => labels[i] + ' ' + fmt(picked.values[i], currency)).join(' · '),
+      keys.map((i) => labels[i] + ' ' + amount(i)).join(' · ') +
+      (opening === null
+        ? ''
+        : ' · Opening ' + fmt(opening, currency) + ' · Inflow ' + fmt(inflow, currency)),
   );
   function pointAt(e: PointerEvent) {
     const u = e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left;
@@ -133,9 +142,7 @@
 {#if compact}
   <div class="legend">
     {#each keys as k}
-      <span style:color={colors[k]}
-        ><small><i></i>{labels[k]}</small><b>{fmt(picked.values[k], currency)}</b></span
-      >
+      <span style:color={colors[k]}><small><i></i>{labels[k]}</small><b>{amount(k)}</b></span>
     {/each}
   </div>
 {/if}
@@ -221,7 +228,7 @@
       <line x1={x(asOf)} x2={x(asOf)} y1={top - 4} y2={bottom + 3} stroke="var(--text-primary)" />
       <text
         x={Math.max(60, Math.min(width - 60, x(asOf)))}
-        y={compact ? bottom + 19 : top - 15}
+        y={compact ? 13 : top - 15}
         text-anchor="middle"
         class="strong">{asOf === todayIso() ? 'Today' : 'As of'} · {stamp(asOf)}</text
       >
@@ -247,14 +254,17 @@
         {/if}
       {/each}
     </svg>
-    {#if highlight && current !== asOf}
+    {#if highlight && (current !== asOf || compact)}
       <div
         class="probe"
-        style:left={Math.max(compact ? 54 : 95, Math.min(width - (compact ? 54 : 95), x(current))) +
-          'px'}
+        class:alignRight={compact && x(current) < width / 2}
+        style:left={compact ? undefined : Math.max(95, Math.min(width - 95, x(current))) + 'px'}
       >
         {stamp(current, true)}
-        {#if !compact}
+        {#if compact && opening !== null}
+          <div>Opening <b>{fmt(opening, currency)}</b></div>
+          <div>Inflow <b>{fmt(inflow, currency)}</b></div>
+        {:else if !compact}
           {#each keys as k}
             <div style:color={colors[k]}>{labels[k]} <b>{fmt(picked.values[k], currency)}</b></div>
           {/each}
@@ -326,6 +336,19 @@
     pointer-events: none;
     white-space: nowrap;
     font-size: 12px;
+  }
+  .compact .probe {
+    top: 21px;
+    left: 0;
+    transform: none;
+    width: max-content;
+    max-width: min(186px, 100%);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .compact .probe.alignRight {
+    left: auto;
+    right: 0;
   }
   .probe div {
     display: flex;

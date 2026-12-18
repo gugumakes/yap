@@ -4,13 +4,9 @@
   import DateInput from '../../lib/components/DateInput.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import BudgetPlot from './BudgetPlot.svelte';
-  import { buildSeries, loadCashFlow, stamp, fmt, type Movement } from './budgetSeries';
-  import { todayIso, nudgeIsoDate } from '../../lib/date';
-  import {
-    addWireDecimals as add,
-    subWireDecimals as sub,
-    isNegativeWire,
-  } from '../../lib/decimal';
+  import { cashFlowRange, loadCashFlow, stamp, fmt, type CashFlow } from './budgetSeries';
+  import { todayIso } from '../../lib/date';
+  import { subWireDecimals as sub, isNegativeWire } from '../../lib/decimal';
 
   let {
     pools,
@@ -63,15 +59,14 @@
   );
 
   let horizon = $state(90);
-  let entries = $state.raw(new Map<string, Movement[]>());
+  let entries = $state.raw(new Map<string, CashFlow>());
   let error = $state('');
   let ready = $state(false);
   let highlight = $state<string | null>(null);
   let list: HTMLDivElement;
   let settings = $state(false);
   let focused = $state<string | null>(null);
-  const from = $derived(nudgeIsoDate(effectiveAsOfDate, -horizon));
-  const to = $derived(nudgeIsoDate(effectiveAsOfDate, horizon));
+  const { from, to } = $derived(cashFlowRange(effectiveAsOfDate, horizon, budgetStartDate));
   const focus = $derived(pools.find((p) => p.currency === focused));
   const names = ['Inflow', 'Assigned', 'Outflow'];
   const colors = ['var(--semantic-positive)', 'var(--accent-primary)', 'var(--spent-ink)'];
@@ -165,10 +160,7 @@
       >{/if}
     {#each focus ? [focus] : pools as pool (pool.currency)}
       {@const c = pool.currency}
-      {@const flows = entries.get(c) ?? []}
-      {@const points = buildSeries(flows, from, effectiveAsOfDate, to)}
-      {@const now = points.find((p) => p.date === effectiveAsOfDate)!.values}
-      {@const last = points.at(-1)!.values}
+      {@const flow = entries.get(c)}
       <section id={'flow-' + c} data-testid={'pool-card-' + c}>
         <button
           class="row heading"
@@ -183,13 +175,26 @@
             ></span
           >
         </button>
-        {#if ready}
+        {#if ready && flow}
           {#if focus}
-            <BudgetPlot {points} currency={c} asOf={effectiveAsOfDate} compact bind:highlight />
+            <BudgetPlot
+              points={flow.points}
+              opening={flow.opening}
+              currency={c}
+              asOf={effectiveAsOfDate}
+              compact
+              bind:highlight
+            />
           {:else}
-            <BudgetPlot {points} currency={c} asOf={effectiveAsOfDate} compact />
+            <BudgetPlot
+              points={flow.points}
+              opening={flow.opening}
+              currency={c}
+              asOf={effectiveAsOfDate}
+              compact
+            />
           {/if}
-        {:else if !error}<p>Loading cash flow…</p>{/if}
+        {:else if !ready && !error}<p>Loading cash flow…</p>{/if}
         {#if pool.unbudgetedItems.length}
           <button
             class="row unbudgeted"
@@ -270,10 +275,13 @@
             </div>
           {/if}
         {/if}
-        {#if focus && ready}
+        {#if focus && ready && flow}
+          {@const flows = flow.activity}
+          {@const now = flow.points.find((p) => p.date === effectiveAsOfDate)!.values}
+          {@const last = flow.points.at(-1)!.values}
           <div class="details">
             <div class="row">
-              Opening · {stamp(from)} <b>{fmt(add(sub(pool.cashPool, now[0]), now[2]), c)}</b>
+              Opening · {stamp(from)} <b>{fmt(flow.opening, c)}</b>
             </div>
             <div class="row">On-budget balance <b>{fmt(pool.cashPool, c)}</b></div>
             <div class="row">
@@ -282,10 +290,10 @@
             <div class="row">Ready to assign <b>{fmt(pool.readyToAssign, c)}</b></div>
             <hr />
             <div class="row">Future inflow <b>{fmt(sub(last[0], now[0]), c)}</b></div>
-            <div class="row">Scheduled outflow <b>{fmt(sub(now[2], last[2]), c)}</b></div>
+            <div class="row">Scheduled outflow <b>{fmt(sub(last[2], now[2]), c)}</b></div>
             <div class="row">
               Balance · {stamp(to)}
-              <b>{fmt(sub(add(pool.cashPool, sub(last[0], now[0])), sub(last[2], now[2])), c)}</b>
+              <b>{fmt(sub(last[0], last[2]), c)}</b>
             </div>
             <button
               class="link"

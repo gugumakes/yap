@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SvelteSet } from 'svelte/reactivity';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import type { Snippet } from 'svelte';
   import type {
     BudgetEnvelopeEvaluationDto,
@@ -12,6 +12,8 @@
 
   let {
     projects,
+    budgetStartDate,
+    asOfDate,
     envelopes,
     pools,
     selectedProject,
@@ -27,6 +29,8 @@
     onReopenProject,
   }: {
     projects: ProjectBudgetSummaryDto[];
+    budgetStartDate: string | null;
+    asOfDate: string;
     envelopes: BudgetEnvelopeEvaluationDto[];
     pools: CurrencyBudgetPoolDto[];
     selectedProject: string | null;
@@ -45,10 +49,22 @@
   let query = $state('');
   let showArchived = $state(false);
   let book: HTMLElement;
-  const folded = new SvelteSet<string | null>();
+  const sections = ['Current', 'Outside budget period', 'Closed projects'] as const;
+  function sectionFor(project: ProjectBudgetSummaryDto | null) {
+    if (!project) return 0;
+    if (project.status !== 'active') return 2;
+    if (
+      (project.startDate && project.startDate > asOfDate) ||
+      (budgetStartDate &&
+        (asOfDate < budgetStartDate || (project.endDate && project.endDate < budgetStartDate)))
+    )
+      return 1;
+    return 0;
+  }
+  const overrides = new SvelteMap<string | null, { section: number; folded: boolean }>();
   const searchFolded = new SvelteSet<string | null>();
   const needle = $derived(query.trim().toLowerCase());
-  const collapsed = $derived(needle ? searchFolded : folded);
+
   const groups = $derived.by(() => {
     const buckets = new Map<string | null, BudgetEnvelopeEvaluationDto[]>();
     for (const env of envelopes) {
@@ -61,43 +77,51 @@
       bucket.push(env);
       buckets.set(env.project, bucket);
     }
-    return [null, ...projects].flatMap((project) => {
-      const name = project?.name ?? null;
-      const match = (name ?? 'General').toLowerCase().includes(needle);
-      const rows = (buckets.get(name) ?? []).filter(
-        (env) =>
-          match ||
-          [env.name, env.currency, ...env.categories].join(' ').toLowerCase().includes(needle),
-      );
-      if ((!match || selectedCurrency) && !rows.length) return [];
-      const catchAll = pools.find(
-        (pool) =>
-          (!selectedCurrency || selectedCurrency === pool.currency) &&
-          pool.unbudgetedItems.some((item) => item.project === name) &&
-          !buckets
-            .get(name)
-            ?.some((e) => !e.archived && e.currency === pool.currency && e.matchAllOutflows),
-      )?.currency;
-      return [{ project, name, rows, catchAll }];
-    });
+    return [null, ...projects]
+      .flatMap((project) => {
+        const name = project?.name ?? null;
+        const match = (name ?? 'General').toLowerCase().includes(needle);
+        const rows = (buckets.get(name) ?? []).filter(
+          (env) =>
+            match ||
+            [env.name, env.currency, ...env.categories].join(' ').toLowerCase().includes(needle),
+        );
+        if ((!match || selectedCurrency) && !rows.length) return [];
+        const catchAll = pools.find(
+          (pool) =>
+            (!selectedCurrency || selectedCurrency === pool.currency) &&
+            pool.unbudgetedItems.some((item) => item.project === name) &&
+            !buckets
+              .get(name)
+              ?.some((e) => !e.archived && e.currency === pool.currency && e.matchAllOutflows),
+        )?.currency;
+        const section = sectionFor(project);
+        return [{ project, name, rows, catchAll, section }];
+      })
+      .sort((a, b) => a.section - b.section);
   });
-  const canFold = $derived(groups.some((g) => !collapsed.has(g.name)));
+  type Group = (typeof groups)[number];
+  function isFolded({ name, section }: Group) {
+    if (needle) return searchFolded.has(name);
+    const override = overrides.get(name);
+    return override?.section === section ? override.folded : section !== 0;
+  }
+  function setFolded({ name, section }: Group, folded: boolean) {
+    if (!needle) overrides.set(name, { section, folded });
+    else if (folded) searchFolded.add(name);
+    else searchFolded.delete(name);
+  }
+  const canFold = $derived(groups.some((g) => !isFolded(g)));
   function foldAll() {
     const fold = canFold;
-    for (const { name } of groups) {
-      if (fold) collapsed.add(name);
-      else collapsed.delete(name);
-    }
+    for (const group of groups) setFolded(group, fold);
   }
-  function toggle(name: string | null) {
-    onSelectScope(name);
-    if (collapsed.has(name)) collapsed.delete(name);
-    else collapsed.add(name);
+  function toggle(group: Group) {
+    onSelectScope(group.name);
+    setFolded(group, !isFolded(group));
   }
   export function visibleIds() {
-    return groups.flatMap((group) =>
-      collapsed.has(group.name) ? [] : group.rows.map((env) => env.id),
-    );
+    return groups.flatMap((group) => (isFolded(group) ? [] : group.rows.map((env) => env.id)));
   }
   export function focusCard(id: number) {
     const button = book.querySelector<HTMLButtonElement>(`[data-envelope-id="${id}"]`);
@@ -113,7 +137,8 @@
   }
   export function reveal(project: string | null) {
     query = '';
-    folded.delete(project);
+    const section = sectionFor(projects.find((p) => p.name === project) ?? null);
+    overrides.set(project, { section, folded: false });
   }
 </script>
 
@@ -173,9 +198,12 @@
   aria-label="Budget envelopes"
   class="book"
 >
-  {#each groups as group (group.name)}
+  {#each groups as group, index (group.name)}
     {@const { name, project, rows, catchAll } = group}
-    {@const closed = collapsed.has(name)}
+    {@const closed = isFolded(group)}
+    {#if group.section && groups[index - 1]?.section !== group.section}
+      <h2 class="section-title">{sections[group.section]}</h2>
+    {/if}
     <section class="project" class:closed>
       <ProjectBudgetHeader
         {project}
@@ -184,7 +212,7 @@
         selected={selectedProject === name}
         {selectedCurrency}
         {mutationsLocked}
-        onFold={() => toggle(name)}
+        onFold={() => toggle(group)}
         onEditProject={() => onEditProject(project!)}
         onCloseProject={() => onCloseProject(project!)}
         onReopenProject={() => onReopenProject(project!)}
@@ -350,6 +378,15 @@
     min-height: 0;
     flex: 1;
     padding-bottom: 32px;
+  }
+  .section-title {
+    padding: 13px var(--gutter) 5px;
+    color: var(--text-muted);
+    font-size: var(--text-stamp);
+    font-weight: bold;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border-top: 3px double var(--border-default);
   }
   .project {
     padding: 0 var(--gutter) 15px;

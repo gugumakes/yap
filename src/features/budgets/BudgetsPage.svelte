@@ -393,6 +393,8 @@
         {envelopes}
         {projects}
         {pools}
+        budgetStartDate={overview?.budgetStartDate ?? null}
+        asOfDate={loadedAsOfDate ?? ledger.budgetAsOfDate}
         selectedProject={ledger.selectedBudgetProject}
         selectedCurrency={ledger.selectedBudgetCurrency}
         mutationsLocked={dateMutationsDisabled}
