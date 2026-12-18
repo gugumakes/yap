@@ -27,6 +27,7 @@ export interface Movement {
   series: 0 | 1 | 2;
   transactionId?: number;
   estimate?: number;
+  pending?: boolean;
 }
 export interface Point {
   date: string;
@@ -60,7 +61,8 @@ export function buildSeries(
   to: string,
   opening: Point['values'] = ['0', '0', '0'],
 ): Point[] {
-  const days = new Set([from, asOf, to]);
+  const days = new Set([from, to]);
+  if (from <= asOf && asOf <= to) days.add(asOf);
   for (const e of events) if (e.date >= from && e.date <= to) days.add(e.date);
   const values: Point['values'] = [...opening];
   let i = 0;
@@ -261,14 +263,15 @@ export async function loadEnvelopeSeries(
   overview: BudgetOverviewDto,
   env: BudgetEnvelopeEvaluationDto,
   signal: AbortSignal,
+  allPeriods = false,
 ) {
   const asOf = overview.asOfDate;
   const from =
-    [env.periodStart, overview.budgetStartDate]
+    [allPeriods ? null : env.periodStart, overview.budgetStartDate]
       .filter((d): d is string => !!d)
       .sort()
-      .at(-1) ?? '1000-01-01';
-  const to = env.periodEnd ?? '9999-12-31';
+      .at(-1) ?? '0001-01-01';
+  const to = (allPeriods ? null : env.periodEnd) ?? '9999-12-31';
   const events: Movement[] = [];
   if (from > to) return events;
   const allocations = await api.getBudgetAllocations({
@@ -300,7 +303,7 @@ export async function loadEnvelopeSeries(
         offset,
         limit: 200,
       });
-      if (page.snapshotVersion !== overview.snapshotVersion)
+      if (page.snapshotVersion !== overview.snapshotVersion || page.asOfDate !== cutoff)
         throw Error('Refresh the budget to see the latest payments.');
       for (const item of page.items) {
         if (item.conflict || item.date < from || item.date > to || item.date > asOf !== future)
@@ -308,7 +311,7 @@ export async function loadEnvelopeSeries(
         for (const [i, p] of item.parts.entries()) {
           if (
             p.envelopeId !== env.id ||
-            !p.targetAmount ||
+            (!p.targetAmount && !allPeriods) ||
             (p.kind !== 'expense' && p.kind !== 'refund')
           )
             continue;
@@ -319,7 +322,12 @@ export async function loadEnvelopeSeries(
             date: item.date,
             transactionId: item.transactionId,
             name: account,
-            amount: p.kind === 'refund' ? neg(p.targetAmount) : p.targetAmount,
+            amount: p.targetAmount
+              ? p.kind === 'refund'
+                ? neg(p.targetAmount)
+                : p.targetAmount
+              : '0',
+            pending: !p.targetAmount,
             series: 0,
           });
         }

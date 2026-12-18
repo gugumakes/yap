@@ -1833,3 +1833,60 @@ test('projects overlapping the budget stay above folded out-of-period and closed
     order().indexOf(scope('A past trip')),
   );
 });
+
+test('period navigation, calendar, targets and overviews stay local to the recurring envelope', async () => {
+  await ledger.init();
+  await ledger.navigate('budgets');
+  await ledger.setBudgetAsOfDate('2026-11-15');
+  const target = mountTarget();
+  mountedApps.push(mount(BudgetsPage, { target }));
+  await flushAsync();
+  openEnvelope(target, 2026090180000102);
+  await flushAsync(10);
+  const detail = target.querySelector('[data-testid="envelope-detail"]')!;
+  const click = (name: string) => {
+    const button = [...detail.querySelectorAll('button')].find(
+      (b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name,
+    )!;
+    expect(button.disabled).toBe(false);
+    button.click();
+    flushSync();
+  };
+  const dates = () => detail.querySelector('.dates')!.textContent;
+  const balance = () =>
+    detail.querySelector('[data-testid="envelope-available-2026090180000102"]')!.textContent;
+  const chart = () => detail.querySelector('[role="slider"]')!.getAttribute('aria-valuetext');
+  const current = chart();
+  click('Targets');
+  expect(detail.querySelectorAll('.periods tbody tr')).toHaveLength(4);
+  click('Previous period');
+  expect(dates()).toContain('Oct 1 – Oct 31');
+  expect(balance()).toBe('0.00');
+  expect(chart()).toContain('Oct 31, 2026');
+  click('Next period');
+  expect(chart()).toBe(current);
+  click('Next period');
+  expect(dates()).toContain('Dec 1 – Dec 31');
+  expect(detail.querySelector('.metrics')!.textContent).toContain('4,625.20');
+  expect(detail.querySelector('.outlook')!.textContent).toContain('Period forecast');
+  click('To date');
+  expect(dates()).toContain('Sep 1 – Nov 15');
+  expect(chart()).toContain('Target 10,500.00');
+  expect(detail.querySelectorAll('.periods tbody tr')).toHaveLength(3);
+  click('All periods');
+  expect(balance()).toBe('4,625.20');
+  expect(detail.querySelector('.metrics')!.textContent).toContain('14,000.00');
+  click('Sep 1 – Sep 30, 2026');
+  expect(detail.querySelector('[aria-label="Previous period"]')!.hasAttribute('disabled')).toBe(
+    true,
+  );
+  const calendar = detail.querySelector<HTMLInputElement>('[aria-label="Jump to period"]')!;
+  calendar.value = '2027-02-14';
+  calendar.dispatchEvent(new Event('change', { bubbles: true }));
+  flushSync();
+  expect(dates()).toContain('Feb 1 – Feb 28, 2027');
+  click('Current');
+  expect(chart()).toBe(current);
+  expect(ledger.budgetAsOfDate).toBe('2026-11-15');
+  expect(detail.querySelector('h1')!.textContent).toBe('Food & Dining');
+});

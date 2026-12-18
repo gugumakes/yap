@@ -465,7 +465,7 @@
         onDelete={async () => {
           if (await ledger.deleteBudgetEnvelope(env.id, env.name)) await back();
         }}
-        onDrillActivity={() => void ledger.drillBudgetEnvelopeToTransactions(env)}
+        onDrillActivity={(selection) => void ledger.drillBudgetEnvelopeToTransactions(selection)}
       />
     {/key}
   {/if}

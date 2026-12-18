@@ -13,6 +13,8 @@
     parseExactDecimal,
     isPositiveExact,
     formatExactDecimal,
+    divRoundHalfToEven,
+    defaultDisplayDecimals,
   } from '../../lib/decimal';
   import {
     buildSeries,
@@ -25,6 +27,8 @@
     type Movement,
     type Point,
   } from './budgetSeries';
+  import { envelopePeriods, periodLabel, type PeriodScope } from './envelopePeriods';
+  import PeriodPicker from './PeriodPicker.svelte';
   import BudgetPlot from './BudgetPlot.svelte';
 
   let {
@@ -58,7 +62,7 @@
     onHistory: () => void;
     onArchive: () => void;
     onDelete: () => void;
-    onDrillActivity: () => void;
+    onDrillActivity: (selection: BudgetEnvelopeEvaluationDto) => void;
   } = $props();
   const asOf = $derived(overview.asOfDate);
   const currency = $derived(env.currency);
@@ -70,6 +74,18 @@
   const tabs = ['Upcoming', 'Activity', 'Allocations', 'Targets'] as const;
   let tab = $state<number | null>(null);
   let range = $state(0);
+  let selectedDate = $state<string | null>(null);
+  let scope = $state<PeriodScope>('period');
+  let targetPage = $state<number | null>(null);
+  function changeView(view: PeriodScope, date: string | null = selectedDate) {
+    scope = view;
+    selectedDate = date;
+    highlight = null;
+    draft = null;
+    range = 0;
+    targetPage = null;
+    if (tab === 0 && view === 'history') tab = 1;
+  }
   let activity = $state.raw<Movement[]>([]);
   let highlight = $state<string | null>(null);
   let busy = $state(true);
@@ -83,10 +99,17 @@
     const task = new AbortController();
     const snapshot = overview;
     const selected = env;
+    if (beforeBudget && selected.cadence.kind !== 'total') return;
     busy = true;
     error = '';
     activity = [];
-    loadEnvelopeSeries(ledger.api, snapshot, selected, task.signal)
+    loadEnvelopeSeries(
+      ledger.api,
+      snapshot,
+      selected,
+      task.signal,
+      selected.cadence.kind !== 'total',
+    )
       .then((data) => {
         if (task.signal.aborted) return;
         activity = data;
@@ -104,7 +127,7 @@
     invalid = '';
     draft = row
       ? { ...row }
-      : { date: nudgeIsoDate(asOf, 1), name: '', amount: '', series: 0, estimate: ++nextId };
+      : { date: earliestDue, name: '', amount: '', series: 0, estimate: ++nextId };
   }
   function saveExpected(e: SubmitEvent) {
     e.preventDefault();
@@ -115,9 +138,9 @@
       !parsed ||
       !isPositiveExact(parsed) ||
       !draft.date ||
-      draft.date <= asOf ||
-      (env.periodEnd && draft.date > env.periodEnd) ||
-      (env.periodStart && draft.date < env.periodStart)
+      draft.date < earliestDue ||
+      (!timeline && env.periodStart && draft.date < env.periodStart) ||
+      (timeline ? draft.date > end : env.periodEnd && draft.date > env.periodEnd)
     ) {
       invalid = 'Enter a name, a future date in this period and a positive amount.';
       return;
@@ -129,26 +152,69 @@
     draft = null;
     included = true;
   }
-  const events = $derived([...activity, ...(included ? estimates : [])].sort(byDate));
+  const allEvents = $derived([...activity, ...(included ? estimates : [])].sort(byDate));
+  const beforeBudget = $derived(
+    overview.budgetStartDate !== null && overview.budgetStartDate > asOf,
+  );
+  const timeline = $derived(
+    env.cadence.kind === 'total' || beforeBudget
+      ? null
+      : envelopePeriods(
+          env.cadence,
+          env.target,
+          asOf,
+          overview.budgetStartDate,
+          allEvents,
+          selectedDate ?? asOf,
+          scope,
+          overview.projects.find((p) => p.name === env.project)?.endDate ?? null,
+        ),
+  );
+  const aggregate = $derived(!!timeline && scope !== 'period');
+  const isCurrent = $derived(!timeline || (!aggregate && timeline.current === timeline.period.k));
+  const events = $derived(timeline?.rows ?? allEvents);
   const start = $derived(
-    [env.periodStart ?? events[0]?.date ?? nudgeIsoDate(asOf, -90), asOf].sort()[0]!,
+    timeline?.from ??
+      [env.periodStart ?? events[0]?.date ?? nudgeIsoDate(asOf, -90), asOf].sort()[0]!,
   );
   const end = $derived(
-    [
-      env.periodEnd ?? [events.at(-1)?.date ?? asOf, nudgeIsoDate(asOf, 90)].sort()[1]!,
-      asOf,
-    ].sort()[1]!,
+    timeline?.to ??
+      [
+        env.periodEnd ?? [events.at(-1)?.date ?? asOf, nudgeIsoDate(asOf, 90)].sort()[1]!,
+        asOf,
+      ].sort()[1]!,
   );
+  const future = $derived(start > asOf);
+  const past = $derived(end < asOf);
+  const earliestDue = $derived(future ? start : nudgeIsoDate(asOf, 1));
   const from = $derived(range ? [start, nudgeIsoDate(asOf, -range)].sort()[1]! : start);
   const to = $derived(range ? [end, nudgeIsoDate(asOf, range)].sort()[0]! : end);
-  const incoming = $derived(!total ? positive(env.carryoverIn) : '0');
-  const deficit = $derived(!total ? positive(neg(env.carryoverIn)) : '0');
-  const opening = $derived<[string, string, string]>([deficit, incoming, env.target]);
-  const days = $derived(buildSeries(events, start, asOf, end, opening));
-  const points = $derived(range ? buildSeries(events, from, asOf, to, opening) : days);
+  const opening = $derived<[string, string, string]>(['0', '0', env.target]);
+  const days = $derived(timeline?.days ?? buildSeries(events, start, asOf, end, opening));
+  const points = $derived(range && !timeline ? buildSeries(events, from, asOf, to, opening) : days);
+  const carry = $derived(isCurrent ? env.carryoverIn : (timeline?.carry ?? '0'));
+  const targetSize = 12;
+  const targetStart = $derived(
+    timeline
+      ? Math.max(
+          timeline.first,
+          Math.min(
+            timeline.last - targetSize + 1,
+            targetPage ?? (aggregate ? timeline.current : timeline.period.k) - 3,
+          ),
+        )
+      : 0,
+  );
+  const targets = $derived(
+    timeline
+      ? Array.from({ length: Math.min(targetSize, timeline.last - targetStart + 1) }, (_, i) =>
+          timeline!.summary(targetStart + i),
+        )
+      : [],
+  );
   const dayMap = $derived(new Map(days.map((d) => [d.date, d])));
   const upcoming = $derived(events.filter((e) => e.date > asOf && e.series === 0));
-  const activeTab = $derived(tab ?? (upcoming.length ? 0 : 1));
+  const activeTab = $derived(tab ?? (future || upcoming.length ? 0 : 1));
   const rows = $derived(
     activeTab === 0
       ? upcoming
@@ -156,14 +222,14 @@
           .filter((e) => e.series === activeTab - 1 && (activeTab === 2 || e.date <= asOf))
           .reverse(),
   );
-  const known = $derived(env.available !== null);
+  const known = $derived(
+    env.available !== null && !allEvents.some((e) => e.pending && e.date <= end),
+  );
+  const scheduled = $derived(
+    upcoming.reduce((sum, e) => (e.estimate ? sum : add(sum, e.amount)), '0'),
+  );
   const completeSchedule = $derived(
-    isZeroWire(
-      sub(
-        upcoming.reduce((sum, e) => (e.estimate ? sum : add(sum, e.amount)), '0'),
-        env.scheduledInPeriod,
-      ),
-    ),
+    !isCurrent || isZeroWire(sub(scheduled, env.scheduledInPeriod)),
   );
   const forecast = $derived(!busy && !error && known && completeSchedule);
   // Total envelopes may have a narrower display window than their lifetime balance.
@@ -178,7 +244,7 @@
   const balance = (p: Point) => add(sub(p.values[1], p.values[0]), adjustment);
   function allowance(p: Point) {
     const net = balance(p);
-    if (total || isZeroWire(p.values[2])) return positive(net);
+    if (total || aggregate || isZeroWire(p.values[2])) return positive(net);
     const cap = sub(p.values[2], p.values[0]);
     return positive(isNegativeWire(sub(net, cap)) ? net : cap);
   }
@@ -194,11 +260,49 @@
     }
     return { need, first };
   });
-  const expected = $derived(estimates.reduce((sum, e) => add(sum, e.amount), '0'));
+  const visibleEstimates = $derived(
+    estimates.filter((e) => !timeline || (e.date >= start && e.date <= end)),
+  );
+  const expected = $derived(visibleEstimates.reduce((sum, e) => add(sum, e.amount), '0'));
   const targetGap = $derived(
     positive(sub(env.target, total ? env.cumulativeAssigned : env.periodAssigned)),
   );
   const last = $derived(days.at(-1)!);
+  function average(value: string, count: number) {
+    const parsed = parseExactDecimal(value)!;
+    const scale = defaultDisplayDecimals(currency);
+    return formatExactDecimal({
+      mantissa: divRoundHalfToEven(
+        parsed.mantissa * 10n ** BigInt(scale),
+        BigInt(count) * 10n ** BigInt(parsed.scale),
+      ),
+      scale,
+    });
+  }
+  const displayedSpent = $derived(isCurrent ? env.periodActivity : known ? last.values[0] : null);
+  const displayedAssigned = $derived(isCurrent ? env.periodAssigned : last.values[1]);
+  const displayedTarget = $derived(timeline?.target ?? env.target);
+  const remaining = $derived(
+    isCurrent ? env.available : !known ? null : aggregate ? balance(last) : allowance(last),
+  );
+  const periodIds = $derived(
+    isCurrent
+      ? env.periodActivityTxIds
+      : [
+          ...new Set(
+            events.flatMap((e) =>
+              e.series === 0 && e.transactionId && e.date <= asOf ? [e.transactionId] : [],
+            ),
+          ),
+        ],
+  );
+  function drill() {
+    onDrillActivity(
+      isCurrent
+        ? env
+        : { ...env, periodStart: start, periodEnd: end, periodActivityTxIds: periodIds },
+    );
+  }
   const canChange = $derived(!mutationsLocked && !env.archived);
   const headings = [
     ['Due date', 'Payment', 'Amount', 'Day-end balance', 'Total to add'],
@@ -226,7 +330,10 @@
     >
     <span>/</span>
     <h1>{env.name}</h1>
-    <span class="meta">{currency} · {cadence.badge} · {cadence.windowLabel}</span>
+    <span class="meta"
+      >{currency} · {cadence.badge}{#if total}
+        · {cadence.windowLabel}{/if}</span
+    >
     <div class="actions">
       <button
         class="plain"
@@ -243,243 +350,385 @@
       {#if !env.archived}<button
           class="primary"
           data-testid={'envelope-allocate-' + env.id}
-          disabled={mutationsLocked}
-          onclick={() => onAllocate()}><Icon name="arrows-exchange" />Allocate</button
+          disabled={mutationsLocked || beforeBudget}
+          onclick={() => onAllocate()}
+          ><Icon name="arrows-exchange" />{isCurrent
+            ? 'Allocate'
+            : 'Allocate · ' + stamp(asOf)}</button
         >{/if}
     </div>
   </header>
   <div class="scroll">
-    <div class="sheet">
-      <section class="analysis">
-        <div class="metrics">
-          <div class="spent">
-            <span>Spent</span><button
-              class="plain"
-              data-testid={'envelope-activity-' + env.id}
-              title="View period transactions"
-              disabled={!env.periodActivityTxIds.length}
-              onclick={onDrillActivity}>{money(env.periodActivity)}</button
-            >
-            {#if !known}<small>{money(env.confirmedSpent)} confirmed</small>{/if}
-            {#if total && env.cumulativeActivity !== null && !isZeroWire(sub(env.cumulativeActivity, env.confirmedSpent))}<small
-                data-testid={'envelope-lifetime-activity-' + env.id}
-                >lifetime {money(env.cumulativeActivity)}</small
-              >{/if}
-          </div>
-          <div class="assigned">
-            <span>Assigned</span><strong>{money(env.periodAssigned)}</strong>
-            {#if total && !isZeroWire(sub(env.cumulativeAssigned, env.periodAssigned))}<small
-                >lifetime {money(env.cumulativeAssigned)}</small
-              >{/if}
-          </div>
-          <div class="target"><span>Target</span><strong>{money(env.target)}</strong></div>
-          <div>
-            <span>{actualDate}</span><strong
-              class:positive={known}
-              data-testid={'envelope-available-' + env.id}>{money(env.available)}</strong
-            >
-          </div>
-        </div>
-        <div class="plotbar">
-          <h2>Cumulative totals</h2>
-          {#if !known}<span>Known amounts only</span>{/if}
-          <span class="key">Projected</span>
-          {#if outlook.first && forecast}<span class="hatch">Shortfall</span>{/if}
-          <label
-            >Range <select aria-label="Chart period" bind:value={range}>
-              <option value={0}>Full period</option><option value={90}>± 90 days</option><option
-                value={30}>± 30 days</option
+    {#if beforeBudget && !total}
+      <p class="before-start">Budget tracking begins {stamp(overview.budgetStartDate!, true)}.</p>
+    {:else}
+      <div class="sheet">
+        <section class="analysis">
+          {#if timeline}
+            <PeriodPicker {timeline} {scope} {changeView} {isCurrent} />
+          {/if}
+          <div class="metrics">
+            <div class="spent">
+              <span>{future || (aggregate && end > asOf) ? 'Projected spend' : 'Spent'}</span
+              ><button
+                class="plain"
+                data-testid={'envelope-activity-' + env.id}
+                title="View period transactions"
+                disabled={!periodIds.length}
+                onclick={drill}>{money(displayedSpent)}</button
               >
-            </select></label
-          >
-        </div>
-        {#if error}<p role="alert">{error}</p>{:else if busy}<p>Loading activity…</p>{:else}
-          <BudgetPlot {points} {asOf} {currency} bind:highlight />
-        {/if}
-      </section>
-      <section class="outlook">
-        <h2>Funding outlook</h2>
-        {@render pair(actualDate, env.available)}
-        {@render pair('Scheduled', neg(env.scheduledInPeriod))}
-        {#if estimates.length}<label class="pair"
-            ><span><input type="checkbox" bind:checked={included} /> Expected</span><b
-              class:off={!included}>{money(neg(expected))}</b
-            ></label
-          >{/if}
-        <div class="sum">
-          {@render pair('After payments', forecast ? allowance(last) : null, true)}
-        </div>
-        <div class="due">
-          {#if !forecast}{busy ? 'Loading…' : 'Review payments to complete this forecast.'}
-          {:else if outlook.first}
-            {outlook.first.date === asOf
-              ? 'Current shortfall'
-              : 'First shortfall · ' + stamp(outlook.first.date, true)}
-            {@const gap = neg(balance(outlook.first))}
-            <strong class="negative">{money(gap)} {currency}</strong>
-            {#if canChange}<button onclick={() => onAllocate(gap)}
-                >Allocate {money(gap)}<Icon name="arrows-exchange" /></button
-              >{/if}
-          {:else if upcoming.length}<span class="positive">All planned payments covered.</span>
-          {:else}No planned payments.{/if}
-        </div>
-        {@render pair('To cover all payments', forecast ? outlook.need : null)}
-        {@render pair('To reach target', targetGap)}
-        {@render pair('Ready to assign · ' + currency, pool?.readyToAssign ?? null)}
-      </section>
-      <section class="records">
-        <div class="tabs">
-          {#each tabs as name, i}<button
-              class="plain"
-              aria-pressed={activeTab === i}
-              onclick={() => (tab = i)}>{name}</button
-            >{/each}
-          {#if activeTab === 0 && end > asOf && !env.archived}<button
-              class="add"
-              onclick={() => editExpected()}><Icon name="plus" size={13} />Expected expense</button
-            >{/if}
-        </div>
-        {#if draft && activeTab === 0}
-          <form onsubmit={saveExpected}>
-            <label>Payment<input bind:value={draft.name} required /></label>
-            <label
-              >Due date<input
-                type="date"
-                min={nudgeIsoDate(asOf, 1)}
-                max={env.periodEnd ?? undefined}
-                bind:value={draft.date}
-                required
-              /></label
-            >
-            <label
-              >Amount · {currency}<input
-                inputmode="decimal"
-                bind:value={draft.amount}
-                required
-              /></label
-            >
-            <button type="submit" class="primary">Preview</button>
-            <button type="button" onclick={() => (draft = null)}>Cancel</button>
-            {#if estimates.some((t) => t.estimate === draft?.estimate)}<button
-                type="button"
-                onclick={() => {
-                  estimates = estimates.filter((t) => t.estimate !== draft?.estimate);
-                  draft = null;
-                }}>Remove</button
-              >{/if}
-            <small>Preview only. Cleared when you leave this envelope.</small>
-            {#if invalid}<p role="alert">{invalid}</p>{/if}
-          </form>
-        {/if}
-        {#if activeTab === 2}<button class="plain accent" onclick={onHistory}
-            >Manage allocations <Icon name="chevron-right" size={13} /></button
-          >{/if}
-        <div class="scroller">
-          {#if activeTab === 3 || rows.length}
-            <table>
-              <thead
-                ><tr
-                  >{#each headings[activeTab]! as heading}<th>{heading}</th>{/each}</tr
-                ></thead
+              {#if !known}<small
+                  >{money(isCurrent ? env.confirmedSpent : last.values[0])} confirmed</small
+                >
+              {:else if !total && isNegativeWire(carry)}<small>Carry-in {money(neg(carry))}</small
+                >{/if}
+              {#if total && env.cumulativeActivity !== null && !isZeroWire(sub(env.cumulativeActivity, env.confirmedSpent))}<small
+                  data-testid={'envelope-lifetime-activity-' + env.id}
+                  >lifetime {money(env.cumulativeActivity)}</small
+                >{/if}
+            </div>
+            <div class="assigned">
+              <span>{future || (aggregate && end > asOf) ? 'Planned funding' : 'Assigned'}</span
+              ><strong>{money(displayedAssigned)}</strong>
+              {#if !total && !isNegativeWire(carry) && !isZeroWire(carry)}<small
+                  >Carry-in {money(carry)}</small
+                >{/if}
+              {#if total && !isZeroWire(sub(env.cumulativeAssigned, env.periodAssigned))}<small
+                  >lifetime {money(env.cumulativeAssigned)}</small
+                >{/if}
+            </div>
+            <div class="target">
+              <span>{aggregate ? 'Total target' : 'Target'}</span><strong
+                >{money(displayedTarget)}</strong
               >
-              <tbody>
-                {#if activeTab === 3}
-                  <tr
-                    ><td>{cadence.windowLabel}</td><td>{cadence.badge}</td><td
-                      >{money(env.target)}</td
-                    ><td>{money(total ? env.cumulativeAssigned : env.periodAssigned)}</td><td
-                      >{money(targetGap)}</td
-                    ></tr
+            </div>
+            <div>
+              <span
+                >{isCurrent
+                  ? actualDate
+                  : aggregate
+                    ? 'Net balance'
+                    : future
+                      ? 'Projected left'
+                      : 'Available at end'}</span
+              ><strong
+                class:positive={known && remaining !== null && !isNegativeWire(remaining)}
+                class:negative={remaining !== null && isNegativeWire(remaining)}
+                data-testid={'envelope-available-' + env.id}>{money(remaining)}</strong
+              >
+            </div>
+          </div>
+          <div class="plotbar">
+            <h2>
+              {aggregate
+                ? timeline!.count + (timeline!.count === 1 ? ' period' : ' periods')
+                : 'Cumulative totals'}
+            </h2>
+            {#if !known}<span>Known amounts only</span>{/if}
+            {#if end > asOf}<span class="key">Projected</span>{/if}
+            {#if outlook.first && forecast}<span class="hatch">Shortfall</span>{/if}
+            {#if total}<label
+                >Range <select aria-label="Chart period" bind:value={range}>
+                  <option value={0}>Full period</option><option value={90}>± 90 days</option><option
+                    value={30}>± 30 days</option
                   >
-                {:else}
-                  {#each rows as row}
-                    {@const point = dayMap.get(row.date)!}
-                    {@const gap = positive(neg(balance(point)))}
+                </select></label
+              >{/if}
+          </div>
+          {#if error}<p role="alert">{error}</p>{:else if busy}<p>Loading activity…</p>{:else}
+            <BudgetPlot {points} {asOf} {currency} bind:highlight />
+          {/if}
+        </section>
+        <section class="outlook">
+          {#if !isCurrent && timeline}
+            {#if aggregate}
+              <h2>Per period</h2>
+              {@render pair(
+                'Average spending',
+                known ? average(last.values[0], timeline.count) : null,
+              )}
+              {@render pair('Average funding', average(last.values[1], timeline.count))}
+              {@render pair('Target', env.target)}
+              <div class="sum">
+                {@render pair(
+                  'Target less spending',
+                  known ? sub(displayedTarget, last.values[0]) : null,
+                  true,
+                )}
+              </div>
+            {:else}
+              <h2>{past ? 'Period close' : 'Period forecast'}</h2>
+              {@render pair('Carry-in', known ? carry : null)}
+              {@render pair('Net allocations', timeline.period.net)}
+              {@render pair(
+                'Spending',
+                timeline.period.used === null ? null : neg(timeline.period.used),
+              )}
+              <div class="sum">
+                {@render pair(
+                  end > asOf ? 'Projected balance' : 'Closing balance',
+                  known ? balance(last) : null,
+                  true,
+                )}
+              </div>
+            {/if}
+            {#if end > asOf}
+              <div class="due">
+                {@render pair('Scheduled', neg(scheduled))}
+                {#if visibleEstimates.length}<label class="pair"
+                    ><span><input type="checkbox" bind:checked={included} /> Expected</span><b
+                      class:off={!included}>{money(neg(expected))}</b
+                    ></label
+                  >{/if}
+                {@render pair('To cover payments', forecast ? outlook.need : null)}
+              </div>
+            {/if}
+            {#if !aggregate}{@render pair('To reach target', timeline.period.gap)}{/if}
+            {@render pair('Ready · ' + stamp(asOf), pool?.readyToAssign ?? null)}
+          {:else}
+            <h2>Funding outlook</h2>
+            {@render pair(actualDate, env.available)}
+            {@render pair('Scheduled', neg(env.scheduledInPeriod))}
+            {#if visibleEstimates.length}<label class="pair"
+                ><span><input type="checkbox" bind:checked={included} /> Expected</span><b
+                  class:off={!included}>{money(neg(expected))}</b
+                ></label
+              >{/if}
+            <div class="sum">
+              {@render pair('After payments', forecast ? allowance(last) : null, true)}
+            </div>
+            <div class="due">
+              {#if !forecast}{busy ? 'Loading…' : 'Review payments to complete this forecast.'}
+              {:else if outlook.first}
+                {outlook.first.date === asOf
+                  ? 'Current shortfall'
+                  : 'First shortfall · ' + stamp(outlook.first.date, true)}
+                {@const gap = neg(balance(outlook.first))}
+                <strong class="negative">{money(gap)} {currency}</strong>
+                {#if canChange}<button onclick={() => onAllocate(gap)}
+                    >Allocate {money(gap)}<Icon name="arrows-exchange" /></button
+                  >{/if}
+              {:else if upcoming.length}<span class="positive">All planned payments covered.</span>
+              {:else}No planned payments.{/if}
+            </div>
+            {@render pair('To cover all payments', forecast ? outlook.need : null)}
+            {@render pair('To reach target', targetGap)}
+            {@render pair('Ready to assign · ' + currency, pool?.readyToAssign ?? null)}
+          {/if}
+        </section>
+        <section class="records">
+          <div class="tabs">
+            {#each tabs as name, i}<button
+                class="plain"
+                aria-pressed={activeTab === i}
+                onclick={() => (tab = i)}>{name}</button
+              >{/each}
+            {#if activeTab === 0 && end > asOf && !env.archived}<button
+                class="add"
+                onclick={() => editExpected()}
+                ><Icon name="plus" size={13} />Expected expense</button
+              >{/if}
+          </div>
+          {#if draft && activeTab === 0}
+            <form onsubmit={saveExpected}>
+              <label>Payment<input bind:value={draft.name} required /></label>
+              <label
+                >Due date<input
+                  type="date"
+                  min={earliestDue}
+                  max={timeline ? end : (env.periodEnd ?? undefined)}
+                  bind:value={draft.date}
+                  required
+                /></label
+              >
+              <label
+                >Amount · {currency}<input
+                  inputmode="decimal"
+                  bind:value={draft.amount}
+                  required
+                /></label
+              >
+              <button type="submit" class="primary">Preview</button>
+              <button type="button" onclick={() => (draft = null)}>Cancel</button>
+              {#if estimates.some((t) => t.estimate === draft?.estimate)}<button
+                  type="button"
+                  onclick={() => {
+                    estimates = estimates.filter((t) => t.estimate !== draft?.estimate);
+                    draft = null;
+                  }}>Remove</button
+                >{/if}
+              <small>Preview only. Cleared when you leave this envelope.</small>
+              {#if invalid}<p role="alert">{invalid}</p>{/if}
+            </form>
+          {/if}
+          {#if activeTab === 2}<button class="plain accent" onclick={onHistory}
+              >Manage allocations <Icon name="chevron-right" size={13} /></button
+            >{/if}
+          {#if activeTab === 3 && timeline}
+            <div class="scroller">
+              <table class="periods">
+                <thead
+                  ><tr
+                    ><th>Period</th><th>Spent</th><th>Net assigned</th><th
+                      title="Current target applied to each period">Current target</th
+                    ><th>To target</th></tr
+                  ></thead
+                >
+                <tbody>
+                  {#each targets as row (row.k)}
                     <tr
-                      class:urgent={forecast && activeTab === 0 && outlook.first?.date === row.date}
-                      class:planned={activeTab === 2 && row.date > asOf}
-                      onpointerenter={() => (highlight = row.date)}
-                      onpointerleave={() => (highlight = null)}
+                      class:chosen={!aggregate && row.k === timeline.period.k}
+                      class:planned={row.start > asOf || (scope === 'all' && row.end > asOf)}
+                      title={row.start > asOf || (scope === 'all' && row.end > asOf)
+                        ? 'Includes projections'
+                        : undefined}
                     >
-                      <td>{stamp(row.date, true)}</td>
-                      <td>
-                        {#if row.estimate}<button
-                            class="plain accent"
-                            onclick={() => editExpected(row)}
-                            >{row.name} · Expected <Icon name="edit" size={12} /></button
-                          >
-                        {:else if row.transactionId && activeTab === 1}<button
-                            class="plain"
-                            onclick={() => void ledger.openBudgetTransaction(row.transactionId!)}
-                            >{row.name}</button
-                          >
-                        {:else}{row.name}{/if}
-                      </td>
-                      <td>{money(row.amount)}</td>
                       <td
-                        >{money(
-                          activeTab === 0
-                            ? known
-                              ? balance(point)
-                              : null
-                            : point.values[activeTab === 1 ? 0 : 1],
-                        )}</td
+                        ><button
+                          class="plain accent"
+                          onclick={() => changeView('period', row.start)}
+                          >{periodLabel(row.start, row.end)}</button
+                        ></td
                       >
-                      <td>
-                        {#if activeTab !== 0}{money(known ? allowance(point) : null)}
-                        {:else if known && !isZeroWire(gap)}<button
-                            class="plain accent"
-                            disabled={!canChange}
-                            onclick={() => onAllocate(gap)}>{money(gap)}</button
-                          >
-                        {:else}—{/if}
-                      </td>
+                      <td>{money(row.used)}</td><td>{money(row.net)}</td><td>{money(env.target)}</td
+                      ><td>{money(row.gap)}</td>
                     </tr>
                   {/each}
-                {/if}
-              </tbody>
-            </table>
-          {:else if !busy && !error}<p>
-              No {['upcoming payments', 'recorded spending', 'allocations'][activeTab]} this period.
-            </p>{/if}
-        </div>
-      </section>
-      <section class="rules">
-        <h2>Envelope details</h2>
-        {@render pair('Reserved · ' + currency, env.reserved)}
-        {#if !total}{@render pair('Carry-in', env.carryoverIn)}{/if}
-        <button class="plain accent" data-testid={'envelope-payments-' + env.id} onclick={onResolve}
-          >{env.isComplete ? 'Payments & balances' : 'Review pending payments'}
-          <Icon name="chevron-right" size={13} /></button
-        >
-        <button class="plain accent" data-testid={'envelope-history-' + env.id} onclick={onHistory}
-          >Allocation history <Icon name="chevron-right" size={13} /></button
-        >
-        <hr />
-        <b
-          >{env.categories.length
-            ? env.categories.length + (env.categories.length === 1 ? ' category' : ' categories')
-            : env.matchAllOutflows
-              ? 'All outflows'
-              : 'Savings'}</b
-        >
-        {#each env.categories as path}<div class="path">{path}</div>{/each}
-        <div class="manage">
+                </tbody>
+              </table>
+            </div>
+            {#if timeline.last - timeline.first + 1 > targetSize}
+              <div class="pages">
+                <button
+                  disabled={targetStart === timeline.first}
+                  onclick={() => (targetPage = targetStart - targetSize)}>Earlier</button
+                >
+                <button
+                  disabled={targetStart + targets.length > timeline.last}
+                  onclick={() => (targetPage = targetStart + targetSize)}>Later</button
+                >
+              </div>
+            {/if}
+          {:else}
+            <div class="scroller">
+              {#if activeTab === 3 || rows.length}
+                <table>
+                  <thead
+                    ><tr
+                      >{#each headings[activeTab]! as heading}<th>{heading}</th>{/each}</tr
+                    ></thead
+                  >
+                  <tbody>
+                    {#if activeTab === 3}
+                      <tr
+                        ><td>{cadence.windowLabel}</td><td>{cadence.badge}</td><td
+                          >{money(env.target)}</td
+                        ><td>{money(total ? env.cumulativeAssigned : env.periodAssigned)}</td><td
+                          >{money(targetGap)}</td
+                        ></tr
+                      >
+                    {:else}
+                      {#each rows as row}
+                        {@const point = dayMap.get(row.date)!}
+                        {@const gap = positive(neg(balance(point)))}
+                        <tr
+                          class:urgent={forecast &&
+                            activeTab === 0 &&
+                            outlook.first?.date === row.date}
+                          class:planned={activeTab === 2 && row.date > asOf}
+                          onpointerenter={() => (highlight = row.date)}
+                          onpointerleave={() => (highlight = null)}
+                        >
+                          <td>{stamp(row.date, true)}</td>
+                          <td>
+                            {#if row.estimate}<button
+                                class="plain accent"
+                                onclick={() => editExpected(row)}
+                                >{row.name} · Expected <Icon name="edit" size={12} /></button
+                              >
+                            {:else if row.transactionId && activeTab === 1}<button
+                                class="plain"
+                                onclick={() =>
+                                  void ledger.openBudgetTransaction(row.transactionId!)}
+                                >{row.name}</button
+                              >
+                            {:else}{row.name}{/if}
+                          </td>
+                          <td>{money(row.pending ? null : row.amount)}</td>
+                          <td
+                            >{money(
+                              activeTab === 0
+                                ? known
+                                  ? balance(point)
+                                  : null
+                                : point.values[activeTab === 1 ? 0 : 1],
+                            )}</td
+                          >
+                          <td>
+                            {#if activeTab !== 0}{money(known ? allowance(point) : null)}
+                            {:else if known && !isZeroWire(gap)}<button
+                                class="plain accent"
+                                disabled={!canChange}
+                                onclick={() => onAllocate(gap)}>{money(gap)}</button
+                              >
+                            {:else}—{/if}
+                          </td>
+                        </tr>
+                      {/each}
+                    {/if}
+                  </tbody>
+                </table>
+              {:else if !busy && !error}<p>
+                  No {['upcoming payments', 'recorded spending', 'allocations'][activeTab]} this period.
+                </p>{/if}
+            </div>
+          {/if}
+        </section>
+        <section class="rules">
+          <h2>Envelope details</h2>
+          {@render pair(
+            isCurrent ? 'Reserved · ' + currency : 'Reserved · ' + stamp(asOf),
+            env.reserved,
+          )}
+          {#if !total && isCurrent}{@render pair('Carry-in', env.carryoverIn)}{/if}
           <button
-            class="plain"
-            data-testid={'envelope-archive-' + env.id}
-            disabled={mutationsLocked}
-            onclick={onArchive}>{env.archived ? 'Restore' : 'Archive'} envelope</button
+            class="plain accent"
+            data-testid={'envelope-payments-' + env.id}
+            onclick={onResolve}
+            >{env.isComplete ? 'Payments & balances' : 'Review pending payments'}
+            <Icon name="chevron-right" size={13} /></button
           >
-          {#if isZeroWire(env.cumulativeAssigned)}<button
-              class="plain negative"
-              data-testid={'envelope-delete-' + env.id}
+          <button
+            class="plain accent"
+            data-testid={'envelope-history-' + env.id}
+            onclick={onHistory}>Allocation history <Icon name="chevron-right" size={13} /></button
+          >
+          <hr />
+          <b
+            >{env.categories.length
+              ? env.categories.length + (env.categories.length === 1 ? ' category' : ' categories')
+              : env.matchAllOutflows
+                ? 'All outflows'
+                : 'Savings'}</b
+          >
+          {#each env.categories as path}<div class="path">{path}</div>{/each}
+          <div class="manage">
+            <button
+              class="plain"
+              data-testid={'envelope-archive-' + env.id}
               disabled={mutationsLocked}
-              onclick={onDelete}>Delete envelope</button
-            >{/if}
-        </div>
-      </section>
-    </div>
+              onclick={onArchive}>{env.archived ? 'Restore' : 'Archive'} envelope</button
+            >
+            {#if isZeroWire(env.cumulativeAssigned)}<button
+                class="plain negative"
+                data-testid={'envelope-delete-' + env.id}
+                disabled={mutationsLocked}
+                onclick={onDelete}>Delete envelope</button
+              >{/if}
+          </div>
+        </section>
+      </div>
+    {/if}
   </div>
 </article>
 
@@ -585,6 +834,9 @@
     overflow: auto;
     flex: 1;
   }
+  .before-start {
+    padding: var(--pad);
+  }
   .sheet {
     min-height: 100%;
     display: grid;
@@ -672,6 +924,31 @@
   }
   .metrics strong.positive {
     color: var(--semantic-positive);
+  }
+  .periods td:nth-child(2),
+  .periods th:nth-child(2) {
+    text-align: right;
+    min-width: 0;
+  }
+  .periods .chosen {
+    background: var(--bg-paper);
+    box-shadow: inset 3px 0 var(--accent-primary);
+  }
+  .periods td:first-child {
+    padding-left: 10px;
+  }
+  .periods .planned td:first-child button::after {
+    content: '';
+    width: 15px;
+    border-top: 2px dashed var(--text-muted);
+  }
+  .periods .chosen button {
+    font-weight: bold;
+  }
+  .pages {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 0;
   }
   .plotbar {
     margin: 15px 0 6px;

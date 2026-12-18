@@ -116,7 +116,7 @@ function monthStepStart(anchor: IsoDate, stepMonths: number, k: number): IsoDate
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function periodicStartForIndex(cadence: BudgetCadence, k: number): IsoDate | null {
+export function periodicStartForIndex(cadence: BudgetCadence, k: number): IsoDate | null {
   switch (cadence.kind) {
     case 'total':
       return null;

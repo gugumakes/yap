@@ -23,7 +23,9 @@
   let height = $state(0);
   const start = $derived(points[0]!.date);
   const end = $derived(points.at(-1)!.date);
-  const span = $derived(Math.max(daysBetweenIso(start, end), 1));
+  const span = $derived(daysBetweenIso(start, end));
+  const inView = $derived(start <= asOf && asOf <= end);
+  const cursor = $derived(inView ? asOf : end);
   const colors = $derived([
     'var(--semantic-positive)',
     'var(--accent-primary)',
@@ -69,7 +71,10 @@
   const right = $derived(Math.max(width - (compact ? 5 : 12), axis.left + 1));
   const top = $derived(compact ? 25 : 32);
   const bottom = $derived(Math.max(top + 1, height - (compact ? 26 : 31)));
-  const x = (d: string) => axis.left + (daysBetweenIso(start, d) / span) * (right - axis.left);
+  const x = (d: string) =>
+    !span
+      ? (axis.left + right) / 2
+      : axis.left + (daysBetweenIso(start, d) / span) * (right - axis.left);
   const y = (v: number) => top + ((axis.top - v) / (axis.top - axis.bottom)) * (bottom - top);
   const coordinates = $derived(
     points.map((p) => ({ date: p.date, x: x(p.date), ys: p.values.map((v) => y(Number(v))) })),
@@ -93,11 +98,17 @@
     ),
   );
   const dates = $derived.by(() => {
+    if (!span) return [start];
     if (compact) return [start, end];
-    const n = Math.max(1, Math.min(span, Math.floor((right - axis.left) / 85)));
+    const n = Math.max(
+      1,
+      Math.min(span, Math.floor((right - axis.left) / (span >= 365 ? 128 : 85))),
+    );
     return Array.from({ length: n + 1 }, (_, i) => nudgeIsoDate(start, Math.round((i * span) / n)));
   });
-  const current = $derived(highlight && highlight >= start && highlight <= end ? highlight : asOf);
+  const current = $derived(
+    highlight && highlight >= start && highlight <= end ? highlight : cursor,
+  );
   const reversed = $derived([...points].reverse());
   const picked = $derived(reversed.find((p) => p.date <= current) ?? points[0]!);
   const amount = (index: 0 | 1 | 2) =>
@@ -170,14 +181,17 @@
   <span class="sr-only" aria-live="polite">{info}</span>
   {#if width > 0 && height > 0}
     <svg {width} {height} aria-hidden="true">
-      <rect
-        x={x(asOf)}
-        y={top}
-        width={Math.max(0, right - x(asOf))}
-        height={bottom - top}
-        fill="var(--bg-surface-subtle)"
-        opacity=".64"
-      />
+      {#if asOf < end}
+        {@const edge = asOf < start ? axis.left : x(asOf)}
+        <rect
+          x={edge}
+          y={top}
+          width={Math.max(0, right - edge)}
+          height={bottom - top}
+          fill="var(--bg-surface-subtle)"
+          opacity=".64"
+        />
+      {/if}
       {#each axis.ticks as tick}
         <line
           x1={axis.left}
@@ -211,8 +225,13 @@
         <text
           x={x(date)}
           y={bottom + 19}
-          text-anchor={i === 0 ? 'start' : i === dates.length - 1 ? 'end' : 'middle'}
-          >{stamp(date)}</text
+          text-anchor={!span
+            ? 'middle'
+            : i === 0
+              ? 'start'
+              : i === dates.length - 1
+                ? 'end'
+                : 'middle'}>{stamp(date, span >= 365)}</text
         >
       {/each}
       {#each lines as line}
@@ -225,14 +244,16 @@
           fill="none"
         />
       {/each}
-      <line x1={x(asOf)} x2={x(asOf)} y1={top - 4} y2={bottom + 3} stroke="var(--text-primary)" />
-      <text
-        x={Math.max(60, Math.min(width - 60, x(asOf)))}
-        y={compact ? 13 : top - 15}
-        text-anchor="middle"
-        class="strong">{asOf === todayIso() ? 'Today' : 'As of'} · {stamp(asOf)}</text
-      >
-      {#if current !== asOf}
+      {#if inView}
+        <line x1={x(asOf)} x2={x(asOf)} y1={top - 4} y2={bottom + 3} stroke="var(--text-primary)" />
+        <text
+          x={Math.max(60, Math.min(width - 60, x(asOf)))}
+          y={compact ? 13 : top - 15}
+          text-anchor="middle"
+          class="strong">{asOf === todayIso() ? 'Today' : 'As of'} · {stamp(asOf)}</text
+        >
+      {/if}
+      {#if current !== cursor}
         <line
           x1={x(current)}
           x2={x(current)}
@@ -254,7 +275,7 @@
         {/if}
       {/each}
     </svg>
-    {#if highlight && (current !== asOf || compact)}
+    {#if highlight && (!inView || current !== asOf || compact)}
       <div
         class="probe"
         class:alignRight={compact && x(current) < width / 2}
