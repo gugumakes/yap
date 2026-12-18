@@ -58,24 +58,26 @@
   let mode = $state<'detail' | 'edit' | 'review'>('detail');
   let tab = $state<'All' | 'Pending' | 'Settled'>('All');
   let counts = $state({ All: 0, Pending: 0, Settled: 0 });
-  let historyOpen = $state(false);
   let advanced = $state(false);
   let list: HTMLDivElement;
   let detail: HTMLElement;
-  let historyPanel = $state<HTMLDivElement>();
   $effect(() => {
-    if (!selected || !detail) return;
-    if (mode === 'detail' && historyOpen && historyPanel) {
-      detail.scrollTop +=
-        historyPanel.getBoundingClientRect().top - detail.getBoundingClientRect().top;
-    } else detail.scrollTop = 0;
+    if (selected && mode && detail) detail.scrollTop = 0;
   });
   const source = $derived(selected?.payments[0]);
   const split = $derived(selected && isReceiptSplit(selected) && !advanced);
   const remaining = $derived(source ? remainder(parts, true, source.index, source.amount) : null);
   const pending = $derived(selected && paymentPending(selected));
+  const autoSettled = $derived(
+    selected &&
+      !pending &&
+      !selected.history.length &&
+      selected.statuses.some((status) => status === 'direct' || status === 'settled'),
+  );
+  const canEdit = $derived(selected?.sourceHash && selected.parts.length && !autoSettled);
   const canReview = $derived(
     selected &&
+      canEdit &&
       parts.length &&
       !locked &&
       parts.every(
@@ -99,11 +101,11 @@
     if (selected.statuses.includes('refund')) return 'Refund';
     if (selected.statuses.includes('refunded')) return 'Refunded';
     if (selected.statuses.every((s) => s === 'unbudgeted')) return 'Unbudgeted';
-    return selected.history.length ? 'Settled' : 'Auto-settled';
+    return autoSettled ? 'Auto-settled' : 'Settled';
   });
   function edit(item: ResolutionItem) {
+    if (!canEdit) return;
     mode = 'edit';
-    historyOpen = false;
     if (isReceiptSplit(item)) {
       const pay = item.payments[0]!;
       for (const p of parts) {
@@ -175,7 +177,6 @@
     parts = structuredClone(item.parts);
     effectiveDate = todayIso();
     mode = 'detail';
-    historyOpen = false;
     advanced =
       !isReceiptSplit(item) &&
       (item.payments.length !== 1 ||
@@ -434,6 +435,17 @@
         </div>
         <div class="my-auto py-4">
           {#if item.conflict}<p class="mb-2 text-negative">{item.conflict}</p>{/if}
+          {#if mode === 'detail' && !split}
+            {#each item.expenses as leg (leg.index)}
+              <div
+                class="flex items-baseline justify-between gap-3 py-1"
+                data-testid="payment-expense"
+              >
+                <span class="text-ink-secondary">{leg.account}</span>
+                <strong class="num shrink-0">{fmt(leg.amount, leg.currency)} {leg.currency}</strong>
+              </div>
+            {/each}
+          {/if}
           {#if split}
             <PaymentSplit {item} {overview} bind:parts editing={mode === 'edit'} {remaining} />
           {:else if mode === 'edit'}
@@ -448,33 +460,43 @@
               loadMore={() => void loadSources(item, originals.length)}
             />
           {:else if mode === 'detail' && !pending && simple && env}
-            <PaymentBalance {overview} {item} {env} />
+            <div class="mt-5">
+              <PaymentBalance {overview} {item} {env} />
+            </div>
           {:else}
             {#each parts as p, i (i)}
               {@const leg = item.expenses.find((e) => e.index === p.expenseIndex)}
               {@const rate = exchangeRate(p)}
-              <div class="flex flex-wrap items-baseline justify-between gap-2 py-1">
-                <strong
-                  >{envelope(p.envelopeId)?.name ??
-                    (p.kind === 'excluded'
-                      ? 'Transfer'
-                      : (leg?.account.split(':').at(-1) ?? 'Unbudgeted'))}</strong
-                >
-                <span class="num"
-                  >{#if p.kind === 'excluded'}{p.paidAmount} {p.paidCurrency}
-                  {:else if p.targetCurrency}{p.targetAmount
-                      ? fmt(p.targetAmount, p.targetCurrency)
-                      : '—'}
+              {@const amountOnReceipt =
+                mode === 'detail' &&
+                p.targetCurrency === leg?.currency &&
+                p.targetAmount === p.expenseAmount}
+              {#if mode !== 'detail' || p.kind === 'excluded' || p.envelopeId}
+                <div class="flex flex-wrap items-baseline justify-between gap-2 py-1">
+                  <strong
+                    >{envelope(p.envelopeId)?.name ??
+                      (p.kind === 'excluded'
+                        ? 'Transfer'
+                        : (leg?.account.split(':').at(-1) ?? 'Unbudgeted'))}</strong
+                  >
+                  {#if !amountOnReceipt}
+                    <span class="num"
+                      >{#if p.kind === 'excluded'}{p.paidAmount} {p.paidCurrency}
+                      {:else if p.targetCurrency}{p.targetAmount
+                          ? fmt(p.targetAmount, p.targetCurrency)
+                          : '—'}
+                        {p.targetCurrency}
+                      {:else if leg}{fmt(p.expenseAmount, leg.currency)} {leg.currency}{/if}</span
+                    >
+                  {/if}
+                </div>
+                {#if rate && p.paidCurrency !== p.targetCurrency}<p
+                    class="text-right text-note text-ink-muted"
+                  >
+                    1 {p.paidCurrency} = {rate}
                     {p.targetCurrency}
-                  {:else if leg}{fmt(p.expenseAmount, leg.currency)} {leg.currency}{/if}</span
-                >
-              </div>
-              {#if rate && p.paidCurrency !== p.targetCurrency}<p
-                  class="text-right text-note text-ink-muted"
-                >
-                  1 {p.paidCurrency} = {rate}
-                  {p.targetCurrency}
-                </p>{/if}
+                  </p>{/if}
+              {/if}
             {/each}
           {/if}
           {#if mode === 'review'}
@@ -520,41 +542,25 @@
             {/if}
           {/if}
         </div>
-        {#if mode === 'detail' && historyOpen}
-          <div
-            bind:this={historyPanel}
-            class="space-y-2 border-t border-dashed border-border py-3 text-note"
-          >
-            {#if item.sourceHash}
-              <button
-                class="font-bold text-accent"
-                onclick={() => {
-                  onClose();
-                  void ledger.openBudgetTransaction(item.transactionId);
-                }}>Transaction #{item.transactionId} →</button
-              >
-            {/if}
-            {#each [...item.payments, ...item.expenses] as leg (leg.index)}
-              <div class="flex flex-wrap justify-between gap-2">
-                <span>{leg.account}</span><span class="num"
-                  >{fmt(leg.amount, leg.currency)} {leg.currency}</span
-                >
-              </div>
-            {/each}
+        {#if mode === 'detail' && (item.history.length || focus || Object.values(item.refunded).some((a) => !isZeroWire(a)))}
+          <div class="space-y-2 pb-3 text-note">
             {#each item.history as record (record.id)}
+              {@const currentSplit = split && !item.conflict && record === item.history.at(-1)}
               <div class="border-t border-border pt-2">
-                <strong>{stamp(record.date, true)}</strong>
-                {#each record.parts as p (p.id)}
-                  <div class="flex flex-wrap justify-between gap-2">
-                    <span>{envelope(p.envelopeId)?.name ?? p.kind}</span>
-                    <span class="num"
-                      >{p.paidAmount}
-                      {p.paidCurrency ?? ''}
-                      {#if p.targetCurrency && p.targetCurrency !== p.paidCurrency}
-                        → {p.targetAmount ?? 'Pending'} {p.targetCurrency}{/if}</span
-                    >
-                  </div>
-                {/each}
+                <strong>Confirmed {stamp(record.date, true)}</strong>
+                {#if !currentSplit}
+                  {#each record.parts as p (p.id)}
+                    <div class="flex flex-wrap justify-between gap-2">
+                      <span>{envelope(p.envelopeId)?.name ?? p.kind}</span>
+                      <span class="num"
+                        >{p.paidAmount}
+                        {p.paidCurrency ?? ''}
+                        {#if p.targetCurrency && p.targetCurrency !== p.paidCurrency}
+                          → {p.targetAmount ?? 'Pending'} {p.targetCurrency}{/if}</span
+                      >
+                    </div>
+                  {/each}
+                {/if}
               </div>
             {/each}
             {#each parts as p, i (i)}
@@ -633,16 +639,20 @@
             {#if stampText}
               <span
                 class="mr-auto rounded-[1.5px] border border-dashed border-positive bg-positive-soft px-2 py-1 text-stamp uppercase tracking-[0.06em] text-positive"
-                data-testid={stampText === 'Auto-settled' ? 'automatic-settlement' : undefined}
-                >{stampText}</span
+                data-testid={autoSettled ? 'automatic-settlement' : undefined}>{stampText}</span
               >
             {/if}
-            <button
-              class="text-accent hover:underline"
-              aria-expanded={historyOpen}
-              onclick={() => (historyOpen = !historyOpen)}>History {historyOpen ? '−' : '+'}</button
-            >
-            {#if item.sourceHash && parts.length}
+            {#if item.sourceHash}
+              <button
+                class="text-accent hover:underline"
+                title={'Transaction #' + item.transactionId}
+                onclick={() => {
+                  onClose();
+                  void ledger.openBudgetTransaction(item.transactionId);
+                }}>View transaction →</button
+              >
+            {/if}
+            {#if canEdit}
               <button
                 class={pending ? 'primary ml-auto' : 'text-accent hover:underline'}
                 onclick={() => edit(item)}

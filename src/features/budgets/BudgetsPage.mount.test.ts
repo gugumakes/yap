@@ -1581,6 +1581,14 @@ test('a payment with an explicit CNY expense needs no confirmation in the envelo
   ).toBe('2026-12-09');
   expect(document.querySelector('[data-testid="settlement-modal"] input[type=date]')).toBeNull();
   expect(document.querySelector('[data-testid="payment-balance"]')?.textContent).toContain('→');
+  const details = document.querySelector('[aria-label="Payment details"]')!;
+  expect(
+    details.querySelector('[data-testid="payment-expense"]')?.textContent?.replace(/\s+/g, ' '),
+  ).toContain('40.00 CNY');
+  expect(details.textContent).toContain('Expenses:Food:Dining');
+  expect([...details.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
+    'View transaction →',
+  ]);
   expect(document.querySelector('[data-testid="settlement-confirm"]')).toBeNull();
   expect(
     document.querySelector('[data-testid="settlement-modal"] input[type=checkbox]'),
@@ -1730,10 +1738,10 @@ test('a foreign receipt stays pending until its payment shares balance and the r
   await flushAsync(10);
   expect(modal.textContent).toContain('Expense (CNY)');
   expect(modal.textContent).toContain('Share (USD)');
-  clickButton('History +');
-  expect(modal.textContent).toContain('Expenses:Food:Groceries');
-  clickButton('History −');
-  expect(modal.textContent).not.toContain('Expenses:Food:Groceries');
+  expect(modal.textContent).not.toContain('History');
+  expect(
+    modal.querySelector('[aria-label="Payment details"]')?.textContent?.match(/140\.00/g),
+  ).toHaveLength(1);
   clickButton('Split payment');
   const shares = modal.querySelectorAll<HTMLInputElement>('table input');
   expect(shares.length).toBe(2);
