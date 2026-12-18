@@ -20,6 +20,8 @@
     buildSeries,
     byDate,
     loadEnvelopeSeries,
+    autoAllocationNotice,
+    projectedAllocations,
     fmt,
     stamp,
     positive,
@@ -27,7 +29,12 @@
     type Movement,
     type Point,
   } from './budgetSeries';
-  import { envelopePeriods, periodLabel, type PeriodScope } from './envelopePeriods';
+  import {
+    envelopeHorizon,
+    envelopePeriods,
+    periodLabel,
+    type PeriodScope,
+  } from './envelopePeriods';
   import PeriodPicker from './PeriodPicker.svelte';
   import BudgetPlot from './BudgetPlot.svelte';
 
@@ -88,8 +95,13 @@
   }
   let activity = $state.raw<Movement[]>([]);
   let highlight = $state<string | null>(null);
-  let busy = $state(true);
-  let error = $state('');
+  let loadingActivity = $state(true);
+  let activityError = $state('');
+  let loadingProjection = $state(false);
+  let projectionError = $state('');
+  let projection = $state.raw<Movement[]>([]);
+  const busy = $derived(loadingActivity || loadingProjection);
+  const error = $derived(activityError || projectionError);
   let estimates = $state<Movement[]>([]);
   let included = $state(true);
   let draft = $state<Movement | null>(null);
@@ -100,8 +112,8 @@
     const snapshot = overview;
     const selected = env;
     if (beforeBudget && selected.cadence.kind !== 'total') return;
-    busy = true;
-    error = '';
+    loadingActivity = true;
+    activityError = '';
     activity = [];
     loadEnvelopeSeries(
       ledger.api,
@@ -113,12 +125,12 @@
       .then((data) => {
         if (task.signal.aborted) return;
         activity = data;
-        busy = false;
+        loadingActivity = false;
       })
       .catch((e) => {
         if (!task.signal.aborted) {
-          error = String(e);
-          busy = false;
+          activityError = String(e);
+          loadingActivity = false;
         }
       });
     return () => task.abort();
@@ -152,10 +164,46 @@
     draft = null;
     included = true;
   }
-  const allEvents = $derived([...activity, ...(included ? estimates : [])].sort(byDate));
   const beforeBudget = $derived(
     overview.budgetStartDate !== null && overview.budgetStartDate > asOf,
   );
+  const projectEnd = $derived(
+    overview.projects.find((p) => p.name === env.project)?.endDate ?? null,
+  );
+  const horizon = $derived(
+    !env.autoAllocateRules?.length ||
+      env.cadence.kind === 'total' ||
+      beforeBudget ||
+      scope === 'history'
+      ? null
+      : envelopeHorizon(env.cadence, asOf, selectedDate ?? asOf, activity.at(-1)?.date, projectEnd)
+          .end,
+  );
+  $effect(() => {
+    projection = [];
+    projectionError = '';
+    loadingProjection = false;
+    if (loadingActivity || activityError || !horizon || horizon <= asOf) return;
+    let current = true;
+    loadingProjection = true;
+    void projectedAllocations(ledger.api, overview, env.id, horizon)
+      .then((rows) => {
+        if (current) projection = rows;
+      })
+      .catch((err) => {
+        if (current) projectionError = String(err);
+      })
+      .finally(() => {
+        if (current) loadingProjection = false;
+      });
+    return () => {
+      current = false;
+    };
+  });
+  const allEvents = $derived(
+    [...activity, ...projection, ...(included ? estimates : [])].sort(byDate),
+  );
+  const notice = $derived(autoAllocationNotice(env));
   const timeline = $derived(
     env.cadence.kind === 'total' || beforeBudget
       ? null
@@ -167,7 +215,7 @@
           allEvents,
           selectedDate ?? asOf,
           scope,
-          overview.projects.find((p) => p.name === env.project)?.endDate ?? null,
+          projectEnd,
         ),
   );
   const aggregate = $derived(!!timeline && scope !== 'period');
@@ -487,6 +535,17 @@
             {@render pair('Ready · ' + stamp(asOf), pool?.readyToAssign ?? null)}
           {:else}
             <h2>Funding outlook</h2>
+            {#if notice}
+              <div class="due text-warning" data-testid="envelope-funding-notice">
+                {notice.label}
+                <strong>{money(notice.amount)} {currency}</strong>
+                {#if canChange && !isNegativeWire(notice.amount)}
+                  <button onclick={() => onAllocate(notice.amount)}
+                    >Allocate {money(notice.amount)}<Icon name="arrows-exchange" /></button
+                  >
+                {/if}
+              </div>
+            {/if}
             {@render pair(actualDate, env.available)}
             {@render pair('Scheduled', neg(env.scheduledInPeriod))}
             {#if visibleEstimates.length}<label class="pair"
@@ -562,7 +621,8 @@
             </form>
           {/if}
           {#if activeTab === 2}<button class="plain accent" onclick={onHistory}
-              >Manage allocations <Icon name="chevron-right" size={13} /></button
+              >{env.autoAllocateRules?.length ? 'Manage manual allocations' : 'Manage allocations'}
+              <Icon name="chevron-right" size={13} /></button
             >{/if}
           {#if activeTab === 3 && timeline}
             <div class="scroller">

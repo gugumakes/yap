@@ -2,7 +2,7 @@
   import type { BudgetEnvelopeEvaluationDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { compareExact, isZeroWire, parseExactDecimal, pow10 } from '../../lib/decimal';
-  import { fmt } from './budgetSeries';
+  import { autoAllocationNotice, fmt } from './budgetSeries';
   import { formatCadenceLabel } from '../../lib/ledger/budget';
 
   let {
@@ -21,6 +21,7 @@
   const available = $derived(fmt(env.available, env.currency));
   const cadence = $derived(formatCadenceLabel(env.cadence, env.periodStart, env.periodEnd));
   const pending = $derived(Object.values(env.pendingCounts).reduce((sum, count) => sum + count, 0));
+  const notice = $derived(autoAllocationNotice(env));
   const short = $derived(
     env.available !== null &&
       (compareExact(
@@ -45,6 +46,7 @@
       !isZeroWire(env.carryoverIn) && 'Carry ' + fmt(env.carryoverIn, env.currency),
       !isZeroWire(env.scheduledInPeriod) && 'Scheduled ' + fmt(env.scheduledInPeriod, env.currency),
       short && 'Funding shortfall',
+      notice && notice.label + ' ' + fmt(notice.amount, env.currency),
     ]
       .filter(Boolean)
       .join(' · '),
@@ -87,7 +89,7 @@
 >
   <span class="top">
     <strong>{env.name}</strong>
-    {#if !env.archived && (pending || short)}
+    {#if !env.archived && (pending || short || notice)}
       <Icon name="alert-triangle" size={14} class={pending ? 'text-warning' : 'text-negative'} />
     {/if}
     <span class="balance">
@@ -120,6 +122,11 @@
     <span title={`Assigned · ${assigned} ${env.currency}`}>{assigned}</span>
     <span title={`Target · ${target} ${env.currency}`}>{target}</span>
   </span>
+  {#if notice && !env.archived}
+    <span class="mt-1 text-note font-bold text-warning"
+      >{notice.label} · {fmt(notice.amount, env.currency)}</span
+    >
+  {/if}
 </button>
 
 <style>

@@ -212,6 +212,11 @@ export function isValidEntityId(id: unknown): id is EntityId {
  * Strictly monotonic and guaranteed unique even during >1,000 ID/sec bursts.
  */
 export function generateEntityId(existingIds?: ReadonlySet<EntityId>): EntityId {
+  lastGeneratedId = nextEntityId(existingIds);
+  return lastGeneratedId;
+}
+
+function nextEntityId(existingIds?: ReadonlySet<EntityId>): EntityId {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -233,7 +238,6 @@ export function generateEntityId(existingIds?: ReadonlySet<EntityId>): EntityId 
     throw new Error('EntityId generator exceeded safe integer bound (2^53 - 1).');
   }
 
-  lastGeneratedId = candidate;
   return candidate;
 }
 
@@ -284,6 +288,7 @@ function cloneEnvelopes(list: readonly StoredBudgetEnvelope[]): StoredBudgetEnve
     ...e,
     categories: [...e.categories],
     cadence: { ...e.cadence },
+    ...(e.autoAllocateRules && { autoAllocateRules: e.autoAllocateRules.map((r) => ({ ...r })) }),
   }));
 }
 
@@ -698,6 +703,9 @@ export class DemoLedgerBackend implements LedgerApi {
       displayCurrency: this.displayCurrency,
       snapshotVersion: this.snapshotVersion,
       hasBudgetResolutions: this.resolutions.length > 0,
+      hasAutoAllocateRules: this.budgetEnvelopes.some((env) =>
+        Boolean(env.autoAllocateRules?.length),
+      ),
       txCount: this.transactions.length,
       balanceAssertionCount: this.balanceAssertions.length,
       canUndo: this.undoStack.length > 0,
@@ -4615,7 +4623,9 @@ export class DemoLedgerBackend implements LedgerApi {
   }
 
   async getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage> {
-    const data = await this.budgetData(input.asOfDate, this.resolutions, {}, true);
+    // Payment matching is independent of funding. History queries may run through year 9999.
+    const envelopes = this.budgetEnvelopes.map((e) => ({ ...e, autoAllocateRules: undefined }));
+    const data = await this.budgetData(input.asOfDate, this.resolutions, { envelopes }, true);
     const { overview } = data;
     let items = data.items;
     if (input.historyEnvelopeIds) {
@@ -4857,9 +4867,18 @@ export class DemoLedgerBackend implements LedgerApi {
       if (p.envelope)
         envs.push({
           ...p.envelope,
-          id: p.envelope.id ?? this.previewId(),
+          // Preview with the same priority as a newly saved envelope, without consuming an ID.
+          id: p.envelope.id ?? nextEntityId(this.allUsedIds()),
           archived: p.envelope.archived ?? false,
         });
+      validateBudgetStateInMemory({
+        accounts: this.accounts,
+        projects: this.projects,
+        budgetStartDate: this.budgetStartDate,
+        caps: this.projectBudgetCaps,
+        envelopes: envs,
+        allocations: this.budgetAllocations,
+      });
       overrides.envelopes = envs;
     } else if (input.kind === 'transaction') {
       const txs = this.transactions.filter((t) => t.id !== (p.transaction?.id ?? p.deleteId));
@@ -5506,6 +5525,9 @@ export class DemoLedgerBackend implements LedgerApi {
       matchAllOutflows: Boolean(input.matchAllOutflows),
       cadence: cleanCadence,
       target: formatExactDecimal(targetRes.value),
+      ...(input.autoAllocateRules?.length && {
+        autoAllocateRules: input.autoAllocateRules.map((r) => ({ ...r })),
+      }),
       archived,
       ...(archivedAtRaw !== null ? { archivedAt: archivedAtRaw } : {}),
     };

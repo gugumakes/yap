@@ -519,6 +519,7 @@ pub struct AutocompleteCatalogDto {
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSummaryDto {
     pub has_budget_resolutions: bool,
+    pub has_auto_allocate_rules: bool,
     pub workspace_path: String,
     pub display_currency: String,
     pub snapshot_version: u64,
@@ -777,6 +778,9 @@ pub struct CurrencyBudgetPoolDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetEnvelopeEvaluationDto {
+    pub auto_allocate_rules: Vec<ledger_core::AutoAllocateRule>,
+    pub auto_allocations: Vec<ledger_core::AutoAllocation>,
+    pub auto_allocation_shortfall: WireDecimal,
     pub reserved: WireDecimal,
     pub true_balances: Vec<ledger_core::budget::TrueBalance>,
     pub confirmed_spent: WireDecimal,

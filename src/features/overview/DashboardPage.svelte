@@ -1,5 +1,11 @@
 <script lang="ts">
-  import type { DashboardMonthPointDto, FxHistoryDto, ValuedTotalDto } from '../../api/types';
+  import type {
+    BudgetEnvelopeEvaluationDto,
+    DashboardMonthPointDto,
+    FxHistoryDto,
+    ValuedTotalDto,
+  } from '../../api/types';
+  import { autoAllocationNotice, fmt } from '../budgets/budgetSeries';
   import Icon from '../../lib/components/Icon.svelte';
   import CashflowComboChart from '../../lib/charts/CashflowComboChart.svelte';
   import { formatAxisTick } from '../../lib/chart';
@@ -291,8 +297,40 @@
     });
   });
 
-  const hasAttention = $derived(
-    Boolean(ov && (ov.pendingTxCount > 0 || ov.failedAssertions.length > 0)),
+  let budgetNotices = $state.raw<
+    { env: BudgetEnvelopeEvaluationDto; label: string; amount: string }[]
+  >([]);
+  let budgetAuditError = $state(false);
+  // Follow the displayed dashboard cutoff without changing the Budgets page's own date.
+  $effect(() => {
+    const date = ov?.asOfDate;
+    const version = ledger.summary?.snapshotVersion;
+    budgetNotices = [];
+    budgetAuditError = false;
+    if (!date || !ledger.summary?.hasAutoAllocateRules) return;
+    let current = true;
+    void ledger.api
+      .getBudgetOverview({ asOfDate: date })
+      .then((snapshot) => {
+        if (!current || snapshot.snapshotVersion !== version || snapshot.asOfDate !== date) return;
+        budgetNotices = snapshot.envelopes.flatMap((env) => {
+          if (env.archived && (!env.archivedAt || env.archivedAt <= date)) return [];
+          const notice = autoAllocationNotice(env);
+          return notice ? [{ env, ...notice }] : [];
+        });
+      })
+      .catch(() => {
+        if (current) budgetAuditError = true;
+      });
+    return () => {
+      current = false;
+    };
+  });
+  const attentionCount = $derived(
+    (ov?.pendingTxCount ? 1 : 0) +
+      (ov?.failedAssertions.length ?? 0) +
+      budgetNotices.length +
+      Number(budgetAuditError),
   );
   const hasFxSection = $derived(
     Boolean(ov && (ov.fxQuotes.length > 0 || ov.fxCoverageStatus !== 'complete')),
@@ -975,8 +1013,7 @@
             </div>
           {/if}
 
-          {#if hasAttention}
-            {@const attentionCount = (ov.pendingTxCount > 0 ? 1 : 0) + ov.failedAssertions.length}
+          {#if attentionCount > 0}
             <div class="pt-1">
               <div
                 data-testid="dashboard-audit-stamps"
@@ -1043,6 +1080,31 @@
                     </button>
                   {/if}
 
+                  {#if budgetAuditError}
+                    <p class="py-2 text-note text-warning" role="alert">
+                      Could not check automatic funding.
+                    </p>
+                  {/if}
+                  {#each budgetNotices as { env, label, amount } (env.id)}
+                    <button
+                      type="button"
+                      data-testid={'dashboard-auto-allocate-' + env.id}
+                      onclick={() => void ledger.reviewBudgetEnvelope(env, ov!.asOfDate)}
+                      class="group flex w-full flex-col gap-0.5 rounded-[1.5px] px-1 py-2 text-left text-note text-ink hover:bg-surface-hover/55"
+                    >
+                      <span
+                        class="flex w-full flex-wrap items-center justify-between gap-x-2 font-bold"
+                      >
+                        <span>{label}</span>
+                        <span class="num text-warning group-hover:underline"
+                          >{fmt(amount, env.currency)} {env.currency}</span
+                        >
+                      </span>
+                      <span class="max-w-full truncate text-ink-muted">
+                        {env.project ?? 'General'} / {env.name} · {ov.asOfDate}
+                      </span>
+                    </button>
+                  {/each}
                   {#each ov.failedAssertions as a (a.id)}
                     <button
                       type="button"

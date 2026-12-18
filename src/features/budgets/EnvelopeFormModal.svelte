@@ -19,6 +19,7 @@
   import {
     isValidPersistedIsoDate,
     MAX_CADENCE_COUNTS,
+    periodicIndexAndBounds,
     resolveTotalCadenceBounds,
   } from '../../lib/ledger/budget';
   import type { FuzzyItem } from '../../lib/fuzzy';
@@ -37,6 +38,7 @@
     accounts,
     currencies,
     asOfDate,
+    budgetStartDate = null,
     onClose,
   }: {
     initial?: BudgetEnvelopeEvaluationDto | null;
@@ -52,6 +54,7 @@
     accounts: readonly AutocompleteAccountItem[];
     currencies: readonly string[];
     asOfDate: IsoDate;
+    budgetStartDate?: IsoDate | null;
     onClose: () => void;
   } = $props();
 
@@ -102,6 +105,25 @@
   );
   let target = $state<string>(untrack(() => initial?.target ?? '0.00'));
   let archived = $state<boolean>(untrack(() => initial?.archived ?? false));
+  const rules = $derived(initial?.autoAllocateRules ?? []);
+  const autoFrom = $derived.by(() => {
+    if (cadenceKind === 'total') return null;
+    const count = Number(cadenceCount);
+    const anchor = cadenceAnchor.trim();
+    if (
+      !Number.isInteger(count) ||
+      count < 1 ||
+      count > MAX_CADENCE_COUNTS[cadenceKind] ||
+      !isValidPersistedIsoDate(anchor)
+    )
+      return null;
+    const period = periodicIndexAndBounds({ kind: cadenceKind, count, anchor }, asOfDate);
+    const projectStart = projects.find((p) => p.name === projectValue)?.startDate;
+    return [period?.start ?? '', anchor, budgetStartDate ?? '', projectStart ?? ''].sort().at(-1)!;
+  });
+  const priorRule = $derived(rules.filter((rule) => autoFrom && rule.from <= autoFrom).at(-1));
+  let autoChoice = $state<boolean | null>(null);
+  const autoEnabled = $derived(autoChoice ?? priorRule?.target != null);
 
   let error = $state<string | null>(null);
   let saving = $state(false);
@@ -263,6 +285,19 @@
       cadence = { kind: cadenceKind, count: countNum, anchor: anc };
     }
 
+    const normalizedTarget = formatExactDecimal(parsedTarget.value);
+    // Preserve both past and scheduled versions on unrelated edits.
+    let autoAllocateRules = cadence.kind === 'total' ? [] : rules;
+    if (
+      autoFrom &&
+      (autoEnabled !== (priorRule?.target != null) ||
+        (autoEnabled && normalizedTarget !== initial?.target))
+    ) {
+      autoAllocateRules = [
+        ...rules.filter((rule) => rule.from !== autoFrom),
+        { from: autoFrom, target: autoEnabled ? normalizedTarget : null },
+      ].sort((a, b) => a.from.localeCompare(b.from));
+    }
     saving = true;
     try {
       const ok = await ledger.upsertBudgetEnvelope({
@@ -273,7 +308,8 @@
         categories: finalCategories,
         matchAllOutflows,
         cadence,
-        target: formatExactDecimal(parsedTarget.value),
+        target: normalizedTarget,
+        autoAllocateRules,
         archived,
         archivedAt: archived ? (initial?.archivedAt ?? asOfDate) : null,
       });
@@ -422,7 +458,36 @@
       </div>
       <p class="min-[431px]:ml-[94px] text-[12px] text-ink-muted">
         Unused funds carry into Assigned. Unfunded spending carries into Spent.
-      </p>{:else}<div
+      </p>
+      <div class="min-[431px]:ml-[94px] border-t border-dashed border-border pt-2">
+        <label class="flex cursor-pointer items-center gap-2 font-bold text-ink">
+          <input
+            type="checkbox"
+            checked={autoEnabled}
+            onchange={(e) => (autoChoice = e.currentTarget.checked)}
+            data-testid="envelope-auto-allocate"
+          />
+          Autoallocate
+        </label>
+        <p class="mt-1 text-[12px] text-ink-secondary">
+          Fill to target once per period from available funds. Manual adjustments apply afterward.
+        </p>
+        {#if autoFrom && (autoEnabled || priorRule?.target != null)}
+          <p class="num mt-1 text-[12px] text-ink" data-testid="auto-allocate-effective">
+            {autoEnabled ? 'Applies' : 'Stops'} from {autoFrom}
+            {#if autoEnabled && priorRule?.target != null && target === initial?.target && priorRule.target !== target}
+              · Saved rule {priorRule.target} {currency}
+            {/if}
+          </p>
+        {/if}
+      </div>
+    {:else}
+      {#if rules.length}
+        <p class="text-warning min-[431px]:ml-[94px] text-[12px]" role="alert">
+          Switching to Total removes all Autoallocate rules and recalculates past funding.
+        </p>
+      {/if}
+      <div
         class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
       >
         <label class="text-[12px] font-bold text-ink-secondary" for="env-total-start">Start</label
