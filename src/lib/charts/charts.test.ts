@@ -195,8 +195,18 @@ describe('Paper-and-ink SVG chart components (Svelte 5 + happy-dom)', () => {
 
     const buttons = svg.querySelectorAll<SVGGElement>('g[role="button"]');
     expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button.getAttribute('tabindex')).toBe('0');
+      expect(button.getAttribute('aria-label')).toContain(button.dataset.monthBar);
+      expect(button.querySelector('rect[fill="var(--semantic-positive)"]')).toBeTruthy();
+      const texture = button.querySelector('rect[fill^="url(#"]')!.getAttribute('fill')!;
+      expect(svg.querySelector(`pattern[id="${texture.slice(5, -1)}"]`)).toBeTruthy();
+    }
+    for (const key of ['Enter', ' ', 'Escape']) {
+      buttons[0]!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    }
     buttons[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(selected).toEqual(['2026-11']);
+    expect(selected).toEqual(['2026-10', '2026-10', '2026-11']);
   });
 
   test('SankeyChart lays out conservation DAG and drills into clicked account node', async () => {

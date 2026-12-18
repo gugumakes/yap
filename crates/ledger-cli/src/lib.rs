@@ -670,6 +670,31 @@ mod tests {
     }
 
     #[test]
+    fn check_and_balances_read_without_locking_or_migrating_journals() {
+        let dir = make_sample_workspace();
+        let _writer = WorkspaceManager::open(dir.path()).unwrap();
+        let canonical = dir.path().join("journals/2026-05.toml");
+        let misplaced = dir.path().join("journals/2026-04.toml");
+        std::fs::rename(&canonical, &misplaced).unwrap();
+        let original = std::fs::read(&misplaced).unwrap();
+
+        let report = run_check(dir.path(), false).unwrap();
+        assert_eq!(report.transaction_count, 1);
+        let balances = run_balances(
+            dir.path(),
+            Some("2026-05-31"),
+            Some("Liabilities:Card:Chase"),
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(balances.rows[0].balances["USD"].0, "-120.50");
+        assert_eq!(std::fs::read(misplaced).unwrap(), original);
+        assert!(!canonical.exists());
+    }
+
+    #[test]
     fn cli_check_passes_valid_and_detects_sync_conflict() {
         let dir = make_sample_workspace();
         let report = run_check(dir.path(), false).unwrap();

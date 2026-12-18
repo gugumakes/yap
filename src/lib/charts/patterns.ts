@@ -1,11 +1,3 @@
-/**
- * Paper-and-Ink Plotter Palette & Per-Instance SVG Pattern Definitions.
- *
- * Strictly derives all visual encodings from the 5 accounting ink semantic tokens in DESIGN.md
- * (carbon ink, pine green, ochre warning, carbon-copy blue, vermilion, pencil gray) and attaches
- * a unique per-chart instance prefix to every `<pattern id="...">` to avoid DOM ID collisions.
- */
-
 let nextPatternInstanceSeq = 1;
 
 export function nextChartUid(prefix = 'chart'): string {

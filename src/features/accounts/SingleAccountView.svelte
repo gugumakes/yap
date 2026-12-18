@@ -611,6 +611,7 @@
                         void ledger.removeBalanceAssertion(bal.id);
                       }}
                       class="rounded-[2px] p-0.5 text-ink-muted opacity-0 hover:text-negative group-hover:opacity-100"
+                      aria-label="Delete balance assertion"
                       title="Delete balance assertion"
                     >
                       <Icon name="trash" size={11.5} />

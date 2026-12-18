@@ -99,6 +99,7 @@
             onAssertAccount(node.name);
           }}
           class="hidden h-4 w-4 shrink-0 items-center justify-center rounded-[1.5px] text-ink-muted hover:bg-surface-subtle hover:text-accent group-hover:flex"
+          aria-label="Add End-of-Day Balance Assertion for {node.name}"
           title="Add End-of-Day Balance Assertion for {node.name}"
         >
           <Icon name="scale" size={11} />
