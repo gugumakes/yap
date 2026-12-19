@@ -39,6 +39,33 @@ function getComboboxOptions(input: HTMLInputElement): HTMLButtonElement[] {
   return [...listbox.querySelectorAll<HTMLButtonElement>('button[role="option"]')];
 }
 
+function filterInput(target: HTMLElement, field: string) {
+  const label = field === 'Tag filter scope' ? field : `Filter by ${field}`;
+  return target.querySelector<HTMLInputElement>(`input[role="combobox"][aria-label="${label}"]`)!;
+}
+
+function searchFilter(input: HTMLInputElement, query: string) {
+  input.focus();
+  input.value = query;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+}
+
+function pressFilterKey(input: HTMLInputElement, key: string, isComposing = false) {
+  input.dispatchEvent(
+    new KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true }),
+  );
+  flushSync();
+}
+
+function pickFilter(input: HTMLInputElement, value: string) {
+  input.click();
+  flushSync();
+  const option = getComboboxOptions(input).find((button) => button.value === value)!;
+  option.click();
+  flushSync();
+}
+
 function mountTarget(): HTMLDivElement {
   const el = document.createElement('div');
   document.body.appendChild(el);
@@ -565,7 +592,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     // Suggestion dropdown should offer #materials for the caret token "mat" (portaled via @floating-ui/dom)
     const option = getComboboxOptions(tagInput)[0]!;
     expect(option?.textContent).toContain('#materials');
-    option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    option.click();
     flushSync();
     expect(tagInput.value).toBe('materials, daily');
     expect(getComboboxOptions(tagInput).length).toBe(0);
@@ -598,6 +625,110 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(ledger.filter.search).toBeNull();
   });
 
+  test('FilterBar commits only picked fuzzy matches and keeps Escape local even with no results', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.resetFilter();
+    await ledger.setFilter({ status: 'cleared' });
+    flushSync();
+
+    const account = filterInput(target, 'Account');
+    searchFilter(account, 'bKcMb');
+    expect(getComboboxOptions(account)[0]?.value).toBe('Assets:Bank:CMB');
+    expect(ledger.filter.accountPrefix).toBeNull();
+    pressFilterKey(account, 'Enter', true);
+    expect(ledger.filter.accountPrefix).toBeNull();
+    pressFilterKey(account, 'Enter');
+    expect(ledger.filter.accountPrefix).toBe('Assets:Bank:CMB');
+
+    searchFilter(account, 'missing account');
+    expect(getComboboxOptions(account)).toHaveLength(0);
+    pressFilterKey(account, 'Enter');
+    pressFilterKey(account, 'Escape');
+    expect(account.getAttribute('aria-expanded')).toBe('false');
+    expect(account.value).toBe('Assets:Bank:CMB');
+    expect(ledger.filter.status).toBe('cleared');
+
+    searchFilter(account, 'Dining');
+    account.blur();
+    flushSync();
+    expect(account.value).toBe('Assets:Bank:CMB');
+    expect(ledger.filter.accountPrefix).toBe('Assets:Bank:CMB');
+
+    const kind = filterInput(target, 'Kind');
+    kind.focus();
+    pressFilterKey(kind, 'ArrowUp');
+    expect(kind.getAttribute('aria-activedescendant')).toBe(getComboboxOptions(kind).at(-1)!.id);
+    pressFilterKey(kind, 'Enter');
+    expect(ledger.filter.kind).toBe('exchange');
+
+    const project = filterInput(target, 'Project');
+    searchFilter(project, 'draft');
+    await ledger.resetFilter();
+    flushSync();
+    expect(project.value).toBe('');
+    expect(project.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  test('FilterBar preserves a draft across a global search refresh and ignores right-click', async () => {
+    await ledger.init();
+    await ledger.resetFilter();
+    const target = mountTarget();
+    mountedApps.push(mount(FilterBar, { target }));
+    flushSync();
+
+    const payee = filterInput(target, 'Payee');
+    searchFilter(payee, 'sh');
+    await ledger.setFilter({ search: 'd' });
+    flushSync();
+    expect(payee.value).toBe('sh');
+    expect(payee.getAttribute('aria-expanded')).toBe('true');
+    const option = getComboboxOptions(payee).find((item) => item.value === 'Sushi Dai')!;
+    option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }));
+    flushSync();
+    expect(ledger.filter.payee).toBeNull();
+    option.click();
+    flushSync();
+    expect(ledger.filter.payee).toBe('Sushi Dai');
+    await ledger.resetFilter();
+  });
+
+  test('FilterBar uses raw project, payee and tag values behind labels and resets scope when clearing a tag', async () => {
+    await ledger.init();
+    await ledger.resetFilter();
+    const target = mountTarget();
+    mountedApps.push(mount(FilterBar, { target }));
+    flushSync();
+
+    const project = filterInput(target, 'Project');
+    searchFilter(project, 'tkatrp');
+    pressFilterKey(project, 'Enter');
+    expect(ledger.filter.project).toBe('Tokyo Autumn Trip');
+
+    const payee = filterInput(target, 'Payee');
+    searchFilter(payee, '@shdi');
+    expect(getComboboxOptions(payee)[0]?.textContent?.trim()).toBe('@Sushi Dai');
+    pressFilterKey(payee, 'Enter');
+    expect(ledger.filter.payee).toBe('Sushi Dai');
+
+    const tag = filterInput(target, 'Tag');
+    searchFilter(tag, '#dai');
+    pressFilterKey(tag, 'Enter');
+    expect(ledger.filter.tag).toBe('daily');
+    expect(tag.value).toBe('#daily');
+    const scope = filterInput(target, 'Tag filter scope');
+    searchFilter(scope, 'pstng');
+    pressFilterKey(scope, 'Enter');
+    expect(ledger.filter.tagScope).toBe('posting');
+
+    pickFilter(tag, '');
+    expect(ledger.filter.tag).toBeNull();
+    expect(ledger.filter.tagScope).toBe('effective');
+    expect(filterInput(target, 'Tag filter scope')).toBeNull();
+    await ledger.resetFilter();
+  });
+
   test('register filter choices follow the cutoff and the other active filters across FilterBar and AccountsPage', async () => {
     await ledger.init();
     await ledger.setRegisterViewPref('days');
@@ -605,15 +736,18 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     await ledger.resetFilter();
     const target = mountTarget();
     mountedApps.push(mount(FilterBar, { target }), mount(AccountsPage, { target }));
-    const options = (field: string) =>
-      [
-        ...target.querySelectorAll<HTMLOptionElement>(
-          `select[aria-label="Filter by ${field}"] option`,
-        ),
-      ]
-        .filter((option) => option.value && !option.disabled)
+    const options = (field: string) => {
+      const input = filterInput(target, field);
+      input.focus();
+      flushSync();
+      const values = getComboboxOptions(input)
         .map((option) => option.value)
+        .filter(Boolean)
         .sort();
+      input.blur();
+      flushSync();
+      return values;
+    };
     const cutoff = '2026-10-15';
     try {
       await ledger.setFilter({ dateFrom: '2026-11-01', dateTo: '2026-11-30' });
@@ -648,6 +782,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       flushSync();
       expect(options('Tag')).toEqual([]);
       expect(options('Payee')).toEqual([]);
+      expect(filterInput(target, 'Payee').value).toBe('Sushi Dai (no matches)');
+      expect(filterInput(target, 'Tag').value).toBe('daily (no matches)');
       expect(options('Project')).toEqual(['Tokyo Autumn Trip']);
       // Selecting an account in FilterBar switches AccountsPage directly to SingleAccountView
       expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
@@ -2320,12 +2456,10 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
         flushSync();
       };
 
-      const accountSelect = () =>
-        target.querySelector<HTMLSelectElement>('select[aria-label="Filter by Account"]')!;
+      const accountSelect = () => filterInput(target, 'Account');
 
       // 1. Select an account in FilterBar while on Dashboard, then navigate to Accounts -> directly opens SingleAccountView (no account tree)
-      accountSelect().value = 'Assets:Bank:CMB';
-      accountSelect().dispatchEvent(new Event('change', { bubbles: true }));
+      pickFilter(accountSelect(), 'Assets:Bank:CMB');
       await flushAsync();
       expect(ledger.refreshError).toBeNull();
       expect(ledger.filter.accountPrefix).toBe('Assets:Bank:CMB');
@@ -2347,8 +2481,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       ).toBe('Assets:Bank:CMB');
 
       // 2. Changing the FilterBar account switches SingleAccountView directly to the newly selected account
-      accountSelect().value = 'Expenses:Food:Dining';
-      accountSelect().dispatchEvent(new Event('change', { bubbles: true }));
+      pickFilter(accountSelect(), 'Expenses:Food:Dining');
       await flushAsync();
       expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
       expect(
@@ -2371,8 +2504,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       ).toBe('Expenses:Food');
 
       // 4. Clearing the FilterBar account returns to the Account Tree
-      accountSelect().value = '';
-      accountSelect().dispatchEvent(new Event('change', { bubbles: true }));
+      pickFilter(accountSelect(), '');
       await flushAsync();
       expect(ledger.filter.accountPrefix).toBeNull();
       expect(target.querySelector('[data-testid="single-account-view"]')).toBeNull();
@@ -2393,19 +2525,15 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       // 6. Applying additional filters on the FilterBar after selecting a specific account filters SingleAccountView while keeping the account selected
       const totalCmbRows = ledger.registerTotalCount;
       expect(totalCmbRows).toBeGreaterThan(0);
-      const statusSelect = target.querySelector<HTMLSelectElement>(
-        'select[aria-label="Filter by Status"]',
-      )!;
-      statusSelect.value = 'pending';
-      statusSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      const statusSelect = filterInput(target, 'Status');
+      pickFilter(statusSelect, 'pending');
       await flushAsync();
       expect(ledger.refreshError).toBeNull();
       expect(ledger.filter.accountPrefix).toBe('Assets:Bank:CMB');
       expect(ledger.filter.status).toBe('pending');
       expect(ledger.registerTotalCount).toBeLessThan(totalCmbRows);
 
-      statusSelect.value = '';
-      statusSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      pickFilter(statusSelect, '');
       await flushAsync();
       expect(ledger.registerTotalCount).toBe(totalCmbRows);
 
@@ -2825,8 +2953,8 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
         bubbles: true,
         cancelable: true,
       });
-      // Keep this gesture on the same clock as the 5000/5040 ms boundary events below.
-      Object.defineProperty(verticalHeadroomWheel, 'timeStamp', { value: 4500 });
+      // Keep both gestures on the same clock, with an idle gap before the boundary hit.
+      Object.defineProperty(verticalHeadroomWheel, 'timeStamp', { value: 4000 });
       firstColBody.dispatchEvent(verticalHeadroomWheel);
       expect(verticalHeadroomWheel.defaultPrevented).toBe(false);
       expect(scroller.scrollLeft).toBe(90);
