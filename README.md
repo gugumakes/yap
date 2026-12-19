@@ -12,14 +12,14 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 
 - **Transaction entry.** Create and edit transactions in a form with one row per posting. Split a payment across accounts or currencies and check that the entries balance in each currency.
 - **Installments, repeats, and refunds.** Split a purchase into dated installments with optional interest, generate a series of rent payments, or record a full or partial refund linked to the original purchase.
-- **Multi-currency budgets.** Assign funds by currency, split foreign payments across envelopes, and preview how settlements and refunds change your reserves.
+- **Multi-currency budgets.** Fund recurring envelopes automatically at each period opening, adjust allocations by hand, and review shortfalls on the dashboard. Split foreign payments across envelopes and preview how settlements and refunds change your reserves.
 - **Fast register queries.** Combine account, project, tag, payee, and date filters. For example, you can find all payments to one hotel during a particular trip. Amounts retain their original currency, and balances can be valued in your display currency as of a chosen date.
 - **Vim-style shortcuts.** Press `/` to search, `j` or `k` to move through the register, and `e` to edit the selected transaction. Press `?` for the full list.
 - **Local storage.** Read, edit, and search your ledger offline. Open a monthly journal in a text editor or copy the workspace folder to back it up. An optional exchange-rate update sends the display currency code to a quote service. Transaction details stay local.
 
 ## Budget upgrades
 
-Back up the whole workspace before upgrading. YAP rejects the old `rollover` field and has no automatic budget migration. Keep settlement files with the ledger to preserve splits and refund history. To downgrade, save a copy of the current workspace and restore the complete pre-upgrade backup.
+Back up the whole workspace before upgrading. YAP rejects the old `rollover` field and has no automatic budget migration. Automatic funding is off for existing envelopes without `auto_allocate_rules`. Keep settlement files with the ledger to preserve splits and refund history. To downgrade, save a copy of the current workspace and restore the complete pre-upgrade backup.
 
 ## Running from source
 

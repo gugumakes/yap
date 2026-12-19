@@ -23,8 +23,8 @@ pub mod model;
 pub use budget::{
     cadence_period_at, evaluate_budgets, evaluate_budgets_with_overrides,
     evaluate_project_close_sweep_snapshot, is_valid_persisted_date, periodic_index_and_bounds,
-    resolve_total_cadence_bounds, BudgetCadence, BudgetSnapshot, CurrencyBudgetPool,
-    EnvelopeEvaluation, ProjectBudgetCurrencySummary, ProjectBudgetEvaluation,
+    resolve_total_cadence_bounds, AutoAllocateRule, AutoAllocation, BudgetCadence, BudgetSnapshot,
+    CurrencyBudgetPool, EnvelopeEvaluation, ProjectBudgetCurrencySummary, ProjectBudgetEvaluation,
     RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap, UnbudgetedOutflowItem,
     MAX_CADENCE_DAYS, MAX_CADENCE_MONTHS, MAX_CADENCE_WEEKS, MAX_CADENCE_YEARS, MAX_PERSISTED_YEAR,
     MIN_PERSISTED_YEAR,

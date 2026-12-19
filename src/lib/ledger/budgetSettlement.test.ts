@@ -185,6 +185,40 @@ test('a known AUD payment settles on the transaction date and only the net CNY b
   }
 });
 
+test('same-day foreign settlement frees target reserves before other envelopes autoallocate', async () => {
+  const { evaluate, envelopes, allocations } = await setupCase({
+    ...fixture.cases[0]!,
+    direct: '0',
+  });
+  allocations.length = 0;
+  const first = envelopes[0]!;
+  first.autoAllocateRules = [{ from: '2026-01-01', target: '200' }];
+  envelopes.push({
+    ...first,
+    id: 8,
+    name: 'Travel',
+    categories: [],
+    cadence: { kind: 'months', count: 1, anchor: '2026-01-03' },
+  });
+  const jan = evaluate('2026-01-03');
+  expect(jan.envelopes[0]).toMatchObject({
+    reserved: '160',
+    trueBalances: [
+      { currency: 'CNY', assigned: '160', spent: '0', available: '160' },
+      { currency: 'AUD', assigned: '10', spent: '10', available: '0' },
+    ],
+  });
+  expect(jan.envelopes[1]).toMatchObject({
+    autoAllocations: [{ date: '2026-01-03', amount: '40' }],
+    autoAllocationShortfall: '160',
+  });
+  expect(jan.pools.map((p) => p.readyToAssign)).toEqual(['90', '0']);
+  expect(evaluate('2026-02-01').envelopes[0]).toMatchObject({
+    carryoverIn: '160',
+    autoAllocationShortfall: '40',
+  });
+});
+
 test('a positive periodic target caps spending without changing reserves or the funding gap', async () => {
   for (const [target, direct, available, reserved, underfunded] of [
     ['200', '100', '60', '60', '0'],

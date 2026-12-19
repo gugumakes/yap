@@ -6,9 +6,9 @@ use std::path::Path;
 
 use chrono::NaiveDate;
 use ledger_core::budget::{
-    is_valid_persisted_date, BudgetCadence, RawBudgetAllocation, RawBudgetEnvelope,
-    RawProjectBudgetCap, MAX_CADENCE_DAYS, MAX_CADENCE_MONTHS, MAX_CADENCE_WEEKS,
-    MAX_CADENCE_YEARS,
+    is_valid_persisted_date, AutoAllocateRule, BudgetCadence, RawBudgetAllocation,
+    RawBudgetEnvelope, RawProjectBudgetCap, MAX_CADENCE_DAYS, MAX_CADENCE_MONTHS,
+    MAX_CADENCE_WEEKS, MAX_CADENCE_YEARS,
 };
 use ledger_core::decimal::{ExactDecimal, PostingAmount};
 use ledger_core::id::{EntityId, MAX_SAFE_JS_INT};
@@ -331,6 +331,11 @@ pub fn validate_budget_envelope_for_codec(
         file,
         &format!("envelope[{}].currency", env.id),
     )?;
+    env.validate_auto_allocate_rules()
+        .map_err(|message| WorkspaceError::SchemaValidation {
+            file: file.to_string(),
+            message: format!("envelope[{}]: {message}", env.id),
+        })?;
     if env.target.is_negative() {
         return Err(WorkspaceError::SchemaValidation {
             file: file.to_string(),
@@ -1403,11 +1408,28 @@ pub fn parse_budget_envelopes_file(content: &str) -> WorkspaceResult<BudgetEnvel
                 "target",
                 "archived",
                 "archived_at",
+                "auto_allocate_rules",
             ],
             BUDGET_ENVELOPES_TOML,
             &ctx,
         )?;
+        let mut auto_allocate_rules = Vec::new();
+        for (idx, rule) in opt_table_array(tbl, "auto_allocate_rules", BUDGET_ENVELOPES_TOML)?
+            .into_iter()
+            .enumerate()
+        {
+            let rule_ctx = format!("{ctx}.auto_allocate_rules[{idx}]");
+            reject_unknown_keys(rule, &["from", "target"], BUDGET_ENVELOPES_TOML, &rule_ctx)?;
+            auto_allocate_rules.push(AutoAllocateRule {
+                from: req_date(rule, "from", BUDGET_ENVELOPES_TOML, &rule_ctx)?,
+                target: rule
+                    .get("target")
+                    .map(|_| req_exact_decimal(rule, "target", BUDGET_ENVELOPES_TOML, &rule_ctx))
+                    .transpose()?,
+            });
+        }
         let env = RawBudgetEnvelope {
+            auto_allocate_rules,
             id: req_entity_id(tbl, "id", BUDGET_ENVELOPES_TOML, &ctx)?,
             name: req_str(tbl, "name", BUDGET_ENVELOPES_TOML, &ctx)?,
             project: opt_str(tbl, "project", BUDGET_ENVELOPES_TOML, &ctx)?,
@@ -1897,6 +1919,13 @@ pub(crate) fn format_budget_envelopes_slices(
             out.push_str("archived = true\n");
             if let Some(ad) = env.archived_at {
                 let _ = writeln!(out, "archived_at = {}", format_toml_date(ad));
+            }
+        }
+        for rule in &env.auto_allocate_rules {
+            out.push_str("\n[[envelope.auto_allocate_rules]]\n");
+            let _ = writeln!(out, "from = {}", format_toml_date(rule.from));
+            if let Some(target) = rule.target {
+                let _ = writeln!(out, "target = {}", escape_toml_str(&target.to_string()));
             }
         }
     }

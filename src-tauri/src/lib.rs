@@ -3599,6 +3599,7 @@ mod tests {
         )
         .unwrap();
 
+        assert!(!commands::workspace_summary(&state.manager).has_auto_allocate_rules);
         let food_env_id = commands::upsert_budget_envelope_in_state(
             &state,
             state.manager.version(),
@@ -3615,6 +3616,16 @@ mod tests {
                 },
                 target: dec("2000.00"),
                 archived: false,
+                auto_allocate_rules: vec![
+                    ledger_core::AutoAllocateRule {
+                        from: d(2026, 6, 1),
+                        target: Some(dec("3000.00")),
+                    },
+                    ledger_core::AutoAllocateRule {
+                        from: d(2026, 7, 1),
+                        target: None,
+                    },
+                ],
                 archived_at: None,
             },
         )
@@ -3638,6 +3649,7 @@ mod tests {
                 },
                 target: dec("8000.00"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             },
         )
@@ -3759,6 +3771,46 @@ mod tests {
                 .0,
             "2500.00"
         );
+
+        assert!(commands::workspace_summary(&state.manager).has_auto_allocate_rules);
+        let june = commands::budget_overview_with_cache(
+            &state.manager,
+            Some("2026-06-01".into()),
+            Some(&state.dashboard_cache),
+        )
+        .unwrap();
+        let food = june.envelopes.iter().find(|e| e.id == food_env_id).unwrap();
+        let wire = serde_json::to_value(food).unwrap();
+        assert_eq!(wire["autoAllocateRules"][0]["target"], "3000.00");
+        assert!(wire["autoAllocateRules"][1]["target"].is_null());
+        assert_eq!(wire["autoAllocations"][0]["date"], "2026-06-01");
+        assert_eq!(wire["autoAllocations"][0]["amount"], "1000.00");
+        assert_eq!(wire["autoAllocationShortfall"], "0");
+
+        let preview = |count: u32| {
+            let input = serde_json::from_value(serde_json::json!({
+                "kind": "envelope",
+                "asOfDate": "2026-06-01",
+                "expectedVersion": state.manager.version(),
+                "payload": { "envelope": {
+                    "id": null, "name": "Preview", "currency": "CNY", "target": "9000",
+                    "cadence": { "kind": "months", "count": count, "anchor": "2026-06-01" },
+                    "autoAllocateRules": [{ "from": "2026-06-01", "target": "9000" }]
+                } }
+            }))
+            .unwrap();
+            commands::preview_budget_impact_in_state(&state, input)
+        };
+        assert!(preview(0).is_err());
+        let candidate = preview(1).unwrap();
+        let new_env = candidate
+            .after
+            .envelopes
+            .iter()
+            .find(|e| e.name == "Preview")
+            .unwrap();
+        assert!(new_env.id > food_env_id);
+        assert_eq!(new_env.reserved.0, "4000.00");
 
         // 5. Query allocations sorted descending by (date, id) + filtered by project / generalOnly
         let all_allocs = commands::budget_allocations(&state.manager, None).unwrap();

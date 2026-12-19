@@ -53,6 +53,47 @@ export const positive = (v: string) => (isNegativeWire(v) ? '0' : v);
 export const maxAmount = (a: string, b: string) => (isNegativeWire(sub(a, b)) ? b : a);
 export const byDate = (a: Movement, b: Movement) => a.date.localeCompare(b.date);
 
+export function autoAllocationNotice(env: BudgetEnvelopeEvaluationDto) {
+  if (!env.autoAllocateRules?.length) return null;
+  if (isNegativeWire(env.periodAssigned))
+    return { label: 'Negative assigned', amount: env.periodAssigned };
+  if (!isZeroWire(env.autoAllocationShortfall ?? '0'))
+    return { label: 'Autoallocate shortfall', amount: env.autoAllocationShortfall! };
+  return null;
+}
+
+function automaticMovements(
+  env: BudgetEnvelopeEvaluationDto,
+  from: string,
+  to: string,
+): Movement[] {
+  return (env.autoAllocations ?? [])
+    .filter((grant) => grant.date >= from && grant.date <= to)
+    .map(({ date, amount }) => ({ date, amount, series: 1, name: 'Autoallocate' }));
+}
+
+// Only request the displayed forecast horizon. An unbounded history query
+// would also replay every daily rule through year 9999.
+export async function projectedAllocations(
+  api: LedgerApi,
+  overview: BudgetOverviewDto,
+  envelopeId: number,
+  through: string,
+): Promise<Movement[]> {
+  if (through <= overview.asOfDate) return [];
+  const projection = await api.getBudgetOverview({ asOfDate: through });
+  const env = projection.envelopes.find((e) => e.id === envelopeId);
+  if (
+    !env ||
+    projection.snapshotVersion !== overview.snapshotVersion ||
+    projection.asOfDate !== through
+  )
+    throw Error('Refresh the budget to see the latest projections.');
+  return automaticMovements(env, overview.asOfDate, through).filter(
+    (e) => e.date > overview.asOfDate,
+  );
+}
+
 // Use exact ledger decimals until mapping the finished series onto screen coordinates.
 export function buildSeries(
   events: readonly Movement[],
@@ -183,6 +224,12 @@ export async function loadCashFlow(
     changes.set(id, list);
   }
   for (const p of overview.pools) rows.set(p.currency, []);
+  for (const env of overview.envelopes) {
+    for (const event of automaticMovements(env, from, asOf)) {
+      record(env.id, event);
+      rows.get(env.currency)?.push({ ...event, name: 'Autoallocate · ' + env.name });
+    }
+  }
   const filter = { ...EMPTY_REGISTER_FILTER, dateFrom: from, dateTo: to };
   const allocations = await api.getBudgetAllocations({ dateFrom: from, dateTo: asOf });
   for (const a of allocations) {
@@ -272,7 +319,7 @@ export async function loadEnvelopeSeries(
       .sort()
       .at(-1) ?? '0001-01-01';
   const to = (allPeriods ? null : env.periodEnd) ?? '9999-12-31';
-  const events: Movement[] = [];
+  const events = automaticMovements(env, from, asOf < to ? asOf : to);
   if (from > to) return events;
   const allocations = await api.getBudgetAllocations({
     envelopeId: env.id,

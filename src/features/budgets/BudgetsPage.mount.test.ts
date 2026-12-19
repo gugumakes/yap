@@ -1890,3 +1890,76 @@ test('period navigation, calendar, targets and overviews stay local to the recur
   expect(ledger.budgetAsOfDate).toBe('2026-11-15');
   expect(detail.querySelector('h1')!.textContent).toBe('Food & Dining');
 });
+
+test('Autoallocate edits are dated, virtual and reviewable from the dashboard cutoff', async () => {
+  await ledger.init();
+  const originalFilter = { ...ledger.filter };
+  const originalBudgetDate = ledger.budgetAsOfDate;
+  const date = '2026-11-15';
+  await ledger.setFilter({ dateTo: date });
+  await ledger.setBudgetAsOfDate(date);
+  await ledger.navigate('budgets');
+  const target = mountTarget();
+  mountedApps.push(mount(App, { target }));
+  await flushAsync();
+  const button = (id: string) =>
+    document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+  const fill = (id: string, value: string) => {
+    const input = document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  try {
+    ledger.selectedBudgetCurrency = 'CNY';
+    flushSync();
+    button('new-envelope-btn').click();
+    flushSync();
+    fill('envelope-name-input', 'Auto test');
+    fill('envelope-target-input', '100000000');
+    button('envelope-mode-savings').click();
+    button('envelope-auto-allocate').click();
+    flushSync();
+    expect(button('auto-allocate-effective').textContent).toContain('2026-11-01');
+    button('save-envelope-btn').click();
+    await flushAsync();
+    const created = ledger.budgetOverview!.envelopes.find((e) => e.name === 'Auto test')!;
+    expect(created.autoAllocateRules).toEqual([{ from: '2026-11-01', target: '100000000' }]);
+    expect(Number(created.autoAllocationShortfall)).toBeGreaterThan(0);
+    expect(await ledger.api.getBudgetAllocations({ envelopeId: created.id })).toEqual([]);
+    expect(button('envelope-row-' + created.id).textContent).toContain('Autoallocate shortfall');
+
+    await ledger.setBudgetAsOfDate('2026-12-20');
+    await ledger.navigate('dashboard');
+    await flushAsync();
+    const audit = 'dashboard-auto-allocate-' + created.id;
+    expect(button(audit).textContent).toContain(date);
+    button(audit).click();
+    await flushAsync();
+    expect(ledger.budgetAsOfDate).toEqual(date);
+    expect(button('envelope-funding-notice').textContent).toContain('Autoallocate shortfall');
+
+    await ledger.setBudgetAsOfDate('2026-12-20');
+    await flushAsync();
+    button('envelope-edit-' + created.id).click();
+    flushSync();
+    button('envelope-auto-allocate').click();
+    flushSync();
+    button('save-envelope-btn').click();
+    await flushAsync();
+    const updated = ledger.budgetOverview!.envelopes.find((e) => e.id === created.id)!;
+    expect(updated.autoAllocateRules).toEqual([
+      { from: '2026-11-01', target: '100000000' },
+      { from: '2026-12-01', target: null },
+    ]);
+    expect(updated.autoAllocations).toEqual(created.autoAllocations);
+    expect(isZeroWire(updated.autoAllocationShortfall!)).toBe(true);
+    await ledger.navigate('dashboard');
+    await ledger.setFilter({ dateTo: '2026-12-20' });
+    await flushAsync();
+    expect(button(audit)).toBeNull();
+  } finally {
+    await ledger.setFilter(originalFilter);
+    await ledger.setBudgetAsOfDate(originalBudgetDate);
+  }
+});

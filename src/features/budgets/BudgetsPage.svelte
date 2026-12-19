@@ -93,6 +93,8 @@
   });
 
   onMount(() => {
+    openId = ledger.budgetEnvelopeToOpen;
+    ledger.budgetEnvelopeToOpen = null;
     if (ledger.budgetOverview === null && !ledger.budgetLoading) {
       void ledger.refreshBudgetOverview();
     }
@@ -523,6 +525,7 @@
     accounts={ledger.catalog.accounts}
     currencies={ledger.catalog.currencies}
     asOfDate={loadedAsOfDate ?? ledger.budgetAsOfDate}
+    budgetStartDate={overview?.budgetStartDate ?? null}
     onClose={() => (envelopeModal = { open: false })}
   />
 {/if}

@@ -3755,6 +3755,9 @@ fn map_envelope_evaluation(eval: EnvelopeEvaluation) -> Result<BudgetEnvelopeEva
         period_activity_tx_ids.push(validate_safe_int(tid.raw(), "envelope.periodActivityTxId")?);
     }
     Ok(BudgetEnvelopeEvaluationDto {
+        auto_allocate_rules: eval.envelope.auto_allocate_rules,
+        auto_allocations: eval.auto_allocations,
+        auto_allocation_shortfall: eval.auto_allocation_shortfall.to_wire(),
         reserved: eval.reserved.to_wire(),
         true_balances: eval.true_balances,
         confirmed_spent: eval.period_activity.to_wire(),

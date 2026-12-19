@@ -89,6 +89,7 @@ fn setup(c: &Value) -> LedgerData {
             },
             target: m("100"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         });
         if amount != "0" {
@@ -689,4 +690,186 @@ fn resolution_wire_format_requires_explicit_attribution_and_status() {
         .remove("budget_resolutions")
         .unwrap();
     assert!(serde_json::from_value::<LedgerData>(data).is_err());
+}
+
+#[test]
+fn auto_allocations_match_shared_history_and_do_not_modify_manual_entries() {
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/budget-auto-allocation.json"
+    ))
+    .unwrap();
+    let mut data = LedgerData {
+        transactions: serde_json::from_value(case["transactions"].clone()).unwrap(),
+        budget_envelopes: serde_json::from_value(case["envelopes"].clone()).unwrap(),
+        budget_allocations: serde_json::from_value(case["allocations"].clone()).unwrap(),
+        ..Default::default()
+    };
+    for account in ["Assets:Cash", FOOD, EQ] {
+        data.accounts.push(RawAccount {
+            name: account.into(),
+            root_type: AccountType::from_account_name(account).unwrap(),
+            open_date: date("2025-01-01"),
+            close_date: None,
+            allowed_currencies: None,
+            on_budget: account == "Assets:Cash",
+        });
+    }
+    let ledger = Ledger::build(data).unwrap();
+    let mut reversed = ledger.raw_budget_envelopes();
+    reversed.reverse();
+    for check in case["checks"].as_array().unwrap() {
+        let day = date(check["asOf"].as_str().unwrap());
+        let snap = evaluate_budgets(&ledger, day).unwrap();
+        assert_eq!(snap.items, budget_resolution_items(&ledger, day).unwrap());
+        assert_eq!(
+            json!(snap.pools["CNY"].ready_to_assign),
+            check["readyToAssign"]
+        );
+        // Preview candidates need not be sorted in persistent ID order.
+        let preview =
+            evaluate_budgets_with_overrides(&ledger, day, None, None, Some(&reversed), None)
+                .unwrap();
+        assert_eq!(snap.pools, preview.pools);
+        assert!(snap.envelopes.iter().eq(preview.envelopes.iter().rev()));
+        for (e, expected) in snap
+            .envelopes
+            .iter()
+            .zip(check["envelopes"].as_array().unwrap())
+        {
+            assert_eq!(
+                json!({
+                    "id": e.envelope.id,
+                    "autoAllocations": e.auto_allocations,
+                    "autoAllocationShortfall": e.auto_allocation_shortfall,
+                    "periodAssigned": e.period_assigned,
+                    "reserved": e.reserved,
+                }),
+                *expected,
+                "{day}"
+            );
+            assert_eq!(e.sweepable, e.reserved);
+            assert_eq!(e.true_balances[0].available, e.reserved);
+        }
+    }
+    assert_eq!(json!(ledger.budget_allocations()), case["allocations"]);
+}
+
+fn rule(from: &str, target: &str) -> AutoAllocateRule {
+    AutoAllocateRule {
+        from: date(from),
+        target: Some(m(target)),
+    }
+}
+
+#[test]
+fn auto_allocations_use_historical_cash_and_settled_carry_by_currency() {
+    let mut data = setup(&fixture()["cases"][0]);
+    data.budget_allocations.clear();
+    data.budget_envelopes[0].auto_allocate_rules = vec![rule("2026-01-01", "100")];
+    data.budget_envelopes[1].auto_allocate_rules = vec![rule("2026-01-01", "200")];
+    let ledger = Ledger::build(data.clone()).unwrap();
+    let feb = evaluate_budgets(&ledger, date("2026-02-01")).unwrap();
+    let food = &feb.envelopes[0];
+    assert_eq!(food.carryover_in, m("50"));
+    assert_eq!(food.auto_allocations[1].amount, m("50"));
+    assert_eq!(food.period_assigned, m("100"));
+    assert_eq!(food.reserved, m("100"));
+    assert_eq!(food.true_balances[0].assigned, m("110"));
+    assert_eq!(feb.envelopes[1].auto_allocation_shortfall, m("100"));
+    assert_eq!(feb.pools["AUD"].ready_to_assign, m("-10"));
+    assert_eq!(feb.pools["CNY"].ready_to_assign, m("90"));
+
+    // Move the deposit one day later. Same-month income cannot retry a missed
+    // opening. Debt does not increase the request at the next opening.
+    data.transactions[0].date = date("2026-01-02");
+    let ledger = Ledger::build(data).unwrap();
+    let jan = evaluate_budgets(&ledger, date("2026-01-31")).unwrap();
+    assert!(jan.envelopes[0].auto_allocations.is_empty());
+    assert_eq!(jan.envelopes[0].auto_allocation_shortfall, m("100"));
+    let feb = evaluate_budgets(&ledger, date("2026-02-01")).unwrap();
+    let food = &feb.envelopes[0];
+    assert_eq!(food.carryover_in, m("-50"));
+    assert_eq!(food.auto_allocations.len(), 1);
+    assert_eq!(food.auto_allocations[0].amount, m("100"));
+    assert_eq!(food.reserved, m("50"));
+}
+
+#[test]
+fn auto_allocations_clip_first_opening_and_respect_project_and_archive_dates() {
+    let mut data = setup(&fixture()["cases"][0]);
+    data.transactions.truncate(1);
+    data.budget_allocations.clear();
+    data.budget_start_date = Some(date("2026-01-03"));
+    data.projects.push(RawProject {
+        name: "Trip".into(),
+        status: ProjectStatus::Active,
+        start_date: Some(date("2026-01-05")),
+        end_date: Some(date("2026-02-15")),
+        description: None,
+    });
+    let food = &mut data.budget_envelopes[0];
+    food.project = Some("Trip".into());
+    food.auto_allocate_rules = vec![
+        rule("2026-01-01", "20"),
+        rule("2026-01-07", "50"),
+        rule("2026-03-01", "80"),
+    ];
+    let other = &mut data.budget_envelopes[1];
+    other.archived = true;
+    other.archived_at = Some(date("2026-01-03"));
+    other.auto_allocate_rules = vec![rule("2026-01-01", "10"), rule("2026-02-01", "20")];
+    let ledger = Ledger::build(data).unwrap();
+    let snap = evaluate_budgets(&ledger, date("2026-05-01")).unwrap();
+    assert_eq!(
+        json!(snap.envelopes[0].auto_allocations),
+        json!([{"date":"2026-01-05","amount":"20"}, {"date":"2026-02-01","amount":"30"}])
+    );
+    assert_eq!(
+        json!(snap.envelopes[1].auto_allocations),
+        json!([{"date":"2026-01-03","amount":"10"}])
+    );
+    let (_, _, close) =
+        evaluate_project_close_sweep_snapshot(&ledger, "Trip", date("2026-02-01"), None).unwrap();
+    assert_eq!(close.envelopes[0].sweepable, m("50"));
+    assert_eq!(close.projects[0].currencies[0].reserved_total, m("50"));
+}
+
+#[test]
+fn auto_allocations_skip_idle_daily_cycles_and_report_current_gap() {
+    let mut data = setup(&fixture()["cases"][0]);
+    data.transactions.truncate(1);
+    data.budget_allocations.clear();
+    for (index, env) in data.budget_envelopes.iter_mut().enumerate() {
+        env.cadence = BudgetCadence::Days {
+            count: 1,
+            anchor: date("0001-01-01"),
+        };
+        env.auto_allocate_rules = vec![rule("0001-01-01", ["300", "20"][index])];
+    }
+    // Staggered two-day schedules should also skip all dormant periods.
+    for (i, anchor) in ["0001-01-01", "0001-01-02"].iter().enumerate() {
+        data.budget_envelopes.push(RawBudgetEnvelope {
+            id: id(40 + i as u64),
+            name: format!("Staggered {i}"),
+            categories: vec![],
+            cadence: BudgetCadence::Days {
+                count: 2,
+                anchor: date(anchor),
+            },
+            ..data.budget_envelopes[0].clone()
+        });
+    }
+    let ledger = Ledger::build(data).unwrap();
+    let as_of = date("9999-12-31");
+    assert!(budget_resolution_items(&ledger, as_of).unwrap().is_empty());
+    let snap = evaluate_budgets(&ledger, as_of).unwrap();
+    assert_eq!(
+        json!(snap.envelopes[0].auto_allocations),
+        json!([{"date": "2026-01-01", "amount": "200"}])
+    );
+    assert_eq!(snap.envelopes[0].auto_allocation_shortfall, m("100"));
+    assert_eq!(snap.envelopes[1].auto_allocations.len(), 1);
+    assert_eq!(snap.envelopes[1].period_assigned, m("20"));
+    assert_eq!(snap.envelopes[2].auto_allocation_shortfall, m("300"));
+    assert_eq!(snap.envelopes[3].auto_allocation_shortfall, m("300"));
 }

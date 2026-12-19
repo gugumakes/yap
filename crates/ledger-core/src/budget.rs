@@ -10,6 +10,7 @@
 //! - Zero silent rounding: all monetary arithmetic uses `ExactDecimal` checked operations.
 
 mod activity;
+mod auto_allocate;
 mod resolution;
 pub use resolution::*;
 use std::cmp::Reverse;
@@ -94,6 +95,29 @@ pub struct RawProjectBudgetCap {
     pub target: ExactDecimal,
 }
 
+/// An automatic target effective at period openings on or after `from`.
+/// A missing target switches off automatic funding without losing history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AutoAllocateRule {
+    #[cfg_attr(feature = "specta", specta(type = String))]
+    pub from: NaiveDate,
+    #[cfg_attr(feature = "specta", specta(type = Option<WireDecimal>))]
+    pub target: Option<ExactDecimal>,
+}
+
+/// A derived grant, never a persistent allocation or journal entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct AutoAllocation {
+    #[cfg_attr(feature = "specta", specta(type = String))]
+    pub date: NaiveDate,
+    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
+    pub amount: ExactDecimal,
+}
+
 /// Persistent budget envelope definition (`budgets/envelopes.toml`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -114,9 +138,33 @@ pub struct RawBudgetEnvelope {
     pub target: ExactDecimal,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_allocate_rules: Vec<AutoAllocateRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub archived_at: Option<NaiveDate>,
+}
+
+impl RawBudgetEnvelope {
+    pub fn validate_auto_allocate_rules(&self) -> Result<(), &'static str> {
+        if !self.auto_allocate_rules.is_empty()
+            && matches!(self.cadence, BudgetCadence::Total { .. })
+        {
+            return Err("auto_allocate_rules require a periodic cadence");
+        }
+        let mut previous = None;
+        for rule in &self.auto_allocate_rules {
+            if !is_valid_persisted_date(rule.from) || previous.is_some_and(|date| date >= rule.from)
+            {
+                return Err("auto_allocate_rules dates must be valid and strictly increasing");
+            }
+            if rule.target.is_some_and(|amount| amount.is_negative()) {
+                return Err("auto_allocate_rules target must be >= 0");
+            }
+            previous = Some(rule.from);
+        }
+        Ok(())
+    }
 }
 
 /// Dated budget allocation / inter-envelope move (`budgets/allocations/YYYY.toml`).
@@ -172,6 +220,8 @@ pub struct CurrencyBudgetPool {
 #[serde(rename_all = "camelCase")]
 pub struct EnvelopeEvaluation {
     pub envelope: RawBudgetEnvelope,
+    pub auto_allocations: Vec<AutoAllocation>,
+    pub auto_allocation_shortfall: ExactDecimal,
     pub period_start: Option<NaiveDate>,
     pub period_end: Option<NaiveDate>,
     pub carryover_in: ExactDecimal,
@@ -682,6 +732,16 @@ pub(crate) fn validate_budget_state(
             );
         }
 
+        if let Err(message) = env.validate_auto_allocate_rules() {
+            errors.push(
+                Diagnostic::error(
+                    DiagnosticCode::InvalidBudgetEnvelope,
+                    format!("budget envelope '{}' ({}): {message}", env.name, env.id),
+                )
+                .with_entity(env.id),
+            );
+        }
+
         if let Err(d) = validate_cadence(&env.cadence, attached_project, env.id, &env.name) {
             errors.push(d);
         }
@@ -1182,6 +1242,14 @@ fn match_envelope_index(
     best.map(|(_, idx)| idx)
 }
 
+struct Activity {
+    date: NaiveDate,
+    amount: ExactDecimal,
+    tx_id: EntityId,
+    // A known expense awaiting a payment split affects carry but not reserves.
+    reduces_reserve: bool,
+}
+
 #[derive(Default)]
 struct EnvelopeDatedEvents {
     direct: ExactDecimal,
@@ -1190,7 +1258,9 @@ struct EnvelopeDatedEvents {
     counts: BTreeMap<String, u32>,
     unknown: bool,
     allocs: Vec<(NaiveDate, ExactDecimal)>,
-    activities: Vec<(NaiveDate, ExactDecimal, EntityId)>,
+    activities: Vec<Activity>,
+    auto_allocations: Vec<AutoAllocation>,
+    auto_allocation_shortfall: ExactDecimal,
     scheduled_in_period: ExactDecimal,
 }
 
@@ -1199,6 +1269,35 @@ impl EnvelopeDatedEvents {
         *self.counts.entry(status.to_owned()).or_default() += 1;
         self.unknown |= unknown;
     }
+}
+
+/// Read payment history without projecting automatic grants or future
+/// schedules. Full-history queries can run through the last persisted date.
+pub fn budget_resolution_items(
+    ledger: &Ledger,
+    as_of: NaiveDate,
+) -> Result<Vec<ResolutionItem>, DecimalError> {
+    let envelopes = ledger.budget_envelopes();
+    let by_id = envelopes
+        .iter()
+        .enumerate()
+        .map(|(i, env)| (env.id, i))
+        .collect();
+    let mut events: Vec<_> = envelopes
+        .iter()
+        .map(|_| EnvelopeDatedEvents::default())
+        .collect();
+    activity::collect(
+        ledger,
+        as_of,
+        envelopes,
+        ledger.budget_resolutions(),
+        &by_id,
+        &mut events,
+        None,
+        &mut BTreeSet::new(),
+        &mut BTreeMap::new(),
+    )
 }
 
 /// Evaluate all currency pools, projects, and envelopes at `as_of` as a pure function of `Ledger`.
@@ -1348,9 +1447,19 @@ fn evaluate_with_resolutions(
         records,
         &env_idx_by_id,
         &mut env_events,
-        &envelope_periods,
+        Some(&envelope_periods),
         &mut relevant_currencies,
         &mut unbudgeted_map,
+    )?;
+
+    auto_allocate::replay(
+        ledger,
+        as_of,
+        envelopes,
+        &project_by_name,
+        &envelope_periods,
+        &on_budget_ids,
+        &mut env_events,
     )?;
 
     // 3. Evaluate each envelope at `as_of`.
@@ -1358,7 +1467,7 @@ fn evaluate_with_resolutions(
     let mut reserved_by_ccy: BTreeMap<String, ExactDecimal> = BTreeMap::new();
     for (idx, env) in envelopes.iter().enumerate() {
         let (period_start, period_end) = envelope_periods[idx];
-        let events = &env_events[idx];
+        let events = &mut env_events[idx];
 
         let mut period_activity_tx_set = BTreeSet::new();
         let mut cumulative_assigned = ExactDecimal::ZERO;
@@ -1368,7 +1477,12 @@ fn evaluate_with_resolutions(
         let mut period_assigned = ExactDecimal::ZERO;
         let mut period_activity = ExactDecimal::ZERO;
 
-        for &(date, amount) in &events.allocs {
+        for (date, amount) in events
+            .allocs
+            .iter()
+            .copied()
+            .chain(events.auto_allocations.iter().map(|a| (a.date, a.amount)))
+        {
             cumulative_assigned = cumulative_assigned.checked_add(amount)?;
             if period_start.is_some_and(|start| date < start) {
                 prior_assigned = prior_assigned.checked_add(amount)?;
@@ -1376,7 +1490,13 @@ fn evaluate_with_resolutions(
                 period_assigned = period_assigned.checked_add(amount)?;
             }
         }
-        for &(date, amount, tx_id) in &events.activities {
+        for &Activity {
+            date,
+            amount,
+            tx_id,
+            ..
+        } in &events.activities
+        {
             cumulative_activity = cumulative_activity.checked_add(amount)?;
             if period_start.is_some_and(|start| date < start) {
                 prior_spent = prior_spent.checked_add(amount)?;
@@ -1440,6 +1560,8 @@ fn evaluate_with_resolutions(
 
         evaluated_envelopes.push(EnvelopeEvaluation {
             envelope: env.clone(),
+            auto_allocations: std::mem::take(&mut events.auto_allocations),
+            auto_allocation_shortfall: events.auto_allocation_shortfall,
             period_start,
             period_end,
             carryover_in,
@@ -1829,6 +1951,7 @@ mod tests {
                     },
                     target: dec("2000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -1844,6 +1967,7 @@ mod tests {
                     },
                     target: dec("4000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -1859,6 +1983,7 @@ mod tests {
                     },
                     target: dec("800"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -2014,6 +2139,7 @@ mod tests {
                 },
                 target: dec("500"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             budget_allocations: vec![RawBudgetAllocation {
@@ -2121,6 +2247,7 @@ mod tests {
                     },
                     target: dec("5000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 // Off-budget investment envelope
@@ -2137,6 +2264,7 @@ mod tests {
                     },
                     target: dec("2000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 // Off-budget debt repayment envelope
@@ -2153,6 +2281,7 @@ mod tests {
                     },
                     target: dec("3000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 // Tax envelope
@@ -2169,6 +2298,7 @@ mod tests {
                     },
                     target: dec("1500"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -2352,6 +2482,7 @@ mod tests {
                     },
                     target: dec("1000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2367,6 +2498,7 @@ mod tests {
                     },
                     target: dec("200"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2382,6 +2514,7 @@ mod tests {
                     },
                     target: dec("4000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2397,6 +2530,7 @@ mod tests {
                     },
                     target: dec("1500"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -2583,6 +2717,7 @@ mod tests {
                 },
                 target: dec("200"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             budget_allocations: vec![
@@ -2661,6 +2796,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2676,6 +2812,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2691,6 +2828,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -2716,6 +2854,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2731,6 +2870,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -2755,6 +2895,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: true,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2770,6 +2911,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -2793,6 +2935,7 @@ mod tests {
                 },
                 target: ExactDecimal::ZERO,
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             budget_allocations: vec![
@@ -2875,6 +3018,7 @@ mod tests {
                     },
                     target: dec("0"),
                     archived: true,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -2890,6 +3034,7 @@ mod tests {
                     },
                     target: dec("500"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -2999,6 +3144,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -3014,6 +3160,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
             ],
@@ -3086,6 +3233,7 @@ mod tests {
                 },
                 target: ExactDecimal::ZERO,
                 archived: true,
+                auto_allocate_rules: vec![],
                 archived_at: Some(d(2026, 5, 1)),
             },
             RawBudgetEnvelope {
@@ -3101,6 +3249,7 @@ mod tests {
                 },
                 target: dec("100"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             },
         ];
@@ -3250,6 +3399,7 @@ mod tests {
                     cadence: huge_years,
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 },
                 RawBudgetEnvelope {
@@ -3265,6 +3415,7 @@ mod tests {
                     },
                     target: ExactDecimal::ZERO,
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: Some(d(2026, 5, 1)),
                 },
             ],
@@ -3385,6 +3536,7 @@ mod tests {
                 },
                 target: dec("1000"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             budget_allocations: vec![
@@ -3538,6 +3690,7 @@ mod tests {
                 },
                 target: dec("500"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             budget_allocations: vec![RawBudgetAllocation {
@@ -3590,6 +3743,7 @@ mod tests {
                 },
                 target: dec("5000"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             ..Default::default()
@@ -3618,6 +3772,7 @@ mod tests {
                 },
                 target: dec("1000"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             ..Default::default()
@@ -3649,6 +3804,7 @@ mod tests {
                 },
                 target: dec("8000"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             ..Default::default()
@@ -3733,6 +3889,7 @@ mod tests {
                 },
                 target: dec("1000"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             budget_allocations: vec![RawBudgetAllocation {
@@ -3768,6 +3925,7 @@ mod tests {
                 },
                 target: dec("999"),
                 archived: true,
+                auto_allocate_rules: vec![],
                 archived_at: Some(d(2026, 5, 2)),
             }),
             None,
@@ -3918,6 +4076,7 @@ mod tests {
                     },
                     target: dec("1000"),
                     archived: false,
+                    auto_allocate_rules: vec![],
                     archived_at: None,
                 }],
                 vec![RawBudgetAllocation {
@@ -4033,6 +4192,7 @@ mod tests {
                 },
                 target: dec("1000"),
                 archived: false,
+                auto_allocate_rules: vec![],
                 archived_at: None,
             }],
             budget_allocations: vec![
