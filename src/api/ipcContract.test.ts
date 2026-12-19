@@ -77,6 +77,9 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'upsert_transaction',
     ];
     expect(Object.values(TAURI_IPC_COMMANDS).sort()).toEqual(expectedCommands);
+    for (const [method, command] of Object.entries(TAURI_IPC_COMMANDS)) {
+      expect(command).toBe(method.replace(/[A-Z]/g, (letter) => '_' + letter.toLowerCase()));
+    }
 
     const rustLib = readFileSync(resolve(import.meta.dir, '../../src-tauri/src/lib.rs'), 'utf8');
     const collectMatch = /collect_commands!\[([\s\S]*?)\]/.exec(rustLib);

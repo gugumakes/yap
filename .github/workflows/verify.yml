@@ -1,0 +1,29 @@
+name: Verify
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run verify
+      - run: bun run build
+      - run: bun run test:layout
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Install Tauri development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+      - run: rustup component add clippy
+      - run: cargo clippy --locked -p ledger-core --lib
+      - run: cargo test --locked --workspace
+        env:
+          YAP_WORKSPACE: ${{ runner.temp }}/ledger

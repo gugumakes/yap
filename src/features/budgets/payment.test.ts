@@ -48,6 +48,42 @@ test('receipt rounding conserves exact units and does not suggest a zero share',
   expect(proportionalShares(receipt(['1', '1'], '0.01'))).toBeNull();
 });
 
+test('split ties follow the receipt, even with unsorted leg IDs and reordered editor rows', () => {
+  const item = receipt(['1', '3', '5', '7'], '0.40');
+  for (const [i, leg] of item.expenses.entries()) {
+    leg.index = 10 - i;
+    item.parts[i]!.expenseIndex = leg.index;
+  }
+  item.parts.reverse();
+  item.parts[0]!.expenseAmount = '7.00';
+  item.parts[1]!.paidAmount = '0.11';
+  const original = structuredClone(item);
+  expect(proportionalShares(item)).toEqual(['0.17', '0.12', '0.08', '0.03']);
+  expect(item).toEqual(original);
+});
+
+test('incomplete or stale costs disable suggestions while leaving manual splits available', () => {
+  const item = receipt(['1', '1']);
+  const part = item.parts[0]!;
+  for (const value of [null, '', 'invalid', '0', '-1', '1.0000000000000000000', '2']) {
+    part.expenseAmount = value;
+    expect(proportionalShares(item)).toBeNull();
+    expect(isReceiptSplit(item)).toBe(true);
+  }
+  part.expenseAmount = '1';
+  part.expenseCurrency = 'EUR';
+  expect(proportionalShares(item)).toBeNull();
+  part.expenseCurrency = 'CNY';
+  item.payments[0]!.currency = '';
+  expect(isReceiptSplit(item)).toBe(true);
+  expect(proportionalShares(item)).toBeNull();
+  item.payments[0]!.currency = 'AUD';
+  item.expenses[0]!.index = item.expenses[1]!.index;
+  part.expenseIndex = item.expenses[0]!.index;
+  expect(isReceiptSplit(item)).toBe(true);
+  expect(proportionalShares(item)).toBeNull();
+});
+
 test('the rate follows the entered total without changing the amount', () => {
   const part = receipt(['86'], '86', 'CNY').parts[0]!;
   part.targetAmount = '12.04';

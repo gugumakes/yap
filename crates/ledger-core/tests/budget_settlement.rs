@@ -305,6 +305,68 @@ proptest! {
 }
 
 #[test]
+fn latest_effective_revision_wins_even_when_its_source_is_stale() {
+    #[derive(serde::Deserialize)]
+    struct Revision {
+        id: EntityId,
+        date: NaiveDate,
+        amount: ExactDecimal,
+        stale: bool,
+    }
+    #[derive(serde::Deserialize)]
+    struct View {
+        date: NaiveDate,
+        ids: Vec<EntityId>,
+        status: String,
+        reserved: ExactDecimal,
+    }
+    #[derive(serde::Deserialize)]
+    struct Scenario {
+        records: Vec<Revision>,
+        views: Vec<View>,
+    }
+    let f = fixture();
+    let scenario: Scenario = serde_json::from_value(f["revisionHistory"].clone()).unwrap();
+    let mut data = setup(&f["cases"][1]);
+    let initial = Ledger::build(data.clone()).unwrap();
+    let snapshot = evaluate_budgets(&initial, date("2026-01-03")).unwrap();
+    let item = &snapshot.items[0];
+    for revision in scenario.records {
+        let mut part = item.parts[0].clone();
+        part.id = Some(id(30));
+        part.target_amount = Some(revision.amount);
+        part.value_source = ValueSource::Manual;
+        part.settled = true;
+        data.budget_resolutions.push(RawBudgetResolution {
+            id: revision.id,
+            date: revision.date,
+            transaction_id: item.transaction_id,
+            source_hash: if revision.stale {
+                "0".repeat(64)
+            } else {
+                item.source_hash.clone()
+            },
+            parts: vec![part],
+        });
+    }
+    let ledger = Ledger::build(data).unwrap();
+    for view in scenario.views {
+        let snap = evaluate_budgets(&ledger, view.date).unwrap();
+        let item = &snap.items[0];
+        let envelope = &snap.envelopes[0];
+        let ids: Vec<_> = item.history.iter().map(|r| r.id).collect();
+        assert_eq!(ids, view.ids);
+        assert_eq!(item.statuses, [view.status.as_str()]);
+        assert_eq!(envelope.reserved, view.reserved);
+        assert_eq!(envelope.unknown, view.status != "settled");
+        if !envelope.unknown {
+            assert_eq!(envelope.period_assigned, view.reserved);
+            assert_eq!(envelope.period_activity, m("0"));
+        }
+    }
+}
+
+#[test]
 fn source_changes_do_not_reuse_a_settlement_for_different_postings() {
     let mut ledger = Ledger::build(setup(&fixture()["cases"][0])).unwrap();
     let day = date("2026-01-04");
@@ -548,6 +610,15 @@ fn known_cross_currency_payment_carries_only_net_balance_into_next_period() {
         let mut funding = data.budget_allocations[0].clone();
         funding.id = id(20);
         funding.date = date("2026-02-02");
+        if direct == "100" {
+            funding.amount = m("150");
+            data.transactions.push(tx(
+                4,
+                "2026-02-03",
+                &[(CASH, "-20", "CNY"), (FOOD, "20", "CNY")],
+                false,
+            ));
+        }
         data.budget_allocations.push(funding);
         let ledger = Ledger::build(data).unwrap();
         let snap = evaluate_budgets(&ledger, date("2026-02-01")).unwrap();
@@ -566,6 +637,19 @@ fn known_cross_currency_payment_carries_only_net_balance_into_next_period() {
             m("200").checked_sub(m(spent)).unwrap()
         );
         assert_eq!(funded.envelopes[0].underfunded, m("0"));
+        if direct == "100" {
+            assert_eq!(funded.envelopes[0].period_assigned, m("210"));
+            assert_eq!(funded.envelopes[0].reserved, m("210"));
+            let mid = evaluate_budgets(&ledger, date("2026-02-03")).unwrap();
+            let e = &mid.envelopes[0];
+            assert_eq!(e.period_activity_tx_ids, [id(4)]);
+            assert_eq!(e.period_activity, m("20"));
+            assert_eq!(e.available, m("180"));
+            assert_eq!(e.reserved, m("190"));
+            let april = evaluate_budgets(&ledger, date("2026-04-01")).unwrap();
+            assert_eq!(april.envelopes[0].period_assigned, e.reserved);
+            assert_eq!(april.pools["AUD"].cash_pool, m("90"));
+        }
     }
 }
 

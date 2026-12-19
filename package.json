@@ -8,12 +8,13 @@
     "dev": "vite --port 1420 --strictPort",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "bun test --conditions=browser --preload ./src/test/setup.ts src",
-    "lint": "oxlint --deny-warnings src vite.config.ts svelte.config.js",
+    "test:layout": "node --test tests/*layout.mjs",
+    "lint": "oxlint --deny-warnings src tests/*layout.mjs vite.config.ts svelte.config.js",
     "lint:fix": "bun run lint --fix",
-    "format": "oxfmt --write src index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
-    "format:check": "oxfmt --check src index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
+    "format": "oxfmt --write src tests/*layout.mjs index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
+    "format:check": "oxfmt --check src tests/*layout.mjs index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
     "verify": "bun run lint && bun run format:check && bun run check && bun run test"
   },
   "dependencies": {

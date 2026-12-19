@@ -151,6 +151,13 @@ test('a known AUD payment settles on the transaction date and only the net CNY b
     });
     expect(feb.pendingCounts).toEqual({});
     allocations.push({ ...allocations[0]!, id: 18, date: '2026-02-02', amount: '150' });
+    if (direct === '100')
+      expect(evaluate('2026-02-02').envelopes[0]!).toMatchObject({
+        periodAssigned: '210',
+        periodActivity: '0',
+        available: '200',
+        reserved: '210',
+      });
     transactions.push({
       ...tx(4, [
         [cash, '-20', 'CNY'],
@@ -316,6 +323,37 @@ test('shared budget settlement fixtures preserve each currency and the source di
   }
   expect(rateAmount('10', '4.5')).toBe('45');
   expect(() => rateAmount('0.000000000000000001', '0.5')).toThrow();
+});
+
+test('the latest effective revision wins even when its source is stale', async () => {
+  const { evaluate, records, hash, payment } = await setupCase(fixture.cases[1]!);
+  const part = evaluate(payment.date).items[0]!.parts[0]!;
+  for (const revision of fixture.revisionHistory.records) {
+    records.push({
+      id: revision.id,
+      date: revision.date,
+      transactionId: payment.id,
+      sourceHash: revision.stale ? '0'.repeat(64) : hash,
+      parts: [
+        { ...part, id: 30, targetAmount: revision.amount, valueSource: 'manual', settled: true },
+      ],
+    });
+  }
+  for (const view of fixture.revisionHistory.views) {
+    const snapshot = evaluate(view.date);
+    const item = snapshot.items[0]!;
+    const envelope = snapshot.envelopes[0]!;
+    expect(item.history.map((r) => r.id)).toEqual(view.ids);
+    expect(item.statuses).toEqual([view.status]);
+    expect(envelope.reserved).toBe(view.reserved);
+    if (view.status === 'settled') {
+      expect(envelope.periodAssigned).toBe(view.reserved);
+      expect(envelope.periodActivity).toBe('0');
+    } else {
+      expect(envelope.periodActivity).toBeNull();
+      expect(envelope.available).toBeNull();
+    }
+  }
 });
 
 test('demo confirms one payment atomically, rejects stale previews and replays history', async () => {
