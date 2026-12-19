@@ -3559,6 +3559,7 @@ fn legacy_workspace_without_budgets_opens_cleanly_and_budget_toml_roundtrips() {
             },
             target: dec("2000.00"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap();
@@ -3677,6 +3678,7 @@ fn misplaced_budget_allocation_year_migrates_on_writable_open_and_stays_readonly
             },
             target: dec("1000"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap();
@@ -3835,6 +3837,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
             },
             target: dec("5000.00"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -3855,6 +3858,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
             },
             target: dec("2000.00"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -4038,6 +4042,7 @@ fn external_budget_edits_trigger_reload_lkg_protection_and_atomic_rejection_roll
             },
             target: dec("1500.00"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -4228,6 +4233,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
         },
         target: dec("0"),
         archived: true,
+        auto_allocate_rules: vec![],
         archived_at: Some(d(2026, 5, 1)),
     })
     .unwrap();
@@ -4246,6 +4252,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
         },
         target: dec("100.00"),
         archived: false,
+        auto_allocate_rules: vec![],
         archived_at: None,
     })
     .unwrap();
@@ -4400,6 +4407,7 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
             },
             target: dec("500.00"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -4458,6 +4466,7 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
         },
         target: dec("100.00"),
         archived: false,
+        auto_allocate_rules: vec![],
         archived_at: None,
     })
     .unwrap();
@@ -4493,6 +4502,7 @@ fn undo_allocation_delete_rejects_id_collision_with_external_shard_edit() {
         },
         target: dec("1000.00"),
         archived: false,
+        auto_allocate_rules: vec![],
         archived_at: None,
     })
     .unwrap();
@@ -4636,6 +4646,7 @@ fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
             },
             target: dec("100"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -4656,6 +4667,7 @@ fn project_date_order_and_4_digit_year_bounds_enforced_in_codec_and_manager() {
             },
             target: dec("100"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .is_err());
@@ -4918,6 +4930,7 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
             },
             target: dec("4000.00"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap_err();
@@ -4939,6 +4952,7 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
             },
             target: dec("4000.00"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -4992,6 +5006,7 @@ fn compact_delta_undo_redo_and_effective_total_cadence_bounds_across_workspace_m
         },
         target: dec("4500.00"),
         archived: false,
+        auto_allocate_rules: vec![],
         archived_at: None,
     })
     .unwrap();
@@ -5256,6 +5271,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
             },
             target: dec("100"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -5277,6 +5293,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
             },
             target: dec("500"),
             archived: false,
+            auto_allocate_rules: vec![],
             archived_at: None,
         })
         .unwrap()
@@ -5419,6 +5436,7 @@ fn settlement_shards_history_conflicts_and_read_only_relocation() {
         },
         target: dec("100"),
         archived: false,
+        auto_allocate_rules: vec![],
         archived_at: None,
     })
     .unwrap();
@@ -5581,4 +5599,162 @@ fn only_one_write_can_commit_from_the_same_budget_snapshot() {
     assert_eq!(mgr.version(), version + 1);
     mgr.undo().unwrap();
     assert_eq!(mgr.undo_label(), undo_before);
+}
+
+#[test]
+fn auto_allocate_rules_roundtrip_without_persisting_grants() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.set_accounts_on_budget(mgr.version(), vec![("Assets:Cash".into(), true)])
+        .unwrap();
+    let mut income = sample_tx(0, d(2026, 1, 1), "-120");
+    income.postings[1].account = "Income:Salary".into();
+    mgr.create_transaction(mgr.version(), income).unwrap();
+
+    // An existing rule-free file remains byte-for-byte compatible.
+    let legacy = format!(
+        r#"schema_version = {}
+
+[[envelope]]
+id = 77
+name = "Coffee"
+currency = "USD"
+categories = ["Expenses:Food"]
+cadence = {{ kind = "months", count = 1, anchor = 2026-01-01 }}
+target = "80"
+"#,
+        CURRENT_SCHEMA_VERSION
+    );
+    let mut env = parse_budget_envelopes_file(&legacy)
+        .unwrap()
+        .envelopes
+        .remove(0);
+    assert!(env.auto_allocate_rules.is_empty());
+    mgr.upsert_budget_envelope(mgr.version(), env.clone())
+        .unwrap();
+    let path = dir.path().join(BUDGET_ENVELOPES_TOML);
+    assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
+
+    env.auto_allocate_rules = vec![
+        ledger_core::AutoAllocateRule {
+            from: d(2026, 1, 1),
+            target: Some(dec("80.000000000000000001")),
+        },
+        ledger_core::AutoAllocateRule {
+            from: d(2026, 2, 1),
+            target: None,
+        },
+    ];
+    mgr.upsert_budget_envelope(mgr.version(), env.clone())
+        .unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    let parsed = parse_budget_envelopes_file(&written).unwrap();
+    assert_eq!(parsed.envelopes[0], env);
+    assert_eq!(format_budget_envelopes_file(&parsed), written);
+    for invalid in [
+        written.replace("from = 2026-02-01", "from = 2026-01-01"),
+        written.replace("from = 2026-02-01", "from = 2025-12-31"),
+        written.replace("80.000000000000000001", "-1"),
+        written.replace("\"80.000000000000000001\"", "0.5"),
+        written.replace("from = 2026-02-01", "typo = 2026-02-01"),
+        written.replace(
+            "kind = \"months\", count = 1, anchor = 2026-01-01",
+            "kind = \"total\"",
+        ),
+    ] {
+        assert!(parse_budget_envelopes_file(&invalid).is_err(), "{invalid}");
+    }
+    mgr.undo().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
+    mgr.redo().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), written);
+    drop(mgr);
+
+    for acquire_lock in [false, true] {
+        let reopened = WorkspaceManager::open_with_options(
+            dir.path(),
+            OpenOptions {
+                acquire_lock,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        reopened
+            .with_ledger(|ledger| {
+                let snapshot = evaluate_budgets(ledger, d(2026, 3, 1)).unwrap();
+                assert_eq!(snapshot.envelopes[0].auto_allocations.len(), 1);
+                assert_eq!(snapshot.envelopes[0].reserved, dec("80.000000000000000001"));
+                assert_eq!(
+                    snapshot.pools["USD"].ready_to_assign,
+                    dec("39.999999999999999999")
+                );
+                assert!(ledger.budget_allocations().is_empty());
+            })
+            .unwrap();
+        assert!(!dir.path().join("budgets/allocations/2026.toml").exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), written);
+    }
+}
+
+#[test]
+fn auto_allocate_replays_backdated_cash_changes_without_invalidating_existing_returns() {
+    let (dir, mgr) = setup_basic_workspace();
+    mgr.set_accounts_on_budget(mgr.version(), vec![("Assets:Cash".into(), true)])
+        .unwrap();
+    let mut income = sample_tx(0, d(2026, 1, 1), "-120");
+    income.postings[1].account = "Income:Salary".into();
+    let saved = mgr
+        .create_transaction(mgr.version(), income.clone())
+        .unwrap();
+    income.id = eid(saved.entity_id.unwrap());
+    let env = RawBudgetEnvelope {
+        id: EntityId::UNASSIGNED,
+        name: "Savings".into(),
+        project: None,
+        currency: "USD".into(),
+        categories: vec![],
+        match_all_outflows: false,
+        cadence: BudgetCadence::Months {
+            count: 1,
+            anchor: d(2026, 1, 1),
+        },
+        target: dec("100"),
+        archived: false,
+        auto_allocate_rules: vec![ledger_core::AutoAllocateRule {
+            from: d(2026, 1, 1),
+            target: Some(dec("100")),
+        }],
+        archived_at: None,
+    };
+    let saved = mgr.upsert_budget_envelope(mgr.version(), env).unwrap();
+    let mut release = RawBudgetAllocation {
+        id: EntityId::UNASSIGNED,
+        date: d(2026, 1, 1),
+        currency: "USD".into(),
+        from_envelope: Some(eid(saved.entity_id.unwrap())),
+        to_envelope: None,
+        amount: dec("101"),
+        memo: None,
+    };
+    assert!(mgr
+        .upsert_budget_allocation(mgr.version(), release.clone())
+        .is_err());
+    release.amount = dec("60");
+    mgr.upsert_budget_allocation(mgr.version(), release)
+        .unwrap();
+    let path = dir.path().join("budgets/allocations/2026.toml");
+    let original = fs::read(&path).unwrap();
+    income.date = d(2026, 1, 2);
+    mgr.update_transaction(mgr.version(), income).unwrap();
+    assert!(mgr.reload_from_disk().is_valid);
+    mgr.with_ledger(|ledger| {
+        let snapshot = evaluate_budgets(ledger, d(2026, 1, 31)).unwrap();
+        let e = &snapshot.envelopes[0];
+        assert!(e.auto_allocations.is_empty());
+        assert_eq!(e.true_balances[0].available, dec("-60"));
+        assert_eq!(e.reserved, dec("0"));
+        assert_eq!(e.auto_allocation_shortfall, dec("100"));
+        assert_eq!(snapshot.pools["USD"].ready_to_assign, dec("120"));
+    })
+    .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
 }

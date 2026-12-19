@@ -3,6 +3,8 @@ import { resolveItems, countPending } from './budgetSettlement';
 import { parseExactDecimal } from '../decimal';
 import type {
   AccountDto,
+  AutoAllocateRule,
+  AutoAllocation,
   BudgetAllocationDto,
   BudgetAllocationFilterDto,
   BudgetCadence,
@@ -84,6 +86,7 @@ export interface StoredBudgetEnvelope {
   matchAllOutflows: boolean;
   cadence: BudgetCadence;
   target: WireDecimal;
+  autoAllocateRules?: AutoAllocateRule[];
   archived: boolean;
   archivedAt?: IsoDate | null;
 }
@@ -398,6 +401,23 @@ export function validateBudgetStateInMemory(params: {
       throw new Error(`Budget envelope "${env.name}" target must be >= 0.`);
     }
 
+    let previousFrom: IsoDate | undefined;
+    for (const rule of env.autoAllocateRules ?? []) {
+      if (env.cadence.kind === 'total') {
+        throw new Error('Autoallocate requires a periodic envelope.');
+      }
+      if (!isValidPersistedIsoDate(rule.from) || (previousFrom && rule.from <= previousFrom)) {
+        throw new Error('Autoallocate rule dates must be valid and strictly increasing.');
+      }
+      previousFrom = rule.from;
+      if (rule.target !== null) {
+        const target = parseExactDecimal(rule.target);
+        if (!target || isNegativeExact(target)) {
+          throw new Error('Autoallocate target must be a nonnegative decimal.');
+        }
+      }
+    }
+
     if (env.cadence.kind === 'total') {
       if (env.cadence.start && !isValidPersistedIsoDate(env.cadence.start)) {
         throw new Error(`Budget envelope "${env.name}" has invalid Total start date.`);
@@ -632,6 +652,178 @@ function matchEnvelopeIndex(
   return bestIdx;
 }
 
+interface DatedAmount {
+  date: IsoDate;
+  amount: ExactDecimal;
+}
+
+interface EnvelopeEvents {
+  allocs: DatedAmount[];
+  activities: (DatedAmount & { txId: EntityId; reducesReserve: boolean })[];
+  autoAllocations: AutoAllocation[];
+  autoAllocationShortfall: ExactDecimal;
+}
+
+interface FundingDay {
+  cash: ExactDecimal;
+  spending: { idx: number; amount: ExactDecimal; reducesReserve: boolean }[];
+  manual: { idx: number; amount: ExactDecimal }[];
+}
+
+interface Opening {
+  idx: number;
+  date: IsoDate;
+  through: IsoDate;
+  target: ExactDecimal;
+}
+
+function positive(amount: ExactDecimal) {
+  return isPositiveExact(amount) ? amount : ZERO_DECIMAL;
+}
+
+// The first period can be clipped by the budget or project start. A rule change
+// inside any other period waits until the next actual opening.
+function openingOnOrAfter(cadence: BudgetCadence, from: IsoDate): IsoDate | null {
+  const bounds = periodicIndexAndBounds(cadence, from);
+  if (!bounds) return null;
+  return bounds.start === from ? from : periodicStartForIndex(cadence, bounds.k + 1);
+}
+
+function replayAutoAllocations(
+  asOf: IsoDate,
+  budgetStart: IsoDate | null,
+  envelopes: readonly StoredBudgetEnvelope[],
+  periods: readonly { start: IsoDate | null }[],
+  projects: Map<string, ProjectDto>,
+  events: EnvelopeEvents[],
+  cashEvents: Map<string, DatedAmount[]>,
+) {
+  const balances = envelopes.map(() => ({ carry: ZERO_DECIMAL, actual: ZERO_DECIMAL }));
+  const indices = new Map<string, number[]>();
+  envelopes.forEach((env, idx) => {
+    if (!cashEvents.has(env.currency)) return;
+    const group = indices.get(env.currency) ?? [];
+    group.push(idx);
+    indices.set(env.currency, group);
+  });
+
+  for (const [currency, group] of indices) {
+    const days = new Map<IsoDate, FundingDay>();
+    const day = (date: IsoDate): FundingDay => {
+      let row = days.get(date);
+      if (!row) {
+        row = { cash: ZERO_DECIMAL, spending: [], manual: [] };
+        days.set(date, row);
+      }
+      return row;
+    };
+
+    // One pending opening per enabled rule interval. No daily calendar or
+    // per-opening ledger scan, even when the query extends far into the future.
+    const pending: Opening[] = [];
+    for (const idx of group) {
+      const { cadence, project, archived, archivedAt, autoAllocateRules: rules } = envelopes[idx]!;
+      const ev = events[idx]!;
+      for (const { date, amount } of ev.allocs) day(date).manual.push({ idx, amount });
+      for (const { date, amount, reducesReserve } of ev.activities)
+        day(date).spending.push({ idx, amount, reducesReserve });
+      if (!rules?.length || cadence.kind === 'total' || (archived && !archivedAt)) continue;
+      const proj = project ? projects.get(project) : null;
+      const first = [cadence.anchor, budgetStart ?? '', proj?.startDate ?? ''].sort().at(-1)!;
+      const last = [asOf, archivedAt ?? asOf, proj?.endDate ?? asOf].sort()[0]!;
+      for (const [i, rule] of rules.entries()) {
+        if (rule.target === null) continue;
+        const target = parseExactDecimal(rule.target)!;
+        if (!isPositiveExact(target)) continue;
+        const date = rule.from <= first ? first : openingOnOrAfter(cadence, rule.from);
+        const until = rules[i + 1]?.from;
+        const through = until && until <= last ? addDaysIso(until, -1)! : last;
+        if (date && date <= through) pending.push({ idx, date, through, target });
+      }
+    }
+    if (!pending.length) continue;
+    for (const { date, amount } of cashEvents.get(currency)!) {
+      const row = day(date);
+      row.cash = addExact(row.cash, amount);
+    }
+    const dates = [...days.keys()].sort().reverse();
+    let cash = ZERO_DECIMAL;
+    let reserved = ZERO_DECIMAL;
+    function changeActual(idx: number, amount: ExactDecimal) {
+      const balance = balances[idx]!;
+      const previous = positive(balance.actual);
+      balance.actual = addExact(balance.actual, amount);
+      reserved = addExact(subExact(reserved, previous), positive(balance.actual));
+    }
+    // The envelopes are indexed in ascending ID order. Pop the earliest day
+    // and smallest ID first, independently of the storage or display order.
+    const byPriority = (a: Opening, b: Opening) => b.date.localeCompare(a.date) || b.idx - a.idx;
+    pending.sort(byPriority);
+    while (pending.length || dates.length) {
+      const next = pending.at(-1)?.date;
+      const date = !next || (dates.length && dates.at(-1)! <= next) ? dates.pop()! : next;
+      const opened: Opening[] = [];
+      while (pending.at(-1)?.date === date) opened.push(pending.pop()!);
+      // Snapshot requests against yesterday's carry before applying today's spending.
+      const requests = opened.map(({ idx, target }) =>
+        positive(subExact(target, positive(balances[idx]!.carry))),
+      );
+      const row = days.get(date);
+      if (row) {
+        cash = addExact(cash, row.cash);
+        for (const { idx, amount, reducesReserve } of row.spending) {
+          balances[idx]!.carry = subExact(balances[idx]!.carry, amount);
+          if (reducesReserve) changeActual(idx, negExact(amount));
+        }
+      }
+
+      // Charge the entire grant to today's shared pool even when it covers debt.
+      let pool = opened.length ? positive(subExact(cash, reserved)) : ZERO_DECIMAL;
+      for (const [i, { idx }] of opened.entries()) {
+        const ev = events[idx]!;
+        const balance = balances[idx]!;
+        const request = requests[i]!;
+        const grant = compareExact(request, pool) <= 0 ? request : pool;
+        if (date >= periods[idx]!.start!)
+          ev.autoAllocationShortfall = positive(subExact(request, grant));
+        if (!isPositiveExact(grant)) continue;
+        pool = subExact(pool, grant);
+        changeActual(idx, grant);
+        balance.carry = addExact(balance.carry, grant);
+        ev.allocs.push({ date, amount: grant });
+        ev.autoAllocations.push({ date, amount: formatExactDecimal(grant) });
+      }
+
+      if (row) {
+        for (const { idx, amount } of row.manual) {
+          changeActual(idx, amount);
+          balances[idx]!.carry = addExact(balances[idx]!.carry, amount);
+          const ev = events[idx]!;
+          if (isPositiveExact(amount) && isPositiveExact(ev.autoAllocationShortfall))
+            ev.autoAllocationShortfall = positive(subExact(ev.autoAllocationShortfall, amount));
+        }
+      }
+
+      for (const opening of opened) {
+        const { idx, through, target } = opening;
+        if (date >= through) continue;
+        let from = addDaysIso(date, 1)!;
+        // Without new ledger activity, grants can only reduce the pool and
+        // increase carry. Skip idle cycles, retaining the current gap check.
+        if (compareExact(cash, reserved) <= 0 || compareExact(balances[idx]!.carry, target) >= 0) {
+          const resume = dates.at(-1) ?? asOf;
+          const current = periods[idx]!.start!;
+          from = current > date && current < resume ? current : resume;
+        }
+        if (from > through) continue;
+        const following = openingOnOrAfter(envelopes[idx]!.cadence, from);
+        if (following && following <= through) pending.push({ ...opening, date: following });
+      }
+      if (opened.length) pending.sort(byPriority);
+    }
+  }
+}
+
 export function evaluateBudgetsInMemory(params: {
   records: BudgetResolution[];
   hashes: Map<number, string>;
@@ -683,6 +875,10 @@ export function evaluateBudgetsInMemory(params: {
   const sortedTxs = [...transactions].sort(
     (a, b) => a.date.localeCompare(b.date) || (a.seq ?? 0) - (b.seq ?? 0) || a.id - b.id,
   );
+  const cashEvents = new Map<string, DatedAmount[]>();
+  for (const env of sortedEnvelopes) {
+    if (env.autoAllocateRules?.length) cashEvents.set(env.currency, []);
+  }
   const perAccountBalances = new Map<string, Map<string, ExactDecimal>>();
   for (const tx of sortedTxs) {
     if (tx.date > asOfDate) continue;
@@ -690,6 +886,7 @@ export function evaluateBudgetsInMemory(params: {
       if (!onBudgetSet.has(p.account)) continue;
       const parsed = parsePostingAmount(p.amount);
       if (!parsed || isZeroExact(parsed.sum)) continue;
+      cashEvents.get(p.currency)?.push({ date: tx.date, amount: parsed.sum });
       let accMap = perAccountBalances.get(p.account);
       if (!accMap) {
         accMap = new Map<string, ExactDecimal>();
@@ -732,8 +929,10 @@ export function evaluateBudgetsInMemory(params: {
     foreign: new Map<string, { assigned: ExactDecimal; spent: ExactDecimal }>(),
     counts: {} as Record<string, number>,
     unknown: false,
-    allocs: [] as { date: IsoDate; amount: ExactDecimal }[],
-    activities: [] as { date: IsoDate; amount: ExactDecimal; txId: EntityId }[],
+    allocs: [] as DatedAmount[],
+    activities: [] as EnvelopeEvents['activities'],
+    autoAllocations: [] as AutoAllocation[],
+    autoAllocationShortfall: ZERO_DECIMAL,
     scheduledInPeriod: ZERO_DECIMAL,
   }));
 
@@ -859,7 +1058,12 @@ export function evaluateBudgetsInMemory(params: {
         for (const id of e?.candidates ?? []) {
           pending(id, status, !p.targetAmount || p.kind === 'refund');
           if (p.targetAmount && p.kind !== 'refund')
-            envEvents[envIdxById.get(id)!]!.activities.push({ date, amount, txId });
+            envEvents[envIdxById.get(id)!]!.activities.push({
+              date,
+              amount,
+              txId,
+              reducesReserve: false,
+            });
         }
         continue;
       }
@@ -868,7 +1072,12 @@ export function evaluateBudgetsInMemory(params: {
       if (status === 'needsValue') pending(p.envelopeId!, status, !p.targetAmount);
       const src = status === 'refund' ? originals.get(p.originalPartId!)!.part : p;
       const signed = status === 'refund' ? negExact(amount) : amount;
-      ev.activities.push({ date, amount: signed, txId });
+      ev.activities.push({
+        date,
+        amount: signed,
+        txId,
+        reducesReserve: src.paidCurrency === src.targetCurrency || src.settled,
+      });
       if (src.paidCurrency === src.targetCurrency) {
         ev.direct = addExact(ev.direct, signed);
         continue;
@@ -889,6 +1098,17 @@ export function evaluateBudgetsInMemory(params: {
       ev.foreign.set(src.paidCurrency!, f);
     }
   }
+
+  if (cashEvents.size)
+    replayAutoAllocations(
+      asOfDate,
+      budgetStartDate,
+      sortedEnvelopes,
+      envelopePeriods,
+      projectByName,
+      envEvents,
+      cashEvents,
+    );
 
   // 3. Evaluate each envelope
   const evaluatedEnvelopes: BudgetEnvelopeEvaluationDto[] = [];
@@ -1028,6 +1248,9 @@ export function evaluateBudgetsInMemory(params: {
             }
           : { ...env.cadence },
       target: formatExactDecimal(targetExact),
+      autoAllocateRules: (env.autoAllocateRules ?? []).map((r) => ({ ...r })),
+      autoAllocations: events.autoAllocations,
+      autoAllocationShortfall: formatExactDecimal(events.autoAllocationShortfall),
       archived: env.archived,
       ...(env.archivedAt ? { archivedAt: env.archivedAt } : {}),
       periodStart,

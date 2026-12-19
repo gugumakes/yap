@@ -15,8 +15,21 @@ export function periodLabel(start: string, end: string) {
   return stamp(start, start.slice(0, 4) !== end.slice(0, 4)) + ' – ' + stamp(end, true);
 }
 
-// Recurrences have an anchor, but no stored creation date or past target versions.
-// Use the ledger's budget boundary and apply the configured rule once per cycle.
+export function envelopeHorizon(
+  cadence: Exclude<BudgetCadence, { kind: 'total' }>,
+  asOf: string,
+  selected: string,
+  lastEvent: string | undefined,
+  projectEnd: string | null,
+) {
+  const current = periodicIndexAndBounds(cadence, asOf)!;
+  const horizon = projectEnd ?? periodicStartForIndex(cadence, current.k + 1) ?? asOf;
+  const latest = [asOf, horizon, lastEvent ?? asOf, selected].sort().at(-1)!;
+  return periodicIndexAndBounds(cadence, latest)!;
+}
+
+// Display targets use the current envelope settings. Dated automatic grants
+// contribute to net funding in the period in which they were derived.
 export function envelopePeriods(
   cadence: Exclude<BudgetCadence, { kind: 'total' }>,
   target: string,
@@ -35,9 +48,10 @@ export function envelopePeriods(
   const start = budgetStart && budgetStart <= asOf && budgetStart > origin ? budgetStart : origin;
   const first = at(start).k;
   const picked = at(selected < start ? start : selected);
-  const horizon = projectEnd ?? periodicStartForIndex(cadence, current.k + 1) ?? asOf;
-  const latest = [asOf, horizon, events.at(-1)?.date ?? asOf, selected].sort().at(-1)!;
-  const last = scope === 'history' ? current.k : at(latest).k;
+  const last =
+    scope === 'history'
+      ? current.k
+      : envelopeHorizon(cadence, asOf, selected, events.at(-1)?.date, projectEnd).k;
   const bounds = (k: number) => {
     const from = k === first ? start : periodicStartForIndex(cadence, k)!;
     const next = periodicStartForIndex(cadence, k + 1);
