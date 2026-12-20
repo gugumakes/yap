@@ -41,6 +41,8 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       'get_activity_analytics',
       'get_autocomplete_catalog',
       'get_budget_allocations',
+      'get_budget_cash_activity',
+      'get_budget_cash_flow',
       'get_budget_overview',
       'get_budget_resolution_items',
       'get_cashflow_analytics',
@@ -253,6 +255,10 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     assertCamelCaseKeys(request);
     expect(request.changes[0]!.parts[0]!.targetAmount).toBeNull();
     expect(request.changes[0]!.parts[0]!.paidAmount).toBe('40.00');
+    const cashFlow = { asOfDate: detail.asOfDate, expectedVersion: 3, horizon: 90 };
+    const activity = { ...cashFlow, currency: 'USD', offset: 100, limit: 100 };
+    await client.getBudgetCashFlow(cashFlow);
+    await client.getBudgetCashActivity(activity);
     await client.getBudgetResolutionItems(detail);
     await client.previewBudgetResolution(request);
     await client.applyBudgetResolution(request);
@@ -416,6 +422,8 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       { cmd: 'resolve_git_conflict', args: { action: 'merge' } },
       { cmd: 'open_workspace_in_terminal', args: undefined },
       { cmd: 'open_workspace_in_folder', args: undefined },
+      { cmd: 'get_budget_cash_flow', args: { input: cashFlow } },
+      { cmd: 'get_budget_cash_activity', args: { input: activity } },
       { cmd: 'get_budget_resolution_items', args: { input: detail } },
       { cmd: 'preview_budget_resolution', args: { input: request } },
       { cmd: 'apply_budget_resolution', args: { input: request } },

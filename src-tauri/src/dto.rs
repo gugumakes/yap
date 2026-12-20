@@ -853,6 +853,67 @@ pub struct BudgetOverviewDto {
     pub envelopes: Vec<BudgetEnvelopeEvaluationDto>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BudgetCashFlowRequest {
+    pub as_of_date: IsoDate,
+    pub expected_version: u64,
+    pub horizon: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetCashPointDto {
+    pub date: IsoDate,
+    pub values: [String; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetCashSeriesDto {
+    pub currency: String,
+    pub opening: String,
+    pub points: Vec<BudgetCashPointDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetCashFlowResponse {
+    pub snapshot_version: u64,
+    pub as_of_date: IsoDate,
+    pub series: Vec<BudgetCashSeriesDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BudgetCashActivityRequest {
+    pub as_of_date: IsoDate,
+    pub expected_version: u64,
+    pub horizon: u32,
+    pub currency: String,
+    pub offset: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetCashMovementDto {
+    pub date: IsoDate,
+    pub transaction_id: Option<EntityIdDto>,
+    pub name: String,
+    pub amount: String,
+    pub series: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetCashActivityResponse {
+    pub snapshot_version: u64,
+    pub as_of_date: IsoDate,
+    pub total: u32,
+    pub rows: Vec<BudgetCashMovementDto>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetAllocationFilterDto {

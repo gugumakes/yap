@@ -835,6 +835,41 @@ export interface BudgetOverviewDto {
   envelopes: BudgetEnvelopeEvaluationDto[];
 }
 
+export interface BudgetCashFlowRequest {
+  asOfDate: IsoDate;
+  expectedVersion: number;
+  horizon: number;
+}
+
+export interface BudgetCashFlowResponse {
+  snapshotVersion: number;
+  asOfDate: IsoDate;
+  series: {
+    currency: string;
+    opening: WireDecimal;
+    points: { date: IsoDate; values: [WireDecimal, WireDecimal, WireDecimal] }[];
+  }[];
+}
+
+export interface BudgetCashActivityRequest extends BudgetCashFlowRequest {
+  currency: string;
+  offset: number;
+  limit: number;
+}
+
+export interface BudgetCashActivityResponse {
+  snapshotVersion: number;
+  asOfDate: IsoDate;
+  total: number;
+  rows: {
+    date: IsoDate;
+    transactionId: EntityId | null;
+    name: string;
+    amount: WireDecimal;
+    series: 0 | 1 | 2;
+  }[];
+}
+
 export interface BudgetAllocationFilterDto {
   envelopeId?: EntityId | null;
   project?: string | null;
@@ -931,6 +966,9 @@ export interface LedgerApi {
   resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto>;
   openWorkspaceInTerminal(): Promise<void>;
   openWorkspaceInFolder(): Promise<void>;
+  // Desktop aggregates from the ledger. The in-memory demo can use its local rows.
+  getBudgetCashFlow?(input: BudgetCashFlowRequest): Promise<BudgetCashFlowResponse>;
+  getBudgetCashActivity?(input: BudgetCashActivityRequest): Promise<BudgetCashActivityResponse>;
   getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage>;
   previewBudgetResolution(input: ResolutionRequest): Promise<BudgetPreview>;
   applyBudgetResolution(input: ResolutionRequest): Promise<MutationResultDto>;

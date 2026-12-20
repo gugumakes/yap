@@ -33,6 +33,8 @@ use crate::model::{
 };
 
 mod batch;
+mod preview;
+pub(crate) use preview::BudgetView;
 pub use batch::TransactionBatchSlots;
 use batch::{BatchTransactionPlan, TransactionOverlay};
 
@@ -710,24 +712,9 @@ impl Ledger {
             if !validate_raw_account(raw_acc, &mut seen_account_names, &mut errors) {
                 continue;
             }
-            let id = symbols.intern_account(&raw_acc.name);
-            let allowed_currencies = raw_acc.allowed_currencies.as_ref().map(|list| {
-                list.iter()
-                    .map(|c| symbols.intern_currency(c))
-                    .collect::<Vec<_>>()
-            });
-            let idx = accounts.len();
-            accounts.push(Account {
-                id,
-                name: raw_acc.name.clone(),
-                root_type: raw_acc.root_type,
-                open_date: raw_acc.open_date,
-                close_date: raw_acc.close_date,
-                allowed_currencies,
-                on_budget: raw_acc.on_budget,
-                is_system_trading: false,
-            });
-            account_by_id.insert(id, idx);
+            let account = compile_account(raw_acc, &mut symbols);
+            account_by_id.insert(account.id, accounts.len());
+            accounts.push(account);
         }
 
         // 2. Validate and intern projects & tag metadata
@@ -1353,23 +1340,11 @@ impl Ledger {
                 );
                 continue;
             }
-            if *on_budget
-                && !matches!(
-                    candidate_accounts[idx].root_type,
-                    AccountType::Assets | AccountType::Liabilities
-                )
-            {
-                errors.push(
-                    Diagnostic::error(
-                        DiagnosticCode::InvalidOnBudgetAccount,
-                        format!(
-                            "account '{name}' ({}) cannot set on_budget=true; only Assets and Liabilities may be on-budget",
-                            candidate_accounts[idx].root_type
-                        ),
-                    )
-                    .with_account(name),
-                );
-                continue;
+            if *on_budget {
+                if let Err(d) = validate_on_budget_type(name, candidate_accounts[idx].root_type) {
+                    errors.push(d);
+                    continue;
+                }
             }
             candidate_accounts[idx].on_budget = *on_budget;
         }
@@ -1635,7 +1610,17 @@ impl Ledger {
 
     /// Compute exact raw accounting balances for ALL accounts at end of `date`.
     pub fn all_balances_at(&self, date: NaiveDate) -> Result<Arc<BalanceMap>, DecimalError> {
-        let (base_cp, replay_after) = match checkpoint_on_or_before(&self.checkpoints, date) {
+        self.all_balances_with_overlay(date, None, TransactionOverlay::default())
+    }
+
+    fn all_balances_with_overlay(
+        &self,
+        date: NaiveDate,
+        patch: Option<&CheckpointPatch>,
+        overlay: TransactionOverlay<'_>,
+    ) -> Result<Arc<BalanceMap>, DecimalError> {
+        let checkpoint = checkpoint_on_or_before_overlay(&self.checkpoints, patch, date);
+        let (base_cp, replay_after) = match checkpoint {
             Some(cp) => (Some(Arc::clone(&cp.balances)), Some(cp.end_date)),
             None => (None, None),
         };
@@ -1644,7 +1629,9 @@ impl Ledger {
             return Ok(base_cp.unwrap_or_else(|| Arc::new(BalanceMap::new())));
         }
 
-        let mut iter = self.indexes.order_range_after(replay_after, date).peekable();
+        let mut iter = overlay
+            .transactions_in_range(&self.transactions, &self.indexes, replay_after, date)
+            .peekable();
         // Fast path: no live transactions fall in `(replay_after, date]` -> share checkpoint Arc directly!
         if iter.peek().is_none() {
             return Ok(base_cp.unwrap_or_else(|| Arc::new(BalanceMap::new())));
@@ -1654,8 +1641,7 @@ impl Ledger {
             .map(|arc| (*arc).clone())
             .unwrap_or_default();
         let mut touched: BTreeMap<AccountId, AccountBalance> = BTreeMap::new();
-        for tx_idx in iter {
-            let tx = &self.transactions[tx_idx.as_usize()];
+        for tx in iter {
             for p in &tx.postings {
                 let entry = touched.entry(p.account_id).or_insert_with(|| {
                     map.get(&p.account_id)
@@ -3980,6 +3966,34 @@ fn validate_project_dates(raw: &RawProject) -> Result<(), Vec<Diagnostic>> {
     }
 }
 
+fn compile_account(raw: &RawAccount, symbols: &mut SymbolTable) -> Account {
+    Account {
+        id: symbols.intern_account(&raw.name),
+        name: raw.name.clone(),
+        root_type: raw.root_type,
+        open_date: raw.open_date,
+        close_date: raw.close_date,
+        allowed_currencies: raw.allowed_currencies.as_ref().map(|list| {
+            list.iter().map(|c| symbols.intern_currency(c)).collect()
+        }),
+        on_budget: raw.on_budget,
+        is_system_trading: false,
+    }
+}
+
+fn validate_on_budget_type(name: &str, root: AccountType) -> Result<(), Diagnostic> {
+    if matches!(root, AccountType::Assets | AccountType::Liabilities) {
+        return Ok(());
+    }
+    Err(Diagnostic::error(
+        DiagnosticCode::InvalidOnBudgetAccount,
+        format!(
+            "account '{name}' ({root}) cannot set on_budget=true; only Assets and Liabilities may be on-budget"
+        ),
+    )
+    .with_account(name))
+}
+
 /// Validate a user-declared `RawAccount`. Returns `true` iff valid and accepted.
 fn validate_raw_account(
     raw: &RawAccount,
@@ -4042,20 +4056,11 @@ fn validate_raw_account(
         }
     }
 
-    if raw.on_budget
-        && !matches!(raw.root_type, AccountType::Assets | AccountType::Liabilities)
-    {
-        errors.push(
-            Diagnostic::error(
-                DiagnosticCode::InvalidOnBudgetAccount,
-                format!(
-                    "account '{}' ({}) cannot set on_budget=true; only Assets and Liabilities may be on-budget",
-                    raw.name, raw.root_type
-                ),
-            )
-            .with_account(&raw.name),
-        );
-        return false;
+    if raw.on_budget {
+        if let Err(d) = validate_on_budget_type(&raw.name, raw.root_type) {
+            errors.push(d);
+            return false;
+        }
     }
 
     if let Some(close) = raw.close_date {

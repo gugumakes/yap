@@ -50,7 +50,7 @@ fn candidates(
 }
 
 fn legs(
-    ledger: &Ledger,
+    ledger: &BudgetView<'_>,
     tx: &Transaction,
     envs: &[RawBudgetEnvelope],
     scope: &Scope<'_>,
@@ -426,7 +426,7 @@ fn record(
 }
 
 pub(super) fn collect(
-    ledger: &Ledger,
+    ledger: &BudgetView<'_>,
     as_of: NaiveDate,
     envs: &[RawBudgetEnvelope],
     records: &[RawBudgetResolution],
@@ -456,10 +456,8 @@ pub(super) fn collect(
     }
     let mut items = vec![];
     let mut originals = HashMap::new();
-    for tx in ledger.live_transactions() {
-        if ledger.budget_start_date().is_some_and(|sd| tx.date < sd)
-            || tx.date > as_of && (periods.is_none() || histories.contains_key(&tx.id))
-        {
+    for tx in ledger.activity_transactions() {
+        if tx.date > as_of && (periods.is_none() || histories.contains_key(&tx.id)) {
             continue;
         }
         let project = tx.project_id.and_then(|id| ledger.symbols.project_name(id));
@@ -490,7 +488,7 @@ pub(super) fn collect(
         let mut item = ResolutionItem {
             transaction_id: tx.id,
             date: tx.date,
-            source_hash: source_hash(ledger, tx),
+            source_hash: resolution::source_hash_in_view(ledger, tx),
             payments,
             expenses,
             parts,

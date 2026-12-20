@@ -27,6 +27,24 @@ function deferred<T>() {
 }
 
 describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1.5, P1.7)', () => {
+  test('budget navigation starts the overview before the mount fallback can request it', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    let calls = 0;
+    const getOverview = api.getBudgetOverview.bind(api);
+    api.getBudgetOverview = (params) => {
+      calls++;
+      return getOverview(params);
+    };
+    const navigation = store.navigate('budgets');
+    expect(store.budgetLoading).toBe(true);
+    await navigation;
+    expect(store.budgetOverview).not.toBeNull();
+    await store.navigate('budgets');
+    expect(calls).toBe(1);
+  });
+
   test('P1.4: saveTransaction returns true when write succeeds even if follow-up refresh fails', async () => {
     const inner = new DemoLedgerBackend();
     let failOverview = false;

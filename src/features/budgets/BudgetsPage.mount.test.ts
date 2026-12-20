@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { DemoLedgerBackend } from '../../api/mockBackend';
-import type { BudgetOverviewDto, LedgerApi } from '../../api/types';
+import type {
+  BudgetCashActivityRequest,
+  BudgetCashFlowRequest,
+  BudgetOverviewDto,
+  LedgerApi,
+} from '../../api/types';
 import App from '../../App.svelte';
 import { addWireDecimals, isZeroWire, negWireDecimal, subWireDecimals } from '../../lib/decimal';
 import { LedgerStore, ledger } from '../../state/ledger.svelte';
@@ -1961,5 +1966,96 @@ test('Autoallocate edits are dated, virtual and reviewable from the dashboard cu
   } finally {
     await ledger.setFilter(originalFilter);
     await ledger.setBudgetAsOfDate(originalBudgetDate);
+  }
+});
+
+test('cash activity loads one page on expansion and drops obsolete results on range change', async () => {
+  await ledger.init();
+  const asOfDate = '2026-11-30';
+  await ledger.setBudgetAsOfDate(asOfDate);
+  await ledger.navigate('budgets');
+  const { snapshotVersion, pools } = ledger.budgetOverview!;
+  const charts: BudgetCashFlowRequest[] = [];
+  const pages: BudgetCashActivityRequest[] = [];
+  const { getBudgetCashFlow, getBudgetCashActivity } = ledger.api;
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => (release = resolve));
+  try {
+    ledger.api.getBudgetCashFlow = async (input) => {
+      charts.push(input);
+      return {
+        asOfDate,
+        snapshotVersion,
+        series: pools.map(({ currency }) => ({
+          currency,
+          opening: '0',
+          points: [{ date: asOfDate, values: ['0', '0', '0'] }],
+        })),
+      };
+    };
+    ledger.api.getBudgetCashActivity = async (input) => {
+      pages.push(input);
+      const { offset, horizon } = input;
+      if (pages.length === 3) await delayed;
+      return {
+        asOfDate,
+        snapshotVersion: pages.length === 5 ? snapshotVersion + 1 : snapshotVersion,
+        total: 102,
+        rows: Array.from({ length: offset === 0 ? 100 : 2 }, (_, i) => ({
+          date: !offset && !i ? '2026-12-01' : asOfDate,
+          name: 'Row ' + (i + offset) + ' / ' + horizon,
+          amount: '1',
+          transactionId: null,
+          series: 1,
+        })),
+      };
+    };
+    const target = mountTarget();
+    mountedApps.push(mount(BudgetsPage, { target }));
+    await flushAsync();
+    const initial = { asOfDate, expectedVersion: snapshotVersion, horizon: 90 };
+    expect(charts).toEqual([initial]);
+    expect(pages).toEqual([]);
+
+    const pool = target.querySelector<HTMLElement>('#flow-CNY')!;
+    pool.querySelector('button')!.click();
+    await flushAsync();
+    expect(pages).toEqual([{ ...initial, currency: 'CNY', offset: 0, limit: 100 }]);
+    expect(pool.querySelectorAll('.move')).toHaveLength(100);
+    expect(pool.textContent).toContain('Upcoming');
+    expect(pool.textContent).toContain('Posted');
+    const next = () => pool.querySelector<HTMLButtonElement>('nav button:last-child')!;
+    next().click();
+    await flushAsync();
+    expect(pages[1]?.offset).toBe(100);
+    expect(next().disabled).toBe(true);
+    const rows = pool.querySelectorAll('.move');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain('Row 100 / 90');
+    expect(rows[1]?.textContent).toContain('Row 101 / 90');
+
+    pool.querySelector<HTMLButtonElement>('nav button')!.click();
+    await flushAsync();
+    const range = target.querySelector<HTMLSelectElement>('[aria-label="Cash flow range"]')!;
+    range.value = '30';
+    range.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushAsync();
+    release();
+    await flushAsync();
+    expect(pages[3]).toEqual({ ...initial, horizon: 30, currency: 'CNY', offset: 0, limit: 100 });
+    expect(pool.textContent).toContain('Row 0 / 30');
+    expect(pool.textContent).not.toContain('Row 0 / 90');
+
+    next().click();
+    await flushAsync();
+    expect(pool.querySelector('[role="alert"]')?.textContent).toContain('Refresh');
+    expect(pool.querySelectorAll('.move')).toHaveLength(0);
+    pool.querySelector<HTMLButtonElement>('[role="alert"] + button')!.click();
+    await flushAsync();
+    expect(pool.textContent).toContain('Row 100 / 30');
+  } finally {
+    release();
+    ledger.api.getBudgetCashFlow = getBudgetCashFlow;
+    ledger.api.getBudgetCashActivity = getBudgetCashActivity;
   }
 });

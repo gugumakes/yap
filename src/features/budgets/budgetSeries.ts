@@ -1,6 +1,8 @@
 import {
   EMPTY_REGISTER_FILTER,
   type LedgerApi,
+  type BudgetCashFlowRequest,
+  type BudgetCashActivityRequest,
   type BudgetOverviewDto,
   type CurrencyBudgetPoolDto,
   type BudgetEnvelopeEvaluationDto,
@@ -159,6 +161,48 @@ export interface CashFlow {
   points: Point[];
 }
 
+function checkCashSnapshot(
+  request: BudgetCashFlowRequest,
+  response: { snapshotVersion: number; asOfDate: string },
+) {
+  if (
+    request.expectedVersion !== response.snapshotVersion ||
+    request.asOfDate !== response.asOfDate
+  )
+    throw Error('Refresh the budget to see the latest cash flow.');
+}
+
+export type CashActivityPage = {
+  total: number;
+  rows: Pick<Movement, 'date' | 'name' | 'amount' | 'series'>[];
+};
+
+export async function loadCashActivity(
+  api: LedgerApi,
+  input: BudgetCashActivityRequest,
+  activity: Movement[],
+  signal: AbortSignal,
+): Promise<CashActivityPage> {
+  signal.throwIfAborted();
+  if (api.getBudgetCashActivity) {
+    const page = await api.getBudgetCashActivity(input);
+    signal.throwIfAborted();
+    checkCashSnapshot(input, page);
+    return page;
+  }
+  // Only the demo ledger keeps chronological activity in the chart response.
+  // Read upcoming rows forwards, then posted rows backwards, including same-day ties.
+  const { asOfDate, offset, limit } = input;
+  const upcoming = activity.findIndex((row) => row.date > asOfDate);
+  const split = upcoming === -1 ? activity.length : upcoming;
+  const futureCount = activity.length - split;
+  const rows = [];
+  for (let i = offset; i < Math.min(activity.length, offset + limit); i++) {
+    rows.push(activity[i < futureCount ? split + i : activity.length - 1 - i]!);
+  }
+  return { total: activity.length, rows };
+}
+
 export function cashFlowRange(asOf: string, horizon: number, budgetStart: string | null) {
   const start = nudgeIsoDate(asOf, -horizon);
   return {
@@ -214,7 +258,20 @@ export async function loadCashFlow(
   const asOf = overview.asOfDate;
   const { from, to } = cashFlowRange(asOf, horizon, overview.budgetStartDate);
   const result = new Map<string, CashFlow>();
-  if (from > asOf) return result;
+  if (from > asOf || !overview.pools.length) return result;
+  signal.throwIfAborted();
+  if (api.getBudgetCashFlow) {
+    const input = { asOfDate: asOf, expectedVersion: overview.snapshotVersion, horizon };
+    const response = await api.getBudgetCashFlow(input);
+    signal.throwIfAborted();
+    checkCashSnapshot(input, response);
+    for (const { currency, opening, points } of response.series) {
+      if (!points.some((p) => p.date === asOf))
+        throw Error('Missing cash flow balance for ' + currency + ' on ' + asOf + '.');
+      result.set(currency, { opening, points, activity: [] });
+    }
+    return result;
+  }
   const accounts = new Set(overview.onBudgetAccounts);
   const rows = new Map<string, Movement[]>();
   const changes = new Map<number, Movement[]>();

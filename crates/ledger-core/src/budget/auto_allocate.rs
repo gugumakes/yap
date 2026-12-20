@@ -105,7 +105,7 @@ impl Balance {
 }
 
 pub(super) fn replay(
-    ledger: &Ledger,
+    ledger: &BudgetView<'_>,
     as_of: NaiveDate,
     envelopes: &[RawBudgetEnvelope],
     projects: &HashMap<&str, &Project>,
@@ -121,7 +121,7 @@ pub(super) fn replay(
     for (i, env) in envelopes.iter().enumerate() {
         let project = env.project.as_deref().and_then(|name| projects.get(name));
         let start = ledger
-            .budget_start_date()
+            .start_date
             .max(project.and_then(|p| p.start_date));
         let end = as_of.min(project.and_then(|p| p.end_date).unwrap_or(as_of));
         if schedule(&mut calendar, i, env, start, end) {
@@ -160,7 +160,7 @@ pub(super) fn replay(
         .into_iter()
         .peekable();
     let mut balances: Vec<_> = envelopes.iter().map(|_| Balance::default()).collect();
-    let mut transactions = ledger.live_transactions().peekable();
+    let mut transactions = ledger.cash_transactions_through(as_of).peekable();
     while let Some((date, mut day)) = calendar.pop_first() {
         // Cash includes pre-budget balances, transfers and today's postings.
         while let Some(tx) = transactions.next_if(|t| t.date <= date) {

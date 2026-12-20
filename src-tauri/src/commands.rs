@@ -16,12 +16,14 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::AppState;
+use crate::budget_cash_flow::{self, CashFlowIndex};
 use crate::desktop_workspace::{preference_path, DesktopWorkspaces};
 use crate::dto::{
     validate_safe_int, AccountOnBudgetUpdateDto, AccountRootTypeDto, AccountTreeNodeDto,
     ActivityAnalyticsDto, ActivityDimensionDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto,
     AutocompleteCatalogDto, BatchMutationResultDto, BudgetAllocationDto,
-    BudgetAllocationFilterDto, BudgetEnvelopeEvaluationDto, BudgetOverviewDto,
+    BudgetAllocationFilterDto, BudgetCashActivityRequest, BudgetCashActivityResponse,
+    BudgetCashFlowRequest, BudgetCashFlowResponse, BudgetEnvelopeEvaluationDto, BudgetOverviewDto,
     CashflowAnalyticsDto, CloseProjectInputDto, CreateTransactionsBatchInputDto, EntityIdDto,
     FxHistoryDto, GitBackupSettingsDto, GitBackupStatusDto, GitResolutionActionDto,
     HierarchyBreakdownDto, IsoDate, MutationResultDto, NetWorthAnalyticsDto, NetWorthGroupByDto,
@@ -57,7 +59,15 @@ fn default_as_of_date() -> NaiveDate {
 pub(crate) struct DashboardCache {
     aggregation: Mutex<Option<Arc<CachedDashboardAggregation>>>,
     currencies: Mutex<Option<Arc<CachedFxCurrencies>>>,
-    budget_overviews: Mutex<(u64, BoundedSlotList<NaiveDate, BudgetOverviewDto>)>,
+    budget_overviews: Mutex<(u64, BoundedSlotList<NaiveDate, Arc<CachedBudget>>)>,
+}
+
+// Keep only the derived data needed by the three readers. The full settlement
+// history in BudgetSnapshot can be much larger than the overview itself.
+struct CachedBudget {
+    overview: BudgetOverviewDto,
+    cash_flow: Result<CashFlowIndex, String>,
+    conflicts: std::collections::HashSet<EntityId>,
 }
 
 struct CachedDashboardAggregation {
@@ -160,13 +170,13 @@ impl DashboardCache {
         )
     }
 
-    fn budget_overview(
+    fn budget(
         &self,
         version: u64,
         ledger: &Ledger,
         as_of: NaiveDate,
         display_currency: &str,
-    ) -> Result<BudgetOverviewDto, String> {
+    ) -> Result<Arc<CachedBudget>, String> {
         let cell = {
             let mut guard = self
                 .budget_overviews
@@ -178,8 +188,27 @@ impl DashboardCache {
             }
             guard.1.cell_for(as_of)
         };
-        cell.get_or_init(|| build_budget_overview(ledger, version, as_of, display_currency))
-            .clone()
+        cell.get_or_init(|| {
+            validate_safe_int(version, "snapshotVersion")?;
+            let snap = evaluate_budgets(ledger, as_of)
+                .map_err(|e| format!("failed to evaluate budgets at {as_of}: {e}"))?;
+            // A chart-specific decimal overflow must not block the overview.
+            let cash_flow = CashFlowIndex::build(ledger, &snap);
+            let conflicts = snap
+                .items
+                .iter()
+                .filter(|item| item.conflict.is_some())
+                .map(|item| item.transaction_id)
+                .collect();
+            let overview =
+                crate::mapper::map_budget_snapshot(ledger, version, display_currency, snap)?;
+            Ok(Arc::new(CachedBudget {
+                overview,
+                cash_flow,
+                conflicts,
+            }))
+        })
+        .clone()
     }
 }
 
@@ -1484,7 +1513,10 @@ pub(crate) fn budget_overview_with_cache(
     with_readable_ledger(manager, |version, ledger, cfg| {
         let date = resolve_as_of_date(as_of_date.as_deref())?;
         if let Some(cache) = cache {
-            cache.budget_overview(version, ledger, date, &cfg.display_currency)
+            Ok(cache
+                .budget(version, ledger, date, &cfg.display_currency)?
+                .overview
+                .clone())
         } else {
             build_budget_overview(ledger, version, date, &cfg.display_currency)
         }
@@ -1831,6 +1863,97 @@ pub fn get_budget_overview(
     budget_overview_with_cache(&state.manager, as_of_date, Some(&state.dashboard_cache))
 }
 
+fn cash_flow_date(
+    version: u64,
+    expected: u64,
+    date: &str,
+    horizon: u32,
+) -> Result<NaiveDate, String> {
+    if version != expected {
+        return Err("STALE_SNAPSHOT refresh before loading cash flow".into());
+    }
+    validate_safe_int(version, "snapshotVersion")?;
+    budget_cash_flow::validate_horizon(horizon)?;
+    parse_iso_date(date, "asOfDate")
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_budget_cash_flow(
+    state: State<'_, DesktopWorkspaces>,
+    input: BudgetCashFlowRequest,
+) -> Result<BudgetCashFlowResponse, String> {
+    let state = state.current()?;
+    with_readable_ledger(&state.manager, |version, ledger, cfg| {
+        let date = cash_flow_date(version, input.expected_version, &input.as_of_date, input.horizon)?;
+        let cached = state
+            .dashboard_cache
+            .budget(version, ledger, date, &cfg.display_currency)?;
+        let index = cached.cash_flow.as_ref().map_err(Clone::clone)?;
+        Ok(BudgetCashFlowResponse {
+            snapshot_version: version,
+            as_of_date: input.as_of_date,
+            series: index.series(input.horizon)?,
+        })
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_budget_cash_activity(
+    state: State<'_, DesktopWorkspaces>,
+    input: BudgetCashActivityRequest,
+) -> Result<BudgetCashActivityResponse, String> {
+    let state = state.current()?;
+    with_readable_ledger(&state.manager, |version, ledger, cfg| {
+        let date = cash_flow_date(version, input.expected_version, &input.as_of_date, input.horizon)?;
+        if !ledger_core::is_valid_currency_code(&input.currency) || !(1..=200).contains(&input.limit)
+        {
+            return Err("invalid cash flow currency or page size".into());
+        }
+        let cached = state
+            .dashboard_cache
+            .budget(version, ledger, date, &cfg.display_currency)?;
+        let (rows, total) = budget_cash_flow::activity(
+            ledger,
+            &cached.overview.envelopes,
+            date,
+            input.horizon,
+            &input.currency,
+            input.offset,
+            input.limit,
+        )?;
+        Ok(BudgetCashActivityResponse {
+            snapshot_version: version,
+            as_of_date: input.as_of_date,
+            total,
+            rows,
+        })
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn budget_snapshot_shared_by_horizons_but_isolated_by_date_and_version() {
+    let ledger = Ledger::build(Default::default()).unwrap();
+    let cache = DashboardCache::default();
+    let date = cash_flow_date(2, 2, "2026-05-31", 30).unwrap();
+    let read = |v, d| cache.budget(v, &ledger, d, "CNY").unwrap();
+    let first = read(2, date);
+    for horizon in [30, 90, 180] {
+        let cached = read(2, date);
+        assert!(Arc::ptr_eq(&first, &cached));
+        cached.cash_flow.as_ref().unwrap().series(horizon).unwrap();
+    }
+    assert!(!Arc::ptr_eq(&first, &read(2, date.succ_opt().unwrap())));
+    assert!(!Arc::ptr_eq(&first, &read(3, date)));
+    assert!(cash_flow_date(3, 2, "2026-05-31", 90)
+        .unwrap_err()
+        .contains("STALE_SNAPSHOT"));
+    assert!(cash_flow_date(2, 2, "2026-04-31", 30).is_err());
+    assert!(cash_flow_date(2, 2, "2026-05-31", 60).is_err());
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_budget_allocations(
@@ -2103,37 +2226,29 @@ fn preview_result(
     version: u64,
     config: &WorkspaceConfig,
     after: BudgetSnapshot,
+    cache: &DashboardCache,
 ) -> Result<BudgetPreview, String> {
     let date = after.as_of_date;
-    let previous = evaluate_budgets(ledger, date).map_err(|e| e.to_string())?;
-    let old: std::collections::HashSet<_> = previous
+    let conflicts: Vec<_> = after
         .items
         .iter()
-        .filter(|i| i.conflict.is_some())
-        .map(|i| i.transaction_id)
+        .filter(|item| item.conflict.is_some())
+        .map(|item| item.transaction_id)
         .collect();
-    let affected = after
-        .items
-        .iter()
-        .filter(|item| item.conflict.is_some() && !old.contains(&item.transaction_id))
-        .map(|item| item.transaction_id.raw())
+    // Release the candidate history before evaluating a cold baseline.
+    let after = crate::mapper::map_budget_snapshot(ledger, version, &config.display_currency, after)?;
+    let previous = cache.budget(version, ledger, date, &config.display_currency)?;
+    let affected = conflicts
+        .into_iter()
+        .filter(|id| !previous.conflicts.contains(id))
+        .map(|id| id.raw())
         .collect();
     Ok(BudgetPreview {
         snapshot_version: version,
         as_of_date: format_iso_date(date),
         affected,
-        before: crate::mapper::map_budget_snapshot(
-            ledger,
-            version,
-            &config.display_currency,
-            previous,
-        )?,
-        after: crate::mapper::map_budget_snapshot(
-            ledger,
-            version,
-            &config.display_currency,
-            after,
-        )?,
+        before: previous.overview.clone(),
+        after,
     })
 }
 
@@ -2149,7 +2264,7 @@ pub fn preview_budget_resolution(
             return Err("STALE_SNAPSHOT refresh before preview".into());
         }
         let (_, after) = prepare_resolutions(ledger, &input, default_as_of_date())?;
-        preview_result(ledger, version, config, after)
+        preview_result(ledger, version, config, after, &state.dashboard_cache)
     })
 }
 
@@ -2268,54 +2383,48 @@ pub fn preview_budget_impact_in_state(
                     .map_err(|d| d[0].message.clone())?;
                 evaluate_budgets_with_overrides(ledger, date, None, None, Some(&all), None)
             }
-            "transaction" | "accounts" | "startDate" => {
-                let mut data = ledger.to_raw_data();
-                match input.kind.as_str() {
-                    "transaction" => {
-                        let id = p
-                            .transaction
-                            .as_ref()
-                            .map(|t| t.id.raw())
-                            .or(p.delete_id)
-                            .ok_or("missing transaction")?;
-                        data.transactions.retain(|t| t.id.raw() != id);
-                        if let Some(mut t) = p.transaction {
-                            t.postings.retain(|post| !post.auto_trading);
-                            if t.kind == ledger_core::TransactionKind::Exchange {
-                                let legs = ledger_core::ledger::generate_exchange_trading_postings(
-                                    &t.postings,
-                                )
-                                .map_err(|e| e.message)?;
-                                t.postings.extend(legs);
-                            }
-                            ledger_workspace::manager::extend_preview_catalog(
-                                ledger, &mut data, &t,
-                            )
-                            .map_err(|e| e.to_string())?;
-                            data.transactions.push(t);
-                        }
+            "transaction" => {
+                let mut catalog = ledger_core::LedgerData::default();
+                let mut transaction = p.transaction;
+                if let Some(t) = &mut transaction {
+                    t.postings.retain(|post| !post.auto_trading);
+                    if t.kind == ledger_core::TransactionKind::Exchange {
+                        let legs = ledger_core::ledger::generate_exchange_trading_postings(
+                            &t.postings,
+                        )
+                        .map_err(|e| e.message)?;
+                        t.postings.extend(legs);
                     }
-                    _ => {
-                        if p.start_date.is_some() || input.kind == "startDate" {
-                            data.budget_start_date = p
-                                .start_date
-                                .as_deref()
-                                .map(|s| parse_iso_date(s, "startDate"))
-                                .transpose()?
-                        }
-                        for u in p.updates.unwrap_or_default() {
-                            if let Some(a) = data.accounts.iter_mut().find(|a| a.name == u.name) {
-                                a.on_budget = u.on_budget
-                            }
-                        }
-                    }
+                    ledger_workspace::manager::extend_preview_catalog(ledger, &mut catalog, t)
+                        .map_err(|e| e.to_string())?;
                 }
-                let candidate = Ledger::build(data).map_err(|d| d[0].message.clone())?;
-                evaluate_budgets(&candidate, date)
+                Ok(ledger.preview_budget_transaction(
+                    date,
+                    transaction.as_ref(),
+                    p.delete_id,
+                    &catalog.accounts,
+                    catalog.projects,
+                )?)
+            }
+            "accounts" | "startDate" => {
+                let start_date = if p.start_date.is_some() || input.kind == "startDate" {
+                    p.start_date
+                        .as_deref()
+                        .map(|s| parse_iso_date(s, "startDate"))
+                        .transpose()?
+                } else {
+                    ledger.budget_start_date()
+                };
+                let updates = p
+                    .updates
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|u| (u.name, u.on_budget));
+                Ok(ledger.preview_budget_scope(date, start_date, updates)?)
             }
             _ => return Err("invalid budget impact kind".into()),
         }
         .map_err(|e| e.to_string())?;
-        preview_result(ledger, version, config, after)
+        preview_result(ledger, version, config, after, &state.dashboard_cache)
     })
 }
