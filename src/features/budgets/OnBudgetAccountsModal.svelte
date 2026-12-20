@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { untrack } from 'svelte';
   import type {
     AccountOnBudgetUpdateDto,
@@ -188,7 +189,7 @@
       displayedStartDate !== null &&
       !isValidPersistedIsoDate(displayedStartDate)
     ) {
-      error = 'Budget start date must be a valid YYYY-MM-DD date.';
+      error = t('Budget start date must be a valid YYYY-MM-DD date.');
       return;
     }
 
@@ -207,7 +208,7 @@
 </script>
 
 <ModalShell
-  ariaLabel="Configure On-Budget Accounts"
+  ariaLabel={t('Configure On-Budget Accounts')}
   testId="on-budget-accounts-modal"
   maxWidthClass="max-w-xl"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -219,12 +220,12 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="scale" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-amount text-ink">On-Budget Cash &amp; Card Boundary</h2>
+      <h2 class="ink-display text-amount text-ink">{t('On-Budget Cash & Card Boundary')}</h2>
     </div>
     <button
       type="button"
       onclick={onClose}
-      aria-label="Close on-budget accounts modal"
+      aria-label={t('Close on-budget accounts modal')}
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
       <Icon name="x" size={14} />
@@ -235,9 +236,12 @@
     <p
       class="rounded-[1.5px] border border-dashed border-border bg-paper px-3 py-2 text-compact text-ink-secondary"
     >
-      Select liquid <strong>Assets</strong> (checking, cash, wallets) and everyday
-      <strong>Liabilities</strong> (credit cards) that form your spendable cash pool. Keep long-term brokerage,
-      property, and mortgages unchecked so transfers to them count as savings or debt payoff.
+      {t('Select liquid')} <strong>{t('Assets')}</strong>
+      {t('(checking, cash, wallets) and everyday')}
+      <strong>{t('Liabilities')}</strong>
+      {t(
+        '(credit cards) that form your spendable cash pool. Keep long-term brokerage, property, and mortgages unchecked so transfers to them count as savings or debt payoff.',
+      )}
     </p>
 
     {#if isInitialOnboarding}
@@ -247,7 +251,7 @@
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-note font-bold uppercase tracking-[0.07em] text-ink">
-            Budget Start Date
+            {t('Budget Start Date')}
           </span>
           <div class="inline-flex items-center gap-1.5">
             <div
@@ -255,11 +259,11 @@
             >
               <DateInput
                 value={displayedStartDate}
-                placeholder="All history"
+                placeholder={t('All history')}
                 clearable={true}
                 showClearButton={false}
                 autoFillTodayOnFocus={false}
-                ariaLabel="Initial budget start date"
+                ariaLabel={t('Initial budget start date')}
                 onChange={(next) => {
                   chosenStartDate = next;
                   startDateEditedByUser = true;
@@ -276,7 +280,7 @@
                 }}
                 class="num h-[27px] rounded-[2px] border border-border-strong bg-slip px-2 text-caption font-bold uppercase text-ink-secondary hover:text-ink"
               >
-                Today
+                {t('Today')}
               </button>
             {/if}
             {#if displayedStartDate !== null}
@@ -289,20 +293,27 @@
                 }}
                 class="num h-[27px] rounded-[2px] border border-border bg-slip px-2 text-caption font-bold uppercase text-ink-muted hover:border-border-strong hover:text-ink"
               >
-                Clear
+                {t('Clear')}
               </button>
             {/if}
           </div>
         </div>
         <p class="mt-1.5 text-note text-ink-secondary">
-          Earlier transactions remain settled in your starting cash balances instead of counting as
-          unbudgeted outflows.
+          {t(
+            'Earlier transactions remain settled in your starting cash balances instead of counting as unbudgeted outflows.',
+          )}
         </p>
       </div>
     {/if}
 
     <div class="flex items-center justify-between text-note text-ink-muted">
-      <span>{selectedCount} of {candidateAccounts.length} accounts included in budget pools</span>
+      <span
+        >{t(
+          '{0} of {1} accounts included in budget pools',
+          selectedCount,
+          candidateAccounts.length,
+        )}</span
+      >
     </div>
 
     <!-- Assets Group -->
@@ -310,10 +321,10 @@
       <div
         class="border-b border-dashed border-border px-3 py-1.5 text-caption font-bold uppercase tracking-[0.08em] text-ink-muted"
       >
-        Assets ({assetAccounts.length})
+        {t('Assets ({0})', assetAccounts.length)}
       </div>
       {#if assetAccounts.length === 0}
-        <div class="px-3 py-2 text-compact text-ink-muted">No asset accounts declared.</div>
+        <div class="px-3 py-2 text-compact text-ink-muted">{t('No asset accounts declared.')}</div>
       {:else}
         <div class="divide-y divide-dashed divide-border">
           {#each assetAccounts as acc (acc.name)}
@@ -345,10 +356,12 @@
       <div
         class="border-b border-dashed border-border px-3 py-1.5 text-caption font-bold uppercase tracking-[0.08em] text-ink-muted"
       >
-        Liabilities ({liabilityAccounts.length})
+        {t('Liabilities ({0})', liabilityAccounts.length)}
       </div>
       {#if liabilityAccounts.length === 0}
-        <div class="px-3 py-2 text-compact text-ink-muted">No liability accounts declared.</div>
+        <div class="px-3 py-2 text-compact text-ink-muted">
+          {t('No liability accounts declared.')}
+        </div>
       {:else}
         <div class="divide-y divide-dashed divide-border">
           {#each liabilityAccounts as acc (acc.name)}
@@ -394,7 +407,7 @@
       onclick={onClose}
       class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
-      Cancel
+      {t('Cancel')}
     </button>
     <button
       type="button"
@@ -403,7 +416,7 @@
       onclick={() => void submit()}
       class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Saving...' : 'Save Account Boundary'}
+      {saving ? t('Saving...') : t('Save Account Boundary')}
       <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85">
         {mod}↵
       </span>

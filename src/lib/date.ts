@@ -1,3 +1,4 @@
+import { currentLocale } from './i18n/index.svelte';
 import type { IsoDate } from '../api/types';
 
 export function todayIso(): IsoDate {
@@ -60,14 +61,41 @@ export function nudgeIsoDateMonths(iso: IsoDate, deltaMonths: number): IsoDate {
   return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
 }
 
-const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+// Cache formatters, not formatted labels, so reads track language changes.
+const formats = {
+  weekday: { weekday: 'short' },
+  month: { month: 'short' },
+  fullMonth: { month: 'long' },
+  januaryTick: { month: 'short', year: '2-digit' },
+  monthYear: { month: 'short', year: 'numeric' },
+  date: { month: 'short', day: 'numeric' },
+  shortDate: { month: 'short', day: '2-digit' },
+  fullDate: { month: 'short', day: 'numeric', year: 'numeric' },
+} as const;
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+export function formatCalendarDate(date: Date, style: keyof typeof formats) {
+  const locale = currentLocale();
+  const key = locale + style;
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { ...formats[style], timeZone: 'UTC' });
+    formatters.set(key, formatter);
+  }
+  return formatter.format(date);
+}
+
+export function monthName(month: number, full = false) {
+  if (!Number.isInteger(month) || month < 1 || month > 12) return String(month).padStart(2, '0');
+  return formatCalendarDate(new Date(Date.UTC(2000, month - 1)), full ? 'fullMonth' : 'month');
+}
 
 export function formatIsoWeekday(iso: IsoDate): string {
   if (!isValidIsoDate(iso)) return '';
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(0);
   dt.setUTCFullYear(y!, m! - 1, d!);
-  return WEEKDAYS_SHORT[dt.getUTCDay()] ?? '';
+  return formatCalendarDate(dt, 'weekday');
 }
 
 export function daysBetweenIso(earlier: IsoDate, later: IsoDate): number {
@@ -80,33 +108,17 @@ export function daysBetweenIso(earlier: IsoDate, later: IsoDate): number {
   return Math.round((dt2.getTime() - dt1.getTime()) / 86_400_000);
 }
 
-export const SHORT_MONTHS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const;
-
 export function formatShortMonth(month: string): string {
-  const [y, m] = month.split('-');
-  if (!y || !m) return month;
-  const idx = Number(m) - 1;
-  return `${SHORT_MONTHS[idx] ?? m} ${y}`;
+  if (!isValidIsoDate(month + '-01')) return month;
+  return formatCalendarDate(new Date(month + '-01T00:00:00Z'), 'monthYear');
 }
 
 export function formatShortMonthTick(ym: string): string {
-  const [year, month] = ym.split('-');
-  const idx = Number(month) - 1;
-  if (!Number.isInteger(idx) || idx < 0 || idx > 11) return ym;
-  return month === '01' ? `${SHORT_MONTHS[idx]} ${year?.slice(2) ?? ''}` : SHORT_MONTHS[idx]!;
+  const [, month] = ym.split('-');
+  const n = Number(month);
+  if (!Number.isInteger(n) || n < 1 || n > 12) return ym;
+  if (month !== '01' || !isValidIsoDate(ym + '-01')) return monthName(n);
+  return formatCalendarDate(new Date(ym + '-01T00:00:00Z'), 'januaryTick');
 }
 
 export function monthDateRange(ym: string): { from: IsoDate; to: IsoDate } {

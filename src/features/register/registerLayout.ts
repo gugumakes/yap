@@ -1,3 +1,4 @@
+import { monthName } from '../../lib/date';
 import type {
   IsoDate,
   RegisterFilter,
@@ -149,42 +150,12 @@ export function computePrinterAndTargetLayout(params: {
   };
 }
 
-export const MONTH_ABBR_EN = [
-  'JAN',
-  'FEB',
-  'MAR',
-  'APR',
-  'MAY',
-  'JUN',
-  'JUL',
-  'AUG',
-  'SEP',
-  'OCT',
-  'NOV',
-  'DEC',
-] as const;
-
-export const MONTH_FULL_EN = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-] as const;
-
 export function formatMonthShort(month: number): string {
-  return MONTH_ABBR_EN[month - 1] ?? String(month).padStart(2, '0');
+  return monthName(month).toUpperCase();
 }
 
 export function formatMonthFull(month: number): string {
-  return MONTH_FULL_EN[month - 1] ?? String(month).padStart(2, '0');
+  return monthName(month, true);
 }
 
 /**

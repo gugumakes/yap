@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { scaleLinear } from 'd3-scale';
   import { area, line } from 'd3-shape';
   import type {
@@ -142,20 +143,20 @@
   const tooltipRows = $derived.by<TooltipMetricRow[]>(() => {
     if (!hoveredItem) return [];
     const rows: TooltipMetricRow[] = [
-      { label: 'Transactions', value: String(hoveredItem.txCount) },
+      { label: t('Transactions'), value: String(hoveredItem.txCount) },
       {
-        label: 'Gross expenses',
+        label: t('Gross expenses'),
         value: formatValuedFull(hoveredItem.grossExpenses),
       },
       {
-        label: 'Net expenses',
+        label: t('Net expenses'),
         value: formatValuedFull(hoveredItem.netExpenses),
         tone: 'warning',
       },
     ];
     if (parseWireNumber(hoveredItem.income.amount) > 0) {
       rows.push({
-        label: 'Income',
+        label: t('Income'),
         value: formatValuedFull(hoveredItem.income, { showPlus: true }),
         tone: 'positive',
       });
@@ -234,7 +235,7 @@
               <span
                 class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1 py-[1px] text-caption font-bold uppercase text-ink-muted"
               >
-                {item.status}
+                {t(item.status)}
               </span>
             {/if}
           </span>
@@ -255,9 +256,9 @@
             {#if hasRefundOffset}
               <span
                 class="rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft px-1 text-caption font-bold text-accent"
-                title="Refund offset from gross {formatValuedFull(item.grossExpenses)}"
+                title={t('Refund offset from gross {0}', formatValuedFull(item.grossExpenses))}
               >
-                Gross {formatValuedCompact(item.grossExpenses)}
+                {t('Gross {0}', formatValuedCompact(item.grossExpenses))}
               </span>
             {/if}
             <span
@@ -268,7 +269,7 @@
               {formatValuedFull(item.netExpenses)}
             </span>
             <span class="w-[34px] text-caption text-ink-muted">
-              {item.txCount}tx
+              {t('{0}tx', item.txCount)}
             </span>
           </span>
         </button>
@@ -278,9 +279,9 @@
             type="button"
             onclick={() => onDrillDimension('project', item.key)}
             class="num shrink-0 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold uppercase text-ink-secondary hover:border-border-strong hover:text-ink"
-            title="Filter journal to {item.label}"
+            title={t('Filter journal to {0}', item.label)}
           >
-            Journal →
+            {t('Journal →')}
           </button>
         {/if}
       </div>
@@ -293,21 +294,21 @@
           <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-note">
             <div class="num flex flex-wrap items-center gap-3 text-ink-secondary">
               <span>
-                Gross: <strong class="text-ink"
-                  >{formatValuedFull(projectDetail.grossExpenses)}</strong
-                >
+                {t('Gross:')}
+                <strong class="text-ink">{formatValuedFull(projectDetail.grossExpenses)}</strong>
               </span>
               <span>
-                Net: <strong class="text-ink">{formatValuedFull(projectDetail.netExpenses)}</strong>
+                {t('Net:')}
+                <strong class="text-ink">{formatValuedFull(projectDetail.netExpenses)}</strong>
               </span>
               {#if projectDetail.startDate}
                 <span class="text-ink-muted">
-                  {projectDetail.startDate} → {projectDetail.endDate ?? 'ongoing'}
+                  {projectDetail.startDate} → {projectDetail.endDate ?? t('ongoing')}
                 </span>
               {/if}
             </div>
             <span class="num text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-              Cumulative Net Spend Curve
+              {t('Cumulative Net Spend Curve')}
             </span>
           </div>
 
@@ -316,7 +317,7 @@
               viewBox="0 0 {projectCurve.W} {projectCurve.H}"
               class="h-[136px] w-full overflow-visible"
               role="img"
-              aria-label="{projectDetail.project} cumulative spend curve"
+              aria-label={t('{0} cumulative spend curve', projectDetail.project)}
             >
               {#each projectCurve.grids as g, gi (gi)}
                 <line
@@ -372,7 +373,7 @@
                     font-size="var(--text-caption)"
                     fill="var(--semantic-negative)"
                     class="num font-bold"
-                    aria-label="Unvalued"
+                    aria-label={t('Unvalued')}
                   >
                     ?
                   </text>
@@ -434,11 +435,11 @@
     y={pointerY}
     title={hoveredItem ? displayLabel(hoveredItem) : ''}
     subtitle={dimension.toUpperCase()}
-    primaryLabel="Net Expenses"
+    primaryLabel={t('Net Expenses')}
     total={hoveredItem?.netExpenses ?? null}
     rows={tooltipRows}
     footerNote={dimension === 'project'
-      ? 'Click row to toggle project detail curve'
-      : 'Click row to filter journal'}
+      ? t('Click row to toggle project detail curve')
+      : t('Click row to filter journal')}
   />
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { AccountRootType } from '../../api/types';
   import { formatAxisTick } from '../../lib/chart';
   import ChartTooltip, { type TooltipMetricRow } from '../../lib/charts/ChartTooltip.svelte';
@@ -65,7 +66,7 @@
     if (hoveredTip.kind === 'flow') {
       return [
         {
-          label: 'Period avg',
+          label: t('Period avg'),
           value: `${metrics.monthlyAvgFormatted} ${metrics.primaryCurrency}/mo`,
           tone: 'warning',
         },
@@ -74,8 +75,8 @@
     if (!hoveredTip.assertion) return [];
     return [
       {
-        label: 'EOD Assertion',
-        value: hoveredTip.assertion === 'pass' ? 'VERIFIED PASS' : 'MISMATCH',
+        label: t('EOD Assertion'),
+        value: hoveredTip.assertion === 'pass' ? t('VERIFIED PASS') : t('MISMATCH'),
         tone: hoveredTip.assertion === 'pass' ? 'positive' : 'negative',
         dotClass: hoveredTip.assertion === 'pass' ? 'bg-positive' : 'bg-negative',
       },
@@ -183,34 +184,38 @@
     <div class="mb-1 flex items-center justify-between text-caption text-ink-muted">
       <span class="font-bold uppercase tracking-[0.06em] text-ink">
         {#if isFlow}
-          Monthly {rootType === 'expenses' ? 'Spend' : 'Income'} Plot · {metrics.primaryCurrency}
+          {t(
+            'Monthly {0} Plot · {1}',
+            rootType === 'expenses' ? t('Spend') : t('Income'),
+            metrics.primaryCurrency,
+          )}
         {:else}
-          Running Balance Step Plot · {metrics.primaryCurrency}
+          {t('Running Balance Step Plot · {0}', metrics.primaryCurrency)}
         {/if}
       </span>
       <div class="num flex items-center gap-3 text-caption">
         {#if isFlow}
           <span class="font-bold text-warning"
-            >- - Avg {metrics.monthlyAvgFormatted} {metrics.primaryCurrency}/mo</span
+            >{t('- - Avg {0} {1}/mo', metrics.monthlyAvgFormatted, metrics.primaryCurrency)}</span
           >
         {:else}
           <span class="inline-flex items-center gap-1"
-            ><span class="h-[5px] w-[5px] border border-ink bg-paper"></span>Step</span
+            ><span class="h-[5px] w-[5px] border border-ink bg-paper"></span>{t('Step')}</span
           >
           <span class="inline-flex items-center gap-1"
-            ><span class="h-[5px] w-[5px] bg-positive"></span>EOD Pass</span
+            ><span class="h-[5px] w-[5px] bg-positive"></span>{t('EOD Pass')}</span
           >
           <span class="inline-flex items-center gap-1"
-            ><span class="h-[5px] w-[5px] bg-negative"></span>Mismatch</span
+            ><span class="h-[5px] w-[5px] bg-negative"></span>{t('Mismatch')}</span
           >
         {/if}
         <button
           type="button"
           onclick={onHide}
           class="rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-caption font-bold uppercase text-ink-muted hover:text-ink"
-          title="Hide chart"
+          title={t('Hide chart')}
         >
-          Hide
+          {t('Hide')}
         </button>
       </div>
     </div>
@@ -221,7 +226,7 @@
           viewBox="0 0 {flowChartGeom.W} {flowChartGeom.H}"
           class="h-[104px] w-full"
           role="img"
-          aria-label="Monthly flow bar chart"
+          aria-label={t('Monthly flow bar chart')}
           onmouseleave={() => (hoveredTip = null)}
         >
           <defs>
@@ -386,7 +391,7 @@
           viewBox="0 0 {stepChartGeom.W} {stepChartGeom.H}"
           class="h-[104px] w-full"
           role="img"
-          aria-label="Account step balance chart"
+          aria-label={t('Account step balance chart')}
           onmouseleave={() => (hoveredTip = null)}
         >
           {#each stepChartGeom.gridLines as gl (gl.y)}
@@ -427,7 +432,7 @@
               role="group"
               tabindex="0"
               aria-label="{pt.date}: {pt.formatted} {metrics.primaryCurrency}{pt.assertion
-                ? ` (EOD ${pt.assertion})`
+                ? t(' (EOD {0})', pt.assertion)
                 : ''}"
               data-account-step-point={pt.date}
               onfocus={(e) => {
@@ -513,9 +518,9 @@
       title={hoveredTip ? (hoveredTip.kind === 'flow' ? hoveredTip.month : hoveredTip.date) : ''}
       subtitle={hoveredTip?.kind === 'flow'
         ? rootType === 'expenses'
-          ? 'MONTHLY SPEND'
-          : 'MONTHLY INCOME'
-        : 'RUNNING BALANCE'}
+          ? t('MONTHLY SPEND')
+          : t('MONTHLY INCOME')
+        : t('RUNNING BALANCE')}
       primaryText={hoveredTip ? `${hoveredTip.formatted} ${metrics.primaryCurrency}` : null}
       primaryTone={hoveredTip?.kind === 'step' && hoveredTip.assertion === 'fail'
         ? 'negative'

@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { quantileSorted } from 'd3-array';
   import type { DailyActivityCellDto, IsoDate } from '../../api/types';
-  import { daysInMonth, formatIsoWeekday, SHORT_MONTHS } from '../date';
+  import { daysInMonth, formatIsoWeekday, monthName } from '../date';
   import ChartTooltip, { type TooltipMetricRow } from './ChartTooltip.svelte';
   import { formatValuedFull, parseWireNumber } from './format';
 
@@ -74,7 +75,7 @@
       const mStr = String(m).padStart(2, '0');
       const totalDays = daysInMonth(year, m);
       const firstCol = Math.floor((jan1MonRow + dayIndex) / 7);
-      monthLabels.push({ label: SHORT_MONTHS[m - 1]!, col: firstCol });
+      monthLabels.push({ label: monthName(m), col: firstCol });
 
       for (let d = 1; d <= totalDays; d++) {
         const dStr = String(d).padStart(2, '0');
@@ -173,24 +174,24 @@
   const tooltipRows = $derived.by<TooltipMetricRow[]>(() => {
     if (!hoveredDay) return [];
     if (!hoveredDay.dto) {
-      return [{ label: 'Transactions', value: '0' }];
+      return [{ label: t('Transactions'), value: '0' }];
     }
     return [
-      { label: 'Transactions', value: String(hoveredDay.dto.txCount) },
+      { label: t('Transactions'), value: String(hoveredDay.dto.txCount) },
       {
-        label: 'Expenses',
+        label: t('Expenses'),
         value: formatValuedFull(hoveredDay.dto.expenses),
         tone: 'warning',
         dotClass: 'bg-warning',
       },
       {
-        label: 'Income',
+        label: t('Income'),
         value: formatValuedFull(hoveredDay.dto.income, { showPlus: true }),
         tone: 'positive',
         dotClass: 'bg-positive',
       },
       {
-        label: 'Net flow',
+        label: t('Net flow'),
         value: formatValuedFull(hoveredDay.dto.net, { showPlus: true }),
       },
     ];
@@ -203,7 +204,7 @@
     class="w-full overflow-visible"
     style="height: {grid.H}px;"
     role="group"
-    aria-label="{year} daily spending calendar heatmap"
+    aria-label={t('{0} daily spending calendar heatmap', year)}
     data-testid="calendar-heatmap-svg"
     onmouseleave={() => (hoveredDay = null)}
   >
@@ -221,7 +222,7 @@
     {/each}
 
     <!-- Mon / Wed / Fri Ticks -->
-    {#each [{ row: 0, label: 'Mon' }, { row: 2, label: 'Wed' }, { row: 4, label: 'Fri' }] as wd (wd.label)}
+    {#each [{ row: 0, label: t('Mon') }, { row: 2, label: t('Wed') }, { row: 4, label: t('Fri') }] as wd (wd.label)}
       <text
         x={grid.padL - 5}
         y={grid.padT + wd.row * grid.step + grid.cellSize * 0.78}
@@ -252,7 +253,7 @@
           class="cursor-pointer"
           role="button"
           tabindex="0"
-          aria-label="{sq.date}: {sq.dto ? `${sq.dto.txCount} entries` : 'no entries'}"
+          aria-label="{sq.date}: {sq.dto ? t('{0} entries', sq.dto.txCount) : t('no entries')}"
           data-calendar-date={sq.date}
           data-calendar-level={sq.level}
           onfocus={(e) => {
@@ -293,7 +294,7 @@
           stroke={cellStroke(sq, isHovered)}
           stroke-width={isHovered ? '1.5' : '0.85'}
           opacity={sq.isFuture ? '0.32' : '1'}
-          aria-label="{sq.date}: {sq.dto ? `${sq.dto.txCount} entries` : 'no entries'}"
+          aria-label="{sq.date}: {sq.dto ? t('{0} entries', sq.dto.txCount) : t('no entries')}"
           data-calendar-date={sq.date}
           data-calendar-level={sq.level}
           onmouseenter={(e) => {
@@ -315,9 +316,9 @@
 
   <!-- 5-Level Ink Density Key -->
   <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-caption text-ink-muted">
-    <span>Click any active date to view that day's journal entries.</span>
+    <span>{t("Click any active date to view that day's journal entries.")}</span>
     <div class="num flex items-center gap-1.5">
-      <span>Less</span>
+      <span>{t('Less')}</span>
       <span class="h-[9px] w-[9px] border border-border bg-paper"></span>
       <span class="h-[9px] w-[9px] border border-border bg-warning-soft"></span>
       <span
@@ -326,7 +327,7 @@
       ></span>
       <span class="h-[9px] w-[9px] border border-ink bg-warning"></span>
       <span class="h-[9px] w-[9px] border border-ink bg-ink"></span>
-      <span>More</span>
+      <span>{t('More')}</span>
     </div>
   </div>
 
@@ -337,10 +338,10 @@
     y={pointerY}
     title={hoveredDay?.date ?? ''}
     subtitle={hoveredDay ? formatIsoWeekday(hoveredDay.date) : null}
-    primaryLabel="Daily Spend"
+    primaryLabel={t('Daily Spend')}
     total={hoveredDay?.dto?.expenses ?? null}
     primaryText={hoveredDay && !hoveredDay.dto ? zeroSpendText : null}
     rows={tooltipRows}
-    footerNote={onSelectDate ? 'Click square to filter journal' : null}
+    footerNote={onSelectDate ? t('Click square to filter journal') : null}
   />
 </div>

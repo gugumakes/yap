@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { BudgetEnvelopeEvaluationDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { compareExact, isZeroWire, parseExactDecimal, pow10 } from '../../lib/decimal';
@@ -37,15 +38,16 @@
       cadence.badge,
       cadence.windowLabel,
       env.currency,
-      'Available ' + available,
-      'Spent ' + spent,
-      'Assigned ' + assigned,
-      'Target ' + target,
-      env.archived && 'Archived',
-      pending && pending + ' pending',
-      !isZeroWire(env.carryoverIn) && 'Carry ' + fmt(env.carryoverIn, env.currency),
-      !isZeroWire(env.scheduledInPeriod) && 'Scheduled ' + fmt(env.scheduledInPeriod, env.currency),
-      short && 'Funding shortfall',
+      t('Available {0}', available),
+      t('Spent {0}', spent),
+      t('Assigned {0}', assigned),
+      t('Target {0}', target),
+      env.archived && t('Archived'),
+      pending && t('{0} pending', pending),
+      !isZeroWire(env.carryoverIn) && t('Carry {0}', fmt(env.carryoverIn, env.currency)),
+      !isZeroWire(env.scheduledInPeriod) &&
+        t('Scheduled {0}', fmt(env.scheduledInPeriod, env.currency)),
+      short && t('Funding shortfall'),
       notice && notice.label + ' ' + fmt(notice.amount, env.currency),
     ]
       .filter(Boolean)
@@ -118,9 +120,9 @@
     {/if}
   </span>
   <span class="values">
-    <span title={`Spent · ${spent} ${env.currency}`}>{spent}</span>
-    <span title={`Assigned · ${assigned} ${env.currency}`}>{assigned}</span>
-    <span title={`Target · ${target} ${env.currency}`}>{target}</span>
+    <span title={t('Spent · {0} {1}', spent, env.currency)}>{spent}</span>
+    <span title={t('Assigned · {0} {1}', assigned, env.currency)}>{assigned}</span>
+    <span title={t('Target · {0} {1}', target, env.currency)}>{target}</span>
   </span>
   {#if notice && !env.archived}
     <span class="mt-1 text-note font-bold text-warning"

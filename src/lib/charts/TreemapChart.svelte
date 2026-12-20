@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { hierarchy, treemap, treemapSquarify } from 'd3-hierarchy';
   import type { AccountRootType, HierarchyBreakdownNodeDto } from '../../api/types';
   import ChartTooltip, { type TooltipMetricRow } from './ChartTooltip.svelte';
@@ -172,12 +173,12 @@
   const tooltipRows = $derived.by<TooltipMetricRow[]>(() => {
     if (!hoveredTile) return [];
     const rows: TooltipMetricRow[] = [
-      { label: 'Account', value: hoveredTile.node.account },
-      { label: 'Share of total', value: formatPct(hoveredTile.node.sharePct) },
+      { label: t('Account'), value: hoveredTile.node.account },
+      { label: t('Share of total'), value: formatPct(hoveredTile.node.sharePct) },
     ];
     if (!hoveredTile.node.isLeaf && hoveredTile.node.children.length > 0) {
       rows.push({
-        label: 'Sub-categories',
+        label: t('Sub-categories'),
         value: String(hoveredTile.node.children.length),
       });
     }
@@ -206,7 +207,7 @@
             ? 'font-bold text-ink'
             : 'text-accent hover:bg-surface-hover hover:underline'}"
         >
-          {idx === 0 ? `All (${crumb.segment})` : crumb.segment}
+          {idx === 0 ? t('All ({0})', t(rootType)) : crumb.segment}
         </button>
       {/each}
     </div>
@@ -221,7 +222,7 @@
           onclick={() => onDrillAccount(activeNode.account, false)}
           class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold text-accent hover:border-accent"
         >
-          Drill branch →
+          {t('Drill branch →')}
         </button>
       {/if}
     </div>
@@ -233,7 +234,7 @@
       class="w-full bg-paper"
       style="height: {Math.max(200, height)}px;"
       role="group"
-      aria-label="{root.account} hierarchical treemap"
+      aria-label={t('{0} hierarchical treemap', root.account)}
       data-testid="treemap-chart-svg"
       onmouseleave={() => (hoveredAccount = null)}
     >
@@ -388,7 +389,9 @@
                 font-weight="700"
                 class="num"
               >
-                {tile.node.segment}{isBranch ? ' ▸' : ''}
+                {tile.node.segment === '(Direct)' && tile.node.account === activeNode.account
+                  ? t('(Direct)')
+                  : tile.node.segment}{isBranch ? ' ▸' : ''}
               </text>
               <text
                 x="0"
@@ -417,13 +420,13 @@
       y={pointerY}
       title={hoveredTile?.node.segment ?? ''}
       subtitle={hoveredTile && !hoveredTile.node.isLeaf && hoveredTile.node.children.length > 0
-        ? 'Branch'
-        : 'Leaf'}
+        ? t('Branch')
+        : t('Leaf')}
       total={hoveredTile?.node.total ?? null}
       rows={tooltipRows}
       footerNote={hoveredTile && !hoveredTile.node.isLeaf && hoveredTile.node.children.length > 0
-        ? 'Click tile to zoom in'
-        : 'Click tile to drill down'}
+        ? t('Click tile to zoom in')
+        : t('Click tile to drill down')}
     />
   {/if}
 </div>

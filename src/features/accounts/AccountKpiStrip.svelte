@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../../api/types';
   import { defaultDisplayDecimals, formatAmountDisplay } from '../../lib/decimal';
   import { formatCompactCurrencyList, formatHeroAmount } from '../../lib/ledger/currency';
@@ -72,15 +73,15 @@
         class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
         <span>
-          {rootType === 'expenses' ? 'Period Spend' : 'Period Income'}
+          {rootType === 'expenses' ? t('Period Spend') : t('Period Income')}
           ({activeRangePreset.toUpperCase()})
         </span>
-        <span class="num">Exact Native</span>
+        <span class="num">{t('Exact Native')}</span>
       </div>
       {@render balanceDisplay(periodFinalDisplay)}
       {#if currentBalances.length > 0}
         <div class="num mt-1 truncate text-note text-ink-muted">
-          Lifetime: {formatCompactCurrencyList(currentBalances)}
+          {t('Lifetime: {0}', formatCompactCurrencyList(currentBalances))}
         </div>
       {/if}
     </div>
@@ -90,12 +91,12 @@
       <div
         class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
-        <span>Cadence &amp; Offsets</span>
-        <span class="num">{metrics.postingCount} postings</span>
+        <span>{t('Cadence & Offsets')}</span>
+        <span class="num">{t('{0} postings', metrics.postingCount)}</span>
       </div>
       <div class="num mt-1.5 space-y-0.5 text-note">
         <div class="flex items-baseline justify-between">
-          <span class="text-ink-muted">Monthly avg</span>
+          <span class="text-ink-muted">{t('Monthly avg')}</span>
           <span class="font-bold text-ink">
             {metrics.monthlyAvgFormatted}
             {#if metrics.primaryCurrency}
@@ -104,12 +105,12 @@
           </span>
         </div>
         <div class="flex items-baseline justify-between">
-          <span class="text-ink-muted">Entries loaded</span>
+          <span class="text-ink-muted">{t('Entries loaded')}</span>
           <span class="font-bold text-ink">{metrics.txCount} / {ledger.registerTotalCount}</span>
         </div>
         {#if metrics.refundByCurrency.length > 0}
           <div class="flex items-baseline justify-between">
-            <span class="text-ink-muted">Offsets / refunds</span>
+            <span class="text-ink-muted">{t('Offsets / refunds')}</span>
             <span class="font-bold text-positive"
               >{formatCompactCurrencyList(metrics.refundByCurrency)}</span
             >
@@ -123,11 +124,11 @@
       <div
         class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
-        <span>Top Payees</span>
-        <span class="num">Share</span>
+        <span>{t('Top Payees')}</span>
+        <span class="num">{t('Share')}</span>
       </div>
       {#if metrics.topPayees.length === 0}
-        <div class="mt-2 text-note text-ink-muted">No payee breakdown in current window</div>
+        <div class="mt-2 text-note text-ink-muted">{t('No payee breakdown in current window')}</div>
       {:else}
         <div class="mt-1.5 space-y-1">
           {#each metrics.topPayees as item (item.payee)}
@@ -141,14 +142,15 @@
               <button
                 type="button"
                 onclick={() => {
-                  if (item.payee !== '(Unattributed)') {
+                  if (item.payee) {
                     void ledger.setFilter({ payee: item.payee });
                   }
                 }}
                 class="truncate text-left text-ink-secondary hover:text-accent"
-                title="{item.payee}: {item.amount} {item.currency} ({item.count}×)"
+                title="{item.payee ||
+                  t('(Unattributed)')}: {item.amount} {item.currency} ({item.count}×)"
               >
-                {item.payee === '(Unattributed)' ? item.payee : `@${item.payee}`}
+                {item.payee ? `@${item.payee}` : t('(Unattributed)')}
               </button>
               <div class="grid grid-cols-10 gap-[2px]" aria-hidden="true">
                 {#each GAUGE_CELLS as cellIdx (cellIdx)}
@@ -171,15 +173,15 @@
       <div
         class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
-        <span>Current Balance (Exact Native)</span>
+        <span>{t('Current Balance (Exact Native)')}</span>
         <span class="num">{ledger.effectiveAsOfDate}</span>
       </div>
       {@render balanceDisplay(currentBalances)}
       <div class="num mt-1 truncate text-note text-ink-muted">
         {#if accountNode && accountNode.children.length > 0}
-          Rollup across {accountNode.children.length} sub-accounts
+          {t('Rollup across {0} sub-accounts', accountNode.children.length)}
         {:else}
-          {showRawSign ? 'Raw ledger sign' : 'Display sign'} · Zero rounding
+          {t('{0} · Zero rounding', showRawSign ? t('Raw ledger sign') : t('Display sign'))}
         {/if}
       </div>
     </div>
@@ -189,12 +191,12 @@
       <div
         class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
-        <span>Period Activity ({activeRangePreset.toUpperCase()})</span>
-        <span class="num">{ledger.registerTotalCount} rows</span>
+        <span>{t('Period Activity ({0})', activeRangePreset.toUpperCase())}</span>
+        <span class="num">{t('{0} rows', ledger.registerTotalCount)}</span>
       </div>
       <div class="num mt-1.5 space-y-0.5 text-note">
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-ink-muted">Inflow</span>
+          <span class="text-ink-muted">{t('Inflow')}</span>
           <span class="truncate font-bold text-positive">
             {metrics.inflowByCurrency.length > 0
               ? formatCompactCurrencyList(metrics.inflowByCurrency, { showPlus: true })
@@ -202,7 +204,7 @@
           </span>
         </div>
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-ink-muted">Outflow</span>
+          <span class="text-ink-muted">{t('Outflow')}</span>
           <span class="truncate font-bold text-negative">
             {metrics.outflowByCurrency.length > 0
               ? formatCompactCurrencyList(metrics.outflowByCurrency)
@@ -212,7 +214,7 @@
         <div
           class="flex items-baseline justify-between gap-2 border-t border-dashed border-border pt-0.5"
         >
-          <span class="text-ink-secondary">Net Δ</span>
+          <span class="text-ink-secondary">{t('Net Δ')}</span>
           <span class="truncate font-bold text-ink">
             {formatCompactCurrencyList(periodFinalDisplay, { showPlus: true })}
           </span>
@@ -225,7 +227,7 @@
       <div
         class="flex items-center justify-between text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
-        <span>EOD Reconciliation</span>
+        <span>{t('EOD Reconciliation')}</span>
         <span class="num">{accountNode?.latestAssertion?.date ?? '--'}</span>
       </div>
       {#if accountNode?.latestAssertion}
@@ -236,31 +238,41 @@
             : 'border-negative/60 bg-negative-soft text-negative'}"
         >
           {#if a.passed}
-            Δ 0.00 PASS
+            {t('Δ 0.00 PASS')}
           {:else}
-            Δ {formatAmountDisplay(a.difference, { showPlus: true })} {a.currency} MISMATCH
+            {t(
+              'Δ {0} {1} MISMATCH',
+              formatAmountDisplay(a.difference, { showPlus: true }),
+              a.currency,
+            )}
           {/if}
         </div>
         <div class="num mt-1 truncate text-caption text-ink-muted">
-          Expected {formatAmountDisplay(a.expected, {
-            minDecimals: defaultDisplayDecimals(a.currency),
-          })}
-          {a.currency}
-          {#if !a.passed}
-            · Actual {formatAmountDisplay(a.actual, {
+          {t(
+            'Expected {0} {1}',
+            formatAmountDisplay(a.expected, {
               minDecimals: defaultDisplayDecimals(a.currency),
-            })}
+            }),
+            a.currency,
+          )}
+          {#if !a.passed}
+            {t(
+              '· Actual {0}',
+              formatAmountDisplay(a.actual, {
+                minDecimals: defaultDisplayDecimals(a.currency),
+              }),
+            )}
           {/if}
         </div>
       {:else}
-        <div class="mt-1.5 text-compact text-ink-muted">No EOD assertion recorded</div>
+        <div class="mt-1.5 text-compact text-ink-muted">{t('No EOD assertion recorded')}</div>
         {#if !accountNode?.isVirtual && !ledger.isMutationsLocked}
           <button
             type="button"
             onclick={() => ledger.openNewBalanceAssertion(accountName)}
             class="mt-1 text-note font-bold text-accent hover:underline"
           >
-            + Record assertion
+            {t('+ Record assertion')}
           </button>
         {/if}
       {/if}

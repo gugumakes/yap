@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
   import { untrack } from 'svelte';
   import type {
@@ -344,7 +345,7 @@
       class="flex items-center gap-1.5 overflow-x-auto border-b border-dashed border-border bg-paper px-4 py-1.5"
     >
       <span class="num shrink-0 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-        Children
+        {t('Children')}
       </span>
       {#each accountNode.children as child (child.name)}
         {@const childBals = showRawSign ? child.rollupBalances : child.displayRollupBalances}
@@ -374,16 +375,16 @@
     <div class="flex items-center gap-3">
       <span class="num font-bold text-ink">
         {ledger.registerTotalCount}
-        {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
+        {ledger.registerTotalCount === 1 ? t('entry') : t('entries')}
       </span>
       <span class="hidden sm:inline">
         {exactOpeningAllowed
           ? isFlow
             ? flowCumMode === 'period'
-              ? 'Period cumulative from 0 · Click M:N or split rows to inspect pool'
-              : 'All-time cumulative · Exact native'
-            : 'Exact running balance · Click split/M:N rows to inspect full journal'
-          : 'Filtered activity cumulative (from 0)'}
+              ? t('Period cumulative from 0 · Click M:N or split rows to inspect pool')
+              : t('All-time cumulative · Exact native')
+            : t('Exact running balance · Click split/M:N rows to inspect full journal')
+          : t('Filtered activity cumulative (from 0)')}
       </span>
       {#if !showChart && hasChartData}
         <button
@@ -391,7 +392,7 @@
           onclick={() => (showChart = true)}
           class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
         >
-          Show chart
+          {t('Show chart')}
         </button>
       {/if}
     </div>
@@ -401,7 +402,7 @@
         <div
           class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
           role="group"
-          aria-label="Cumulative column mode"
+          aria-label={t('Cumulative column mode')}
         >
           <button
             type="button"
@@ -410,7 +411,7 @@
               ? 'bg-ink font-bold text-slip'
               : 'text-ink-muted hover:text-ink'}"
           >
-            Period Cumul
+            {t('Period Cumul')}
           </button>
           <button
             type="button"
@@ -419,7 +420,7 @@
               ? 'bg-ink font-bold text-slip'
               : 'text-ink-muted hover:text-ink'}"
           >
-            All-Time
+            {t('All-Time')}
           </button>
         </div>
       {/if}
@@ -428,10 +429,10 @@
         type="button"
         onclick={() => void ledger.toggleSortDirection()}
         class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
-        title="Toggle chronological sort order"
+        title={t('Toggle chronological sort order')}
       >
         <Icon name={ledger.sortDirection === 'desc' ? 'sort-desc' : 'sort-asc'} size={11.5} />
-        <span>{ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest'}</span>
+        <span>{ledger.sortDirection === 'desc' ? t('Newest') : t('Oldest')}</span>
       </button>
 
       <label class="inline-flex cursor-pointer select-none items-center gap-1 text-note">
@@ -440,26 +441,26 @@
           bind:checked={showAutoTrading}
           class="h-3 w-3 rounded-[1.5px] accent-exchange"
         />
-        <span>Auto trading</span>
+        <span>{t('Auto trading')}</span>
       </label>
 
       <div
         class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
-        aria-label="Account view mode"
+        aria-label={t('Account view mode')}
       >
         <span
           aria-current="page"
           class="border-r border-border bg-ink px-2 py-0.5 font-bold text-slip"
         >
-          Statement
+          {t('Statement')}
         </span>
         <button
           type="button"
           onclick={() => void ledger.drillToTransactions({ accountPrefix: accountName })}
           class="px-2 py-0.5 font-bold text-ink-secondary hover:bg-surface-hover hover:text-ink"
         >
-          Day Cards
+          {t('Day Cards')}
         </button>
       </div>
     </div>
@@ -478,45 +479,50 @@
         <div class="rounded-[3px] border border-border bg-surface-subtle p-2.5 text-ink-muted">
           <Icon name="filter" size={18} />
         </div>
-        <div class="text-lead font-medium text-ink">No matching entries for {leafSegment}</div>
+        <div class="text-lead font-medium text-ink">
+          {t('No matching entries for {0}', leafSegment)}
+        </div>
         <p class="max-w-xs text-compact text-ink-muted">
-          Widen the time window (ALL) or record a new transaction.
+          {t('Widen the time window (ALL) or record a new transaction.')}
         </p>
       </div>
     {:else}
       <table
         class="w-full min-w-[760px] table-fixed border-collapse"
         role="grid"
-        aria-label="Account Statement"
+        aria-label={t('Account Statement')}
       >
         <thead
           class="sticky top-0 z-10 border-b border-border bg-surface text-left font-mono text-caption font-semibold uppercase tracking-wider text-ink-muted"
         >
           <tr>
-            <th class="w-[106px] whitespace-nowrap py-2 pl-4 pr-2">Date</th>
+            <th class="w-[106px] whitespace-nowrap py-2 pl-4 pr-2">{t('Date')}</th>
             {#if isFlow}
-              <th class="px-2.5 py-2">Payee &amp; Detail</th>
-              <th class="w-[56px] whitespace-nowrap px-1.5 py-2 text-center">Split</th>
+              <th class="px-2.5 py-2">{t('Payee & Detail')}</th>
+              <th class="w-[56px] whitespace-nowrap px-1.5 py-2 text-center">{t('Split')}</th>
               <th class="w-[172px] whitespace-nowrap px-2.5 py-2">
-                {rootType === 'expenses' ? 'Paid From' : 'Deposited To'}
+                {rootType === 'expenses' ? t('Paid From') : t('Deposited To')}
               </th>
             {:else}
-              <th class="px-2.5 py-2">Counterparty &amp; Memo</th>
-              <th class="w-[144px] px-2.5 py-2">Meta</th>
+              <th class="px-2.5 py-2">{t('Counterparty & Memo')}</th>
+              <th class="w-[144px] px-2.5 py-2">{t('Meta')}</th>
             {/if}
             <th class="w-[120px] whitespace-nowrap px-2.5 py-2 text-right">
-              {isFlow ? (rootType === 'expenses' ? 'Expense' : 'Income') : 'Delta'}
+              {isFlow ? (rootType === 'expenses' ? t('Expense') : t('Income')) : t('Delta')}
             </th>
-            <th class="w-[136px] whitespace-nowrap px-2.5 py-2 text-right" title="Running balance">
+            <th
+              class="w-[136px] whitespace-nowrap px-2.5 py-2 text-right"
+              title={t('Running balance')}
+            >
               {includeOpeningInRunning
                 ? isFlow
-                  ? 'All-Time Cumul'
-                  : 'Running Bal'
+                  ? t('All-Time Cumul')
+                  : t('Running Bal')
                 : isFlow
-                  ? 'Period Cumul'
-                  : 'Filtered Cumul'}
+                  ? t('Period Cumul')
+                  : t('Filtered Cumul')}
             </th>
-            <th class="w-[64px] py-2 pl-1 pr-3" aria-label="Row actions"></th>
+            <th class="w-[64px] py-2 pl-1 pr-3" aria-label={t('Row actions')}></th>
           </tr>
         </thead>
 
@@ -566,12 +572,13 @@
                         ? 'bg-positive-soft text-positive'
                         : 'bg-negative-soft text-negative'}"
                     >
-                      {bal.passed ? 'EOD PASS' : 'MISMATCH'}
+                      {bal.passed ? t('EOD PASS') : t('MISMATCH')}
                     </span>
                     <span class="truncate text-compact font-medium text-ink">
-                      EOD Balance Assertion · {bal.account === accountName
-                        ? 'Verified'
-                        : bal.account}
+                      {t(
+                        'EOD Balance Assertion · {0}',
+                        bal.account === accountName ? t('Verified') : bal.account,
+                      )}
                     </span>
                   </div>
                 </td>
@@ -579,9 +586,12 @@
                   <td class="px-2 py-2 text-center font-mono text-caption text-ink-muted">--</td>
                 {/if}
                 <td class="num truncate px-2.5 py-2 text-note text-ink-secondary">
-                  Exp {formatAmountDisplay(formatExactDecimal(expectedSigned), {
-                    minDecimals: defaultDisplayDecimals(bal.currency),
-                  })}
+                  {t(
+                    'Exp {0}',
+                    formatAmountDisplay(formatExactDecimal(expectedSigned), {
+                      minDecimals: defaultDisplayDecimals(bal.currency),
+                    }),
+                  )}
                 </td>
                 <td
                   class="num whitespace-nowrap px-2.5 py-2 text-right text-compact font-bold {bal.passed
@@ -611,8 +621,8 @@
                         void ledger.removeBalanceAssertion(bal.id);
                       }}
                       class="rounded-[2px] p-0.5 text-ink-muted opacity-0 hover:text-negative group-hover:opacity-100"
-                      aria-label="Delete balance assertion"
-                      title="Delete balance assertion"
+                      aria-label={t('Delete balance assertion')}
+                      title={t('Delete balance assertion')}
                     >
                       <Icon name="trash" size={11.5} />
                     </button>
@@ -656,7 +666,7 @@
                     {#if tx.status === 'pending'}
                       <span
                         class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-warning"
-                        title="Pending"
+                        title={t('Pending')}
                       ></span>
                     {/if}
                   </div>
@@ -775,23 +785,29 @@
                       <span
                         class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
                         data-testid="mn-pool-badge"
-                        title="M:N balanced pool ({analyzed.sources.length} sources → {analyzed
-                          .allocations.length} allocations) · click row to inspect"
+                        title={t(
+                          'M:N balanced pool ({0} sources → {1} allocations) · click row to inspect',
+                          analyzed.sources.length,
+                          analyzed.allocations.length,
+                        )}
                       >
                         {analyzed.sources.length}→{analyzed.allocations.length}
                       </span>
                     {:else if analyzed.topology === 'fx-exchange'}
                       <span
                         class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
-                        title="Multi-currency exchange · click row to inspect"
+                        title={t('Multi-currency exchange · click row to inspect')}
                       >
-                        FX
+                        {t('FX')}
                       </span>
                     {:else if analyzed.topology === 'star-1-n' || analyzed.topology === 'multi-self-1-other'}
                       <span
                         class="num inline-flex items-center rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.2 text-caption font-semibold text-ink-secondary"
-                        title="Split transaction ({analyzed.sources.length} → {analyzed.allocations
-                          .length}) · click row to inspect"
+                        title={t(
+                          'Split transaction ({0} → {1}) · click row to inspect',
+                          analyzed.sources.length,
+                          analyzed.allocations.length,
+                        )}
                       >
                         {analyzed.sources.length}→{analyzed.allocations.length}
                       </span>
@@ -816,7 +832,7 @@
                             void ledger.openAccountView(accPath);
                           }}
                           class="flex max-w-full items-center gap-1.5 text-left text-note text-ink-secondary hover:text-accent"
-                          title="Open {accPath}"
+                          title={t('Open {0}', accPath)}
                         >
                           <OwnerBadge info={accInfo} size="sm" emptyPlaceholder="none" />
                           <span class="truncate">{accInfo.shortName}</span>
@@ -832,7 +848,7 @@
                           class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-stamp font-bold uppercase text-exchange"
                           data-testid="mn-pool-badge"
                         >
-                          {analyzed.sources.length}→{analyzed.allocations.length} POOL
+                          {t('{0}→{1} POOL', analyzed.sources.length, analyzed.allocations.length)}
                         </span>
                         <span class="truncate font-medium text-ink">
                           {tx.memo ||
@@ -853,18 +869,21 @@
                         >
                       </div>
                       <div class="mt-0.5 truncate text-caption text-ink-muted">
-                        Shared pool · {analyzed.coSideCount} co-leg · {analyzed.oppositeCount} opposite
-                        legs
+                        {t(
+                          'Shared pool · {0} co-leg · {1} opposite legs',
+                          analyzed.coSideCount,
+                          analyzed.oppositeCount,
+                        )}
                       </div>
                     {:else if analyzed.topology === 'fx-exchange'}
                       <div class="flex min-w-0 items-center gap-1.5">
                         <span
                           class="num shrink-0 rounded-[2px] border border-exchange/40 bg-exchange-soft px-1 py-0.2 text-stamp font-bold text-exchange"
                         >
-                          FX
+                          {t('FX')}
                         </span>
                         <span class="truncate font-medium text-ink">
-                          {tx.memo || 'Currency Exchange'}
+                          {tx.memo || t('Currency Exchange')}
                         </span>
                         <span class="num shrink-0 text-caption text-accent"
                           >[{isExpanded ? '▴' : '▾'}]</span
@@ -893,12 +912,12 @@
                           >
                         {/if}
                         <span class="truncate font-medium text-ink">
-                          {tx.memo || firstInfo?.shortName || 'Split'}
+                          {tx.memo || firstInfo?.shortName || t('Split')}
                         </span>
                         <span
                           class="num shrink-0 rounded-[2px] border border-border bg-surface-subtle px-1 py-0.2 text-stamp text-ink-secondary"
                         >
-                          +{analyzed.otherPostings.length} legs
+                          {t('+{0} legs', analyzed.otherPostings.length)}
                         </span>
                         <span class="num shrink-0 text-caption text-accent"
                           >[{isExpanded ? '▴' : '▾'}]</span
@@ -942,7 +961,7 @@
                               void ledger.openAccountView(other.posting.account);
                             }}
                             class="truncate text-left font-medium text-ink hover:text-accent"
-                            title="Open {other.posting.account}"
+                            title={t('Open {0}', other.posting.account)}
                           >
                             {otherInfo.shortName}
                           </button>
@@ -1095,19 +1114,19 @@
   >
     <div class="num flex flex-wrap items-center gap-2">
       {#if !isFlow && exactOpeningAllowed}
-        <span class="font-sans text-ink-muted">Opening</span>
+        <span class="font-sans text-ink-muted">{t('Opening')}</span>
         <strong class="text-ink">{formatCompactCurrencyList(openingDisplay)}</strong>
         <span class="text-ink-muted">+</span>
-        <span class="font-sans text-ink-muted">Period Δ</span>
+        <span class="font-sans text-ink-muted">{t('Period Δ')}</span>
         <strong class="text-ink"
           >{formatCompactCurrencyList(periodFinalDisplay, { showPlus: true })}</strong
         >
         <span class="text-ink-muted">=</span>
-        <span class="font-sans text-ink-muted">Closing</span>
+        <span class="font-sans text-ink-muted">{t('Closing')}</span>
         <strong class="text-ink">{formatCompactCurrencyList(currentBalances)}</strong>
       {:else}
         <span class="font-sans text-ink-muted">
-          {isFlow ? 'Period Total:' : 'Filtered Net:'}
+          {isFlow ? t('Period Total:') : t('Filtered Net:')}
         </span>
         <strong class="text-ink">{formatCompactCurrencyList(periodFinalDisplay)}</strong>
       {/if}
@@ -1121,11 +1140,11 @@
         pageEnd={ledger.registerPageEnd}
         totalCount={ledger.registerTotalCount}
         variant="compact"
-        ariaLabel="Account statement pages"
+        ariaLabel={t('Account statement pages')}
         onPageChange={goToPage}
       />
     {:else}
-      <span class="num text-caption text-ink-muted">Exact BigInt · Zero Rounding</span>
+      <span class="num text-caption text-ink-muted">{t('Exact BigInt · Zero Rounding')}</span>
     {/if}
   </footer>
 </section>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { ledger } from '../../state/ledger.svelte';
 
@@ -26,21 +27,21 @@
     if (!status) return 'Git';
     switch (status.phase) {
       case 'diverged-conflict':
-        return 'Git Conflict · Locked';
+        return t('Git Conflict · Locked');
       case 'diverged-mergeable':
-        return 'Git Diverged · Mergeable';
+        return t('Git Diverged · Mergeable');
       case 'syncing':
-        return 'Git Syncing…';
+        return t('Git Syncing…');
       case 'auth-required':
       case 'sync-error':
       case 'needs-identity':
       case 'git-missing':
       case 'not-initialized':
-        return 'Git Attention';
+        return t('Git Attention');
       case 'local-only':
-        return status.hasUncommittedChanges ? 'Git Local · Pending' : 'Git Local';
+        return status.hasUncommittedChanges ? t('Git Local · Pending') : t('Git Local');
       case 'needs-upstream':
-        return 'Git Local · No Upstream';
+        return t('Git Local · No Upstream');
       case 'idle': {
         const counts = [
           status.ahead > 0 ? `↑${status.ahead}` : '',
@@ -49,10 +50,10 @@
           .filter(Boolean)
           .join(' ');
         if (status.hasUncommittedChanges) {
-          return counts ? `Git Pending · ${counts}` : 'Git Pending';
+          return counts ? t('Git Pending · {0}', counts) : t('Git Pending');
         }
-        if (counts) return `Git ${counts}`;
-        return 'Git Synced';
+        if (counts) return t('Git {0}', counts);
+        return t('Git Synced');
       }
       default:
         return 'Git';
@@ -74,8 +75,8 @@
           ? 'border-border-strong bg-surface-subtle text-ink-secondary'
           : 'border-border-strong bg-slip text-ink-secondary hover:text-ink'}"
     title={status.mutationsLocked
-      ? 'Ledger edits are locked until Git divergence is resolved. Click to resolve.'
-      : (status.lastError ?? 'Git Backup & Sync status. Click to configure or sync.')}
+      ? t('Ledger edits are locked until Git divergence is resolved. Click to resolve.')
+      : (status.lastError ?? t('Git Backup & Sync status. Click to configure or sync.'))}
   >
     {#if status.phase === 'diverged-conflict'}
       <Icon name="lock" size={11} />

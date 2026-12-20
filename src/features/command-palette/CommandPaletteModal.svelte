@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { historyLabel } from '../../lib/i18n/history';
+  import { t } from '../../lib/i18n/index.svelte';
   import { onMount } from 'svelte';
   import type { AccountRootType } from '../../api/types';
   import Icon, { type IconName } from '../../lib/components/Icon.svelte';
@@ -26,8 +28,8 @@
     const cmds: PaletteCommand[] = [
       {
         id: 'nav:dashboard',
-        value: 'Go to Dashboard',
-        sublabel: 'Overview of net worth, cashflow, and expenses',
+        value: t('Go to Dashboard'),
+        sublabel: t('Overview of net worth, cashflow, and expenses'),
         category: 'Page',
         icon: 'chevron-right',
         shortcut: 'G D',
@@ -39,8 +41,8 @@
       },
       {
         id: 'nav:transactions',
-        value: 'Go to Transactions',
-        sublabel: 'Browse day-grouped transaction list',
+        value: t('Go to Transactions'),
+        sublabel: t('Browse day-grouped transaction list'),
         category: 'Page',
         icon: 'chevron-right',
         shortcut: 'G T',
@@ -52,8 +54,8 @@
       },
       {
         id: 'nav:budgets',
-        value: 'Go to Budgets',
-        sublabel: 'Multi-currency zero-based envelopes and project lifecycle',
+        value: t('Go to Budgets'),
+        sublabel: t('Multi-currency zero-based envelopes and project lifecycle'),
         category: 'Page',
         icon: 'chevron-right',
         shortcut: 'G B',
@@ -65,8 +67,8 @@
       },
       {
         id: 'nav:accounts',
-        value: 'Go to Accounts',
-        sublabel: 'Chart of accounts grouped by owner',
+        value: t('Go to Accounts'),
+        sublabel: t('Chart of accounts grouped by owner'),
         category: 'Page',
         icon: 'chevron-right',
         shortcut: 'G A',
@@ -78,8 +80,8 @@
       },
       {
         id: 'nav:analytics',
-        value: 'Go to Analytics',
-        sublabel: 'Plotter Sankey, treemap, net worth & activity reports',
+        value: t('Go to Analytics'),
+        sublabel: t('Plotter Sankey, treemap, net worth & activity reports'),
         category: 'Page',
         icon: 'chevron-right',
         shortcut: 'G R',
@@ -91,8 +93,8 @@
       },
       {
         id: 'act:new-tx',
-        value: 'New Transaction',
-        sublabel: 'Record a transaction',
+        value: t('New Transaction'),
+        sublabel: t('Record a transaction'),
         category: 'Action',
         icon: 'plus',
         shortcut: `${mod}N`,
@@ -101,8 +103,8 @@
       },
       {
         id: 'act:new-balance',
-        value: 'New End-of-Day Balance Assertion',
-        sublabel: 'Verify an account balance at end of day',
+        value: t('New End-of-Day Balance Assertion'),
+        sublabel: t('Verify an account balance at end of day'),
         category: 'Action',
         icon: 'scale',
         shortcut: `${mod}B`,
@@ -111,8 +113,8 @@
       },
       {
         id: 'act:new-project',
-        value: 'New Project',
-        sublabel: 'Create a project with dates and optional budget caps',
+        value: t('New Project'),
+        sublabel: t('Create a project with dates and optional budget caps'),
         category: 'Action',
         icon: 'folder',
         usageCount: 24,
@@ -123,8 +125,10 @@
       },
       {
         id: 'act:undo',
-        value: ledger.summary?.undoLabel ? `Undo: ${ledger.summary.undoLabel}` : 'Undo Last Action',
-        sublabel: 'Revert the last change',
+        value: ledger.summary?.undoLabel
+          ? t('Undo: {0}', historyLabel(ledger.summary.undoLabel))
+          : t('Undo Last Action'),
+        sublabel: t('Revert the last change'),
         category: 'Action',
         icon: 'undo',
         shortcut: `${mod}Z`,
@@ -136,8 +140,10 @@
       },
       {
         id: 'act:redo',
-        value: ledger.summary?.redoLabel ? `Redo: ${ledger.summary.redoLabel}` : 'Redo Action',
-        sublabel: 'Re-apply undone change',
+        value: ledger.summary?.redoLabel
+          ? t('Redo: {0}', historyLabel(ledger.summary.redoLabel))
+          : t('Redo Action'),
+        sublabel: t('Re-apply undone change'),
         category: 'Action',
         icon: 'redo',
         shortcut: `⇧${mod}Z`,
@@ -149,8 +155,8 @@
       },
       {
         id: 'act:clear-filters',
-        value: 'Clear Global Filters',
-        sublabel: 'Reset date range and all active filters',
+        value: t('Clear Global Filters'),
+        sublabel: t('Reset date range and all active filters'),
         category: 'Action',
         icon: 'x',
         usageCount: 18,
@@ -161,8 +167,8 @@
       },
       {
         id: 'act:filter-pending',
-        value: 'Filter: Pending Transactions',
-        sublabel: 'Show only pending transactions',
+        value: t('Filter: Pending Transactions'),
+        sublabel: t('Show only pending transactions'),
         category: 'Action',
         icon: 'filter',
         usageCount: 12,
@@ -173,8 +179,8 @@
       },
       {
         id: 'act:filter-exchange',
-        value: 'Filter: Multi-Currency Exchanges',
-        sublabel: 'Show currency exchange transactions',
+        value: t('Filter: Multi-Currency Exchanges'),
+        sublabel: t('Show currency exchange transactions'),
         category: 'Action',
         icon: 'arrows-exchange',
         usageCount: 12,
@@ -185,8 +191,8 @@
       },
       {
         id: 'act:sync-fx',
-        value: "Sync Today's FX Rates",
-        sublabel: 'Fetch latest exchange rates',
+        value: t("Sync Today's FX Rates"),
+        sublabel: t('Fetch latest exchange rates'),
         category: 'Action',
         icon: 'refresh',
         usageCount: 16,
@@ -197,8 +203,8 @@
       },
       {
         id: 'act:git-backup',
-        value: 'Git Backup & Sync…',
-        sublabel: 'Configure Git auto-commit, periodic sync, or resolve divergence',
+        value: t('Git Backup & Sync…'),
+        sublabel: t('Configure Git auto-commit, periodic sync, or resolve divergence'),
         category: 'Action',
         icon: 'git-branch',
         usageCount: 11,
@@ -209,8 +215,8 @@
       },
       {
         id: 'act:reload',
-        value: 'Reload Workspace from Disk',
-        sublabel: 'Re-read workspace files',
+        value: t('Reload Workspace from Disk'),
+        sublabel: t('Re-read workspace files'),
         category: 'Action',
         icon: 'refresh',
         usageCount: 10,
@@ -221,8 +227,8 @@
       },
       {
         id: 'act:shortcuts',
-        value: 'Keyboard Shortcuts',
-        sublabel: 'View all keyboard shortcuts',
+        value: t('Keyboard Shortcuts'),
+        sublabel: t('View all keyboard shortcuts'),
         category: 'Action',
         icon: 'keyboard',
         shortcut: '?',
@@ -234,8 +240,8 @@
       },
       {
         id: 'act:theme',
-        value: `Switch to ${ledger.theme === 'dark' ? 'Light' : 'Dark'} Theme`,
-        sublabel: 'Toggle color appearance',
+        value: t('Switch to {0} Theme', ledger.theme === 'dark' ? t('Light') : t('Dark')),
+        sublabel: t('Toggle color appearance'),
         category: 'Action',
         icon: ledger.theme === 'dark' ? 'sun' : 'moon',
         usageCount: 8,
@@ -251,7 +257,7 @@
         id: `acc:${acc.name}`,
         value: acc.name,
         label: acc.name,
-        sublabel: `Filter account · ${acc.rootType}`,
+        sublabel: t('Filter account · {0}', t(acc.rootType)),
         category: 'Account',
         icon: 'chevron-right',
         rootType: acc.rootType,
@@ -269,7 +275,7 @@
         id: `proj:${proj.name}`,
         value: proj.name,
         label: proj.name,
-        sublabel: `Filter Project · ${proj.status}`,
+        sublabel: t('Filter Project · {0}', t(proj.status)),
         category: 'Project',
         icon: 'folder',
         usageCount: proj.usageCount,
@@ -286,7 +292,10 @@
         id: `tag:${tag.name}`,
         value: `#${tag.name}`,
         label: `#${tag.name}`,
-        sublabel: `Filter tag · ${ledger.filter.tagScope}`,
+        sublabel: t(
+          'Filter tag · {0}',
+          ledger.filter.tagScope === 'transaction' ? t('Tx only') : t(ledger.filter.tagScope),
+        ),
         category: 'Tag',
         icon: 'tag',
         usageCount: tag.usageCount,
@@ -303,7 +312,7 @@
         id: `payee:${payee.name}`,
         value: `@${payee.name}`,
         label: `@${payee.name}`,
-        sublabel: 'Filter Posting-level Payee',
+        sublabel: t('Filter Posting-level Payee'),
         category: 'Payee',
         icon: 'user',
         usageCount: payee.usageCount,
@@ -368,7 +377,7 @@
     onkeydown={handleKeyDown}
     role="dialog"
     aria-modal="true"
-    aria-label="Command Palette"
+    aria-label={t('Command Palette')}
     tabindex="-1"
   >
     <div
@@ -383,7 +392,7 @@
         autocorrect="off"
         spellcheck="false"
         writingsuggestions="false"
-        placeholder="Jump to account, filter project/tag/payee, or run command..."
+        placeholder={t('Jump to account, filter project/tag/payee, or run command...')}
         class="w-full bg-transparent text-lead text-ink placeholder:text-ink-muted focus:outline-none"
       />
       <span
@@ -395,7 +404,7 @@
 
     <div class="max-h-96 overflow-y-auto p-1.5">
       {#if ranked.length === 0}
-        <div class="py-8 text-center text-body text-ink-muted">No matching commands</div>
+        <div class="py-8 text-center text-body text-ink-muted">{t('No matching commands')}</div>
       {:else}
         {#each ranked as entry, idx (entry.item.id)}
           {@const cmd = entry.item}
@@ -435,7 +444,7 @@
               <span
                 class="rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.04em] text-ink-muted"
               >
-                {cmd.category}
+                {t(cmd.category)}
               </span>
               {#if cmd.shortcut}
                 <span

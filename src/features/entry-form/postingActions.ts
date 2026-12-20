@@ -1,3 +1,4 @@
+import { t, type Message } from '../../lib/i18n/index.svelte';
 import type {
   CreateTransactionsBatchInput,
   IsoDate,
@@ -66,7 +67,7 @@ export interface PayPeriodConfig {
   customUnit: PayPeriodUnit;
 }
 
-export const PAY_PERIOD_OPTIONS: { value: PayPeriodPreset; label: string }[] = [
+export const PAY_PERIOD_OPTIONS: { value: PayPeriodPreset; label: Message }[] = [
   { value: 'weekly', label: 'Weekly (1w)' },
   { value: 'fortnightly', label: 'Fortnightly (2w)' },
   { value: 'monthly', label: 'Monthly (1m)' },
@@ -136,7 +137,7 @@ export function splitPrincipalExact(
   currency: string,
 ): ExactDecimal[] {
   if (!Number.isInteger(periods) || periods < 1) {
-    throw new Error('Periods must be a positive integer.');
+    throw new Error(t('Periods must be a positive integer.'));
   }
   const absTotal = absExact(totalAmount);
   const targetScale = Math.max(absTotal.scale, defaultDisplayDecimals(currency));
@@ -196,24 +197,24 @@ export function buildInstallmentBatch(args: BuildInstallmentBatchArgs): {
   const business = getBusinessPostings(sourceTx);
   const target = business[businessPostingIndex];
   if (!target) {
-    throw new Error('Selected posting not found.');
+    throw new Error(t('Selected posting not found.'));
   }
 
   const parsedTarget = parsePostingAmountResult(target.amount);
   if (!parsedTarget.ok) {
-    throw new Error(`Invalid source posting amount: ${parsedTarget.message}`);
+    throw new Error(t('Invalid source posting amount: {0}', parsedTarget.message));
   }
   const sourceSum = parsedTarget.value.sum;
   if (isZeroExact(sourceSum)) {
-    throw new Error('Cannot create installment plan for a zero-amount posting.');
+    throw new Error(t('Cannot create installment plan for a zero-amount posting.'));
   }
 
   const counterAcc = counterpartyAccount.trim();
   if (!counterAcc) {
-    throw new Error('Counterparty account is required.');
+    throw new Error(t('Counterparty account is required.'));
   }
   if (rows.length < 2) {
-    throw new Error('Installment plan requires at least 2 periods.');
+    throw new Error(t('Installment plan requires at least 2 periods.'));
   }
 
   // Offset sign: opposite of source posting sign!
@@ -236,15 +237,15 @@ export function buildInstallmentBatch(args: BuildInstallmentBatchArgs): {
     const row = rows[i]!;
     const principalMag = parseExactDecimal(row.principal.trim());
     if (!principalMag || isNegativeExact(principalMag) || isZeroExact(principalMag)) {
-      throw new Error(`Period ${i + 1}: principal must be greater than zero.`);
+      throw new Error(t('Period {0}: principal must be greater than zero.', i + 1));
     }
     const rawInt = row.interest.trim();
     const interestMag = rawInt ? parseExactDecimal(rawInt) : { mantissa: 0n, scale: 0 };
     if (!interestMag || isNegativeExact(interestMag)) {
-      throw new Error(`Period ${i + 1}: interest must be a valid non-negative number.`);
+      throw new Error(t('Period {0}: interest must be a valid non-negative number.', i + 1));
     }
     if (!isZeroExact(interestMag) && !interestAccount.trim()) {
-      throw new Error('Interest account is required when interest is non-zero.');
+      throw new Error(t('Interest account is required when interest is non-zero.'));
     }
 
     principalTotal = addExact(principalTotal, principalMag);
@@ -302,7 +303,11 @@ export function buildInstallmentBatch(args: BuildInstallmentBatchArgs): {
 
   if (!isZeroExact(addExact(principalTotal, negExact(absTarget)))) {
     throw new Error(
-      `Principal sum (${formatExactDecimal(principalTotal)}) does not match posting amount (${formatExactDecimal(absTarget)}).`,
+      t(
+        'Principal sum ({0}) does not match posting amount ({1}).',
+        formatExactDecimal(principalTotal),
+        formatExactDecimal(absTarget),
+      ),
     );
   }
 
@@ -312,7 +317,7 @@ export function buildInstallmentBatch(args: BuildInstallmentBatchArgs): {
     batch: {
       sourceTxUpdate,
       transactions,
-      description: `Installment ${labelMemo} (${rows.length} periods)`,
+      description: t('Installment {0} ({1} periods)', labelMemo, rows.length),
     },
   };
 }
@@ -342,14 +347,14 @@ export function buildRepeatBatch(args: BuildRepeatBatchArgs): {
   const { sourceTx, businessPostingIndex, status, project, tags, rows } = args;
   const business = getBusinessPostings(sourceTx);
   if (business.length < 2) {
-    throw new Error('Source transaction must have at least 2 business postings.');
+    throw new Error(t('Source transaction must have at least 2 business postings.'));
   }
   const target = business[businessPostingIndex];
   if (!target) {
-    throw new Error('Selected posting not found.');
+    throw new Error(t('Selected posting not found.'));
   }
   if (rows.length < 1) {
-    throw new Error('Repeat plan requires at least 1 occurrence.');
+    throw new Error(t('Repeat plan requires at least 1 occurrence.'));
   }
 
   const link = resolvePostingActionLink(sourceTx, businessPostingIndex, 'rep');
@@ -389,7 +394,7 @@ export function buildRepeatBatch(args: BuildRepeatBatchArgs): {
     batch: {
       sourceTxUpdate,
       transactions,
-      description: `Repeat ${labelMemo} (${rows.length}×)`,
+      description: t('Repeat {0} ({1}×)', labelMemo, rows.length),
     },
   };
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { periodLabel, type envelopePeriods, type PeriodScope } from './envelopePeriods';
   let {
@@ -12,34 +13,34 @@
     changeView: (view: PeriodScope, date?: string | null) => void;
     isCurrent: boolean;
   } = $props();
-  const modes = [
-    ['period', 'Period'],
-    ['history', 'To date'],
-    ['all', 'All periods'],
-  ] as const;
+  const modes = $derived([
+    ['period', t('Period')],
+    ['history', t('To date')],
+    ['all', t('All periods')],
+  ] as const);
 </script>
 
 <div class="periodbar">
-  <div class="modes" role="group" aria-label="Envelope range">
+  <div class="modes" role="group" aria-label={t('Envelope range')}>
     {#each modes as [mode, label]}
       <button aria-pressed={scope === mode} onclick={() => changeView(mode)}>{label}</button>
     {/each}
   </div>
-  <div class="dates" role="group" aria-label="Period navigation">
+  <div class="dates" role="group" aria-label={t('Period navigation')}>
     {#if scope === 'period'}
       <button
         class="prev"
-        aria-label="Previous period"
+        aria-label={t('Previous period')}
         disabled={!timeline.previous}
         onclick={() => changeView('period', timeline.previous)}
         ><Icon name="chevron-left" size={14} /></button
       >
-      <label class="jump" title="Jump to period">
+      <label class="jump" title={t('Jump to period')}>
         <Icon name="calendar" size={13} />
         {periodLabel(timeline.from, timeline.to)}
         <input
           type="date"
-          aria-label="Jump to period"
+          aria-label={t('Jump to period')}
           min={timeline.start}
           value={timeline.from}
           onchange={(e) => {
@@ -50,7 +51,7 @@
       </label>
       <button
         class="next"
-        aria-label="Next period"
+        aria-label={t('Next period')}
         disabled={!timeline.next}
         onclick={() => changeView('period', timeline.next)}
         ><Icon name="chevron-right" size={14} /></button
@@ -59,7 +60,7 @@
       <strong>{periodLabel(timeline.from, timeline.to)}</strong>
     {/if}
     {#if !isCurrent}<button class="plain accent" onclick={() => changeView('period', null)}
-        >Current</button
+        >{t('Current')}</button
       >{/if}
   </div>
 </div>

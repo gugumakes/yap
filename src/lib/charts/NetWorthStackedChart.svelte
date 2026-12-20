@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { scaleLinear, scalePoint } from 'd3-scale';
   import { area, line, stack, stackOffsetDiverging } from 'd3-shape';
   import type { NetWorthAnalyticsDto } from '../../api/types';
@@ -147,13 +148,13 @@
     if (!hoveredPoint) return [];
     const rows: TooltipMetricRow[] = [
       {
-        label: 'Assets',
+        label: t('Assets'),
         value: formatValuedFull(hoveredPoint.assetsTotal),
         tone: 'accent',
         dotClass: 'bg-accent',
       },
       {
-        label: 'Liabilities',
+        label: t('Liabilities'),
         value: formatValuedFull(hoveredPoint.liabilitiesTotal),
         tone: 'negative',
         dotClass: 'bg-negative',
@@ -188,7 +189,7 @@
       class="w-full overflow-visible"
       style="height: {geom.H}px;"
       role="group"
-      aria-label="Net worth assets and liabilities stacked trajectory"
+      aria-label={t('Net worth assets and liabilities stacked trajectory')}
       data-testid="networth-stacked-svg"
       onmouseleave={() => (hoveredIdx = null)}
     >
@@ -329,7 +330,7 @@
           class={onSelectMonth ? 'cursor-pointer' : ''}
           role="button"
           tabindex="0"
-          aria-label="Net worth for {pt.point.month}"
+          aria-label={t('Net worth for {0}', pt.point.month)}
           data-networth-month={pt.point.month}
           onfocus={(e) => {
             focusAnchor = e.currentTarget;
@@ -385,7 +386,7 @@
               font-size="var(--text-caption)"
               fill="var(--semantic-negative)"
               class="num font-bold"
-              aria-label="Unvalued"
+              aria-label={t('Unvalued')}
             >
               ?
             </text>
@@ -413,14 +414,14 @@
       x={pointerX}
       y={pointerY}
       title={hoveredPoint?.month ?? ''}
-      subtitle="as of {hoveredPoint?.date ?? ''}"
-      primaryLabel="Net Worth"
+      subtitle={t('as of {0}', hoveredPoint?.date ?? '')}
+      primaryLabel={t('Net Worth')}
       total={hoveredPoint?.netWorth ?? null}
       primaryTone={hoveredPoint?.netWorth.amount && isNegativeWire(hoveredPoint.netWorth.amount)
         ? 'negative'
         : 'default'}
       rows={tooltipRows}
-      footerNote={onSelectMonth ? 'Click point to filter month' : null}
+      footerNote={onSelectMonth ? t('Click point to filter month') : null}
     />
   </div>
 {/if}

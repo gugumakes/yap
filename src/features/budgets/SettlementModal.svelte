@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, systemLabel } from '../../lib/i18n/index.svelte';
   import { onMount } from 'svelte';
   import type {
     BudgetOverviewDto,
@@ -98,10 +99,10 @@
   );
   const stampText = $derived.by(() => {
     if (!selected || pending) return '';
-    if (selected.statuses.includes('refund')) return 'Refund';
-    if (selected.statuses.includes('refunded')) return 'Refunded';
-    if (selected.statuses.every((s) => s === 'unbudgeted')) return 'Unbudgeted';
-    return autoSettled ? 'Auto-settled' : 'Settled';
+    if (selected.statuses.includes('refund')) return t('Refund');
+    if (selected.statuses.includes('refunded')) return t('Refunded');
+    if (selected.statuses.every((s) => s === 'unbudgeted')) return t('Unbudgeted');
+    return autoSettled ? t('Auto-settled') : t('Settled');
   });
   function edit(item: ResolutionItem) {
     if (!canEdit) return;
@@ -292,7 +293,7 @@
 </script>
 
 <ModalShell
-  ariaLabel="All payments"
+  ariaLabel={t('All payments')}
   testId="settlement-modal"
   maxWidthClass="max-w-[872px]"
   focusDialogOnMount
@@ -301,25 +302,25 @@
 >
   <header class="flex items-center justify-between border-b border-border px-5 py-3">
     <h2 class="ink-display text-title">
-      All payments{focus ? ' · ' + focus.name : ''}
+      {t('All payments{0}', focus ? ' · ' + focus.name : '')}
       {#if filter.status}<span class="text-note text-ink-muted">
           · {filter.status === 'needsValue'
-            ? 'Price'
+            ? t('Price')
             : filter.status === 'needsSplit'
-              ? 'Split or link'
-              : 'Review'}</span
+              ? t('Split or link')
+              : t('Review')}</span
         >{/if}
     </h2>
     <button
       type="button"
-      aria-label="Close payments"
+      aria-label={t('Close payments')}
       class="px-1 text-amount text-ink-secondary"
       disabled={saving}
       onclick={onClose}>×</button
     >
   </header>
   <div class="sheet grid min-h-0 grid-cols-[35%_minmax(0,1fr)] text-compact">
-    <nav class="flex min-h-0 flex-col border-r border-border bg-paper" aria-label="Payments">
+    <nav class="flex min-h-0 flex-col border-r border-border bg-paper" aria-label={t('Payments')}>
       {#if !filter.status}
         <div class="flex flex-wrap justify-between gap-1 p-3 text-note">
           {#each ['All', 'Pending', 'Settled'] as name}
@@ -336,14 +337,14 @@
                   tab = key;
                   void load(0);
                 }
-              }}>{name} {counts[key]}</button
+              }}>{t(key)} {counts[key]}</button
             >
           {/each}
         </div>
       {/if}
       <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list}>
-        {#if loading}<p class="p-4 text-ink-muted">Loading payments…</p>
-        {:else if !items.length}<p class="p-4 text-ink-muted">No matching payments.</p>
+        {#if loading}<p class="p-4 text-ink-muted">{t('Loading payments…')}</p>
+        {:else if !items.length}<p class="p-4 text-ink-muted">{t('No matching payments.')}</p>
         {:else}
           {#each items as item (item.transactionId)}
             {@const pay = item.payments[0]}
@@ -362,7 +363,7 @@
             >
               <span class="flex items-center gap-1 text-note font-normal text-ink-muted">
                 {#if paymentPending(item)}<span class="size-[5px] rounded-[1px] bg-warning"
-                    ><span class="sr-only">Pending</span></span
+                    ><span class="sr-only">{t('Pending')}</span></span
                   >{:else}<span class="size-[5px]"></span>{/if}
                 {stamp(item.date)}
               </span>
@@ -379,19 +380,19 @@
       {#if total > 50}
         <div class="flex justify-between border-t border-border px-3 py-2 text-note">
           <button disabled={!offset || saving || loading} onclick={() => void load(offset - 50)}
-            >← Prev</button
+            >{t('← Prev')}</button
           >
           <span>{offset + 1}–{Math.min(offset + 50, total)} / {total}</span>
           <button
             disabled={offset + 50 >= total || saving || loading}
-            onclick={() => void load(offset + 50)}>Next →</button
+            onclick={() => void load(offset + 50)}>{t('Next →')}</button
           >
         </div>
       {/if}
     </nav>
     <section
       class="flex min-h-0 flex-col overflow-auto scroll-pb-20 px-8"
-      aria-label="Payment details"
+      aria-label={t('Payment details')}
       bind:this={detail}
     >
       {#if selected}
@@ -434,7 +435,7 @@
           {/each}
         </div>
         <div class="my-auto py-4">
-          {#if item.conflict}<p class="mb-2 text-negative">{item.conflict}</p>{/if}
+          {#if item.conflict}<p class="mb-2 text-negative">{systemLabel(item.conflict)}</p>{/if}
           {#if mode === 'detail' && !split}
             {#each item.expenses as leg (leg.index)}
               <div
@@ -476,8 +477,8 @@
                   <strong
                     >{envelope(p.envelopeId)?.name ??
                       (p.kind === 'excluded'
-                        ? 'Transfer'
-                        : (leg?.account.split(':').at(-1) ?? 'Unbudgeted'))}</strong
+                        ? t('Transfer')
+                        : (leg?.account.split(':').at(-1) ?? t('Unbudgeted')))}</strong
                   >
                   {#if !amountOnReceipt}
                     <span class="num"
@@ -501,7 +502,7 @@
           {/if}
           {#if mode === 'review'}
             <label class="mt-3 flex items-center justify-between gap-2 text-note text-ink-muted"
-              >Effective
+              >{t('Effective')}
               <input
                 type="date"
                 min={item.history.at(-1)?.date ?? item.date}
@@ -519,7 +520,7 @@
                   {@const old = preview.before.envelopes.find((b) => b.id === e.id)}
                   {#if old && old.available !== e.available}
                     <div class="flex flex-wrap justify-between">
-                      <span>{e.name} · Available</span><strong
+                      <span>{t('{0} · Available', e.name)}</span><strong
                         >{fmt(old.available, e.currency)} → {fmt(e.available, e.currency)}
                         {e.currency}</strong
                       >
@@ -532,7 +533,7 @@
                     '0'}
                   {#if !isZeroWire(subWireDecimals(old, pool.readyToAssign))}
                     <div class="flex flex-wrap justify-between">
-                      <span>Ready {pool.currency}</span><span
+                      <span>{t('Ready {0}', pool.currency)}</span><span
                         >{fmt(old, pool.currency)} → {fmt(pool.readyToAssign, pool.currency)}</span
                       >
                     </div>
@@ -547,16 +548,16 @@
             {#each item.history as record (record.id)}
               {@const currentSplit = split && !item.conflict && record === item.history.at(-1)}
               <div class="border-t border-border pt-2">
-                <strong>Confirmed {stamp(record.date, true)}</strong>
+                <strong>{t('Confirmed {0}', stamp(record.date, true))}</strong>
                 {#if !currentSplit}
                   {#each record.parts as p (p.id)}
                     <div class="flex flex-wrap justify-between gap-2">
-                      <span>{envelope(p.envelopeId)?.name ?? p.kind}</span>
+                      <span>{envelope(p.envelopeId)?.name ?? t(p.kind)}</span>
                       <span class="num"
                         >{p.paidAmount}
                         {p.paidCurrency ?? ''}
                         {#if p.targetCurrency && p.targetCurrency !== p.paidCurrency}
-                          → {p.targetAmount ?? 'Pending'} {p.targetCurrency}{/if}</span
+                          → {p.targetAmount ?? t('Pending')} {p.targetCurrency}{/if}</span
                       >
                     </div>
                   {/each}
@@ -565,16 +566,16 @@
             {/each}
             {#each parts as p, i (i)}
               {#if p.id && item.refunded[p.id] && !isZeroWire(item.refunded[p.id]!)}
-                <p>Refunded {item.refunded[p.id]} {p.paidCurrency}</p>
+                <p>{t('Refunded {0} {1}', item.refunded[p.id], p.paidCurrency)}</p>
               {/if}
             {/each}
             {#if focus}
               <table class="num w-full text-right">
                 <thead
                   ><tr
-                    ><th class="text-left">{focus.name}</th><th>Assigned</th><th>Spent</th><th
-                      >Available</th
-                    ><th>Unpriced</th></tr
+                    ><th class="text-left">{focus.name}</th><th>{t('Assigned')}</th><th
+                      >{t('Spent')}</th
+                    ><th>{t('Available')}</th><th>{t('Unpriced')}</th></tr
                   ></thead
                 >
                 <tbody
@@ -603,37 +604,38 @@
                 class:text-negative={remaining === null || isNegativeWire(remaining)}
                 class:text-positive={remaining !== null && isZeroWire(remaining)}
               >
-                {#if remaining === null || parts.some((p) => p.paidAmount && !positiveAmount(p.paidAmount))}Enter
-                  positive shares
+                {#if remaining === null || parts.some((p) => p.paidAmount && !positiveAmount(p.paidAmount))}{t(
+                    'Enter positive shares',
+                  )}
                 {:else}{fmt(remaining.replace(/^-/, ''), source.currency)}
                   {source.currency}
-                  {isNegativeWire(remaining) ? 'over' : 'left'}{/if}
+                  {isNegativeWire(remaining) ? t('over') : t('left')}{/if}
               </span>
             {/if}
             {#if !advanced && item.statuses.includes('needsSplit') && !refund && item.expenses.some((e) => e.currency !== source?.currency) && (!split || (parts.every( (p) => positiveAmount(p.paidAmount) ) && positiveAmount(remaining)))}
               <button
                 type="button"
                 class="text-note text-accent hover:underline"
-                onclick={() => (advanced = true)}>Adjust sources</button
+                onclick={() => (advanced = true)}>{t('Adjust sources')}</button
               >
             {/if}
-            <button type="button" class="secondary" onclick={close}>Cancel</button>
+            <button type="button" class="secondary" onclick={close}>{t('Cancel')}</button>
             <button
               type="button"
               class="primary"
               data-testid="settlement-review"
               disabled={!canReview}
-              onclick={review}>Review</button
+              onclick={review}>{t('Review')}</button
             >
           {:else if mode === 'review'}
             <button class="mr-auto text-accent" disabled={saving} onclick={close}
-              >{split ? 'Edit split' : 'Edit'}</button
+              >{split ? t('Edit split') : t('Edit')}</button
             >
             <button
               class="primary"
               data-testid="settlement-confirm"
               disabled={!preview || !request || locked || !canReview}
-              onclick={() => void submit()}>Confirm</button
+              onclick={() => void submit()}>{t('Confirm')}</button
             >
           {:else}
             {#if stampText}
@@ -645,11 +647,11 @@
             {#if item.sourceHash}
               <button
                 class="text-accent hover:underline"
-                title={'Transaction #' + item.transactionId}
+                title={t('Transaction #') + item.transactionId}
                 onclick={() => {
                   onClose();
                   void ledger.openBudgetTransaction(item.transactionId);
-                }}>View transaction →</button
+                }}>{t('View transaction →')}</button
               >
             {/if}
             {#if canEdit}
@@ -659,13 +661,13 @@
               >
                 {split
                   ? pending
-                    ? 'Split payment'
-                    : 'Edit split'
+                    ? t('Split payment')
+                    : t('Edit split')
                   : refund
-                    ? 'Link refund'
+                    ? t('Link refund')
                     : item.statuses.includes('needsValue')
-                      ? 'Set total'
-                      : 'Edit allocation'}
+                      ? t('Set total')
+                      : t('Edit allocation')}
               </button>
             {/if}
           {/if}

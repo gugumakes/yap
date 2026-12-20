@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type {
     BudgetEnvelopeEvaluationDto,
     BudgetOverviewDto,
@@ -33,7 +34,7 @@
 </script>
 
 <div class="flex flex-wrap items-baseline justify-between gap-2" data-testid="payment-balance">
-  <strong title="Envelope balance">{env.name}</strong>
+  <strong title={t('Envelope balance')}>{env.name}</strong>
   {#if amount}
     <span class="num text-ink-muted"
       >{fmt(amount.before, env.currency)} <span class="mx-2">→</span>
@@ -44,7 +45,7 @@
       >
     </span>
   {:else}
-    <span class="text-ink-muted">{loading ? '…' : 'Balance pending'}</span>
+    <span class="text-ink-muted">{loading ? '…' : t('Balance pending')}</span>
   {/if}
 </div>
 {#if amount && !isZeroWire(amount.before) && !isNegativeWire(amount.before)}

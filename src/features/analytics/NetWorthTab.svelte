@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, systemLabel } from '../../lib/i18n/index.svelte';
   import type { NetWorthGroupBy } from '../../api/types';
   import ChartFrame from '../../lib/charts/ChartFrame.svelte';
   import NetWorthStackedChart from '../../lib/charts/NetWorthStackedChart.svelte';
@@ -21,7 +22,7 @@
 
   const legendPatterns = getInkPatterns(nextChartUid('nw-legend'));
 
-  const RANGE_OPTIONS: readonly { value: 6 | 12 | 36 | 60; label: string }[] = [
+  const RANGE_OPTIONS: readonly { value: 6 | 12 | 36 | 60; label: '6M' | '1Y' | '3Y' | 'ALL' }[] = [
     { value: 6, label: '6M' },
     { value: 12, label: '1Y' },
     { value: 36, label: '3Y' },
@@ -32,11 +33,11 @@
 
   const groupOptions = $derived.by<{ id: NetWorthGroupBy; label: string }[]>(() => {
     const base: { id: NetWorthGroupBy; label: string }[] = [
-      { id: 'category', label: 'Category' },
-      { id: 'currency', label: 'Currency' },
+      { id: 'category', label: t('Category') },
+      { id: 'currency', label: t('Currency') },
     ];
     if (ledger.ownerMode) {
-      base.push({ id: 'owner', label: 'Owner' });
+      base.push({ id: 'owner', label: t('Owner') });
     }
     return base;
   });
@@ -52,7 +53,7 @@
       !first.netWorth.amount ||
       !last.netWorth.amount
     ) {
-      return { first, last, diffText: 'Unvalued', pct: null, isNeg: false };
+      return { first, last, diffText: t('Unvalued'), pct: null, isNeg: false };
     }
     const diffWire = subWireDecimals(last.netWorth.amount, first.netWorth.amount);
     const sym = currencySymbol(nw!.displayCurrency);
@@ -99,7 +100,7 @@
       >
         <div>
           <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-            Opening ({periodDelta.first.month})
+            {t('Opening ({0})', periodDelta.first.month)}
           </div>
           <div class="ink-display num mt-1 text-title leading-[1.1] text-ink">
             {formatValuedFull(periodDelta.first.netWorth)}
@@ -108,7 +109,7 @@
 
         <div>
           <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-            Closing ({periodDelta.last.month})
+            {t('Closing ({0})', periodDelta.last.month)}
           </div>
           <div class="ink-display num mt-1 text-title leading-[1.1] text-ink">
             {formatValuedFull(periodDelta.last.netWorth)}
@@ -117,7 +118,7 @@
 
         <div>
           <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-            Window Change
+            {t('Window Change')}
           </div>
           <div class="mt-1 flex items-baseline gap-2">
             <span
@@ -141,7 +142,7 @@
 
         <div>
           <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-            Assets / Liabilities
+            {t('Assets / Liabilities')}
           </div>
           <div class="num mt-1 flex flex-wrap items-baseline gap-1.5 text-body">
             <strong class="text-accent">{formatValuedFull(periodDelta.last.assetsTotal)}</strong>
@@ -155,14 +156,14 @@
     {/if}
 
     <ChartFrame
-      title="Assets & Liabilities Stacked Trajectory"
-      subtitle="Grouped by {nw.groupBy} · {nw.displayCurrency}"
+      title={t('Assets & Liabilities Stacked Trajectory')}
+      subtitle={t('Grouped by {0} · {1}', t(nw.groupBy), nw.displayCurrency)}
       bordered={false}
       valuationStatus={periodDelta?.last.netWorth.status ?? null}
       missingCurrencies={periodDelta?.last.netWorth.missingCurrencies ?? []}
       staleCurrencies={periodDelta?.last.netWorth.staleCurrencies ?? []}
       empty={nw.points.length === 0}
-      emptyMessage="No balance sheet history in this scope."
+      emptyMessage={t('No balance sheet history in this scope.')}
       testId="networth-chart-frame"
     >
       {#snippet controls()}
@@ -171,7 +172,7 @@
           <div
             class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
             role="group"
-            aria-label="Group net worth by"
+            aria-label={t('Group net worth by')}
           >
             {#each groupOptions as opt, idx (opt.id)}
               <button
@@ -192,7 +193,7 @@
             <div
               class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
               role="group"
-              aria-label="Net worth range"
+              aria-label={t('Net worth range')}
             >
               {#each RANGE_OPTIONS as opt, idx (opt.value)}
                 <button
@@ -206,7 +207,7 @@
                     ? 'bg-ink font-bold text-slip'
                     : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                 >
-                  {opt.label}
+                  {t(opt.label)}
                 </button>
               {/each}
             </div>
@@ -311,7 +312,7 @@
 
             <span class="inline-flex items-center gap-1.5 font-bold text-ink">
               <span class="h-[6px] w-[6px] border border-ink bg-paper"></span>
-              <span>Net Worth</span>
+              <span>{t('Net Worth')}</span>
             </span>
 
             {#each nw.assetSeriesKeys as sk, idx (sk.key)}
@@ -334,7 +335,7 @@
                       stroke-width="1"
                     />
                   </svg>
-                  <span>+ {sk.label}</span>
+                  <span>+ {sk.accountPrefix ? sk.label : systemLabel(sk.label)}</span>
                 </button>
               {:else}
                 <span class="inline-flex items-center gap-1.5 text-ink-secondary">
@@ -350,7 +351,7 @@
                       stroke-width="1"
                     />
                   </svg>
-                  <span>+ {sk.label}</span>
+                  <span>+ {sk.accountPrefix ? sk.label : systemLabel(sk.label)}</span>
                 </span>
               {/if}
             {/each}
@@ -375,7 +376,7 @@
                       stroke-width="1"
                     />
                   </svg>
-                  <span>- {sk.label}</span>
+                  <span>- {sk.accountPrefix ? sk.label : systemLabel(sk.label)}</span>
                 </button>
               {:else}
                 <span class="inline-flex items-center gap-1.5 text-negative">
@@ -391,7 +392,7 @@
                       stroke-width="1"
                     />
                   </svg>
-                  <span>- {sk.label}</span>
+                  <span>- {sk.accountPrefix ? sk.label : systemLabel(sk.label)}</span>
                 </span>
               {/if}
             {/each}

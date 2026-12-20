@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.svelte';
 import type { BudgetResolution, ResolutionItem, TrueBalance } from '../../api/types';
 import { resolveItems, countPending } from './budgetSettlement';
 import { parseExactDecimal } from '../decimal';
@@ -229,19 +230,19 @@ export function formatCadenceLabel(
   let badge: string;
   switch (cadence.kind) {
     case 'total':
-      badge = 'Total';
+      badge = t('Total');
       break;
     case 'days':
-      badge = cadence.count === 1 ? 'Daily' : `Every ${cadence.count}d`;
+      badge = cadence.count === 1 ? t('Daily') : t('Every {0}d', cadence.count);
       break;
     case 'weeks':
-      badge = cadence.count === 1 ? 'Weekly' : `Every ${cadence.count}w`;
+      badge = cadence.count === 1 ? t('Weekly') : t('Every {0}w', cadence.count);
       break;
     case 'months':
-      badge = cadence.count === 1 ? 'Monthly' : `Every ${cadence.count}mo`;
+      badge = cadence.count === 1 ? t('Monthly') : t('Every {0}mo', cadence.count);
       break;
     case 'years':
-      badge = cadence.count === 1 ? 'Yearly' : `Every ${cadence.count}yr`;
+      badge = cadence.count === 1 ? t('Yearly') : t('Every {0}yr', cadence.count);
       break;
   }
 
@@ -255,16 +256,16 @@ export function formatCadenceLabel(
     ) {
       windowLabel = formatShortMonth(periodStart.slice(0, 7));
     } else if (periodStart.slice(0, 4) === periodEnd.slice(0, 4)) {
-      windowLabel = `${periodStart.slice(5)} to ${periodEnd.slice(5)}`;
+      windowLabel = t('{0} to {1}', periodStart.slice(5), periodEnd.slice(5));
     } else {
-      windowLabel = `${periodStart} to ${periodEnd}`;
+      windowLabel = t('{0} to {1}', periodStart, periodEnd);
     }
   } else if (periodStart) {
-    windowLabel = `From ${periodStart}`;
+    windowLabel = t('From {0}', periodStart);
   } else if (periodEnd) {
-    windowLabel = `Until ${periodEnd}`;
+    windowLabel = t('Until {0}', periodEnd);
   } else {
-    windowLabel = 'All time';
+    windowLabel = t('All time');
   }
 
   return { badge, windowLabel };
@@ -285,13 +286,17 @@ export function validateBudgetStateInMemory(params: {
     budgetStartDate !== null &&
     !isValidPersistedIsoDate(budgetStartDate)
   ) {
-    throw new Error(`Budget startDate "${budgetStartDate}" must have year in 0001..=9999.`);
+    throw new Error(t('Budget startDate "{0}" must have year in 0001..=9999.', budgetStartDate));
   }
 
   for (const acc of accounts) {
     if (acc.onBudget && acc.rootType !== 'assets' && acc.rootType !== 'liabilities') {
       throw new Error(
-        `Account "${acc.name}" (${acc.rootType}) cannot be marked on-budget; only Assets and Liabilities are allowed.`,
+        t(
+          'Account "{0}" ({1}) cannot be marked on-budget; only Assets and Liabilities are allowed.',
+          acc.name,
+          acc.rootType,
+        ),
       );
     }
   }
@@ -305,17 +310,26 @@ export function validateBudgetStateInMemory(params: {
   for (const proj of projects) {
     if (proj.startDate && !isValidPersistedIsoDate(proj.startDate)) {
       throw new Error(
-        `Project "${proj.name}" startDate "${proj.startDate}" must have year in 0001..=9999.`,
+        t(
+          'Project "{0}" startDate "{1}" must have year in 0001..=9999.',
+          proj.name,
+          proj.startDate,
+        ),
       );
     }
     if (proj.endDate && !isValidPersistedIsoDate(proj.endDate)) {
       throw new Error(
-        `Project "${proj.name}" endDate "${proj.endDate}" must have year in 0001..=9999.`,
+        t('Project "{0}" endDate "{1}" must have year in 0001..=9999.', proj.name, proj.endDate),
       );
     }
     if (proj.startDate && proj.endDate && proj.endDate < proj.startDate) {
       throw new Error(
-        `Project "${proj.name}" endDate (${proj.endDate}) cannot precede startDate (${proj.startDate}).`,
+        t(
+          'Project "{0}" endDate ({1}) cannot precede startDate ({2}).',
+          proj.name,
+          proj.endDate,
+          proj.startDate,
+        ),
       );
     }
   }
@@ -324,27 +338,31 @@ export function validateBudgetStateInMemory(params: {
   const seenCaps = new Set<string>();
   for (const cap of caps) {
     if (!cap.project || cap.project.trim() !== cap.project) {
-      throw new Error(`Project budget cap has invalid project name "${cap.project}".`);
+      throw new Error(t('Project budget cap has invalid project name "{0}".', cap.project));
     }
     if (!projectByName.has(cap.project)) {
-      throw new Error(`Project budget cap references unregistered project "${cap.project}".`);
+      throw new Error(t('Project budget cap references unregistered project "{0}".', cap.project));
     }
     if (!isValidCurrencyCode(cap.currency)) {
-      throw new Error(`Invalid budget currency code "${cap.currency}".`);
+      throw new Error(t('Invalid budget currency code "{0}".', cap.currency));
     }
     const targetRes = parseExactDecimalResult(cap.target);
     if (!targetRes.ok) {
-      throw new Error(`Invalid project cap target "${cap.target}": ${targetRes.message}`);
+      throw new Error(t('Invalid project cap target "{0}": {1}', cap.target, targetRes.message));
     }
     if (isNegativeExact(targetRes.value)) {
       throw new Error(
-        `Project budget cap for "${cap.project}" (${cap.currency}) must have target >= 0.`,
+        t('Project budget cap for "{0}" ({1}) must have target >= 0.', cap.project, cap.currency),
       );
     }
     const capKey = `${cap.project}\u0000${cap.currency}`;
     if (seenCaps.has(capKey)) {
       throw new Error(
-        `Duplicate project budget cap for project "${cap.project}" and currency "${cap.currency}".`,
+        t(
+          'Duplicate project budget cap for project "{0}" and currency "{1}".',
+          cap.project,
+          cap.currency,
+        ),
       );
     }
     seenCaps.add(capKey);
@@ -358,29 +376,31 @@ export function validateBudgetStateInMemory(params: {
 
   for (const env of envelopes) {
     if (!Number.isSafeInteger(env.id) || env.id <= 0) {
-      throw new Error(`Budget envelope "${env.name}" must have a positive safe-integer id.`);
+      throw new Error(t('Budget envelope "{0}" must have a positive safe-integer id.', env.name));
     }
     if (envelopeCcyById.has(env.id)) {
-      throw new Error(`Duplicate budget envelope id ${env.id}.`);
+      throw new Error(t('Duplicate budget envelope id {0}.', env.id));
     }
     if (!env.name || env.name.trim() !== env.name) {
-      throw new Error(`Budget envelope ${env.id} name must be non-empty and trimmed.`);
+      throw new Error(t('Budget envelope {0} name must be non-empty and trimmed.', env.id));
     }
     let attachedProject: ProjectDto | null = null;
     if (env.project !== null) {
       if (!env.project || env.project.trim() !== env.project) {
-        throw new Error(`Budget envelope "${env.name}" has an empty or untrimmed project name.`);
+        throw new Error(
+          t('Budget envelope "{0}" has an empty or untrimmed project name.', env.name),
+        );
       }
       const found = projectByName.get(env.project);
       if (!found) {
         throw new Error(
-          `Budget envelope "${env.name}" references unregistered project "${env.project}".`,
+          t('Budget envelope "{0}" references unregistered project "{1}".', env.name, env.project),
         );
       }
       attachedProject = found;
     }
     if (!isValidCurrencyCode(env.currency)) {
-      throw new Error(`Invalid budget currency code "${env.currency}".`);
+      throw new Error(t('Invalid budget currency code "{0}".', env.currency));
     }
 
     envelopeCcyById.set(env.id, env.currency);
@@ -388,42 +408,47 @@ export function validateBudgetStateInMemory(params: {
     const nameKey = `${scopeKey}\u0000${env.name}`;
     if (seenNamesInScope.has(nameKey)) {
       throw new Error(
-        `Duplicate budget envelope name "${env.name}" within scope (${env.project ?? 'General'}, ${env.currency}).`,
+        t(
+          'Duplicate budget envelope name "{0}" within scope ({1}, {2}).',
+          env.name,
+          env.project ?? t('General'),
+          env.currency,
+        ),
       );
     }
     seenNamesInScope.add(nameKey);
 
     const targetRes = parseExactDecimalResult(env.target);
     if (!targetRes.ok) {
-      throw new Error(`Budget envelope "${env.name}" invalid target: ${targetRes.message}`);
+      throw new Error(t('Budget envelope "{0}" invalid target: {1}', env.name, targetRes.message));
     }
     if (isNegativeExact(targetRes.value)) {
-      throw new Error(`Budget envelope "${env.name}" target must be >= 0.`);
+      throw new Error(t('Budget envelope "{0}" target must be >= 0.', env.name));
     }
 
     let previousFrom: IsoDate | undefined;
     for (const rule of env.autoAllocateRules ?? []) {
       if (env.cadence.kind === 'total') {
-        throw new Error('Autoallocate requires a periodic envelope.');
+        throw new Error(t('Autoallocate requires a periodic envelope.'));
       }
       if (!isValidPersistedIsoDate(rule.from) || (previousFrom && rule.from <= previousFrom)) {
-        throw new Error('Autoallocate rule dates must be valid and strictly increasing.');
+        throw new Error(t('Autoallocate rule dates must be valid and strictly increasing.'));
       }
       previousFrom = rule.from;
       if (rule.target !== null) {
         const target = parseExactDecimal(rule.target);
         if (!target || isNegativeExact(target)) {
-          throw new Error('Autoallocate target must be a nonnegative decimal.');
+          throw new Error(t('Autoallocate target must be a nonnegative decimal.'));
         }
       }
     }
 
     if (env.cadence.kind === 'total') {
       if (env.cadence.start && !isValidPersistedIsoDate(env.cadence.start)) {
-        throw new Error(`Budget envelope "${env.name}" has invalid Total start date.`);
+        throw new Error(t('Budget envelope "{0}" has invalid Total start date.', env.name));
       }
       if (env.cadence.end && !isValidPersistedIsoDate(env.cadence.end)) {
-        throw new Error(`Budget envelope "${env.name}" has invalid Total end date.`);
+        throw new Error(t('Budget envelope "{0}" has invalid Total end date.', env.name));
       }
       const { start: effStart, end: effEnd } = resolveTotalCadenceBounds(
         env.cadence.start,
@@ -432,7 +457,12 @@ export function validateBudgetStateInMemory(params: {
       );
       if (effStart && effEnd && effStart > effEnd) {
         throw new Error(
-          `Budget envelope "${env.name}" effective Total cadence start (${effStart}) must not be after end (${effEnd}).`,
+          t(
+            'Budget envelope "{0}" effective Total cadence start ({1}) must not be after end ({2}).',
+            env.name,
+            effStart,
+            effEnd,
+          ),
         );
       }
     } else {
@@ -443,35 +473,42 @@ export function validateBudgetStateInMemory(params: {
         env.cadence.count > maxCount
       ) {
         throw new Error(
-          `Budget envelope "${env.name}" ${env.cadence.kind} cadence count must be in 1..=${maxCount}.`,
+          t(
+            'Budget envelope "{0}" {1} cadence count must be in 1..={2}.',
+            env.name,
+            env.cadence.kind,
+            maxCount,
+          ),
         );
       }
       if (!isValidPersistedIsoDate(env.cadence.anchor)) {
-        throw new Error(`Budget envelope "${env.name}" has invalid cadence anchor date.`);
+        throw new Error(t('Budget envelope "{0}" has invalid cadence anchor date.', env.name));
       }
     }
 
     if (!env.archived && env.archivedAt !== undefined && env.archivedAt !== null) {
       throw new Error(
-        `Budget envelope "${env.name}" cannot have archivedAt set when archived=false.`,
+        t('Budget envelope "{0}" cannot have archivedAt set when archived=false.', env.name),
       );
     }
     if (env.archivedAt !== undefined && env.archivedAt !== null) {
       if (!isValidPersistedIsoDate(env.archivedAt)) {
-        throw new Error(`Budget envelope "${env.name}" has invalid archivedAt date.`);
+        throw new Error(t('Budget envelope "{0}" has invalid archivedAt date.', env.name));
       }
     }
 
     if (env.matchAllOutflows && env.categories.length > 0) {
       throw new Error(
-        `Budget envelope "${env.name}" with matchAllOutflows=true must have empty categories.`,
+        t('Budget envelope "{0}" with matchAllOutflows=true must have empty categories.', env.name),
       );
     }
 
     const seenOwnCats = new Set<string>();
     for (const cat of env.categories) {
       if (!cat || cat.trim() !== cat || cat.split(':').some((seg) => !seg.trim())) {
-        throw new Error(`Budget envelope "${env.name}" has invalid category prefix "${cat}".`);
+        throw new Error(
+          t('Budget envelope "{0}" has invalid category prefix "{1}".', env.name, cat),
+        );
       }
       const root = accountRootType(cat, 'equity');
       const validRootPrefix =
@@ -483,16 +520,26 @@ export function validateBudgetStateInMemory(params: {
         cat.startsWith('Liabilities:');
       if (!validRootPrefix || root === 'income' || root === 'equity') {
         throw new Error(
-          `Budget envelope "${env.name}" category "${cat}" must target Expenses, off-budget Assets, or off-budget Liabilities.`,
+          t(
+            'Budget envelope "{0}" category "{1}" must target Expenses, off-budget Assets, or off-budget Liabilities.',
+            env.name,
+            cat,
+          ),
         );
       }
       if (onBudgetNames.has(cat)) {
         throw new Error(
-          `Budget envelope "${env.name}" category "${cat}" cannot point to an on-budget account.`,
+          t(
+            'Budget envelope "{0}" category "{1}" cannot point to an on-budget account.',
+            env.name,
+            cat,
+          ),
         );
       }
       if (seenOwnCats.has(cat)) {
-        throw new Error(`Budget envelope "${env.name}" lists duplicate category prefix "${cat}".`);
+        throw new Error(
+          t('Budget envelope "{0}" lists duplicate category prefix "{1}".', env.name, cat),
+        );
       }
       seenOwnCats.add(cat);
 
@@ -504,7 +551,12 @@ export function validateBudgetStateInMemory(params: {
         }
         if (scopeSet.has(cat)) {
           throw new Error(
-            `Duplicate active category prefix "${cat}" in scope (${env.project ?? 'General'}, ${env.currency}).`,
+            t(
+              'Duplicate active category prefix "{0}" in scope ({1}, {2}).',
+              cat,
+              env.project ?? t('General'),
+              env.currency,
+            ),
           );
         }
         scopeSet.add(cat);
@@ -514,7 +566,11 @@ export function validateBudgetStateInMemory(params: {
     if (!env.archived && env.matchAllOutflows) {
       if (activeCatchAllInScope.has(scopeKey)) {
         throw new Error(
-          `At most one active envelope may set matchAllOutflows=true in scope (${env.project ?? 'General'}, ${env.currency}).`,
+          t(
+            'At most one active envelope may set matchAllOutflows=true in scope ({0}, {1}).',
+            env.project ?? t('General'),
+            env.currency,
+          ),
         );
       }
       activeCatchAllInScope.add(scopeKey);
@@ -525,26 +581,28 @@ export function validateBudgetStateInMemory(params: {
   const seenAllocIds = new Set<EntityId>();
   for (const alloc of allocations) {
     if (!Number.isSafeInteger(alloc.id) || alloc.id <= 0) {
-      throw new Error(`Budget allocation on ${alloc.date} must have a positive safe-integer id.`);
+      throw new Error(
+        t('Budget allocation on {0} must have a positive safe-integer id.', alloc.date),
+      );
     }
     if (seenAllocIds.has(alloc.id)) {
-      throw new Error(`Duplicate budget allocation id ${alloc.id}.`);
+      throw new Error(t('Duplicate budget allocation id {0}.', alloc.id));
     }
     seenAllocIds.add(alloc.id);
 
     if (!isValidPersistedIsoDate(alloc.date)) {
-      throw new Error(`Invalid budget allocation date "${alloc.date}".`);
+      throw new Error(t('Invalid budget allocation date "{0}".', alloc.date));
     }
     if (!isValidCurrencyCode(alloc.currency)) {
-      throw new Error(`Invalid budget allocation currency "${alloc.currency}".`);
+      throw new Error(t('Invalid budget allocation currency "{0}".', alloc.currency));
     }
     const amtRes = parseExactDecimalResult(alloc.amount);
     if (!amtRes.ok || !isPositiveExact(amtRes.value)) {
-      throw new Error(`Budget allocation ${alloc.id} amount must be strictly positive.`);
+      throw new Error(t('Budget allocation {0} amount must be strictly positive.', alloc.id));
     }
     if (alloc.fromEnvelope === null && alloc.toEnvelope === null) {
       throw new Error(
-        `Budget allocation ${alloc.id} cannot have both fromEnvelope and toEnvelope as null.`,
+        t('Budget allocation {0} cannot have both fromEnvelope and toEnvelope as null.', alloc.id),
       );
     }
     if (
@@ -553,7 +611,11 @@ export function validateBudgetStateInMemory(params: {
       alloc.fromEnvelope === alloc.toEnvelope
     ) {
       throw new Error(
-        `Budget allocation ${alloc.id} cannot transfer from envelope ${alloc.fromEnvelope} to itself.`,
+        t(
+          'Budget allocation {0} cannot transfer from envelope {1} to itself.',
+          alloc.id,
+          alloc.fromEnvelope,
+        ),
       );
     }
     for (const [role, envId] of [
@@ -564,12 +626,24 @@ export function validateBudgetStateInMemory(params: {
         const envCcy = envelopeCcyById.get(envId);
         if (!envCcy) {
           throw new Error(
-            `Budget allocation ${alloc.id} ${role} references unknown envelope id ${envId}.`,
+            t(
+              'Budget allocation {0} {1} references unknown envelope id {2}.',
+              alloc.id,
+              role,
+              envId,
+            ),
           );
         }
         if (envCcy !== alloc.currency) {
           throw new Error(
-            `Budget allocation ${alloc.id} currency "${alloc.currency}" does not match ${role} ${envId} currency "${envCcy}".`,
+            t(
+              'Budget allocation {0} currency "{1}" does not match {2} {3} currency "{4}".',
+              alloc.id,
+              alloc.currency,
+              role,
+              envId,
+              envCcy,
+            ),
           );
         }
       }
@@ -1444,14 +1518,14 @@ export function queryBudgetAllocationsInMemory(
   const dateFrom = filter?.dateFrom?.trim() || null;
   const dateTo = filter?.dateTo?.trim() || null;
   if (dateFrom && !isValidPersistedIsoDate(dateFrom)) {
-    throw new Error(`Invalid dateFrom "${dateFrom}"`);
+    throw new Error(t('Invalid dateFrom "{0}"', dateFrom));
   }
   if (dateTo && !isValidPersistedIsoDate(dateTo)) {
-    throw new Error(`Invalid dateTo "${dateTo}"`);
+    throw new Error(t('Invalid dateTo "{0}"', dateTo));
   }
   const envelopeId = filter?.envelopeId ?? null;
   if (envelopeId !== null && (!Number.isSafeInteger(envelopeId) || envelopeId < 0)) {
-    throw new Error(`Invalid envelopeId "${envelopeId}"`);
+    throw new Error(t('Invalid envelopeId "{0}"', envelopeId));
   }
   const projectFilter = filter?.project?.trim() || null;
   const generalOnly = Boolean(filter?.generalOnly) && projectFilter === null;

@@ -1,3 +1,4 @@
+import { t, systemLabel } from '../lib/i18n/index.svelte';
 import type {
   BudgetImpact,
   BudgetPreview,
@@ -554,7 +555,7 @@ export class LedgerStore {
           }
           this.requestRefreshForVersion(
             evt.snapshotVersion,
-            'Snapshot updated, but view refresh failed',
+            t('Snapshot updated, but view refresh failed'),
           );
         },
         onValidityChanged: (health) => {
@@ -574,8 +575,8 @@ export class LedgerStore {
       await Promise.all([this.refreshAll(errGen), this.loadInitialGitBackupStatus()]);
     } catch (err) {
       const msg = this.errMsg(err);
-      this.setRefreshErrorGuarded(errGen, `Failed to load workspace: ${msg}`);
-      this.pushToast('error', `Failed to load workspace: ${msg}`);
+      this.setRefreshErrorGuarded(errGen, t('Failed to load workspace: {0}', msg));
+      this.pushToast('error', t('Failed to load workspace: {0}', msg));
     } finally {
       this.loading = false;
     }
@@ -1110,7 +1111,7 @@ export class LedgerStore {
   }
 
   private async refreshAllSafe(
-    prefix = 'Failed to refresh view',
+    prefix = t('Failed to refresh view'),
     targetVersion?: number,
   ): Promise<void> {
     const errGen = ++this.refreshErrGen;
@@ -1405,7 +1406,7 @@ export class LedgerStore {
       }
       this.clearRefreshErrorGuarded(errGen);
     } catch (err) {
-      this.setRefreshErrorGuarded(errGen, `Failed to load register view: ${this.errMsg(err)}`);
+      this.setRefreshErrorGuarded(errGen, t('Failed to load register view: {0}', this.errMsg(err)));
     }
   }
 
@@ -1417,7 +1418,9 @@ export class LedgerStore {
       wasDefaultDateTo ? { ...this.filter, dateTo: this.defaultDateTo } : this.filter,
     );
     this.clampAnalyticsActivityYear();
-    await this.refreshFilteredViews(`Failed to load workspace as of ${this.effectiveAsOfDate}`);
+    await this.refreshFilteredViews(
+      t('Failed to load workspace as of {0}', this.effectiveAsOfDate),
+    );
   }
 
   private clampAnalyticsActivityYear(): void {
@@ -1444,7 +1447,7 @@ export class LedgerStore {
   async setFilter(patch: Partial<RegisterFilter>): Promise<void> {
     this.filter = this.boundedFilter({ ...this.filter, ...patch });
     this.clampAnalyticsActivityYear();
-    await this.refreshFilteredViews('Failed to apply global filter');
+    await this.refreshFilteredViews(t('Failed to apply global filter'));
   }
 
   private markAllAnalyticsStale(): void {
@@ -1570,7 +1573,10 @@ export class LedgerStore {
       }
     } catch (err) {
       if (ovGen === this.overviewGen) {
-        this.setRefreshErrorGuarded(errGen, `Failed to load overview window: ${this.errMsg(err)}`);
+        this.setRefreshErrorGuarded(
+          errGen,
+          t('Failed to load overview window: {0}', this.errMsg(err)),
+        );
       }
     }
   }
@@ -1806,7 +1812,7 @@ export class LedgerStore {
       }
       if (applied) this.clearRefreshErrorGuarded(errGen);
     } catch (err) {
-      this.setRefreshErrorGuarded(errGen, `Failed to sort register: ${this.errMsg(err)}`);
+      this.setRefreshErrorGuarded(errGen, t('Failed to sort register: {0}', this.errMsg(err)));
     }
   }
 
@@ -2008,7 +2014,7 @@ export class LedgerStore {
       return true;
     }
 
-    throw new Error('Archive snapshot kept changing during refresh; please retry');
+    throw new Error(t('Archive snapshot kept changing during refresh; please retry'));
   }
 
   private syncArchiveYearSelection(res: RegisterArchiveIndexDto): void {
@@ -2089,7 +2095,7 @@ export class LedgerStore {
       if (gen === this.archiveMonthGen && this.openArchiveMonth === ym) {
         const msg = this.errMsg(err);
         this.archiveMonthError = msg;
-        this.setRefreshErrorGuarded(errGen, `Failed to load ${ym} ledger: ${msg}`);
+        this.setRefreshErrorGuarded(errGen, t('Failed to load {0} ledger: {1}', ym, msg));
       }
     } finally {
       if (gen === this.archiveMonthGen) {
@@ -2206,7 +2212,10 @@ export class LedgerStore {
         }
       } catch (err) {
         if (gen === this.archiveMonthGen) {
-          this.setRefreshErrorGuarded(errGen, `Failed to load month page: ${this.errMsg(err)}`);
+          this.setRefreshErrorGuarded(
+            errGen,
+            t('Failed to load month page: {0}', this.errMsg(err)),
+          );
         }
       }
     }
@@ -2227,7 +2236,7 @@ export class LedgerStore {
       const applied = await this.reloadRegisterFromStart(false);
       if (applied) this.clearRefreshErrorGuarded(errGen);
     } catch (err) {
-      this.setRefreshErrorGuarded(errGen, `Failed to load register page: ${this.errMsg(err)}`);
+      this.setRefreshErrorGuarded(errGen, t('Failed to load register page: {0}', this.errMsg(err)));
     }
   }
 
@@ -2390,7 +2399,7 @@ export class LedgerStore {
 
     if (!allRequiredConsistent && (hasRequiredVersionSkew || lastPassHadVersionChurn)) {
       // Backend kept changing snapshotVersion across every convergence pass; fail so Retry surfaces
-      throw new Error('Register snapshot kept changing during refresh; please retry');
+      throw new Error(t('Register snapshot kept changing during refresh; please retry'));
     }
 
     const next = new Map<number, RegisterRowDto>();
@@ -2455,7 +2464,7 @@ export class LedgerStore {
         }
         if (allVisibleLoaded) break;
         if (fb === MAX_FALLBACK_PASSES - 1) {
-          throw new Error('Register viewport kept moving during refresh; please retry');
+          throw new Error(t('Register viewport kept moving during refresh; please retry'));
         }
       }
     }
@@ -2515,7 +2524,7 @@ export class LedgerStore {
             this.registerRows = next;
             this.registerTotalCount = res.totalCount;
           } else if (throwOnError) {
-            throw new Error('Register snapshot changed during fallback page load; please retry');
+            throw new Error(t('Register snapshot changed during fallback page load; please retry'));
           }
         }
       } catch (err) {
@@ -2523,7 +2532,10 @@ export class LedgerStore {
           if (throwOnError) {
             throw err;
           }
-          this.setRefreshErrorGuarded(errGen, `Failed to load register page: ${this.errMsg(err)}`);
+          this.setRefreshErrorGuarded(
+            errGen,
+            t('Failed to load register page: {0}', this.errMsg(err)),
+          );
         }
       }
     }
@@ -2700,14 +2712,14 @@ export class LedgerStore {
 
   private resolveLockToastMessage(lkgFallback: string): string {
     if (this.gitBackup?.mutationsLocked && !this.health?.mutationsLocked) {
-      return 'Ledger edits are locked until Git divergence is resolved. Open Git Backup & Sync.';
+      return t('Ledger edits are locked until Git divergence is resolved. Open Git Backup & Sync.');
     }
     return lkgFallback;
   }
 
   private openGuardedModal(
     buildModal: (seq: number) => ActiveModal,
-    lockedMessage = 'Writes are locked while viewing LKG snapshot.',
+    lockedMessage = t('Writes are locked while viewing LKG snapshot.'),
     force = false,
   ): boolean {
     if (this.isMutationsLocked) {
@@ -2748,7 +2760,7 @@ export class LedgerStore {
         initialDate: initialDate ?? null,
         initialAccount: initialAccount ?? null,
       }),
-      'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
+      t('Writes are locked while viewing LKG snapshot. Fix diagnostics first.'),
     );
   }
 
@@ -2760,7 +2772,7 @@ export class LedgerStore {
         mode: 'edit',
         initial: tx,
       }),
-      'Editing is locked while viewing LKG snapshot.',
+      t('Editing is locked while viewing LKG snapshot.'),
     );
   }
 
@@ -2793,7 +2805,7 @@ export class LedgerStore {
     if (this.isMutationsLocked) {
       this.pushToast(
         'warning',
-        this.resolveLockToastMessage('Writes are locked while viewing LKG snapshot.'),
+        this.resolveLockToastMessage(t('Writes are locked while viewing LKG snapshot.')),
       );
       return;
     }
@@ -2981,7 +2993,7 @@ export class LedgerStore {
     accept?.(answer);
   }
   private mutationVersion(snapshot: { snapshotVersion: number } | null = this.summary) {
-    if (!snapshot) throw Error('STALE_SNAPSHOT Load the workspace before saving');
+    if (!snapshot) throw Error(t('STALE_SNAPSHOT Load the workspace before saving'));
     return snapshot.snapshotVersion;
   }
 
@@ -3007,7 +3019,7 @@ export class LedgerStore {
       asOfDate: todayIso(),
     });
     if (!result.affected.length) return;
-    if (this.budgetImpact) throw Error('Another change is being reviewed');
+    if (this.budgetImpact) throw Error(t('Another change is being reviewed'));
     this.budgetImpact = result;
     const accepted = await new Promise<boolean>((resolve) => (this.acceptImpact = resolve));
     if (!accepted) throw Error('Change cancelled');
@@ -3024,8 +3036,8 @@ export class LedgerStore {
         return res;
       },
       'success',
-      () => (input.id !== null ? 'Transaction updated' : 'Transaction saved'),
-      'Transaction was saved, but view refresh failed',
+      () => (input.id !== null ? t('Transaction updated') : t('Transaction saved')),
+      t('Transaction was saved, but view refresh failed'),
     );
   }
 
@@ -3050,9 +3062,9 @@ export class LedgerStore {
       (res) =>
         successMessage ??
         (res.entityIds.length === 1
-          ? 'Transaction saved'
-          : `${res.entityIds.length} transactions saved`),
-      'Transactions were saved, but view refresh failed',
+          ? t('Transaction saved')
+          : t('{0} transactions saved', res.entityIds.length)),
+      t('Transactions were saved, but view refresh failed'),
     );
   }
 
@@ -3065,8 +3077,8 @@ export class LedgerStore {
         return this.api.deleteTransaction(id, version);
       },
       'info',
-      () => 'Transaction deleted',
-      'Transaction deleted, but view refresh failed',
+      () => t('Transaction deleted'),
+      t('Transaction deleted, but view refresh failed'),
     );
   }
 
@@ -3074,8 +3086,8 @@ export class LedgerStore {
     return this.runMutation(
       () => this.api.createBalanceAssertion(input),
       'success',
-      () => `Balance assertion recorded for ${input.account} (${input.date})`,
-      'Balance assertion was saved, but view refresh failed',
+      () => t('Balance assertion recorded for {0} ({1})', input.account, input.date),
+      t('Balance assertion was saved, but view refresh failed'),
     );
   }
 
@@ -3083,17 +3095,17 @@ export class LedgerStore {
     await this.runMutation(
       () => this.api.deleteBalanceAssertion(id),
       'info',
-      () => 'Balance assertion deleted',
-      'Balance assertion deleted, but view refresh failed',
+      () => t('Balance assertion deleted'),
+      t('Balance assertion deleted, but view refresh failed'),
     );
   }
 
   private async runHistoryAction(direction: 'undo' | 'redo'): Promise<void> {
-    const label = direction === 'undo' ? 'Undo' : 'Redo';
+    const label = direction === 'undo' ? t('Undo') : t('Redo');
     if (this.isMutationsLocked) {
       this.pushToast(
         'warning',
-        this.resolveLockToastMessage(`${label} is locked while workspace is invalid.`),
+        this.resolveLockToastMessage(t('{0} is locked while workspace is invalid.', label)),
       );
       return;
     }
@@ -3105,12 +3117,12 @@ export class LedgerStore {
       this.applyMutationSummary(res.summary, hGen);
       this.busy = false;
       if (res.conflictReason) {
-        this.pushToast('warning', `${label} refused: ${res.conflictReason}`);
+        this.pushToast('warning', t('{0} refused: {1}', label, res.conflictReason));
       } else if (res.applied) {
-        this.pushToast('info', direction === 'undo' ? 'Undid last change' : 'Redid change');
+        this.pushToast('info', direction === 'undo' ? t('Undid last change') : t('Redid change'));
         this.requestRefreshForVersion(
           res.summary.snapshotVersion,
-          `${label} succeeded, but view refresh failed`,
+          t('{0} succeeded, but view refresh failed', label),
         );
       }
     } catch (err) {
@@ -3150,7 +3162,7 @@ export class LedgerStore {
         return;
       }
     } catch (err) {
-      this.pushToast('error', `Could not switch workspace: ${this.errMsg(err)}`);
+      this.pushToast('error', t('Could not switch workspace: {0}', this.errMsg(err)));
     }
     this.switchingWorkspace = false;
   }
@@ -3176,9 +3188,9 @@ export class LedgerStore {
       if (typeof this.api.getGitBackupStatus === 'function') {
         void this.refreshGitBackupStatus();
       }
-      this.pushToast('info', 'Workspace reloaded');
+      this.pushToast('info', t('Workspace reloaded'));
     } catch (err) {
-      this.setRefreshErrorGuarded(errGen, `Reload failed: ${this.errMsg(err)}`);
+      this.setRefreshErrorGuarded(errGen, t('Reload failed: {0}', this.errMsg(err)));
       this.pushToast('error', this.errMsg(err));
     } finally {
       const pendingVersion = this.suppressedSnapshotVersion;
@@ -3187,7 +3199,10 @@ export class LedgerStore {
       this.busy = false;
       const covered = Math.max(this.appliedRefreshVersion, this.maxInFlightRefreshVersion());
       if (pendingVersion > covered) {
-        this.requestRefreshForVersion(pendingVersion, 'Snapshot updated, but view refresh failed');
+        this.requestRefreshForVersion(
+          pendingVersion,
+          t('Snapshot updated, but view refresh failed'),
+        );
       }
     }
   }
@@ -3197,7 +3212,7 @@ export class LedgerStore {
       this.pushToast(
         'warning',
         this.resolveLockToastMessage(
-          'Writes are locked while viewing LKG snapshot. Fix diagnostics first.',
+          t('Writes are locked while viewing LKG snapshot. Fix diagnostics first.'),
         ),
       );
       return null;
@@ -3214,27 +3229,33 @@ export class LedgerStore {
       if (res.syncedCount > 0) {
         const missingNote =
           res.missingCurrencies.length > 0
-            ? ` (${res.missingCurrencies.join(', ')} left blank)`
+            ? t(' ({0} left blank)', res.missingCurrencies.join(', '))
             : '';
         this.pushToast(
           'success',
-          `Synced ${res.syncedCount} FX ${res.syncedCount === 1 ? 'rate' : 'rates'} to ${res.priceFile}${missingNote}`,
+          t(
+            'Synced {0} FX {1} to {2}{3}',
+            res.syncedCount,
+            res.syncedCount === 1 ? t('rate') : t('rates'),
+            res.priceFile,
+            missingNote,
+          ),
         );
         this.requestRefreshForVersion(
           res.snapshotVersion,
-          'FX rates were saved, but view refresh failed',
+          t('FX rates were saved, but view refresh failed'),
         );
       } else if (res.missingCurrencies.length > 0) {
         this.pushToast(
           'warning',
-          `No matching FX rates found for ${res.missingCurrencies.join(', ')} (left blank)`,
+          t('No matching FX rates found for {0} (left blank)', res.missingCurrencies.join(', ')),
         );
       } else {
-        this.pushToast('info', `No foreign currencies to sync (base ${res.displayCurrency})`);
+        this.pushToast('info', t('No foreign currencies to sync (base {0})', res.displayCurrency));
       }
       return res;
     } catch (err) {
-      this.pushToast('error', `FX sync failed: ${this.errMsg(err)}`);
+      this.pushToast('error', t('FX sync failed: {0}', this.errMsg(err)));
       this.fxSyncing = false;
       return null;
     }
@@ -3263,10 +3284,12 @@ export class LedgerStore {
       if (next.phase === 'diverged-mergeable') {
         this.pushToast(
           'warning',
-          'Git history diverged from remote (clean merge available). Editing is locked until resolved.',
+          t(
+            'Git history diverged from remote (clean merge available). Editing is locked until resolved.',
+          ),
         );
       } else if (next.phase === 'diverged-conflict') {
-        this.pushToast('error', 'Git sync conflict detected. Editing is locked until resolved.');
+        this.pushToast('error', t('Git sync conflict detected. Editing is locked until resolved.'));
       }
     }
     return true;
@@ -3314,7 +3337,7 @@ export class LedgerStore {
       const status = await this.api.initGitBackup(allowNested);
       this.gitBackupGen++;
       this.applyGitBackupStatus(status, true);
-      this.pushToast('success', 'Git backup initialized for workspace');
+      this.pushToast('success', t('Git backup initialized for workspace'));
       return status;
     } catch (err) {
       const msg = this.errMsg(err);
@@ -3337,7 +3360,7 @@ export class LedgerStore {
       const status = await this.api.updateGitBackupSettings(settings);
       this.gitBackupGen++;
       this.applyGitBackupStatus(status, true);
-      this.pushToast('success', 'Git backup settings saved');
+      this.pushToast('success', t('Git backup settings saved'));
       return status;
     } catch (err) {
       const msg = this.errMsg(err);
@@ -3360,9 +3383,9 @@ export class LedgerStore {
       const applied = this.applyGitBackupStatus(status, true);
       if (applied && !status.mutationsLocked) {
         if (status.phase === 'local-only') {
-          this.pushToast('success', 'Committed workspace changes locally');
+          this.pushToast('success', t('Committed workspace changes locally'));
         } else if (status.phase === 'idle') {
-          this.pushToast('success', 'Git backup synced');
+          this.pushToast('success', t('Git backup synced'));
         } else if (status.lastError) {
           this.pushToast('warning', status.lastError);
         }
@@ -3391,26 +3414,29 @@ export class LedgerStore {
         if (status.phase === 'idle') {
           const label =
             action === 'merge'
-              ? 'Merged remote changes cleanly'
+              ? t('Merged remote changes cleanly')
               : action === 'keep-local'
-                ? 'Kept local ledger and archived remote backup branch'
-                : 'Switched to remote ledger and archived local backup branch';
+                ? t('Kept local ledger and archived remote backup branch')
+                : t('Switched to remote ledger and archived local backup branch');
           this.pushToast('success', label);
         } else if (status.phase === 'auth-required' || status.phase === 'sync-error') {
           const detail = status.lastError ? ` (${status.lastError})` : '';
           const warningMsg =
             action === 'use-remote'
-              ? `Switched to remote branch locally, but workspace check reported an error${detail}`
-              : `Resolved Git conflict locally, but pushing to remote failed${detail}`;
+              ? t(
+                  'Switched to remote branch locally, but workspace check reported an error{0}',
+                  detail,
+                )
+              : t('Resolved Git conflict locally, but pushing to remote failed{0}', detail);
           this.pushToast('warning', warningMsg);
         } else if (status.phase === 'local-only' || status.phase === 'needs-upstream') {
           this.pushToast(
             'info',
-            'Resolved Git conflict locally (remote upstream is not configured)',
+            t('Resolved Git conflict locally (remote upstream is not configured)'),
           );
         }
       }
-      void this.refreshAllSafe('Git resolution succeeded, but view refresh failed');
+      void this.refreshAllSafe(t('Git resolution succeeded, but view refresh failed'));
       return applied ? status : this.gitBackup;
     } catch (err) {
       const msg = this.errMsg(err);
@@ -3454,7 +3480,7 @@ export class LedgerStore {
       page.snapshotVersion !== this.budgetOverview?.snapshotVersion ||
       page.asOfDate !== this.budgetAsOfDate
     )
-      throw Error('STALE_SNAPSHOT Refresh payments');
+      throw Error(t('STALE_SNAPSHOT Refresh payments'));
     return page;
   }
   async previewSettlement(input: ResolutionRequest) {
@@ -3465,7 +3491,7 @@ export class LedgerStore {
       result.snapshotVersion !== this.budgetOverview?.snapshotVersion ||
       input.asOfDate !== this.budgetAsOfDate
     )
-      throw Error('STALE_SNAPSHOT Refresh payments');
+      throw Error(t('STALE_SNAPSHOT Refresh payments'));
     return result;
   }
   cancelSettlement() {
@@ -3483,8 +3509,8 @@ export class LedgerStore {
     return this.runMutation(
       () => this.api.applyBudgetResolution(input),
       'success',
-      () => 'Budget payments updated',
-      'Payment saved, refresh failed',
+      () => t('Budget payments updated'),
+      t('Payment saved, refresh failed'),
     );
   }
   async openBudgetTransaction(id: number) {
@@ -3610,8 +3636,10 @@ export class LedgerStore {
       'success',
       () =>
         successMessage ??
-        (existed ? `Updated project ${cleanInput.name}` : `Created project ${cleanInput.name}`),
-      'Project was saved, but view refresh failed',
+        (existed
+          ? t('Updated project {0}', cleanInput.name)
+          : t('Created project {0}', cleanInput.name)),
+      t('Project was saved, but view refresh failed'),
     );
   }
 
@@ -3640,8 +3668,8 @@ export class LedgerStore {
       'success',
       () =>
         successMessage ??
-        (existed ? `Updated project ${cleanName}` : `Created project ${cleanName}`),
-      'Project was saved, but view refresh failed',
+        (existed ? t('Updated project {0}', cleanName) : t('Created project {0}', cleanName)),
+      t('Project was saved, but view refresh failed'),
     );
   }
 
@@ -3662,9 +3690,9 @@ export class LedgerStore {
       'success',
       () =>
         cleanInput.status === 'archived'
-          ? `Archived project ${cleanInput.name}`
-          : `Completed project ${cleanInput.name}`,
-      'Project was closed, but view refresh failed',
+          ? t('Archived project {0}', cleanInput.name)
+          : t('Completed project {0}', cleanInput.name),
+      t('Project was closed, but view refresh failed'),
     );
   }
 
@@ -3679,7 +3707,7 @@ export class LedgerStore {
         endDate: project.endDate ?? null,
         description: project.description ?? null,
       },
-      `Reopened project ${project.name}`,
+      t('Reopened project {0}', project.name),
     );
   }
 
@@ -3701,9 +3729,9 @@ export class LedgerStore {
       'success',
       () =>
         updates.length === 1
-          ? `Updated on-budget status for ${updates[0]!.name}`
-          : `Updated ${updates.length} on-budget accounts`,
-      'On-budget accounts saved, but view refresh failed',
+          ? t('Updated on-budget status for {0}', updates[0]!.name)
+          : t('Updated {0} on-budget accounts', updates.length),
+      t('On-budget accounts saved, but view refresh failed'),
     );
   }
 
@@ -3717,8 +3745,11 @@ export class LedgerStore {
         return this.api.setBudgetStartDate(norm, version);
       },
       'success',
-      () => (norm ? `Budget start date set to ${norm}` : 'Cleared budget start date (all history)'),
-      'Budget start date saved, but view refresh failed',
+      () =>
+        norm
+          ? t('Budget start date set to {0}', norm)
+          : t('Cleared budget start date (all history)'),
+      t('Budget start date saved, but view refresh failed'),
     );
   }
 
@@ -3772,8 +3803,10 @@ export class LedgerStore {
       'success',
       () =>
         successMessage ??
-        (isUpdate ? `Updated envelope ${cleanInput.name}` : `Created envelope ${cleanInput.name}`),
-      'Budget envelope saved, but view refresh failed',
+        (isUpdate
+          ? t('Updated envelope {0}', cleanInput.name)
+          : t('Created envelope {0}', cleanInput.name)),
+      t('Budget envelope saved, but view refresh failed'),
     );
   }
 
@@ -3785,8 +3818,8 @@ export class LedgerStore {
           this.mutationVersion(this.budgetOverview ?? this.summary),
         ),
       'info',
-      () => (name ? `Deleted envelope ${name}` : 'Deleted budget envelope'),
-      'Budget envelope deleted, but view refresh failed',
+      () => (name ? t('Deleted envelope {0}', name) : t('Deleted budget envelope')),
+      t('Budget envelope deleted, but view refresh failed'),
     );
   }
 
@@ -3821,7 +3854,7 @@ export class LedgerStore {
         archived,
         archivedAt: archived ? (env.archivedAt ?? defaultArchiveDate) : null,
       },
-      archived ? `Archived envelope ${env.name}` : `Unarchived envelope ${env.name}`,
+      archived ? t('Archived envelope {0}', env.name) : t('Unarchived envelope {0}', env.name),
     );
   }
 
@@ -3834,8 +3867,8 @@ export class LedgerStore {
     return this.runMutation(
       () => this.api.upsertProjectBudgetCap(cleanInput),
       'success',
-      () => `Saved ${cleanInput.currency} cap for ${cleanInput.project}`,
-      'Project budget cap saved, but view refresh failed',
+      () => t('Saved {0} cap for {1}', cleanInput.currency, cleanInput.project),
+      t('Project budget cap saved, but view refresh failed'),
     );
   }
 
@@ -3843,8 +3876,8 @@ export class LedgerStore {
     return this.runMutation(
       () => this.api.deleteProjectBudgetCap(project, currency),
       'info',
-      () => `Removed ${currency} cap for ${project}`,
-      'Project budget cap removed, but view refresh failed',
+      () => t('Removed {0} cap for {1}', currency, project),
+      t('Project budget cap removed, but view refresh failed'),
     );
   }
 
@@ -3870,8 +3903,9 @@ export class LedgerStore {
         ),
       'success',
       () =>
-        successMessage ?? (isUpdate ? 'Budget allocation updated' : 'Budget allocation recorded'),
-      'Budget allocation saved, but view refresh failed',
+        successMessage ??
+        (isUpdate ? t('Budget allocation updated') : t('Budget allocation recorded')),
+      t('Budget allocation saved, but view refresh failed'),
     );
   }
 
@@ -3883,8 +3917,8 @@ export class LedgerStore {
           this.mutationVersion(this.budgetOverview ?? this.summary),
         ),
       'info',
-      () => 'Budget allocation deleted',
-      'Budget allocation deleted, but view refresh failed',
+      () => t('Budget allocation deleted'),
+      t('Budget allocation deleted, but view refresh failed'),
     );
   }
 
@@ -3914,9 +3948,9 @@ export class LedgerStore {
       (res) =>
         description ??
         (res.entityIds.length === 1
-          ? 'Budget allocation recorded'
-          : `${res.entityIds.length} budget allocations recorded`),
-      'Budget allocations saved, but view refresh failed',
+          ? t('Budget allocation recorded')
+          : t('{0} budget allocations recorded', res.entityIds.length)),
+      t('Budget allocations saved, but view refresh failed'),
     );
   }
 
@@ -3956,8 +3990,8 @@ export class LedgerStore {
   }
 
   private errMsg(err: unknown): string {
-    if (err instanceof Error) return err.message;
-    return String(err);
+    if (err instanceof Error) return systemLabel(err.message);
+    return systemLabel(String(err));
   }
 }
 

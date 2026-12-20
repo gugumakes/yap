@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { AccountRootType, AccountTreeNodeDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { rootDotClass, type PostingAccountDisplay } from '../../lib/ledger/account';
@@ -40,10 +41,10 @@
         type="button"
         onclick={() => void ledger.setFilter({ accountPrefix: null })}
         class="inline-flex items-center gap-0.5 rounded-[1.5px] px-1 py-0.5 text-note font-bold text-ink-secondary hover:bg-surface-hover hover:text-ink"
-        title="Clear account filter and show all accounts"
+        title={t('Clear account filter and show all accounts')}
       >
         <Icon name="chevron-left" size={11} />
-        <span>Accounts</span>
+        <span>{t('Accounts')}</span>
       </button>
       {#each breadcrumbSegments as seg, idx (idx)}
         {@const ancestorPath = segments.slice(0, idx + 1).join(':')}
@@ -79,20 +80,20 @@
           ? 'border-warning/55 bg-warning-soft text-warning'
           : 'border-accent/55 bg-accent-soft text-accent'}"
       >
-        {rootType} · {isFlow ? 'FLOW' : 'STOCK'}
+        {t(rootType)} · {isFlow ? t('FLOW') : t('STOCK')}
       </span>
       {#if accountNode?.openDate}
         <span
           class="num rounded-[1.5px] border border-border bg-slip px-1.5 py-[1px] text-caption text-ink-secondary"
         >
-          open {accountNode.openDate}
+          {t('open {0}', accountNode.openDate)}
         </span>
       {/if}
       {#if accountNode?.isClosed}
         <span
           class="num rounded-[1.5px] border border-dashed border-negative/55 bg-negative-soft px-1.5 py-[1px] text-caption font-bold uppercase text-negative"
         >
-          closed {accountNode.closeDate ?? ''}
+          {t('closed {0}', accountNode.closeDate ?? '')}
         </span>
       {/if}
       {#if accountNode && accountNode.allowedCurrencies.length > 0}
@@ -109,9 +110,9 @@
     <div
       class="inline-flex h-[26px] overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
       role="group"
-      aria-label="Account time range"
+      aria-label={t('Account time range')}
     >
-      {#each [{ key: '30d', label: '30D' }, { key: '90d', label: '90D' }, { key: 'ytd', label: 'YTD' }, { key: 'all', label: 'ALL' }] as opt (opt.key)}
+      {#each [{ key: '30d', label: t('30D') }, { key: '90d', label: t('90D') }, { key: 'ytd', label: t('YTD') }, { key: 'all', label: t('ALL') }] as opt (opt.key)}
         <button
           type="button"
           onclick={() => onSelectRangePreset(opt.key as '30d' | '90d' | 'ytd' | 'all')}
@@ -131,9 +132,9 @@
       class="h-[26px] rounded-[1.5px] border px-2 text-note font-bold {showRawSign
         ? 'border-dashed border-exchange/55 bg-exchange-soft text-exchange'
         : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
-      title="Toggle Display Sign vs Raw Double-Entry Sign"
+      title={t('Toggle Display Sign vs Raw Double-Entry Sign')}
     >
-      {showRawSign ? 'Raw ±' : 'Display ±'}
+      {showRawSign ? t('Raw ±') : t('Display ±')}
     </button>
 
     {#if !isFlow && !accountNode?.isVirtual}
@@ -142,10 +143,10 @@
         disabled={ledger.isMutationsLocked}
         onclick={() => ledger.openNewBalanceAssertion(accountName)}
         class="inline-flex h-[26px] items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 text-note font-bold text-ink hover:border-border-strong disabled:opacity-40"
-        title="Add End-of-Day Balance Assertion for {accountName}"
+        title={t('Add End-of-Day Balance Assertion for {0}', accountName)}
       >
         <Icon name="scale" size={11.5} />
-        <span>Assert EOD</span>
+        <span>{t('Assert EOD')}</span>
       </button>
     {/if}
 
@@ -154,10 +155,10 @@
       disabled={ledger.isMutationsLocked}
       onclick={() => ledger.openNewTransaction(ledger.getSelectedRowDate(), accountName)}
       class="inline-flex h-[26px] items-center gap-1 rounded-[3px] border border-ink bg-ink px-2.5 text-note font-bold text-slip hover:opacity-90 disabled:opacity-40"
-      title="Record new entry for {accountName}"
+      title={t('Record new entry for {0}', accountName)}
     >
       <Icon name="plus" size={12} />
-      <span>{isFlow ? 'Record Flow' : 'Record Entry'}</span>
+      <span>{isFlow ? t('Record Flow') : t('Record Entry')}</span>
     </button>
   </div>
 </header>

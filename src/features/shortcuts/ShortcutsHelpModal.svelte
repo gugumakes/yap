@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import ModalShell from '../../lib/components/ModalShell.svelte';
   import { modKeyLabel } from '../../lib/shortcuts';
@@ -16,72 +17,72 @@
     items: ShortcutRow[];
   }
 
-  const groups: ShortcutGroup[] = [
+  const groups: ShortcutGroup[] = $derived([
     {
-      title: 'Global & Navigation',
+      title: t('Global & Navigation'),
       items: [
-        { keys: ['G', 'D'], label: 'Go to Dashboard' },
-        { keys: ['G', 'T'], label: 'Go to Transactions' },
-        { keys: ['G', 'B'], label: 'Go to Budgets' },
-        { keys: ['G', 'A'], label: 'Go to Accounts' },
-        { keys: ['G', 'R'], label: 'Go to Analytics' },
-        { keys: ['/'], label: 'Focus Global Filter' },
-        { keys: [`${mod}K`], label: 'Command Palette / Quick Jump' },
-        { keys: [`${mod}N`], label: 'New Transaction' },
-        { keys: [`${mod}B`], label: 'New Balance Assertion' },
-        { keys: [`${mod}Z`], label: 'Undo' },
-        { keys: [`⇧${mod}Z`], label: 'Redo' },
-        { keys: ['?'], label: 'Toggle Keyboard Shortcuts' },
+        { keys: ['G', 'D'], label: t('Go to Dashboard') },
+        { keys: ['G', 'T'], label: t('Go to Transactions') },
+        { keys: ['G', 'B'], label: t('Go to Budgets') },
+        { keys: ['G', 'A'], label: t('Go to Accounts') },
+        { keys: ['G', 'R'], label: t('Go to Analytics') },
+        { keys: ['/'], label: t('Focus Global Filter') },
+        { keys: [`${mod}K`], label: t('Command Palette / Quick Jump') },
+        { keys: [`${mod}N`], label: t('New Transaction') },
+        { keys: [`${mod}B`], label: t('New Balance Assertion') },
+        { keys: [`${mod}Z`], label: t('Undo') },
+        { keys: [`⇧${mod}Z`], label: t('Redo') },
+        { keys: ['?'], label: t('Toggle Keyboard Shortcuts') },
       ],
     },
     {
-      title: 'Register & Filters',
+      title: t('Register & Filters'),
       items: [
-        { keys: ['J', 'K'], label: 'Move selection down / up' },
-        { keys: ['←', '→'], label: 'Jump across day columns' },
-        { keys: ['A', `${mod}N`], label: 'New transaction (selected date)' },
-        { keys: ['Enter', 'E'], label: 'Edit selected transaction' },
-        { keys: ['D'], label: 'Duplicate selected transaction' },
-        { keys: ['R'], label: 'Refund / Installment / Repeat' },
-        { keys: ['Esc'], label: 'Clear global filters' },
-        { keys: ['Esc×2'], label: 'Close account view / reset account search' },
+        { keys: ['J', 'K'], label: t('Move selection down / up') },
+        { keys: ['←', '→'], label: t('Jump across day columns') },
+        { keys: ['A', `${mod}N`], label: t('New transaction (selected date)') },
+        { keys: ['Enter', 'E'], label: t('Edit selected transaction') },
+        { keys: ['D'], label: t('Duplicate selected transaction') },
+        { keys: ['R'], label: t('Refund / Installment / Repeat') },
+        { keys: ['Esc'], label: t('Clear global filters') },
+        { keys: ['Esc×2'], label: t('Close account view / reset account search') },
       ],
     },
     {
-      title: 'Transaction Form',
+      title: t('Transaction Form'),
       items: [
-        { keys: ['↑', '↓'], label: 'Move across rows (same column)' },
-        { keys: ['Tab', '⇧Tab'], label: 'Move across fields' },
-        { keys: ['Esc'], label: 'Leave active field' },
-        { keys: ['Esc×2'], label: 'Close printer' },
-        { keys: ['T'], label: 'Jump to date (outside input)' },
-        { keys: ['P'], label: 'Jump to first empty posting field' },
-        { keys: ['A'], label: 'Add posting row (outside input)' },
-        { keys: ['[', ']'], label: 'Adjust date ±1 day' },
-        { keys: ['b', 'w'], label: 'Adjust date ±1 week' },
-        { keys: [',', '.'], label: 'Adjust date ±1 month' },
-        { keys: ['=', 'Tab'], label: 'Auto-balance posting amount' },
-        { keys: [`${mod}D`], label: 'Duplicate current posting row' },
-        { keys: [`${mod}⌫`], label: 'Delete empty posting row' },
-        { keys: [`${mod}.`], label: 'Toggle Cleared / Pending' },
-        { keys: [`⇧${mod}↵`], label: 'Save & New (0ms feed)' },
-        { keys: [`${mod}↵`], label: 'Tear off & paste' },
+        { keys: ['↑', '↓'], label: t('Move across rows (same column)') },
+        { keys: ['Tab', '⇧Tab'], label: t('Move across fields') },
+        { keys: ['Esc'], label: t('Leave active field') },
+        { keys: ['Esc×2'], label: t('Close printer') },
+        { keys: ['T'], label: t('Jump to date (outside input)') },
+        { keys: ['P'], label: t('Jump to first empty posting field') },
+        { keys: ['A'], label: t('Add posting row (outside input)') },
+        { keys: ['[', ']'], label: t('Adjust date ±1 day') },
+        { keys: ['b', 'w'], label: t('Adjust date ±1 week') },
+        { keys: [',', '.'], label: t('Adjust date ±1 month') },
+        { keys: ['=', 'Tab'], label: t('Auto-balance posting amount') },
+        { keys: [`${mod}D`], label: t('Duplicate current posting row') },
+        { keys: [`${mod}⌫`], label: t('Delete empty posting row') },
+        { keys: [`${mod}.`], label: t('Toggle Cleared / Pending') },
+        { keys: [`⇧${mod}↵`], label: t('Save & New (0ms feed)') },
+        { keys: [`${mod}↵`], label: t('Tear off & paste') },
       ],
     },
     {
-      title: 'Balance Assertion',
+      title: t('Balance Assertion'),
       items: [
-        { keys: ['T'], label: 'Set statement date to today' },
-        { keys: ['[', ']'], label: 'Adjust statement date ±1 day' },
-        { keys: [`${mod}↵`], label: 'Save Balance Assertion' },
-        { keys: ['Esc'], label: 'Close modal' },
+        { keys: ['T'], label: t('Set statement date to today') },
+        { keys: ['[', ']'], label: t('Adjust statement date ±1 day') },
+        { keys: [`${mod}↵`], label: t('Save Balance Assertion') },
+        { keys: ['Esc'], label: t('Close modal') },
       ],
     },
-  ];
+  ]);
 </script>
 
 <ModalShell
-  ariaLabel="Keyboard Shortcuts"
+  ariaLabel={t('Keyboard Shortcuts')}
   testId="shortcuts-help-modal"
   maxWidthClass="max-w-2xl"
   zIndexClass="z-[65]"
@@ -96,13 +97,13 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="keyboard" size={15} class="text-accent" />
-      <h2 class="ink-display text-amount text-ink">Keyboard Shortcuts</h2>
+      <h2 class="ink-display text-amount text-ink">{t('Keyboard Shortcuts')}</h2>
     </div>
     <button
       type="button"
       onclick={() => ledger.closeShortcutsHelp(true)}
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
-      aria-label="Close keyboard shortcuts"
+      aria-label={t('Close keyboard shortcuts')}
     >
       <Icon name="x" size={15} />
     </button>

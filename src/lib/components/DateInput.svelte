@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { untrack } from 'svelte';
   import type { IsoDate } from '../../api/types';
   import { parseCompleteNativeDate, todayIso } from '../date';
@@ -177,7 +178,7 @@
   {#if clearable && showClearButton && !disabled && Boolean(value)}
     <button
       type="button"
-      aria-label={`Clear ${ariaLabel}`}
+      aria-label={t('Clear {0}', ariaLabel)}
       onclick={clearValue}
       class="rounded p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >

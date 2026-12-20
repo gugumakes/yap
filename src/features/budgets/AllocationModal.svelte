@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onMount, untrack } from 'svelte';
   import type {
     BudgetAllocationDto,
@@ -185,7 +186,7 @@
       if (src?.cumulativeActivity) {
         const gap = subWireDecimals(src.cumulativeActivity, src.cumulativeAssigned);
         if (!isNegativeWire(gap) && !isZeroWire(gap))
-          return src.name + ' will need ' + gap + ' ' + activeCurrency + ' to cover spending';
+          return t('{0} will need {1} {2} to cover spending', src.name, gap, activeCurrency);
       }
       const before = impact.before.pools.find((p) => p.currency === activeCurrency);
       if (
@@ -196,33 +197,54 @@
           parseExactDecimal(before.readyToAssign)!,
         ) < 0
       )
-        return (
-          'Funding shortfall of ' + negWireDecimal(nextPool.readyToAssign) + ' ' + activeCurrency
+        return t(
+          'Funding shortfall of {0} {1}',
+          negWireDecimal(nextPool.readyToAssign),
+          activeCurrency,
         );
       return null;
     }
     if (fromEnvelopeObj === null && currentPool) {
       const readyDec = parseExactDecimal(currentPool.readyToAssign);
       if (readyDec && compareExact(parsedAmt, readyDec) > 0) {
-        return `Assigning ${fmt(formatExactDecimal(parsedAmt), activeCurrency)} ${activeCurrency} exceeds Ready to Assign (${fmt(currentPool.readyToAssign, activeCurrency)} ${activeCurrency}).`;
+        return t(
+          'Assigning {0} {1} exceeds Ready to Assign ({2} {3}).',
+          fmt(formatExactDecimal(parsedAmt), activeCurrency),
+          activeCurrency,
+          fmt(currentPool.readyToAssign, activeCurrency),
+          activeCurrency,
+        );
       }
     } else if (fromEnvelopeObj !== null) {
       const srcDec = parseExactDecimal(fromEnvelopeObj.reserved);
       if (srcDec && compareExact(parsedAmt, srcDec) > 0) {
-        return `Moving ${fmt(formatExactDecimal(parsedAmt), activeCurrency)} ${activeCurrency} exceeds ${fromEnvelopeObj.name} reserve (${fmt(fromEnvelopeObj.reserved, activeCurrency)} ${activeCurrency}).`;
+        return t(
+          'Moving {0} {1} exceeds {2} reserve ({3} {4}).',
+          fmt(formatExactDecimal(parsedAmt), activeCurrency),
+          activeCurrency,
+          fromEnvelopeObj.name,
+          fmt(fromEnvelopeObj.reserved, activeCurrency),
+          activeCurrency,
+        );
       }
     }
     return null;
   });
 
   function fmt(raw: string | null, ccy: string): string {
-    if (raw === null) return 'Pending';
+    if (raw === null) return t('Pending');
     return formatAmountDisplay(raw, { minDecimals: defaultDisplayDecimals(ccy) });
   }
 
   function formatEnvelopeOption(env: BudgetEnvelopeEvaluationDto): string {
     const scope = env.project ? `[${env.project}] ` : '';
-    return `${scope}${env.name} (Avail: ${fmt(env.available, env.currency)} ${env.currency})`;
+    return t(
+      '{0}{1} (Avail: {2} {3})',
+      scope,
+      env.name,
+      fmt(env.available, env.currency),
+      env.currency,
+    );
   }
 
   function swapDirection() {
@@ -251,25 +273,25 @@
 
     const trimmedDate = date.trim();
     if (!isValidPersistedIsoDate(trimmedDate)) {
-      error = 'Please enter a valid YYYY-MM-DD date.';
+      error = t('Please enter a valid YYYY-MM-DD date.');
       return;
     }
     if (!isValidCurrencyCode(activeCurrency)) {
-      error = 'Please select a valid currency.';
+      error = t('Please select a valid currency.');
       return;
     }
     if (fromValue === POOL_SENTINEL && toValue === POOL_SENTINEL) {
-      error = 'Select a source or destination envelope.';
+      error = t('Select a source or destination envelope.');
       return;
     }
     if (fromValue === toValue) {
-      error = 'Source and destination cannot be the same envelope.';
+      error = t('Source and destination cannot be the same envelope.');
       return;
     }
 
     const parsedAmt = parseExactDecimalResult(amount.trim());
     if (!parsedAmt.ok || !isPositiveExact(parsedAmt.value)) {
-      error = 'Amount must be a strictly positive exact decimal.';
+      error = t('Amount must be a strictly positive exact decimal.');
       return;
     }
 
@@ -298,7 +320,7 @@
 </script>
 
 <ModalShell
-  ariaLabel={isEdit ? 'Edit Budget Allocation' : 'Allocate or Move Funds'}
+  ariaLabel={isEdit ? t('Edit Budget Allocation') : t('Allocate or Move Funds')}
   testId="allocation-modal"
   maxWidthClass="max-w-[514px]"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -309,12 +331,12 @@
     class="flex items-center justify-between border-b border-dashed border-border bg-paper px-[17px] py-[10px]"
   >
     <h2 class="ink-display pt-[3px] text-[17px] leading-tight text-ink">
-      {isEdit ? 'Edit allocation' : 'Allocate funds'}
+      {isEdit ? t('Edit allocation') : t('Allocate funds')}
     </h2>
     <button
       type="button"
       onclick={onClose}
-      aria-label="Close allocation modal"
+      aria-label={t('Close allocation modal')}
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
       <Icon name="x" size={16} />
@@ -327,7 +349,8 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-date-input">Date</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-date-input"
+        >{t('Date')}</label
       ><input
         id="alloc-date-input"
         type="text"
@@ -342,7 +365,7 @@
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
       <label class="text-[12px] font-bold text-ink-secondary" for="alloc-currency-select"
-        >Currency</label
+        >{t('Currency')}</label
       ><select
         id="alloc-currency-select"
         value={currency}
@@ -358,7 +381,8 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-from-select">From</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-from-select"
+        >{t('From')}</label
       ><select
         id="alloc-from-select"
         bind:value={fromValue}
@@ -366,9 +390,12 @@
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       >
         <option value={POOL_SENTINEL}>
-          Ready to Assign ({currentPool
-            ? `${fmt(currentPool.readyToAssign, activeCurrency)} ${activeCurrency}`
-            : `0.00 ${activeCurrency}`})
+          {t(
+            'Ready to Assign ({0})',
+            currentPool
+              ? `${fmt(currentPool.readyToAssign, activeCurrency)} ${activeCurrency}`
+              : `0.00 ${activeCurrency}`,
+          )}
         </option>
         {#each envelopes.filter((e) => e.currency === activeCurrency && (!e.archived || !isZeroWire(e.reserved))) as env (env.id)}
           <option value={String(env.id)}>{formatEnvelopeOption(env)}</option>
@@ -380,23 +407,23 @@
         type="button"
         onclick={swapDirection}
         class="inline-flex items-center gap-1 text-[12px] font-bold text-accent hover:underline"
-        title="Swap From and To"
+        title={t('Swap From and To')}
       >
         <Icon name="arrows-exchange" size={13} />
-        <span>Swap direction</span>
+        <span>{t('Swap direction')}</span>
       </button>
     </div>
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-to-select">To</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-to-select">{t('To')}</label
       ><select
         id="alloc-to-select"
         bind:value={toValue}
         data-testid="allocation-to-select"
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       >
-        <option value={POOL_SENTINEL}>Ready to Assign (Return to Pool)</option>
+        <option value={POOL_SENTINEL}>{t('Ready to Assign (Return to Pool)')}</option>
         {#each currencyEnvelopes as env (env.id)}
           <option value={String(env.id)}>{formatEnvelopeOption(env)}</option>
         {/each}
@@ -405,7 +432,8 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-amount-input">Amount</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-amount-input"
+        >{t('Amount')}</label
       ><input
         id="alloc-amount-input"
         bind:this={amountInputEl}
@@ -425,7 +453,7 @@
           onclick={() => (amount = toEnvelopeObj.underfunded)}
           class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
         >
-          Fill gap ({fmt(toEnvelopeObj.underfunded, activeCurrency)})
+          {t('Fill gap ({0})', fmt(toEnvelopeObj.underfunded, activeCurrency))}
         </button>
       {/if}
       {#if fromEnvelopeObj && !isZeroWire(fromEnvelopeObj.sweepable)}
@@ -434,28 +462,32 @@
           onclick={() => (amount = fromEnvelopeObj!.sweepable)}
           class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold text-ink-secondary hover:text-ink"
         >
-          Move all reserved ({fmt(fromEnvelopeObj.sweepable, activeCurrency)})
+          {t('Move all reserved ({0})', fmt(fromEnvelopeObj.sweepable, activeCurrency))}
         </button>
       {/if}
     </div>
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-memo-input">Memo</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="alloc-memo-input"
+        >{t('Memo')}</label
       ><input
         id="alloc-memo-input"
         type="text"
         bind:value={memo}
         data-testid="allocation-memo-input"
-        placeholder="Optional memo"
+        placeholder={t('Optional memo')}
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       />
     </div>
     {#if nextPool}<div
         class="num border-t border-dashed border-border pt-2 text-right text-[12px] text-ink-secondary"
       >
-        Ready after saving {fmt(nextPool.readyToAssign, activeCurrency)}
-        {activeCurrency}
+        {t(
+          'Ready after saving {0} {1}',
+          fmt(nextPool.readyToAssign, activeCurrency),
+          activeCurrency,
+        )}
       </div>{/if}
     {#if liveWarning}
       <div
@@ -486,7 +518,7 @@
       onclick={onClose}
       class="rounded-[1.5px] border border-border bg-slip px-3 min-h-[30px] text-[12px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
-      Cancel
+      {t('Cancel')}
     </button>
     <button
       type="button"
@@ -495,7 +527,7 @@
       onclick={() => void submit()}
       class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3.5 min-h-[30px] text-[12px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Saving…' : isEdit ? 'Save' : 'Allocate'}
+      {saving ? t('Saving…') : isEdit ? t('Save') : t('Allocate')}
       <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[11px] opacity-85">
         {mod}↵
       </span>

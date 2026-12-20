@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onMount, untrack } from 'svelte';
   import type { TransactionDto } from '../../api/types';
   import FuzzyCombobox from '../../lib/components/FuzzyCombobox.svelte';
@@ -59,7 +60,7 @@
     const autoCounterparty =
       matchUnbilledCounterparty(target.account, ledger.catalog.accounts) ?? '';
     const link = resolvePostingActionLink(transaction, postingIndex, 'inst');
-    const baseMemo = transaction.memo.trim() || target.account.split(':').pop() || 'Installment';
+    const baseMemo = transaction.memo.trim() || target.account.split(':').pop() || t('Installment');
     return {
       tx: transaction,
       postingIndex,
@@ -113,7 +114,7 @@
   });
 
   function formatRowMemo(tpl: string, idx: number, total: number): string {
-    const base = tpl.trim() || `Installment ({i}/{n})`;
+    const base = tpl.trim() || t('Installment ({i}/{n})');
     return base.replaceAll('{i}', String(idx + 1)).replaceAll('{n}', String(total));
   }
 
@@ -178,7 +179,7 @@
       const r = rows[i]!;
       const pDec = parseExactDecimal(r.principal.trim());
       if (!pDec || isNegativeExact(pDec) || isZeroExact(pDec)) {
-        parseError ??= `#${i + 1} principal must be > 0`;
+        parseError ??= t('#{0} principal must be > 0', i + 1);
         rowTotals.push(null);
         continue;
       }
@@ -187,7 +188,7 @@
       if (r.interest.trim()) {
         const parsedInt = parseExactDecimal(r.interest.trim());
         if (!parsedInt || isNegativeExact(parsedInt)) {
-          parseError ??= `#${i + 1} invalid interest`;
+          parseError ??= t('#{0} invalid interest', i + 1);
           rowTotals.push(null);
           continue;
         }
@@ -252,12 +253,12 @@
     if (txTagDraft.trim()) metaStripRef?.addTag();
 
     if (parsedPeriods === null || rows.length < 2) {
-      validationError = 'Periods must be an integer ≥ 2.';
+      validationError = t('Periods must be an integer ≥ 2.');
       periodsInputEl?.focus();
       return;
     }
     if (!counterpartyAccount.trim()) {
-      validationError = 'Counterparty account is required.';
+      validationError = t('Counterparty account is required.');
       return;
     }
     if (scheduleAnalysis.parseError) {
@@ -265,16 +266,21 @@
       return;
     }
     if (!scheduleAnalysis.principalBalanced) {
-      validationError = `Principal total (${formatFixedExact(scheduleAnalysis.principalSum, seed.minDecimals)}) ≠ ${formatFixedExact(seed.absTarget, seed.minDecimals)} ${seed.target.currency}.`;
+      validationError = t(
+        'Principal total ({0}) ≠ {1} {2}.',
+        formatFixedExact(scheduleAnalysis.principalSum, seed.minDecimals),
+        formatFixedExact(seed.absTarget, seed.minDecimals),
+        seed.target.currency,
+      );
       return;
     }
     if (scheduleAnalysis.hasPositiveInterest && !interestAccount.trim()) {
-      validationError = 'Interest account is required.';
+      validationError = t('Interest account is required.');
       return;
     }
     for (let i = 0; i < rows.length; i++) {
       if (!isValidIsoDate(rows[i]!.date)) {
-        validationError = `Period #${i + 1}: invalid date (${rows[i]!.date}).`;
+        validationError = t('Period #{0}: invalid date ({1}).', i + 1, rows[i]!.date);
         return;
       }
     }
@@ -300,7 +306,7 @@
     try {
       const ok = await ledger.saveTransactionsBatch(
         built.batch,
-        `Created ${rows.length} installments`,
+        t('Created {0} installments', rows.length),
       );
       if (ok) {
         ledger.closeModal(mySeq);
@@ -312,7 +318,7 @@
 </script>
 
 <ModalShell
-  ariaLabel="Installment Plan"
+  ariaLabel={t('Installment Plan')}
   testId="installment-plan-modal"
   maxWidthClass="max-w-4xl"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -327,15 +333,15 @@
       <span
         class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/55 bg-accent-soft px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-accent"
       >
-        INSTALLMENT
+        {t('INSTALLMENT')}
       </span>
       <LinkBadge link={seed.link} size="sm" />
       <input
         type="text"
-        aria-label="Memo template"
+        aria-label={t('Memo template')}
         bind:value={memoTemplate}
         oninput={syncRowMemosFromTemplate}
-        placeholder={'Memo template ({i}/{n})'}
+        placeholder={t('Memo template ({i}/{n})')}
         class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-section text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
       />
     </div>
@@ -345,13 +351,13 @@
         class="num inline-flex items-center gap-1.5 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-caption font-bold uppercase tracking-[0.06em] text-positive"
       >
         <span class="h-[5px] w-[5px] rounded-[1px] bg-positive"></span>
-        Cleared
+        {t('Cleared')}
       </span>
       <button
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
         class="rounded-[1.5px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
-        aria-label="Close modal"
+        aria-label={t('Close modal')}
       >
         <Icon name="x" size={14} />
       </button>
@@ -368,9 +374,9 @@
     bind:splitDateRef
     projectItems={catalogItems.projects}
     tagItems={catalogItems.tags}
-    dateTitle="First installment date"
-    projectAriaLabel="Installment project"
-    tagAriaLabel="Add installment tag"
+    dateTitle={t('First installment date')}
+    projectAriaLabel={t('Installment project')}
+    tagAriaLabel={t('Add installment tag')}
   />
 
   <!-- Body -->
@@ -417,7 +423,7 @@
                 ? rootDotClass(accountRootType(counterpartyAccount.trim()))
                 : 'bg-border-strong'}"
             ></span>
-            <span>Counterparty *</span>
+            <span>{t('Counterparty *')}</span>
           </span>
           <span
             class="num rounded-[1.5px] px-1.5 py-[1px] text-caption font-bold {seed.offsetPositive
@@ -430,8 +436,8 @@
         <FuzzyCombobox
           bind:value={counterpartyAccount}
           items={catalogItems.accounts}
-          placeholder="Account..."
-          ariaLabel="Counterparty account"
+          placeholder={t('Account...')}
+          ariaLabel={t('Counterparty account')}
           inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-body !font-bold"
           openOnFocus={true}
         />
@@ -441,7 +447,7 @@
     <!-- Parameters Row: Periods | Pay Period | Interest / period | Interest Account -->
     <div class="grid grid-cols-1 gap-2.5 md:grid-cols-[110px_180px_145px_minmax(0,1fr)]">
       <label class="flex flex-col gap-1">
-        <span class="text-note font-medium text-ink-muted">Periods *</span>
+        <span class="text-note font-medium text-ink-muted">{t('Periods *')}</span>
         <div
           class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
         >
@@ -450,10 +456,10 @@
             data-testid="installment-periods-input"
             type="text"
             inputmode="numeric"
-            aria-label="Periods"
+            aria-label={t('Periods')}
             value={periodsInput}
             oninput={(e) => handlePeriodsInput(e.currentTarget.value)}
-            placeholder="e.g. 12"
+            placeholder={t('e.g. 12')}
             class="num w-full bg-transparent text-body font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
           />
         </div>
@@ -468,7 +474,7 @@
       />
 
       <label class="flex flex-col gap-1">
-        <span class="text-note font-medium text-ink-muted">Interest / period</span>
+        <span class="text-note font-medium text-ink-muted">{t('Interest / period')}</span>
         <div
           class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
         >
@@ -476,7 +482,7 @@
             data-testid="installment-default-interest"
             type="text"
             inputmode="decimal"
-            aria-label="Default interest per period"
+            aria-label={t('Default interest per period')}
             value={defaultInterest}
             oninput={(e) => syncDefaultInterestToRows(e.currentTarget.value)}
             placeholder="0.00"
@@ -488,7 +494,7 @@
 
       <div class="flex flex-col gap-1">
         <span class="text-note font-medium text-ink-muted">
-          Interest Account{scheduleAnalysis.hasPositiveInterest ? ' *' : ''}
+          {t('Interest Account{0}', scheduleAnalysis.hasPositiveInterest ? ' *' : '')}
         </span>
         <div
           class="flex h-8 items-center rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
@@ -496,8 +502,8 @@
           <FuzzyCombobox
             bind:value={interestAccount}
             items={catalogItems.expenseAccounts}
-            placeholder="Expenses:Interest..."
-            ariaLabel="Interest account"
+            placeholder={t('Expenses:Interest...')}
+            ariaLabel={t('Interest account')}
             inputClass="!border-0 !bg-transparent !p-0 !font-mono !text-body !ring-0 focus:!ring-0"
             openOnFocus={true}
           />
@@ -515,11 +521,11 @@
             >
               <tr>
                 <th class="w-12 px-2.5 py-1.5 text-left">#</th>
-                <th class="w-32 px-2.5 py-1.5 text-left">Date</th>
-                <th class="px-2.5 py-1.5 text-left">Memo</th>
-                <th class="w-32 px-2.5 py-1.5 text-right">Principal</th>
-                <th class="w-28 px-2.5 py-1.5 text-right">Interest</th>
-                <th class="w-32 px-2.5 py-1.5 text-right">Total</th>
+                <th class="w-32 px-2.5 py-1.5 text-left">{t('Date')}</th>
+                <th class="px-2.5 py-1.5 text-left">{t('Memo')}</th>
+                <th class="w-32 px-2.5 py-1.5 text-right">{t('Principal')}</th>
+                <th class="w-28 px-2.5 py-1.5 text-right">{t('Interest')}</th>
+                <th class="w-32 px-2.5 py-1.5 text-right">{t('Total')}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-border/70 bg-surface">
@@ -531,7 +537,7 @@
                   <td class="px-2.5 py-1.5">
                     <input
                       type="text"
-                      aria-label="Date period {idx + 1}"
+                      aria-label={t('Date period {0}', idx + 1)}
                       bind:value={row.date}
                       class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-compact text-ink focus:border-border-strong focus:outline-none"
                     />
@@ -539,7 +545,7 @@
                   <td class="px-2.5 py-1.5">
                     <input
                       type="text"
-                      aria-label="Memo period {idx + 1}"
+                      aria-label={t('Memo period {0}', idx + 1)}
                       bind:value={row.memo}
                       class="w-full rounded-[2px] border border-transparent bg-transparent px-1.5 py-0.5 text-compact text-ink hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
                     />
@@ -549,7 +555,7 @@
                       data-testid="installment-principal-{idx}"
                       type="text"
                       inputmode="decimal"
-                      aria-label="Principal period {idx + 1}"
+                      aria-label={t('Principal period {0}', idx + 1)}
                       bind:value={row.principal}
                       class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-right text-compact font-semibold text-ink focus:border-border-strong focus:outline-none"
                     />
@@ -559,7 +565,7 @@
                       data-testid="installment-interest-{idx}"
                       type="text"
                       inputmode="decimal"
-                      aria-label="Interest period {idx + 1}"
+                      aria-label={t('Interest period {0}', idx + 1)}
                       bind:value={row.interest}
                       placeholder="0.00"
                       class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-right text-compact text-ink placeholder:text-ink-muted/45 focus:border-border-strong focus:outline-none"
@@ -623,11 +629,12 @@
         </span>
         {#if !isZeroExact(scheduleAnalysis.interestSum)}
           <span class="num text-note text-ink-secondary">
-            +{formatFixedExact(scheduleAnalysis.interestSum, seed.minDecimals)} interest = {formatFixedExact(
-              scheduleAnalysis.grandTotal,
-              seed.minDecimals,
+            {t(
+              '+{0} interest = {1} {2}',
+              formatFixedExact(scheduleAnalysis.interestSum, seed.minDecimals),
+              formatFixedExact(scheduleAnalysis.grandTotal, seed.minDecimals),
+              seed.target.currency,
             )}
-            {seed.target.currency}
           </span>
         {/if}
       {:else}
@@ -643,14 +650,14 @@
           onclick={absorbDiffIntoFirst}
           class="rounded-[3px] border border-border bg-surface px-2 py-0.5 text-note font-medium text-ink hover:border-border-strong"
         >
-          Fit #1
+          {t('Fit #1')}
         </button>
         <button
           type="button"
           onclick={() => rebuildRows(parsedPeriods)}
           class="rounded-[3px] border border-border bg-surface px-2 py-0.5 text-note font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
         >
-          Reset
+          {t('Reset')}
         </button>
       {/if}
     </div>
@@ -661,7 +668,7 @@
         onclick={() => ledger.closeModal(modalSeq)}
         class="rounded-[3px] border border-border bg-surface px-3 py-1.5 text-compact font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
       >
-        Cancel
+        {t('Cancel')}
       </button>
       <button
         type="button"
@@ -669,9 +676,13 @@
         disabled={saving || rows.length < 2 || !scheduleAnalysis.principalBalanced}
         onclick={() => void submitPlan()}
         class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-compact font-semibold text-surface hover:opacity-90 disabled:opacity-45"
-        title="Create installments ({mod}↵)"
+        title={t('Create installments ({0}↵)', mod)}
       >
-        {saving ? 'Saving...' : rows.length >= 2 ? `Create ${rows.length} Entries` : 'Create'}
+        {saving
+          ? t('Saving...')
+          : rows.length >= 2
+            ? t('Create {0} Entries', rows.length)
+            : t('Create')}
       </button>
     </div>
   </div>

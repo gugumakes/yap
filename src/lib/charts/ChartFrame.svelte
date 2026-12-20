@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { onMount, type Snippet } from 'svelte';
   import type { ValuationStatus } from '../../api/types';
   import { valuationStampInfo } from './format';
@@ -13,7 +14,7 @@
     missingCurrencies = [],
     staleCurrencies = [],
     empty = false,
-    emptyMessage = 'No matching data in this scope.',
+    emptyMessage = t('No matching data in this scope.'),
     testId = undefined,
     controls,
     legend,

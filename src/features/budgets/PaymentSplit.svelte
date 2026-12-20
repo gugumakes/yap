@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { BudgetOverviewDto, ResolutionItem, ResolutionPart } from '../../api/types';
   import { sumWireDecimals, subWireDecimals } from '../../lib/decimal';
   import { fmt } from './budgetSeries';
@@ -33,12 +34,12 @@
   }
 </script>
 
-<table class="num w-full table-fixed text-right" aria-label="Payment breakdown">
+<table class="num w-full table-fixed text-right" aria-label={t('Payment breakdown')}>
   <thead class="text-note text-ink-muted">
     <tr
-      ><th class="w-[40%] text-left">Envelope</th><th
-        >Expense{currency ? ' (' + currency + ')' : ''}</th
-      ><th>Share ({source.currency})</th></tr
+      ><th class="w-[40%] text-left">{t('Envelope')}</th><th
+        >{t('Expense{0}', currency ? ' (' + currency + ')' : '')}</th
+      ><th>{t('Share ({0})', source.currency)}</th></tr
     >
   </thead>
   <tbody>
@@ -50,12 +51,12 @@
           {#if editing && leg && leg.candidates.length > 1}
             <select
               class="w-full"
-              aria-label={'Envelope for ' + leg.account}
+              aria-label={t('Envelope for {0}', leg.account)}
               value={p.envelopeId ?? (p.kind === 'unbudgeted' ? 0 : '')}
               onchange={(e) => chooseEnvelope(p, envelope(Number(e.currentTarget.value)))}
             >
-              <option value="" disabled>Choose envelope</option>
-              <option value={0}>Unbudgeted</option>
+              <option value="" disabled>{t('Choose envelope')}</option>
+              <option value={0}>{t('Unbudgeted')}</option>
               {#each leg.candidates as id (id)}
                 <option value={id}>{envelope(id)?.name} · {envelope(id)?.currency}</option>
               {/each}
@@ -63,7 +64,9 @@
           {:else}
             <span class="mr-2 inline-block size-[5px] rounded-[1px] bg-warning align-middle"
             ></span>{name}
-            {#if p.kind === 'unbudgeted'}<small class="block text-ink-muted">Unbudgeted</small>{/if}
+            {#if p.kind === 'unbudgeted'}<small class="block text-ink-muted"
+                >{t('Unbudgeted')}</small
+              >{/if}
           {/if}
         </th>
         <td>{fmt(p.expenseAmount, p.expenseCurrency!)}{currency ? '' : ' ' + p.expenseCurrency}</td>
@@ -71,7 +74,7 @@
           {#if editing}
             <input
               class="num w-full text-right font-bold"
-              aria-label={name + ' share (' + source.currency + ')'}
+              aria-label={t('{0} share ({1})', name, source.currency)}
               inputmode="decimal"
               placeholder="—"
               value={p.paidAmount ?? ''}
@@ -87,7 +90,7 @@
         <tr class="text-note text-ink-muted">
           <td colspan="2"
             >{#if rate}1 {source.currency} = {rate} {p.targetCurrency} ·
-            {/if}Total ({p.targetCurrency})</td
+            {/if}{t('Total ({0})', p.targetCurrency)}</td
           >
           <td>
             {#if editing}
@@ -113,10 +116,10 @@
       <th class="text-left">
         {#if editing && (suggestion || filled)}
           <button type="button" class="text-accent hover:underline" onclick={fill}
-            >{filled ? 'Clear split' : 'Split by cost'}</button
+            >{filled ? t('Clear split') : t('Split by cost')}</button
           >
         {:else}
-          Total
+          {t('Total')}
         {/if}
       </th>
       <td>{currency ? fmt(sumWireDecimals(item.expenses.map((e) => e.amount)), currency) : ''}</td>

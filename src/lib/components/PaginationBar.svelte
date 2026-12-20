@@ -18,6 +18,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import Icon from './Icon.svelte';
 
   let {
@@ -28,7 +29,7 @@
     totalCount,
     pageSize = 1000,
     variant = 'full',
-    ariaLabel = 'Register pages',
+    ariaLabel = t('Register pages'),
     onPageChange,
   }: {
     page: number;
@@ -56,7 +57,7 @@
       onclick={() => onPageChange(page - 1)}
       class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
     >
-      Prev
+      {t('Prev')}
     </button>
     {#each tokens as token (token)}
       {#if token === 'ellipsis-left' || token === 'ellipsis-right'}
@@ -81,7 +82,7 @@
       onclick={() => onPageChange(page + 1)}
       class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.04em] hover:border-border-strong disabled:opacity-40"
     >
-      Next
+      {t('Next')}
     </button>
   </nav>
 {:else}
@@ -94,7 +95,7 @@
         {pageStart + 1}–{pageEnd}
       </span>
       <span class="num text-ink-muted">
-        of {totalCount} entries ({pageSize}/page)
+        {t('of {0} entries ({1}/page)', totalCount, pageSize)}
       </span>
     </div>
 
@@ -106,7 +107,7 @@
         class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
       >
         <Icon name="chevron-left" size={12} />
-        <span>Prev</span>
+        <span>{t('Prev')}</span>
       </button>
 
       {#each tokens as token (token)}
@@ -133,7 +134,7 @@
         onclick={() => onPageChange(page + 1)}
         class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold uppercase tracking-[0.04em] text-ink-secondary hover:bg-surface-hover hover:text-ink disabled:opacity-40"
       >
-        <span>Next</span>
+        <span>{t('Next')}</span>
         <Icon name="chevron-right" size={12} />
       </button>
     </nav>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { scaleBand, scaleLinear } from 'd3-scale';
   import { line } from 'd3-shape';
   import type { CashflowMonthPointDto } from '../../api/types';
@@ -142,13 +143,13 @@
     if (!hoveredPoint) return [];
     const rows: TooltipMetricRow[] = [
       {
-        label: 'Income',
+        label: t('Income'),
         value: formatValuedFull(hoveredPoint.income, { showPlus: true }),
         tone: 'positive',
         dotClass: 'bg-positive',
       },
       {
-        label: 'Expenses',
+        label: t('Expenses'),
         value: formatValuedFull(hoveredPoint.expenses),
         tone: 'default',
         dotClass: 'bg-warning',
@@ -156,7 +157,7 @@
     ];
     if (hoveredPoint.savingsRatePct !== null) {
       rows.push({
-        label: 'Savings rate',
+        label: t('Savings rate'),
         value: formatSignedPct(hoveredPoint.savingsRatePct),
         tone: hoveredPoint.savingsRatePct < 0 ? 'negative' : 'accent',
       });
@@ -183,7 +184,7 @@
       class="w-full overflow-visible"
       style="height: {geom.H}px;"
       role="group"
-      aria-label="Monthly cashflow and savings rate combo chart"
+      aria-label={t('Monthly cashflow and savings rate combo chart')}
       data-testid="cashflow-combo-svg"
       onmouseleave={() => inspect(null)}
     >
@@ -254,7 +255,7 @@
           class={onSelectMonth ? 'cursor-pointer' : ''}
           role="button"
           tabindex="0"
-          aria-label="Filter cashflow month {bar.point.month}"
+          aria-label={t('Filter cashflow month {0}', bar.point.month)}
           data-month-bar={bar.point.month}
           onmouseenter={(e) => handlePointerMove(e, bar.idx)}
           onmousemove={(e) => handlePointerMove(e, bar.idx)}
@@ -363,13 +364,13 @@
       x={pointerX}
       y={pointerY}
       title={hoveredPoint?.month ?? ''}
-      subtitle="Net Savings"
+      subtitle={t('Net Savings')}
       total={hoveredPoint?.netSavings ?? null}
       primaryTone={hoveredPoint?.netSavings.amount && isNegativeWire(hoveredPoint.netSavings.amount)
         ? 'negative'
         : 'positive'}
       rows={tooltipRows}
-      footerNote={onSelectMonth ? 'Click bar to filter month' : null}
+      footerNote={onSelectMonth ? t('Click bar to filter month') : null}
     />
   </div>
 {/if}

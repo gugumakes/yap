@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { classifyPostingLink, formatPostingLinkLabel, getLinkVisualMeta } from '../ledger/links';
   import Icon from './Icon.svelte';
 
@@ -42,7 +43,7 @@
     data-testid={testId}
     data-posting-link={dataPostingLink ? link : undefined}
     {onclick}
-    title={title ?? `Filter linked group: ^${link}`}
+    title={title ?? t('Filter linked group: ^{0}', link)}
     class="num inline-flex shrink-0 items-center border border-dashed font-bold {sizeClass} {meta.badgeClass}"
   >
     <Icon name={meta.icon} size={iconSize} />

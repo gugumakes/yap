@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import type {
     BudgetAllocationDto,
@@ -31,11 +32,11 @@
     transactionId?: number;
     status?: import('../../api/types').ResolutionStatus;
   } | null>(null);
-  const queues = [
-    ['needsSplit', 'Split or link'],
-    ['needsValue', 'Price'],
-    ['needsReview', 'Review'],
-  ] as const;
+  const queues = $derived([
+    ['needsSplit', t('Split or link')],
+    ['needsValue', t('Price')],
+    ['needsReview', t('Review')],
+  ] as const);
   let closeProjectModalOpen = $state(false);
 
   let envelopeModal = $state<
@@ -212,7 +213,7 @@
       initial: null,
       preset: catchAllCurrency
         ? {
-            name: project ? 'All Project Outflows' : 'Unplanned Buffer',
+            name: project ? t('All Project Outflows') : t('Unplanned Buffer'),
             currency: catchAllCurrency,
             matchAllOutflows: true,
             categories: [],
@@ -280,13 +281,20 @@
         <Icon name="alert-octagon" size={14} />
         <span>
           {#if ledger.budgetError}
-            Failed to evaluate budgets for {ledger.budgetAsOfDate}: {ledger.budgetError}
+            {t(
+              'Failed to evaluate budgets for {0}: {1}',
+              ledger.budgetAsOfDate,
+              ledger.budgetError,
+            )}
             {#if loadedAsOfDate && loadedAsOfDate !== ledger.budgetAsOfDate}
-              (showing snapshot from {loadedAsOfDate}; mutations paused)
+              {t('(showing snapshot from {0}; mutations paused)', loadedAsOfDate)}
             {/if}
           {:else}
-            Budget balances are still showing {loadedAsOfDate} instead of requested
-            {ledger.budgetAsOfDate}; mutations are paused until reloaded.
+            {t(
+              'Budget balances are still showing {0} instead of requested {1}; mutations are paused until reloaded.',
+              loadedAsOfDate,
+              ledger.budgetAsOfDate,
+            )}
           {/if}
         </span>
       </span>
@@ -297,7 +305,7 @@
           onclick={() => void ledger.refreshBudgetOverview()}
           class="rounded-[1.5px] border border-negative/50 bg-slip px-2 py-0.5 text-note font-bold text-negative"
         >
-          Retry
+          {t('Retry')}
         </button>
         {#if (loadedAsOfDate && loadedAsOfDate !== ledger.budgetAsOfDate) || ledger.budgetAsOfDate !== todayIso()}
           <button
@@ -306,9 +314,12 @@
             onclick={() => void ledger.setBudgetAsOfDate(loadedAsOfDate ?? todayIso())}
             class="rounded-[1.5px] border border-border-strong bg-paper px-2 py-0.5 text-note font-bold text-ink"
           >
-            Reset Date ({loadedAsOfDate && loadedAsOfDate !== ledger.budgetAsOfDate
-              ? loadedAsOfDate
-              : 'Today'})
+            {t(
+              'Reset Date ({0})',
+              loadedAsOfDate && loadedAsOfDate !== ledger.budgetAsOfDate
+                ? loadedAsOfDate
+                : t('Today'),
+            )}
           </button>
         {/if}
       </div>
@@ -323,12 +334,14 @@
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="max-w-2xl">
           <h2 class="ink-display text-amount text-ink">
-            Define Your On-Budget Cash &amp; Credit Card Boundary
+            {t('Define Your On-Budget Cash & Credit Card Boundary')}
           </h2>
           <p class="mt-1 text-compact text-ink-secondary">
-            Mark your checking accounts, cash wallets, and everyday credit cards as
-            <strong>On-Budget</strong> to populate each currency's Ready-to-Assign pool. Your accounting
-            journals remain untouched.
+            {t('Mark your checking accounts, cash wallets, and everyday credit cards as')}
+            <strong>{t('On-Budget')}</strong>
+            {t(
+              "to populate each currency's Ready-to-Assign pool. Your accounting journals remain untouched.",
+            )}
           </p>
         </div>
         <button
@@ -339,7 +352,7 @@
           class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-40"
         >
           <Icon name="scale" size={12.5} />
-          <span>Choose On-Budget Accounts</span>
+          <span>{t('Choose On-Budget Accounts')}</span>
         </button>
       </div>
     </div>
@@ -348,13 +361,13 @@
   <div class="browse" class:cash={cashPane} hidden={!!opened}>
     <div class="panes">
       <button type="button" aria-pressed={!cashPane} onclick={() => (cashPane = false)}
-        >Envelopes</button
+        >{t('Envelopes')}</button
       >
       <button type="button" aria-pressed={cashPane} onclick={() => (cashPane = true)}
-        >Cash flow</button
+        >{t('Cash flow')}</button
       >
     </div>
-    <aside aria-label="Currency cash flow">
+    <aside aria-label={t('Currency cash flow')}>
       <CurrencyPoolStrip
         {pools}
         onBudgetCount={onBudgetAccounts.length}
@@ -418,7 +431,7 @@
           {#if overview}
             <details class="payments" data-testid="budget-resolution-queue" bind:this={menu}>
               <summary class:pending={pendingCount > 0}
-                >Payments{pendingCount ? ' · ' + pendingCount : ''}</summary
+                >{t('Payments{0}', pendingCount ? ' · ' + pendingCount : '')}</summary
               >
               <div class="options">
                 {#each queues as [status, label]}
@@ -436,7 +449,7 @@
                   onclick={() => {
                     if (menu) menu.open = false;
                     settlement = {};
-                  }}>All payments &amp; history →</button
+                  }}>{t('All payments & history →')}</button
                 >
               </div>
             </details>

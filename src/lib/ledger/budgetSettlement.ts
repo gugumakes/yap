@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.svelte';
 import type {
   BudgetLeg,
   BudgetResolution,
@@ -22,7 +23,7 @@ import {
 
 function exact(value: string) {
   const parsed = parseExactDecimal(value);
-  if (!parsed) throw Error('INVALID_SPLIT Invalid decimal amount');
+  if (!parsed) throw Error(t('INVALID_SPLIT Invalid decimal amount'));
   return parsed;
 }
 const eq = (a: string, b: string) => compareExact(exact(a), exact(b)) === 0;
@@ -38,7 +39,7 @@ export function rateAmount(paid: string, rate: string) {
     scale--;
   }
   if (scale > 18 || !isWithinI128(mantissa) || mantissa <= 0n)
-    throw Error('Enter the final target amount exactly.');
+    throw Error(t('Enter the final target amount exactly.'));
   return formatExactDecimal({ mantissa, scale });
 }
 
@@ -70,21 +71,22 @@ export async function sourceHash(tx: TransactionDto, on: Set<string>) {
     data.set(b, pos + 4);
     pos += 4 + b.length;
   }
-  if (!globalThis.crypto?.subtle) throw Error('Web Crypto is required to verify budget payments.');
+  if (!globalThis.crypto?.subtle)
+    throw Error(t('Web Crypto is required to verify budget payments.'));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (x) =>
     x.toString(16).padStart(2, '0'),
   ).join('');
 }
 
 function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>) {
-  if (!item.parts.length) throw Error('INVALID_SPLIT Missing parts');
+  if (!item.parts.length) throw Error(t('INVALID_SPLIT Missing parts'));
   for (const pay of [true, false]) {
     const legs = pay ? item.payments : item.expenses;
     const used = new Map<number, string>();
     const ids = new Set<number>();
     for (const p of item.parts) {
       if (!p.id || !Number.isSafeInteger(p.id) || p.id < 1 || ids.has(p.id))
-        throw Error('INVALID_SPLIT Invalid part ID');
+        throw Error(t('INVALID_SPLIT Invalid part ID'));
       ids.add(p.id);
       const idx = pay ? p.paymentIndex : p.expenseIndex,
         amount = pay ? p.paidAmount : p.expenseAmount,
@@ -95,20 +97,20 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
         !['pending', 'manual', 'payment', 'expense'].includes(p.valueSource) ||
         !['expense', 'unbudgeted', 'inflow', 'refund', 'excluded'].includes(p.kind)
       )
-        throw Error('INVALID_SPLIT Missing or invalid resolution fields');
+        throw Error(t('INVALID_SPLIT Missing or invalid resolution fields'));
       if (
         [p.paidAmount, p.expenseAmount, p.reversedPaidAmount, p.targetAmount].some(
           (v) => v != null && exact(v).mantissa <= 0n,
         )
       )
-        throw Error('INVALID_SPLIT Amounts must be positive');
+        throw Error(t('INVALID_SPLIT Amounts must be positive'));
       if (
         p.settled &&
         (!p.targetAmount || p.targetCurrency === p.paidCurrency || p.kind !== 'expense')
       )
-        throw Error('VALUE_REQUIRED Only priced foreign payments can be settled');
+        throw Error(t('VALUE_REQUIRED Only priced foreign payments can be settled'));
       if (!p.settled && isSettledExpense(p))
-        throw Error('INVALID_SPLIT Priced foreign payments must be settled');
+        throw Error(t('INVALID_SPLIT Priced foreign payments must be settled'));
       if (
         (p.paymentIndex == null && p.expenseIndex == null) ||
         [p.originalPartId, p.originalTransactionId, p.reversedPaidAmount].some(
@@ -116,7 +118,7 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
         ) ||
         !p.targetAmount !== (p.valueSource === 'pending')
       )
-        throw Error('INVALID_SPLIT Invalid refund');
+        throw Error(t('INVALID_SPLIT Invalid refund'));
       if (
         (p.kind === 'excluded' && p.expenseIndex != null) ||
         (p.kind === 'unbudgeted' &&
@@ -125,7 +127,7 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
           p.expenseAmount &&
           !eq(p.paidAmount, p.expenseAmount))
       )
-        throw Error('INVALID_SPLIT Invalid residual');
+        throw Error(t('INVALID_SPLIT Invalid residual'));
       if (p.kind === 'expense' || refund) {
         if (
           p.paymentIndex == null ||
@@ -134,21 +136,21 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
           !p.targetCurrency ||
           envs.get(p.envelopeId)?.currency !== p.targetCurrency
         )
-          throw Error('SOURCE_CHANGED Invalid envelope');
+          throw Error(t('SOURCE_CHANGED Invalid envelope'));
       } else if (p.targetAmount || p.targetCurrency || p.envelopeId)
-        throw Error('INVALID_SPLIT Unexpected target');
+        throw Error(t('INVALID_SPLIT Unexpected target'));
       if (idx == null && !amount && !currency) continue;
       const leg = legs.find((l) => l.index === idx && l.currency === currency);
-      if (!leg || !amount || idx == null) throw Error('INVALID_SPLIT Unknown posting');
+      if (!leg || !amount || idx == null) throw Error(t('INVALID_SPLIT Unknown posting'));
       if (
         p.kind !== 'excluded' &&
         isNegativeWire(leg.amount) !== (pay !== (refund || p.kind === 'inflow'))
       )
-        throw Error('INVALID_SPLIT Wrong direction');
+        throw Error(t('INVALID_SPLIT Wrong direction'));
       used.set(idx, add(used.get(idx) ?? '0', amount));
       if (!pay && p.kind === 'expense') {
         if (!leg.candidates.includes(p.envelopeId!))
-          throw Error('SOURCE_CHANGED Envelope no longer eligible');
+          throw Error(t('SOURCE_CHANGED Envelope no longer eligible'));
         const source =
           p.targetCurrency === p.paidCurrency
             ? 'payment'
@@ -163,12 +165,12 @@ function validate(item: ResolutionItem, envs: Map<number, StoredBudgetEnvelope>)
           (p.targetCurrency === p.expenseCurrency && !eq(p.targetAmount!, p.expenseAmount!)) ||
           (p.paidCurrency === p.expenseCurrency && !eq(p.paidAmount!, p.expenseAmount!))
         )
-          throw Error('INVALID_SPLIT Transaction consideration is locked');
+          throw Error(t('INVALID_SPLIT Transaction consideration is locked'));
       }
     }
     for (const leg of legs)
       if (!eq(used.get(leg.index) ?? '0', abs(leg.amount)))
-        throw Error('INVALID_SPLIT ' + leg.account + ' does not balance');
+        throw Error('INVALID_SPLIT ' + leg.account + t(' does not balance'));
   }
 }
 
@@ -407,7 +409,7 @@ export function resolveItems(
     if (latest) {
       try {
         if (latest.sourceHash !== item.sourceHash || latest.date < tx.date)
-          throw Error('SOURCE_CHANGED Transaction changed');
+          throw Error(t('SOURCE_CHANGED Transaction changed'));
         item.parts = latest.parts;
         validate(item, envs);
       } catch (e) {
@@ -427,7 +429,7 @@ export function resolveItems(
       parts: [],
       history,
       statuses: ['needsReview'],
-      conflict: 'SOURCE_CHANGED Source missing',
+      conflict: t('SOURCE_CHANGED Source missing'),
       refunded: {},
     });
   items.sort((a, b) => a.date.localeCompare(b.date) || a.transactionId - b.transactionId);
@@ -461,7 +463,7 @@ export function resolveItems(
         p.expenseCurrency !== o.part.expenseCurrency ||
         Boolean(p.targetAmount) !== Boolean(o.part.targetAmount)
       ) {
-        item.conflict = 'SOURCE_CHANGED Refund mismatch';
+        item.conflict = t('SOURCE_CHANGED Refund mismatch');
         break;
       }
       const paid = sub(o.paid, p.reversedPaidAmount!),
@@ -475,7 +477,7 @@ export function resolveItems(
         (o.part.targetCurrency === o.part.expenseCurrency && !eq(target, expense)) ||
         (o.part.paidCurrency === o.part.expenseCurrency && !eq(paid, expense))
       ) {
-        item.conflict = 'REFUND_EXCEEDS_REMAINDER Invalid refund';
+        item.conflict = t('REFUND_EXCEEDS_REMAINDER Invalid refund');
         break;
       }
       updates.set(id, { ...o, paid, expense, target });

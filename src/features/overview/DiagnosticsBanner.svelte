@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, systemLabel } from '../../lib/i18n/index.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { portalFloating } from '../../lib/floating';
   import { ledger } from '../../state/ledger.svelte';
@@ -26,11 +27,11 @@
   );
 
   const compactLabel = $derived.by(() => {
-    if (isInvalid) return 'LKG Locked';
-    if (hasRefreshError) return 'Refresh Error';
-    if (hasSyncConflict) return `${health!.syncConflictFiles.length} Conflict`;
-    if (diagnosticsCount > 0) return `${diagnosticsCount} Diag`;
-    return 'Healthy';
+    if (isInvalid) return t('LKG Locked');
+    if (hasRefreshError) return t('Refresh Error');
+    if (hasSyncConflict) return t('{0} Conflict', health!.syncConflictFiles.length);
+    if (diagnosticsCount > 0) return t('{0} Diag', diagnosticsCount);
+    return t('Healthy');
   });
 </script>
 
@@ -49,14 +50,22 @@
           ? 'border-warning/60 bg-warning-soft text-warning hover:border-warning'
           : 'border-border-strong bg-slip text-ink-secondary hover:text-ink'}"
       title={isInvalid
-        ? 'Workspace invalid (viewing LKG read-only snapshot). Click for details.'
+        ? t('Workspace invalid (viewing LKG read-only snapshot). Click for details.')
         : hasSyncConflict
-          ? `Sync conflict files excluded (${health?.syncConflictFiles.length ?? 0}). Click for details.`
+          ? t(
+              'Sync conflict files excluded ({0}). Click for details.',
+              health?.syncConflictFiles.length ?? 0,
+            )
           : diagnosticsCount > 0
-            ? `${diagnosticsCount} ledger diagnostic${diagnosticsCount === 1 ? '' : 's'}. Click for details.`
+            ? t(
+                diagnosticsCount === 1
+                  ? '{0} ledger diagnostic. Click for details.'
+                  : '{0} ledger diagnostics. Click for details.',
+                diagnosticsCount,
+              )
             : hasRefreshError
-              ? `Refresh error: ${ledger.refreshError}`
-              : 'Workspace healthy. Click to inspect or reload.'}
+              ? t('Refresh error: {0}', ledger.refreshError)
+              : t('Workspace healthy. Click to inspect or reload.')}
     >
       {#if isInvalid}
         <Icon name="lock" size={11} />
@@ -97,7 +106,7 @@
                   ? 'bg-warning'
                   : 'bg-positive'}"
             ></span>
-            <span class="text-body font-bold text-ink">Workspace Diagnostics</span>
+            <span class="text-body font-bold text-ink">{t('Workspace Diagnostics')}</span>
             <span class="num text-caption text-ink-muted"
               >v{ledger.summary?.snapshotVersion ?? 0}</span
             >
@@ -110,13 +119,13 @@
               class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
             >
               <Icon name="refresh" size={11} />
-              Reload
+              {t('Reload')}
             </button>
             <button
               type="button"
               onclick={() => (open = false)}
               class="rounded-[1.5px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink"
-              aria-label="Close diagnostics"
+              aria-label={t('Close diagnostics')}
             >
               <Icon name="x" size={12.5} />
             </button>
@@ -138,13 +147,13 @@
                   onclick={() => void ledger.refreshAll()}
                   class="rounded-[1.5px] border border-current/40 bg-slip px-1.5 py-0.5 text-note font-bold hover:bg-paper"
                 >
-                  Retry
+                  {t('Retry')}
                 </button>
                 <button
                   type="button"
                   onclick={() => ledger.dismissRefreshError()}
                   class="rounded-[1.5px] p-0.5 hover:bg-current/10"
-                  aria-label="Dismiss refresh error"
+                  aria-label={t('Dismiss refresh error')}
                 >
                   <Icon name="x" size={11} />
                 </button>
@@ -156,11 +165,12 @@
             <div class="bg-negative-soft px-3 py-2 text-negative">
               <div class="flex items-center gap-1.5 font-bold">
                 <Icon name="lock" size={13} />
-                <span>Workspace Invalid · Viewing Last Known Good (LKG)</span>
+                <span>{t('Workspace Invalid · Viewing Last Known Good (LKG)')}</span>
               </div>
               <p class="mt-0.5 text-note opacity-90">
-                Writes &amp; auto-balance are locked until external file errors are fixed and
-                reloaded.
+                {t(
+                  'Writes & auto-balance are locked until external file errors are fixed and reloaded.',
+                )}
               </p>
             </div>
           {/if}
@@ -168,7 +178,7 @@
           {#if hasSyncConflict && health}
             <div class="bg-warning-soft px-3 py-2 text-warning">
               <div class="font-bold">
-                Sync Conflict Files Excluded ({health.syncConflictFiles.length})
+                {t('Sync Conflict Files Excluded ({0})', health.syncConflictFiles.length)}
               </div>
               <ul class="num mt-1 space-y-0.5 text-note opacity-90">
                 {#each health.syncConflictFiles as file (file)}
@@ -183,8 +193,8 @@
               <div
                 class="mb-1.5 flex items-center justify-between font-mono text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
-                <span>Diagnostics ({health.diagnostics.length})</span>
-                <span>Read-only check</span>
+                <span>{t('Diagnostics ({0})', health.diagnostics.length)}</span>
+                <span>{t('Read-only check')}</span>
               </div>
               <ul class="space-y-1.5">
                 {#each health.diagnostics as diag, i (i)}
@@ -203,7 +213,7 @@
                       {/if}
                     </div>
                     <div class="mt-0.5 font-sans text-note leading-snug text-ink-secondary">
-                      {diag.message}
+                      {systemLabel(diag.message)}
                     </div>
                   </li>
                 {/each}
@@ -212,7 +222,7 @@
           {:else if !isInvalid && !hasSyncConflict && !ledger.refreshError}
             <div class="flex items-center gap-2 px-3 py-3 text-ink-secondary">
               <Icon name="check-circle" size={14} class="text-positive" />
-              <span>All journals, accounts, and balance assertions are clean.</span>
+              <span>{t('All journals, accounts, and balance assertions are clean.')}</span>
             </div>
           {/if}
         </div>

@@ -1,22 +1,23 @@
 <script lang="ts">
+  import { t, currentLocale } from '../../lib/i18n/index.svelte';
   import type { GitConflictKind } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import ModalShell from '../../lib/components/ModalShell.svelte';
   import { ledger } from '../../state/ledger.svelte';
 
-  const DEBOUNCE_PRESETS: readonly { label: string; value: number }[] = [
-    { label: 'Off', value: 0 },
-    { label: '15s', value: 15 },
-    { label: '30s', value: 30 },
-    { label: '60s', value: 60 },
-  ];
+  const DEBOUNCE_PRESETS: readonly { label: string; value: number }[] = $derived([
+    { label: t('Off'), value: 0 },
+    { label: t('{0}s', 15), value: 15 },
+    { label: t('{0}s', 30), value: 30 },
+    { label: t('{0}s', 60), value: 60 },
+  ]);
 
-  const INTERVAL_PRESETS: readonly { label: string; value: number }[] = [
-    { label: 'Off', value: 0 },
-    { label: '5m', value: 5 },
-    { label: '10m', value: 10 },
-    { label: '30m', value: 30 },
-  ];
+  const INTERVAL_PRESETS: readonly { label: string; value: number }[] = $derived([
+    { label: t('Off'), value: 0 },
+    { label: t('{0}m', 5), value: 5 },
+    { label: t('{0}m', 10), value: 10 },
+    { label: t('{0}m', 30), value: 30 },
+  ]);
 
   const status = $derived(ledger.gitBackup);
   const busy = $derived(ledger.gitBackupBusy);
@@ -39,20 +40,20 @@
 
   const debounceError = $derived.by(() => {
     if (!Number.isInteger(debounceDraft) || debounceDraft < 0) {
-      return 'Enter 0 (Off) or an integer between 5 and 3600 seconds.';
+      return t('Enter 0 (Off) or an integer between 5 and 3600 seconds.');
     }
     if (debounceDraft !== 0 && (debounceDraft < 5 || debounceDraft > 3600)) {
-      return 'Auto-commit debounce must be 0 (Off) or 5–3600 seconds.';
+      return t('Auto-commit debounce must be 0 (Off) or 5–3600 seconds.');
     }
     return null;
   });
 
   const intervalError = $derived.by(() => {
     if (!Number.isInteger(intervalDraft) || intervalDraft < 0) {
-      return 'Enter 0 (Off) or an integer between 1 and 1440 minutes.';
+      return t('Enter 0 (Off) or an integer between 1 and 1440 minutes.');
     }
     if (intervalDraft !== 0 && (intervalDraft < 1 || intervalDraft > 1440)) {
-      return 'Auto-sync interval must be 0 (Off) or 1–1440 minutes.';
+      return t('Auto-sync interval must be 0 (Off) or 1–1440 minutes.');
     }
     return null;
   });
@@ -62,22 +63,22 @@
   function conflictKindTitle(kind: GitConflictKind | null): string {
     switch (kind) {
       case 'ledger-validation':
-        return 'YAP Ledger Validation Conflict (e.g., Duplicate EntityId)';
+        return t('YAP Ledger Validation Conflict (e.g., Duplicate EntityId)');
       case 'in-progress-merge':
-        return 'External Git Merge / Rebase In Progress';
+        return t('External Git Merge / Rebase In Progress');
       case 'unsupported-git':
-        return 'Git 2.38+ Required for Automatic Merge Verification';
+        return t('Git 2.38+ Required for Automatic Merge Verification');
       case 'git-conflict':
       default:
-        return 'Conflicting Edits Require Manual Resolution or Choosing One Side';
+        return t('Conflicting Edits Require Manual Resolution or Choosing One Side');
     }
   }
 
   function formatTimestamp(iso: string | null): string {
-    if (!iso) return 'Never';
+    if (!iso) return t('Never');
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleString();
+    return d.toLocaleString(currentLocale());
   }
 
   const SAFE_UNQUOTED_GIT_TOKEN = /^[A-Za-z0-9._/@-]+$/;
@@ -111,14 +112,15 @@
     const formattedRemote = formatShellArg(remoteName);
     if (!formattedRemote) {
       return {
-        detachedNotice:
+        detachedNotice: t(
           'Remote name contains special characters or starts with "-"; configure upstream directly in your terminal.',
+        ),
         command: null,
       };
     }
     if (isDetachedHeadLabel(branch)) {
       return {
-        detachedNotice: 'Detached HEAD — switch to or create a branch before setting upstream:',
+        detachedNotice: t('Detached HEAD — switch to or create a branch before setting upstream:'),
         command: `git switch -c main && git push -u ${formattedRemote} main`,
       };
     }
@@ -126,8 +128,9 @@
     const formattedBranch = formatShellArg(targetBranch);
     if (!formattedBranch) {
       return {
-        detachedNotice:
+        detachedNotice: t(
           'Branch name contains special characters or starts with "-"; configure upstream directly in your terminal.',
+        ),
         command: null,
       };
     }
@@ -175,7 +178,7 @@
 </script>
 
 <ModalShell
-  ariaLabel="Git Backup & Sync"
+  ariaLabel={t('Git Backup & Sync')}
   testId="git-backup-modal"
   maxWidthClass="max-w-2xl"
   zIndexClass="z-[62]"
@@ -191,7 +194,7 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="git-branch" size={15} class="text-accent" />
-      <h2 class="ink-display text-amount text-ink">Git Backup &amp; Sync</h2>
+      <h2 class="ink-display text-amount text-ink">{t('Git Backup & Sync')}</h2>
       {#if status}
         <span
           data-testid="git-phase-pill"
@@ -208,7 +211,7 @@
                 ? 'border-border bg-surface-subtle text-ink-muted'
                 : 'border-positive/50 bg-positive-soft text-positive'}"
         >
-          {status.phase}
+          {t(status.phase)}
         </span>
       {/if}
     </div>
@@ -222,13 +225,13 @@
         class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
       >
         <Icon name="refresh" size={11.5} class={busy ? 'animate-spin' : ''} />
-        <span>Refresh</span>
+        <span>{t('Refresh')}</span>
       </button>
       <button
         type="button"
         onclick={() => ledger.closeGitBackupModal(true)}
         class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
-        aria-label="Close Git Backup & Sync"
+        aria-label={t('Close Git Backup & Sync')}
       >
         <Icon name="x" size={15} />
       </button>
@@ -256,8 +259,8 @@
         <div class="min-w-0 flex-1">
           <div class="font-bold">
             {status.phase === 'auth-required'
-              ? 'Git Authentication Required (Local Editing Remains Unlocked)'
-              : 'Sync Notice (Local Editing Remains Unlocked)'}
+              ? t('Git Authentication Required (Local Editing Remains Unlocked)')
+              : t('Sync Notice (Local Editing Remains Unlocked)')}
           </div>
           <div class="num mt-0.5 break-words text-note opacity-90">{status.lastError}</div>
         </div>
@@ -277,18 +280,19 @@
               <Icon name="git-merge" size={16} class="mt-0.5 shrink-0" />
               <div>
                 <div class="text-body font-bold text-ink">
-                  Diverged History · Editing Is Locked Until Resolved
+                  {t('Diverged History · Editing Is Locked Until Resolved')}
                 </div>
                 <p class="mt-0.5 text-compact text-ink-secondary">
-                  Clean merge verified by Git &amp; YAP ledger checks — no file conflicts or
-                  duplicate EntityIds were found.
+                  {t(
+                    'Clean merge verified by Git & YAP ledger checks — no file conflicts or duplicate EntityIds were found.',
+                  )}
                 </p>
               </div>
             </div>
             <span
               class="num shrink-0 rounded-[1.5px] border border-positive/55 bg-positive-soft px-2 py-0.5 text-caption font-bold uppercase text-positive"
             >
-              Mergeable
+              {t('Mergeable')}
             </span>
           </div>
 
@@ -296,7 +300,7 @@
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
                 <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
-                  Local Ahead ({div.localAhead})
+                  {t('Local Ahead ({0})', div.localAhead)}
                 </div>
                 <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.localCommits as c (c)}
@@ -306,7 +310,7 @@
               </div>
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
                 <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
-                  Remote Incoming ({div.remoteBehind})
+                  {t('Remote Incoming ({0})', div.remoteBehind)}
                 </div>
                 <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.remoteCommits as c (c)}
@@ -326,7 +330,7 @@
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-40"
             >
               <Icon name="git-merge" size={12.5} />
-              <span>One-Click Merge &amp; Push</span>
+              <span>{t('One-Click Merge & Push')}</span>
             </button>
 
             <button
@@ -336,7 +340,7 @@
               data-testid="git-resolve-keep-local-btn"
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
             >
-              <span>Keep Local</span>
+              <span>{t('Keep Local')}</span>
             </button>
 
             <button
@@ -346,7 +350,7 @@
               data-testid="git-resolve-use-remote-btn"
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
             >
-              <span>Use Remote</span>
+              <span>{t('Use Remote')}</span>
             </button>
 
             <button
@@ -356,7 +360,7 @@
               class="inline-flex items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
             >
               <Icon name="terminal" size={12} />
-              <span>Open Terminal</span>
+              <span>{t('Open Terminal')}</span>
             </button>
 
             <button
@@ -366,13 +370,14 @@
               class="inline-flex items-center gap-1 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
             >
               <Icon name="folder" size={12} />
-              <span>Open Folder</span>
+              <span>{t('Open Folder')}</span>
             </button>
           </div>
 
           <p class="num text-note text-ink-muted">
-            Lossless guarantee: YAP creates a local <code>yap-backup/*</code> branch before merging
-            or switching sides, and never uses <code>git push --force</code>.
+            {t('Lossless guarantee: YAP creates a local')} <code>yap-backup/*</code>
+            {t('branch before merging or switching sides, and never uses')}
+            <code>git push --force</code>.
           </p>
         </section>
       {:else}
@@ -385,7 +390,7 @@
               <Icon name="lock" size={16} class="mt-0.5 shrink-0" />
               <div>
                 <div class="text-body font-bold text-ink">
-                  Git Conflict · Editing Is Locked Until Resolved
+                  {t('Git Conflict · Editing Is Locked Until Resolved')}
                 </div>
                 <p class="mt-0.5 text-compact text-ink-secondary">
                   {conflictKindTitle(div?.conflictKind ?? null)}
@@ -395,7 +400,7 @@
             <span
               class="num shrink-0 rounded-[1.5px] border border-negative/55 bg-negative-soft px-2 py-0.5 text-caption font-bold uppercase text-negative"
             >
-              Manual / Choose Side
+              {t('Manual / Choose Side')}
             </span>
           </div>
 
@@ -405,7 +410,7 @@
               class="rounded-[1.5px] border border-negative/40 bg-paper p-2.5"
             >
               <div class="num text-caption font-bold uppercase tracking-[0.05em] text-negative">
-                Conflicted Files ({div.conflictedFiles.length})
+                {t('Conflicted Files ({0})', div.conflictedFiles.length)}
               </div>
               <ul class="num mt-1 space-y-0.5 text-note text-ink">
                 {#each div.conflictedFiles as file (file)}
@@ -421,7 +426,7 @@
               class="rounded-[1.5px] border border-negative/40 bg-paper p-2.5"
             >
               <div class="num text-caption font-bold uppercase tracking-[0.05em] text-negative">
-                YAP Ledger Validation Failures ({div.validationErrors.length})
+                {t('YAP Ledger Validation Failures ({0})', div.validationErrors.length)}
               </div>
               <ul class="num mt-1 space-y-0.5 text-note text-ink">
                 {#each div.validationErrors as err (err)}
@@ -435,7 +440,7 @@
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
                 <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
-                  Local Ahead ({div.localAhead})
+                  {t('Local Ahead ({0})', div.localAhead)}
                 </div>
                 <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.localCommits as c (c)}
@@ -445,7 +450,7 @@
               </div>
               <div class="rounded-[1.5px] border border-border bg-paper p-2">
                 <div class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted">
-                  Remote Incoming ({div.remoteBehind})
+                  {t('Remote Incoming ({0})', div.remoteBehind)}
                 </div>
                 <ul class="num mt-1 space-y-0.5 text-note text-ink-secondary">
                   {#each div.remoteCommits as c (c)}
@@ -464,7 +469,7 @@
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90"
             >
               <Icon name="terminal" size={12.5} />
-              <span>Open Terminal</span>
+              <span>{t('Open Terminal')}</span>
             </button>
 
             <button
@@ -474,7 +479,7 @@
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover"
             >
               <Icon name="folder" size={12.5} />
-              <span>Open Folder</span>
+              <span>{t('Open Folder')}</span>
             </button>
 
             <button
@@ -485,7 +490,7 @@
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-2.5 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
             >
               <Icon name="refresh" size={12} />
-              <span>Re-check Status</span>
+              <span>{t('Re-check Status')}</span>
             </button>
 
             <button
@@ -495,7 +500,7 @@
               data-testid="git-resolve-keep-local-btn"
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
             >
-              <span>Keep Local</span>
+              <span>{t('Keep Local')}</span>
             </button>
 
             <button
@@ -505,14 +510,16 @@
               data-testid="git-resolve-use-remote-btn"
               class="inline-flex items-center gap-1.5 rounded-[2px] border border-border bg-paper px-2.5 py-1.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
             >
-              <span>Use Remote</span>
+              <span>{t('Use Remote')}</span>
             </button>
           </div>
 
           <p class="num text-note text-ink-muted">
-            Automatic merge is unavailable for conflicts. Resolve in your preferred Git client or
-            terminal and click <strong>Re-check Status</strong>, or choose one side (a
-            <code>yap-backup/*</code> branch is archived first).
+            {t(
+              'Automatic merge is unavailable for conflicts. Resolve in your preferred Git client or terminal and click',
+            )} <strong>{t('Re-check Status')}</strong>{t(', or choose one side (a')}
+            <code>yap-backup/*</code>
+            {t('branch is archived first).')}
           </p>
         </section>
       {/if}
@@ -522,7 +529,7 @@
     <section class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3.5">
       <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-note font-bold uppercase tracking-[0.08em] text-ink-muted">
-          Environment &amp; Repository Checklist (Read-Only)
+          {t('Environment & Repository Checklist (Read-Only)')}
         </h3>
         <div class="flex items-center gap-1.5">
           <button
@@ -532,7 +539,7 @@
             class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
           >
             <Icon name="terminal" size={11} />
-            <span>Open in Terminal</span>
+            <span>{t('Open in Terminal')}</span>
           </button>
           <button
             type="button"
@@ -541,7 +548,7 @@
             class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
           >
             <Icon name="folder" size={11} />
-            <span>Open Folder</span>
+            <span>{t('Open Folder')}</span>
           </button>
         </div>
       </div>
@@ -555,12 +562,12 @@
               size={13.5}
               class={status?.gitAvailable ? 'text-positive' : 'text-warning'}
             />
-            <span class="font-bold text-ink">System Git CLI</span>
+            <span class="font-bold text-ink">{t('System Git CLI')}</span>
           </div>
           <span class="num text-ink-secondary">
             {status?.gitAvailable
-              ? (status.gitVersion ?? 'Available')
-              : 'Not found on PATH — install Git externally'}
+              ? (status.gitVersion ?? t('Available'))
+              : t('Not found on PATH — install Git externally')}
           </span>
         </div>
 
@@ -573,13 +580,16 @@
                 size={13.5}
                 class={status?.repoInitialized ? 'text-positive' : 'text-ink-muted'}
               />
-              <span class="font-bold text-ink">Workspace Repository</span>
+              <span class="font-bold text-ink">{t('Workspace Repository')}</span>
             </div>
 
             {#if status?.repoInitialized}
               <span class="num text-ink-secondary">
-                Initialized{status.branch ? ` · ${status.branch}` : ''}
-                {status.hasUncommittedChanges ? ' · Uncommitted edits' : ' · Clean'}
+                {t(
+                  'Initialized{0} {1}',
+                  status.branch ? ` · ${status.branch}` : '',
+                  status.hasUncommittedChanges ? t(' · Uncommitted edits') : t(' · Clean'),
+                )}
               </span>
             {:else if status?.gitAvailable}
               <button
@@ -590,10 +600,10 @@
                 class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-2.5 py-1 text-note font-bold text-slip hover:opacity-90 disabled:opacity-40"
               >
                 <Icon name="git-branch" size={11.5} />
-                <span>Initialize Git Backup</span>
+                <span>{t('Initialize Git Backup')}</span>
               </button>
             {:else}
-              <span class="num text-ink-muted">Requires Git CLI</span>
+              <span class="num text-ink-muted">{t('Requires Git CLI')}</span>
             {/if}
           </div>
 
@@ -603,8 +613,8 @@
               class="mt-2 rounded-[1.5px] border border-warning/55 bg-warning-soft px-2.5 py-2 text-note text-warning"
             >
               <div class="font-bold">
-                Nested inside parent Git repository:
-                <span class="num">{status.parentRepoRoot ?? 'parent folder'}</span>
+                {t('Nested inside parent Git repository:')}
+                <span class="num">{status.parentRepoRoot ?? t('parent folder')}</span>
               </div>
               <label class="mt-1.5 flex cursor-pointer items-center gap-2 text-ink">
                 <input
@@ -613,7 +623,8 @@
                   data-testid="git-allow-nested-checkbox"
                 />
                 <span>
-                  Create a standalone nested <code>.git</code> repository inside this workspace
+                  {t('Create a standalone nested')} <code>.git</code>
+                  {t('repository inside this workspace')}
                 </span>
               </label>
             </div>
@@ -629,13 +640,13 @@
                 size={13.5}
                 class={status?.identityConfigured ? 'text-positive' : 'text-warning'}
               />
-              <span class="font-bold text-ink">Commit Identity</span>
+              <span class="font-bold text-ink">{t('Commit Identity')}</span>
             </div>
             <span class="num truncate text-ink-secondary">
               {#if status?.identityConfigured}
                 {status.userName} &lt;{status.userEmail}&gt;
               {:else}
-                Not configured (set via Git CLI)
+                {t('Not configured (set via Git CLI)')}
               {/if}
             </span>
           </div>
@@ -653,7 +664,7 @@
                 class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
               >
                 <Icon name="copy" size={10.5} />
-                <span>{copiedHint === 'identity' ? 'Copied' : 'Copy'}</span>
+                <span>{copiedHint === 'identity' ? t('Copied') : t('Copy')}</span>
               </button>
             </div>
           {/if}
@@ -670,13 +681,13 @@
                   ? 'text-positive'
                   : 'text-ink-muted'}
               />
-              <span class="font-bold text-ink">Remote &amp; Upstream</span>
+              <span class="font-bold text-ink">{t('Remote & Upstream')}</span>
             </div>
             <span class="num truncate text-ink-secondary" title={status?.remoteUrl ?? undefined}>
               {#if !status?.remoteName}
-                Local-only commit mode (no remote)
+                {t('Local-only commit mode (no remote)')}
               {:else if !status.upstreamRef}
-                {status.remoteName} · Upstream tracking not set
+                {t('{0} · Upstream tracking not set', status.remoteName)}
               {:else}
                 {status.upstreamRef}
                 {#if status.ahead > 0 || status.behind > 0}
@@ -713,7 +724,7 @@
                   class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
                 >
                   <Icon name="copy" size={10.5} />
-                  <span>{copiedHint === 'upstream' ? 'Copied' : 'Copy'}</span>
+                  <span>{copiedHint === 'upstream' ? t('Copied') : t('Copy')}</span>
                 </button>
               </div>
             {/if}
@@ -726,7 +737,7 @@
     <section class="rounded-[2px] border border-dashed border-border-strong bg-paper p-3.5">
       <div class="mb-3 flex items-center justify-between">
         <h3 class="text-note font-bold uppercase tracking-[0.08em] text-ink-muted">
-          Backup &amp; Sync Timers
+          {t('Backup & Sync Timers')}
         </h3>
         <span class="num text-caption text-ink-muted">.ledger-state/git-backup.json</span>
       </div>
@@ -734,9 +745,11 @@
       <div class="space-y-3.5">
         <label class="flex cursor-pointer items-center justify-between gap-3">
           <div>
-            <div class="font-bold text-ink">Enable Git Backup &amp; Sync</div>
+            <div class="font-bold text-ink">{t('Enable Git Backup & Sync')}</div>
             <div class="text-note text-ink-muted">
-              Run non-interactive background commits and periodic remote sync for this workspace.
+              {t(
+                'Run non-interactive background commits and periodic remote sync for this workspace.',
+              )}
             </div>
           </div>
           <input
@@ -754,10 +767,10 @@
           <!-- Auto-commit debounce -->
           <div>
             <label for="git-debounce-seconds" class="block text-compact font-bold text-ink">
-              Auto-commit debounce (seconds)
+              {t('Auto-commit debounce (seconds)')}
             </label>
             <div class="mt-0.5 text-note text-ink-muted">
-              Wait after ledger edits before committing (0 = Off, or 5–3600s).
+              {t('Wait after ledger edits before committing (0 = Off, or 5–3600s).')}
             </div>
             <div class="mt-1.5 flex items-center gap-1.5">
               {#each DEBOUNCE_PRESETS as preset (preset.value)}
@@ -798,10 +811,10 @@
           <!-- Auto-sync interval -->
           <div>
             <label for="git-sync-minutes" class="block text-compact font-bold text-ink">
-              Auto-sync interval (minutes)
+              {t('Auto-sync interval (minutes)')}
             </label>
             <div class="mt-0.5 text-note text-ink-muted">
-              Periodic fetch/push check when remote is configured (0 = Off, or 1–1440m).
+              {t('Periodic fetch/push check when remote is configured (0 = Off, or 1–1440m).')}
             </div>
             <div class="mt-1.5 flex items-center gap-1.5">
               {#each INTERVAL_PRESETS as preset (preset.value)}
@@ -849,15 +862,14 @@
   >
     <div class="num space-y-0.5 text-note text-ink-muted">
       <div>
-        Last commit: <span class="text-ink-secondary"
-          >{formatTimestamp(status?.lastCommitAt ?? null)}</span
-        >
-        · Last sync:
+        {t('Last commit:')}
+        <span class="text-ink-secondary">{formatTimestamp(status?.lastCommitAt ?? null)}</span>
+        {t('· Last sync:')}
         <span class="text-ink-secondary">{formatTimestamp(status?.lastSyncAt ?? null)}</span>
       </div>
       {#if status?.lastBackupBranch}
         <div>
-          Archived branch: <code class="text-ink-secondary">{status.lastBackupBranch}</code>
+          {t('Archived branch:')} <code class="text-ink-secondary">{status.lastBackupBranch}</code>
         </div>
       {/if}
     </div>
@@ -870,7 +882,7 @@
         data-testid="git-save-settings-btn"
         class="inline-flex items-center gap-1.5 rounded-[2px] border border-border-strong bg-slip px-3 py-1.5 text-compact font-bold text-ink hover:bg-surface-hover disabled:opacity-40"
       >
-        <span>Save Settings</span>
+        <span>{t('Save Settings')}</span>
       </button>
 
       <button
@@ -884,7 +896,7 @@
         class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-40"
       >
         <Icon name="refresh" size={12} class={busy ? 'animate-spin' : ''} />
-        <span>Sync Now</span>
+        <span>{t('Sync Now')}</span>
       </button>
     </div>
   </div>

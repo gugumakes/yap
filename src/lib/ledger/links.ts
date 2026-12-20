@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.svelte';
 import type {
   IsoDate,
   PostingDto,
@@ -168,12 +169,12 @@ export function buildRefundDraft(
   const business = getBusinessPostings(tx);
   const target = business[businessPostingIndex];
   if (!target) {
-    throw new Error('Selected posting not found.');
+    throw new Error(t('Selected posting not found.'));
   }
 
   const parsedTarget = parsePostingAmountResult(target.amount);
   if (!parsedTarget.ok) {
-    throw new Error(`Invalid posting amount: ${parsedTarget.message}`);
+    throw new Error(t('Invalid posting amount: {0}', parsedTarget.message));
   }
 
   const originalSum = parsedTarget.value.sum;
@@ -233,7 +234,7 @@ export function buildRefundDraft(
     status: 'cleared',
     project: tx.project,
     tags: [...tx.tags],
-    memo: tx.memo ? `Refund: ${tx.memo}` : 'Refund',
+    memo: tx.memo ? t('Refund: {0}', tx.memo) : t('Refund'),
     postings: refundPostings,
   };
 

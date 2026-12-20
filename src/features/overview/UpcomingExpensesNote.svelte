@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { IsoDate, UpcomingExpenseItemDto, ValuedTotalDto } from '../../api/types';
   import { valuationStampInfo } from '../../lib/charts/format';
-  import { daysBetweenIso, nudgeIsoDate, SHORT_MONTHS } from '../../lib/date';
+  import { daysBetweenIso, nudgeIsoDate, isValidIsoDate, formatCalendarDate } from '../../lib/date';
   import { currencySymbol, defaultDisplayDecimals, formatAmountDisplay } from '../../lib/decimal';
 
   const DEFAULT_VISIBLE_ITEMS = 5;
@@ -39,7 +40,7 @@
 
   function formatValued(v: ValuedTotalDto): string {
     if (v.amount === null || v.status === 'unvalued') {
-      return 'Unvalued';
+      return t('Unvalued');
     }
     const sym = currencySymbol(v.displayCurrency);
     const dec = defaultDisplayDecimals(v.displayCurrency);
@@ -58,18 +59,14 @@
   }
 
   function formatShortDate(iso: IsoDate): string {
-    const parts = iso.split('-');
-    const monthIdx = Number(parts[1]) - 1;
-    const day = Number(parts[2]);
-    const monthName = SHORT_MONTHS[monthIdx];
-    if (!monthName || !Number.isInteger(day)) return iso;
-    return `${monthName} ${String(day).padStart(2, '0')}`;
+    if (!isValidIsoDate(iso)) return iso;
+    return formatCalendarDate(new Date(iso + 'T00:00:00Z'), 'shortDate');
   }
 
   function formatCountdown(days: number): string {
-    if (days <= 0) return 'Today';
-    if (days === 1) return 'Tomorrow';
-    return `in ${days}d`;
+    if (days <= 0) return t('Today');
+    if (days === 1) return t('Tomorrow');
+    return t('in {0}d', days);
   }
 
   function shortAccountLabel(account: string): string {
@@ -91,9 +88,9 @@
   function kindBadgeLabel(kind: UpcomingExpenseItemDto['kind']): string | null {
     switch (kind) {
       case 'installment':
-        return 'inst';
+        return t('inst');
       case 'recurring':
-        return 'rep';
+        return t('rep');
       case 'scheduled':
         return null;
     }
@@ -149,7 +146,7 @@
 
     <div class="flex items-center justify-between gap-2 pr-6">
       <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
-        UPCOMING EXPENSES
+        {t('UPCOMING EXPENSES')}
       </span>
       <button
         type="button"
@@ -157,14 +154,14 @@
         onclick={onOpenRunway}
         class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
       >
-        Runway →
+        {t('Runway →')}
       </button>
     </div>
 
     <div class="mt-1.5 mb-2 border-b border-dashed border-border pb-2">
       <div class="flex items-baseline justify-between gap-2">
         <span class="num text-caption text-ink-muted">
-          6M · {totalCount === 0 ? 'Clear' : `${totalCount} due`}
+          {t('6M · {0}', totalCount === 0 ? t('No payments due') : t('{0} due', totalCount))}
         </span>
         <div class="flex items-baseline gap-1.5">
           {#if totalStamp}
@@ -196,7 +193,7 @@
           data-testid="upcoming-missing-fx"
           class="num mt-1 text-caption font-bold text-negative"
         >
-          Excluding unpriced: {total.missingCurrencies.join(', ')}
+          {t('Excluding unpriced: {0}', total.missingCurrencies.join(', '))}
         </div>
       {/if}
     </div>
@@ -204,7 +201,7 @@
     {#if visibleItems.length === 0}
       <div class="py-2 text-note leading-[1.5]" data-testid="upcoming-expenses-empty">
         <p class="m-0 text-ink-secondary">
-          No scheduled expenses after <span class="num">{asOfDate}</span>.
+          {t('No scheduled expenses after {0}.', asOfDate)}
         </p>
         <button
           type="button"
@@ -213,7 +210,7 @@
           onclick={() => onScheduleNew(nudgeIsoDate(asOfDate, 1))}
           class="mt-2 inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border bg-paper px-2 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-45"
         >
-          <span>+ Schedule expense</span>
+          <span>{t('+ Schedule expense')}</span>
         </button>
       </div>
     {:else}
@@ -276,18 +273,18 @@
               onclick={() => (expanded = !expanded)}
               class="num font-bold text-ink-secondary hover:text-ink hover:underline"
             >
-              {expanded ? 'Show fewer' : `+${hiddenLoadedCount} more`}
+              {expanded ? t('Show fewer') : t('+{0} more', hiddenLoadedCount)}
             </button>
           {:else}
             <span class="num text-ink-muted" data-testid="upcoming-loaded-summary">
-              {items.length} of {totalCount}
+              {t('{0} of {1}', items.length, totalCount)}
             </span>
           {/if}
           {#if remainingBeyondLoaded > 0}
             <div class="flex items-center gap-1.5">
               {#if expanded}
                 <span class="num text-ink-muted" data-testid="upcoming-loaded-summary">
-                  {items.length} of {totalCount}
+                  {t('{0} of {1}', items.length, totalCount)}
                 </span>
                 <span class="text-ink-muted" aria-hidden="true">·</span>
               {/if}
@@ -297,7 +294,7 @@
                 onclick={onOpenRunway}
                 class="num font-bold text-ink-secondary hover:text-ink hover:underline"
               >
-                Monthly runway →
+                {t('Monthly runway →')}
               </button>
             </div>
           {/if}

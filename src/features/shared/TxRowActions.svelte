@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { TransactionDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { ledger } from '../../state/ledger.svelte';
@@ -22,8 +23,8 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-  aria-label="Edit transaction"
-  title="Edit transaction (Enter / E)"
+  aria-label={t('Edit transaction')}
+  title={t('Edit transaction (Enter / E)')}
 >
   <Icon name="edit" size={iconSize} />
 </button>
@@ -35,8 +36,8 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-40"
-  aria-label="Duplicate transaction"
-  title="Duplicate transaction (D)"
+  aria-label={t('Duplicate transaction')}
+  title={t('Duplicate transaction (D)')}
 >
   <Icon name="copy" size={iconSize} />
 </button>
@@ -49,8 +50,8 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-accent disabled:opacity-40"
-  aria-label="Refund / Installment / Repeat"
-  title="Refund / Installment / Repeat (R)"
+  aria-label={t('Refund / Installment / Repeat')}
+  title={t('Refund / Installment / Repeat (R)')}
 >
   <Icon name="split" size={iconSize} />
 </button>
@@ -62,8 +63,8 @@
   }}
   disabled={ledger.isMutationsLocked}
   class="rounded-[2px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-negative disabled:opacity-40"
-  aria-label="Delete transaction"
-  title="Delete transaction"
+  aria-label={t('Delete transaction')}
+  title={t('Delete transaction')}
 >
   <Icon name="trash" size={iconSize} />
 </button>

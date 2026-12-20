@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n/index.svelte';
 import type {
   BudgetEnvelopeEvaluationDto,
   BudgetOverviewDto,
@@ -139,7 +140,7 @@ export async function paymentBalance(
       offset,
       limit: 200,
     });
-    if (page.snapshotVersion !== overview.snapshotVersion) throw Error('Refresh payments');
+    if (page.snapshotVersion !== overview.snapshotVersion) throw Error(t('Refresh payments'));
     for (const row of page.items) {
       const after = balance;
       if (row.conflict) return null;

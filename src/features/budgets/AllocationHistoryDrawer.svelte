@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type {
     BudgetAllocationDto,
     BudgetAllocationFilterDto,
@@ -147,21 +148,21 @@
 {#if open}
   <aside
     data-testid="allocation-history-drawer"
-    aria-label="Allocation history"
+    aria-label={t('Allocation history')}
     class="flex w-full shrink-0 flex-col border-t border-border bg-slip lg:w-[356px] lg:border-t-0 lg:border-l"
   >
     <div
       class="flex items-center justify-between gap-2 border-b border-dashed border-border bg-paper px-3.5 py-2.5"
     >
       <div class="min-w-0">
-        <div class="ink-display truncate text-section text-ink">Allocation Ledger</div>
+        <div class="ink-display truncate text-section text-ink">{t('Allocation Ledger')}</div>
         <div class="num truncate text-caption text-ink-muted">
           {#if filterEnvelope}
-            Envelope: {filterEnvelope.name}
+            {t('Envelope: {0}', filterEnvelope.name)}
           {:else if allScopes}
-            All Scopes
+            {t('All Scopes')}
           {:else}
-            Scope: {selectedProject ?? 'General'}
+            {t('Scope: {0}', selectedProject ?? t('General'))}
           {/if}
           {#if selectedCurrency && !filterEnvelope}
             · {selectedCurrency}
@@ -176,7 +177,7 @@
             onclick={onClearEnvelopeFilter}
             class="rounded-[1.5px] border border-border bg-slip px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:text-ink"
           >
-            Scope All
+            {t('Scope All')}
           </button>
         {:else}
           <button
@@ -186,14 +187,14 @@
               ? 'border-accent bg-accent-soft text-accent'
               : 'border-border bg-slip text-ink-secondary hover:text-ink'}"
           >
-            {allScopes ? 'All Scopes' : 'This Scope'}
+            {allScopes ? t('All Scopes') : t('This Scope')}
           </button>
         {/if}
 
         <button
           type="button"
           onclick={onClose}
-          aria-label="Close allocation history"
+          aria-label={t('Close allocation history')}
           class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
         >
           <Icon name="x" size={13.5} />
@@ -210,14 +211,14 @@
         >
           <strong
             >{row.date} · {row.part.kind === 'refund'
-              ? 'Refund'
+              ? t('Refund')
               : row.part.settled
-                ? 'Settlement'
-                : 'Attribution'}</strong
+                ? t('Settlement')
+                : t('Attribution')}</strong
           >
           <div class="num">
             {row.part.paidAmount}
-            {row.part.paidCurrency} → {row.part.targetAmount ?? 'Pending'}
+            {row.part.paidCurrency} → {row.part.targetAmount ?? t('Pending')}
             {row.part.targetCurrency}
           </div>
         </button>
@@ -227,11 +228,13 @@
           type="button"
           disabled={fetchingHistory}
           class="mb-2 text-note underline"
-          onclick={() => void loadPayments(payments.length)}>Load more confirmations</button
+          onclick={() => void loadPayments(payments.length)}>{t('Load more confirmations')}</button
         >
       {/if}
       {#if loading && allocations.length === 0}
-        <div class="py-8 text-center text-compact text-ink-muted">Loading allocations...</div>
+        <div class="py-8 text-center text-compact text-ink-muted">
+          {t('Loading allocations...')}
+        </div>
       {:else if error}
         <div
           class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft p-2.5 text-note text-negative"
@@ -240,7 +243,7 @@
         </div>
       {:else if allocations.length === 0}
         <div class="py-8 text-center text-compact text-ink-muted">
-          No dated allocations match this view.
+          {t('No dated allocations match this view.')}
         </div>
       {:else}
         <div class="space-y-2">
@@ -263,13 +266,13 @@
                 <span
                   class={alloc.fromEnvelope === null ? 'text-ink-secondary' : 'font-bold text-ink'}
                 >
-                  {alloc.fromEnvelopeName ?? 'Ready to Assign'}
+                  {alloc.fromEnvelopeName ?? t('Ready to Assign')}
                 </span>
                 <span class="text-ink-muted">→</span>
                 <span
                   class={alloc.toEnvelope === null ? 'text-ink-secondary' : 'font-bold text-ink'}
                 >
-                  {alloc.toEnvelopeName ?? 'Ready to Assign'}
+                  {alloc.toEnvelopeName ?? t('Ready to Assign')}
                 </span>
               </div>
 
@@ -287,7 +290,7 @@
                   onclick={() => onEditAllocation(alloc)}
                   class="rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
                 >
-                  Edit
+                  {t('Edit')}
                 </button>
                 <button
                   type="button"
@@ -296,7 +299,7 @@
                   onclick={() => void handleDelete(alloc.id)}
                   class="rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-caption font-bold text-ink-muted hover:border-negative hover:text-negative disabled:opacity-40"
                 >
-                  Delete
+                  {t('Delete')}
                 </button>
               </div>
             </div>

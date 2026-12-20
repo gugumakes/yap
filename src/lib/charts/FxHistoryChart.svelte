@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { scaleLinear } from 'd3-scale';
   import { line } from 'd3-shape';
   import type { FxHistoryDto } from '../../api/types';
@@ -115,7 +116,7 @@
 
   {#if !geom}
     <div class="py-4 text-center text-note text-ink-muted">
-      No local FX quotes on or before {history.asOfDate}.
+      {t('No local FX quotes on or before {0}.', history.asOfDate)}
     </div>
   {:else}
     <svg
@@ -123,7 +124,7 @@
       class="w-full overflow-visible"
       style="height: {geom.H}px;"
       role="group"
-      aria-label="{history.baseCurrency} to {history.displayCurrency} FX rate history"
+      aria-label={t('{0} to {1} FX rate history', history.baseCurrency, history.displayCurrency)}
       onmouseleave={() => (hoveredIdx = null)}
     >
       {#each geom.grids as g (g.idx)}
@@ -238,8 +239,8 @@
       primaryText="{hoveredPoint?.rate ?? ''} {history.displayCurrency}"
       primaryTone={hoveredPoint?.isStale ? 'warning' : 'accent'}
       footerNote={hoveredPoint?.isStale
-        ? 'STALE QUOTE (exceeds workspace threshold)'
-        : 'Local prices/*.toml'}
+        ? t('STALE QUOTE (exceeds workspace threshold)')
+        : t('Local prices/*.toml')}
     />
   {/if}
 </div>

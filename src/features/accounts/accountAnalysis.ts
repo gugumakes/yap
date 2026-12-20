@@ -1,3 +1,4 @@
+import { currentLocale } from '../../lib/i18n/index.svelte';
 import type {
   AccountRootType,
   AccountTreeNodeDto,
@@ -373,7 +374,7 @@ export function computeAccountPeriodMetrics(
         ) {
           continue;
         }
-        const label = p.payee?.trim() || row.transaction.memo.trim() || '(Unattributed)';
+        const label = p.payee?.trim() || row.transaction.memo.trim();
         const raw = parsePostingAmount(p.amount)?.sum ?? ZERO_DECIMAL;
         const val = applyAccountSign(raw, rootType, showRawSign);
         if (!isPositiveExact(val)) continue;
@@ -503,7 +504,7 @@ export function computeAccountPeriodMetrics(
       : 0;
   const monthlyAvgFormatted =
     monthlyBars.length > 0
-      ? monthlyAvg.toLocaleString('en-US', {
+      ? monthlyAvg.toLocaleString(currentLocale(), {
           minimumFractionDigits: primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
           maximumFractionDigits: primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
         })

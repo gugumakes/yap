@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { tick } from 'svelte';
   import FloatingListbox from '../../lib/components/FloatingListbox.svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -31,7 +32,7 @@
   let query = $state<string | null>(null);
   const selected = $derived(value ? items.find((item) => item.value === value) : undefined);
   const label = $derived(
-    selected?.label ?? selected?.value ?? (value ? `${value} (no matches)` : ''),
+    selected?.label ?? selected?.value ?? (value ? t('{0} (no matches)', value) : ''),
   );
   const entries = $derived.by(() => {
     if (query === null) return [];

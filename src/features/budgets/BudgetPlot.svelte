@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, currentLocale } from '../../lib/i18n/index.svelte';
   import { daysBetweenIso, nudgeIsoDate, todayIso } from '../../lib/date';
   import { subWireDecimals as sub } from '../../lib/decimal';
   import { type Point, fmt, stamp } from './budgetSeries';
@@ -32,13 +33,15 @@
     compact ? 'var(--spent-ink)' : 'var(--text-muted)',
   ]);
   const labels = $derived(
-    compact ? ['Funds', 'Reserved', 'Outflow'] : ['Spent', 'Assigned', 'Target'],
+    compact ? [t('Funds'), t('Reserved'), t('Outflow')] : [t('Spent'), t('Assigned'), t('Target')],
   );
   const keys = [0, 1, 2] as const;
-  const compactNumber = new Intl.NumberFormat('en-US', {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-  });
+  const compactNumber = $derived(
+    new Intl.NumberFormat(currentLocale(), {
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    }),
+  );
   const axis = $derived.by(() => {
     let min = 0,
       max = 0;
@@ -58,7 +61,9 @@
       const label =
         Math.abs(value) >= 1e4
           ? compactNumber.format(value).toLowerCase()
-          : Number(value.toPrecision(6)).toLocaleString('en-US', { maximumSignificantDigits: 6 });
+          : Number(value.toPrecision(6)).toLocaleString(currentLocale(), {
+              maximumSignificantDigits: 6,
+            });
       return { value, label };
     });
     return {
@@ -120,7 +125,7 @@
       keys.map((i) => labels[i] + ' ' + amount(i)).join(' · ') +
       (opening === null
         ? ''
-        : ' · Opening ' + fmt(opening, currency) + ' · Inflow ' + fmt(inflow, currency)),
+        : t(' · Opening {0} · Inflow {1}', fmt(opening, currency), fmt(inflow, currency))),
   );
   function pointAt(e: PointerEvent) {
     const u = e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left;
@@ -168,10 +173,11 @@
   aria-valuenow={daysBetweenIso(start, current)}
   aria-valuetext={info}
   tabindex="0"
-  aria-label={currency +
-    ' cumulative ' +
-    (compact ? 'cash flow' : 'envelope amounts') +
-    '. Use arrow keys to inspect changes.'}
+  aria-label={t(
+    '{0} cumulative {1}. Use arrow keys to inspect changes.',
+    currency,
+    compact ? t('cash flow') : t('envelope amounts'),
+  )}
   onpointermove={pointAt}
   onpointerdown={pointAt}
   onpointerleave={() => (highlight = null)}
@@ -250,7 +256,7 @@
           x={Math.max(60, Math.min(width - 60, x(asOf)))}
           y={compact ? 13 : top - 15}
           text-anchor="middle"
-          class="strong">{asOf === todayIso() ? 'Today' : 'As of'} · {stamp(asOf)}</text
+          class="strong">{asOf === todayIso() ? t('Today') : t('As of')} · {stamp(asOf)}</text
         >
       {/if}
       {#if current !== cursor}
@@ -283,8 +289,8 @@
       >
         {stamp(current, true)}
         {#if compact && opening !== null}
-          <div>Opening <b>{fmt(opening, currency)}</b></div>
-          <div>Inflow <b>{fmt(inflow, currency)}</b></div>
+          <div>{t('Opening')} <b>{fmt(opening, currency)}</b></div>
+          <div>{t('Inflow')} <b>{fmt(inflow, currency)}</b></div>
         {:else if !compact}
           {#each keys as k}
             <div style:color={colors[k]}>{labels[k]} <b>{fmt(picked.values[k], currency)}</b></div>

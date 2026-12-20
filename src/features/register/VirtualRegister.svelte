@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
   import { tick, untrack } from 'svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -46,11 +47,11 @@
   const REGISTER_CHUNK_SIZE = 200;
   const BUSY_DAY_AUTO_FETCH_CUTOFF = 150;
 
-  const DENSITY_OPTIONS: readonly { id: DayColumnDensity; label: string }[] = [
-    { id: 'compact', label: 'Compact' },
-    { id: 'standard', label: 'Standard' },
-    { id: 'wide', label: 'Wide' },
-  ];
+  const DENSITY_OPTIONS: readonly { id: DayColumnDensity; label: string }[] = $derived([
+    { id: 'compact', label: t('Compact') },
+    { id: 'standard', label: t('Standard') },
+    { id: 'wide', label: t('Wide') },
+  ]);
 
   function loadInitialDensity(): DayColumnDensity {
     if (typeof window === 'undefined') return 'standard';
@@ -684,16 +685,16 @@
       <span class="num font-bold text-ink">
         {#if isBooksMode && ledger.archiveIndex}
           {ledger.archiveIndex.totalCount}
-          {ledger.archiveIndex.totalCount === 1 ? 'entry' : 'entries'}
+          {ledger.archiveIndex.totalCount === 1 ? t('entry') : t('entries')}
         {:else}
           {ledger.registerTotalCount}
-          {ledger.registerTotalCount === 1 ? 'entry' : 'entries'}
+          {ledger.registerTotalCount === 1 ? t('entry') : t('entries')}
         {/if}
       </span>
       {#if isBooksMode && ledger.activeArchiveYearMonths.length > 0}
         <span class="num text-caption uppercase tracking-[0.05em] text-ink-muted">
           · {ledger.activeArchiveYearMonths.length}
-          {ledger.activeArchiveYearMonths.length === 1 ? 'book' : 'books'}
+          {ledger.activeArchiveYearMonths.length === 1 ? t('book') : t('books')}
         </span>
       {/if}
       {#if ledger.filter.accountPrefix}
@@ -701,22 +702,22 @@
           type="button"
           onclick={() => void ledger.openAccountView(ledger.filter.accountPrefix!)}
           class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink hover:border-border-strong"
-          title="Open Single Account statement with running balance"
+          title={t('Open Single Account statement with running balance')}
         >
-          <span>Statement view</span>
+          <span>{t('Statement view')}</span>
         </button>
       {/if}
       {#if isBooksMode && ledger.archiveYearsForPager.length > 0}
         <div
           class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
           role="group"
-          aria-label="Archive year"
+          aria-label={t('Archive year')}
           data-testid="register-year-pager"
         >
           <span
             class="select-none border-r border-border bg-surface-subtle px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
           >
-            Year
+            {t('Year')}
           </span>
           {#each ledger.archiveYearsForPager as year (year)}
             {@const isDraftYear = !(ledger.archiveIndex?.years ?? []).includes(year)}
@@ -752,21 +753,21 @@
             disabled={ledger.registerPage <= 0}
             onclick={() => goToPage(ledger.registerPage - 1)}
             class="rounded-[1.5px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-35"
-            aria-label="Previous page"
-            title="Previous page ({REGISTER_VIEW_PAGE_SIZE} entries/page)"
+            aria-label={t('Previous page')}
+            title={t('Previous page ({0} entries/page)', REGISTER_VIEW_PAGE_SIZE)}
           >
             <Icon name="chevron-left" size={12} />
           </button>
           <span class="num px-1 font-bold text-ink">
-            Page {ledger.registerPage + 1} / {ledger.registerTotalPages}
+            {t('Page {0} / {1}', ledger.registerPage + 1, ledger.registerTotalPages)}
           </span>
           <button
             type="button"
             disabled={ledger.registerPage >= ledger.registerTotalPages - 1}
             onclick={() => goToPage(ledger.registerPage + 1)}
             class="rounded-[1.5px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-35"
-            aria-label="Next page"
-            title="Next page ({REGISTER_VIEW_PAGE_SIZE} entries/page)"
+            aria-label={t('Next page')}
+            title={t('Next page ({0} entries/page)', REGISTER_VIEW_PAGE_SIZE)}
           >
             <Icon name="chevron-right" size={12} />
           </button>
@@ -778,17 +779,17 @@
           data-testid="auto-flatten-pill"
           onclick={() => ledger.overrideAutoFlattenToBooks()}
           class="inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft/65 px-2 py-0.5 text-caption font-bold text-accent hover:border-accent"
-          title="Filtered results auto-expanded into day columns. Click to view monthly books."
+          title={t('Filtered results auto-expanded into day columns. Click to view monthly books.')}
         >
-          <span>Auto-expanded</span>
+          <span>{t('Auto-expanded')}</span>
           <span class="opacity-60">·</span>
-          <span class="underline decoration-dotted underline-offset-2">View books</span>
+          <span class="underline decoration-dotted underline-offset-2">{t('View books')}</span>
         </button>
       {/if}
       {#if ownerEmojiEntries.length > 0}
         <div
           class="hidden items-center gap-2.5 text-note text-ink-secondary xl:inline-flex"
-          title="Configured in workspace.toml [owner_emojis]"
+          title={t('Configured in workspace.toml [owner_emojis]')}
         >
           {#each ownerEmojiEntries as [owner, emoji] (owner)}
             <span class="inline-flex items-center gap-1">
@@ -805,7 +806,7 @@
       <div
         class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
-        aria-label="Register view mode"
+        aria-label={t('Register view mode')}
         data-testid="register-view-mode-toggle"
       >
         <button
@@ -813,24 +814,24 @@
           onclick={() => ledger.setRegisterViewPref('books')}
           aria-pressed={isBooksMode}
           data-view-mode="books"
-          title="Monthly bound ledgers with yearly pagination"
+          title={t('Monthly bound ledgers with yearly pagination')}
           class="border-r border-border px-2 py-0.5 text-note {isBooksMode
             ? 'bg-ink font-bold text-slip'
             : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
         >
-          Books
+          {t('Books')}
         </button>
         <button
           type="button"
           onclick={() => ledger.setRegisterViewPref('days')}
           aria-pressed={!isBooksMode}
           data-view-mode="days"
-          title="Continuous horizontal day columns"
+          title={t('Continuous horizontal day columns')}
           class="px-2 py-0.5 text-note {!isBooksMode
             ? 'bg-ink font-bold text-slip'
             : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
         >
-          Days
+          {t('Days')}
         </button>
       </div>
 
@@ -839,22 +840,22 @@
         type="button"
         onclick={() => void ledger.toggleSortDirection()}
         class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
-        title="Toggle chronological sort order"
+        title={t('Toggle chronological sort order')}
       >
         <Icon name={ledger.sortDirection === 'desc' ? 'sort-desc' : 'sort-asc'} size={12} />
-        <span>{ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest'}</span>
+        <span>{ledger.sortDirection === 'desc' ? t('Newest') : t('Oldest')}</span>
       </button>
 
       <!-- Day column width selector -->
       <div
         class="inline-flex items-center overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
-        aria-label="Day column width"
+        aria-label={t('Day column width')}
       >
         <span
           class="select-none border-r border-border bg-surface-subtle px-1.5 py-0.5 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
-          Folio
+          {t('Folio')}
         </span>
         {#each DENSITY_OPTIONS as opt (opt.id)}
           <button
@@ -877,7 +878,7 @@
           bind:checked={showAutoTrading}
           class="h-3 w-3 rounded-[1.5px] border-border accent-exchange"
         />
-        <span>Show auto <span class="num">Equity:Trading:*</span> legs</span>
+        <span>{t('Show auto')} <span class="num">Equity:Trading:*</span> {t('legs')}</span>
       </label>
     </div>
   </div>
@@ -887,7 +888,7 @@
       data-testid="pending-paste-slot"
       class="flex items-center justify-between gap-2 rounded-[2px] border border-dashed border-accent/70 bg-accent-soft/65 px-2.5 py-2 text-note font-bold text-accent select-none"
     >
-      <span>⇢ Pending paste slot</span>
+      <span>{t('⇢ Pending paste slot')}</span>
       <span class="num text-caption uppercase tracking-[0.06em]">NO.80 PRESS</span>
     </div>
   {/snippet}
@@ -935,9 +936,9 @@
           >
             <Icon name="filter" size={20} />
           </div>
-          <div class="ink-display text-amount text-ink">No matching register entries</div>
+          <div class="ink-display text-amount text-ink">{t('No matching register entries')}</div>
           <p class="max-w-xs text-body text-ink-muted">
-            Adjust your active filters or press New to type a transaction slip.
+            {t('Adjust your active filters or press New to type a transaction slip.')}
           </p>
           {#if ledger.hasActiveFilter}
             <button
@@ -945,7 +946,7 @@
               onclick={() => void ledger.resetFilter()}
               class="mt-1 rounded-[1.5px] border border-border-strong bg-slip px-3 py-1 text-compact font-bold text-accent hover:bg-surface-hover"
             >
-              Clear all filters
+              {t('Clear all filters')}
             </button>
           {/if}
         </div>
@@ -954,7 +955,7 @@
           class="relative h-full"
           style="width: {Math.max(0, totalSize - DAY_COLUMN_GAP_PX)}px;"
           role="listbox"
-          aria-label="Transaction Register"
+          aria-label={t('Transaction Register')}
         >
           {#each virtualItems as vItem (vItem.key)}
             {@const item = horizontalItems[vItem.index]}
@@ -978,10 +979,11 @@
                         onclick={() => loadChunkAt(item.startIndex)}
                         class="pointer-events-auto num rounded-[1.5px] border border-border-strong bg-slip px-2.5 py-1 text-note font-bold text-ink shadow-sm hover:border-accent hover:text-accent"
                       >
-                        Load next entries ({item.startIndex + 1}–{Math.min(
-                          item.endIndex + 1,
-                          item.startIndex + REGISTER_CHUNK_SIZE,
-                        )})
+                        {t(
+                          'Load next entries ({0}–{1})',
+                          item.startIndex + 1,
+                          Math.min(item.endIndex + 1, item.startIndex + REGISTER_CHUNK_SIZE),
+                        )}
                       </button>
                     </div>
                   {/if}
@@ -1000,7 +1002,7 @@
                     <Icon name="alert-octagon" size={18} />
                   </div>
                   <div class="ink-display text-amount text-ink">
-                    Failed to open {item.yearMonth} ledger
+                    {t('Failed to open {0} ledger', item.yearMonth)}
                   </div>
                   <p class="num text-note leading-[1.45] text-negative">
                     {item.message}
@@ -1012,7 +1014,7 @@
                       onclick={() => void ledger.reloadOpenArchiveMonth()}
                       class="rounded-[1.5px] border border-border-strong bg-slip px-3 py-1 text-note font-bold text-ink hover:bg-surface-hover"
                     >
-                      Retry
+                      {t('Retry')}
                     </button>
                     <button
                       type="button"
@@ -1020,7 +1022,7 @@
                       onclick={() => ledger.closeArchiveMonth()}
                       class="rounded-[1.5px] border border-border bg-paper px-3 py-1 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
                     >
-                      Fold book
+                      {t('Fold book')}
                     </button>
                   </div>
                 </section>
@@ -1047,8 +1049,16 @@
                   }}
                   style="width: {spineWidthPx}px;"
                   title={item.isDraftVolume
-                    ? `Draft volume ${item.yearMonth} (will be created on save)`
-                    : `Open ${formatMonthFull(item.bucket.month)} ${item.bucket.year} ledger (${totalEntries} ${totalEntries === 1 ? 'entry' : 'entries'}, ${item.bucket.dayCount} ${item.bucket.dayCount === 1 ? 'day' : 'days'})`}
+                    ? t('Draft volume {0} (will be created on save)', item.yearMonth)
+                    : t(
+                        'Open {0} {1} ledger ({2} {3}, {4} {5})',
+                        formatMonthFull(item.bucket.month),
+                        item.bucket.year,
+                        totalEntries,
+                        totalEntries === 1 ? t('entry') : t('entries'),
+                        item.bucket.dayCount,
+                        item.bucket.dayCount === 1 ? t('day') : t('days'),
+                      )}
                   class="book-spine-btn group relative flex h-full cursor-pointer items-stretch overflow-visible rounded-[3px] text-left focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default {isSpineJustLanded
                     ? 'animate-spine-pulse'
                     : ''}"
@@ -1104,7 +1114,7 @@
                       <div
                         class="num mt-1.5 rounded-[1.5px] border border-dashed border-accent bg-accent-soft px-1 py-[1px] text-center text-stamp font-bold uppercase tracking-[0.08em] text-accent"
                       >
-                        {item.isDraftVolume ? 'NEW VOL' : 'TARGET'}
+                        {item.isDraftVolume ? t('NEW VOL') : t('TARGET')}
                       </div>
                     {/if}
 
@@ -1117,8 +1127,8 @@
                         style="writing-mode: vertical-rl;"
                       >
                         {item.isDraftVolume
-                          ? 'DRAFT LEDGER'
-                          : `${formatMonthFull(item.bucket.month).toUpperCase()} FOLIO`}
+                          ? t('DRAFT LEDGER')
+                          : t('{0} FOLIO', formatMonthFull(item.bucket.month).toUpperCase())}
                       </span>
                     </div>
 
@@ -1129,13 +1139,16 @@
                           {#if item.bucket.pendingCount > 0}
                             <span
                               class="h-[6px] w-[6px] rounded-[1px] bg-warning"
-                              title="{item.bucket.pendingCount} pending"
+                              title={t('{0} pending', item.bucket.pendingCount)}
                             ></span>
                           {/if}
                           {#if item.bucket.failedAssertionCount > 0}
                             <span
                               class="h-[6px] w-[6px] rounded-[1px] bg-negative"
-                              title="{item.bucket.failedAssertionCount} EOD balance mismatch"
+                              title={t(
+                                '{0} EOD balance mismatch',
+                                item.bucket.failedAssertionCount,
+                              )}
                             ></span>
                           {/if}
                         </div>
@@ -1148,7 +1161,7 @@
                         {item.isDraftVolume ? '0 tx' : `${totalEntries}`}
                       </span>
                       <span class="num text-stamp uppercase tracking-[0.06em] text-ink-muted">
-                        {item.isDraftVolume ? 'empty' : `${item.bucket.dayCount}d`}
+                        {item.isDraftVolume ? t('empty') : t('{0}d', item.bucket.dayCount)}
                       </span>
                     </div>
 
@@ -1179,7 +1192,7 @@
                   data-month-divider={item.yearMonth}
                   class="flex h-full flex-col items-center justify-between rounded-[3px] border border-dashed border-border-strong bg-paper/80 py-3 select-none"
                   style="width: {MONTH_DIVIDER_WIDTH_PX}px;"
-                  aria-label="Month divider {item.label}"
+                  aria-label={t('Month divider {0}', item.label)}
                 >
                   <span class="h-1.5 w-1.5 rounded-[1px] bg-border-strong"></span>
                   <span
@@ -1218,7 +1231,7 @@
                     <span
                       class="num rounded-[1.5px] border border-dashed border-accent/60 bg-slip px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-accent"
                     >
-                      Draft Folio
+                      {t('Draft Folio')}
                     </span>
                   </header>
 
@@ -1227,7 +1240,7 @@
                     class="day-col-scroll paper-ruled ledger-spine flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto py-2.5 pr-2.5"
                   >
                     <div class="px-1 text-note text-ink-muted">
-                      No entries recorded on {item.date} yet.
+                      {t('No entries recorded on {0} yet.', item.date)}
                     </div>
                     {@render pendingPasteSlot()}
                   </div>
@@ -1288,13 +1301,13 @@
                       <span>
                         {#if item.txCount > 0}
                           {item.txCount}{hasUnloadedContinuation ? '+' : ''}
-                          {item.txCount === 1 && !hasUnloadedContinuation ? 'tx' : 'txs'}
+                          {item.txCount === 1 && !hasUnloadedContinuation ? t('tx') : t('txs')}
                         {/if}
                         {#if item.txCount > 0 && item.balanceCount > 0}
                           ·
                         {/if}
                         {#if item.balanceCount > 0}
-                          {item.balanceCount} {item.balanceCount === 1 ? 'bal' : 'bals'}
+                          {item.balanceCount} {item.balanceCount === 1 ? t('bal') : t('bals')}
                         {/if}
                       </span>
                       <span class="font-bold text-ink-secondary">
@@ -1365,7 +1378,7 @@
                                         name={bal.passed ? 'check-circle' : 'alert-octagon'}
                                         size={10.5}
                                       />
-                                      {bal.passed ? 'EOD PASS' : 'EOD MISMATCH'}
+                                      {bal.passed ? t('EOD PASS') : t('EOD MISMATCH')}
                                     </span>
                                     <OwnerBadge info={accInfo} size="sm" emptyPlaceholder="none" />
                                     <button
@@ -1374,7 +1387,7 @@
                                         e.stopPropagation();
                                         void ledger.openAccountView(bal.account);
                                       }}
-                                      title="Open Single Account view: {bal.account}"
+                                      title={t('Open Single Account view: {0}', bal.account)}
                                       class="truncate font-bold text-ink hover:text-accent"
                                     >
                                       {accInfo.owner ? accInfo.shortName : bal.account}
@@ -1399,11 +1412,11 @@
                                           e.stopPropagation();
                                           void ledger.removeBalanceAssertion(bal.id);
                                         }}
-                                        aria-label="Delete balance assertion"
+                                        aria-label={t('Delete balance assertion')}
                                         class="rounded-[1.5px] p-0.5 text-ink-muted opacity-0 hover:bg-slip hover:text-negative group-hover:opacity-100 {isSelected
                                           ? 'opacity-100'
                                           : ''}"
-                                        title="Delete balance assertion"
+                                        title={t('Delete balance assertion')}
                                       >
                                         <Icon name="trash" size={11.5} />
                                       </button>
@@ -1413,10 +1426,11 @@
 
                                 {#if !bal.passed}
                                   <div class="num text-right text-note font-bold text-negative">
-                                    actual {formatAmountDisplay(bal.actual)} (Δ {formatAmountDisplay(
-                                      bal.difference,
-                                      { showPlus: true },
-                                    )})
+                                    {t(
+                                      'actual {0} (Δ {1})',
+                                      formatAmountDisplay(bal.actual),
+                                      formatAmountDisplay(bal.difference, { showPlus: true }),
+                                    )}
                                   </div>
                                 {/if}
                               </div>
@@ -1459,12 +1473,12 @@
                                     <span
                                       class="num text-caption font-bold uppercase tracking-[0.08em]"
                                     >
-                                      Detached for Editing
+                                      {t('Detached for Editing')}
                                     </span>
-                                    <span class="num text-caption">id {tx.id}</span>
+                                    <span class="num text-caption">{t('id {0}', tx.id)}</span>
                                   </div>
                                   <div class="ink-display truncate text-lead text-ink/75">
-                                    {tx.memo || 'Editing in NO.80 PRESS →'}
+                                    {tx.memo || t('Editing in NO.80 PRESS →')}
                                   </div>
                                 </div>
                               {:else}
@@ -1500,9 +1514,9 @@
                                         {#if tx.status === 'pending'}
                                           <span
                                             class="num inline-flex shrink-0 items-center rounded-[1.5px] border border-dashed border-warning/55 bg-warning-soft px-1 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-warning"
-                                            title="Pending"
+                                            title={t('Pending')}
                                           >
-                                            Pending
+                                            {t('Pending')}
                                           </span>
                                         {/if}
 
@@ -1511,7 +1525,7 @@
                                             class="num inline-flex shrink-0 items-center gap-0.5 rounded-[1.5px] border border-dashed border-exchange/55 bg-exchange-soft px-1 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-exchange"
                                           >
                                             <Icon name="arrows-exchange" size={9.5} />
-                                            FX
+                                            {t('FX')}
                                           </span>
                                         {/if}
 
@@ -1527,9 +1541,11 @@
                                         {#if hiddenAutoCount > 0}
                                           <span
                                             class="num shrink-0 rounded-[1.5px] border border-dashed border-exchange/40 bg-exchange-soft px-1 py-[1px] text-caption font-bold text-exchange"
-                                            title="Symmetric auto-generated Equity:Trading legs ensuring per-currency zero sum"
+                                            title={t(
+                                              'Symmetric auto-generated Equity:Trading legs ensuring per-currency zero sum',
+                                            )}
                                           >
-                                            +{hiddenAutoCount} trading
+                                            {t('+{0} trading', hiddenAutoCount)}
                                           </span>
                                         {/if}
                                       </div>
@@ -1590,7 +1606,7 @@
                                               e.stopPropagation();
                                               void ledger.openAccountView(p.account);
                                             }}
-                                            title="Open Single Account view: {p.account}"
+                                            title={t('Open Single Account view: {0}', p.account)}
                                             class="max-w-[56%] shrink truncate text-left leading-[1.4] hover:text-accent {isCompactDensity
                                               ? 'text-compact'
                                               : 'text-body'} {p.autoTrading
@@ -1682,7 +1698,7 @@
                                                   e.stopPropagation();
                                                   void ledger.setFilter({ payee: p.payee });
                                                 }}
-                                                title="Filter by payee: {p.payee}"
+                                                title={t('Filter by payee: {0}', p.payee)}
                                                 class="max-w-full truncate text-ink-secondary hover:text-accent"
                                               >
                                                 @{p.payee}
@@ -1699,7 +1715,7 @@
                                                     tagScope: 'posting',
                                                   });
                                                 }}
-                                                title="Posting-level Tag"
+                                                title={t('Posting-level Tag')}
                                                 class="num shrink-0 rounded-[1.5px] bg-surface-subtle px-1 text-caption text-ink-muted hover:text-ink"
                                               >
                                                 #{pTag}
@@ -1715,7 +1731,10 @@
                                             {#if hero.exprText}
                                               <span
                                                 class="num min-w-0 truncate text-caption text-warning"
-                                                title="Raw posting expression: {hero.exprText}"
+                                                title={t(
+                                                  'Raw posting expression: {0}',
+                                                  hero.exprText,
+                                                )}
                                               >
                                                 ({hero.exprText})
                                               </span>
@@ -1743,7 +1762,7 @@
                                               void ledger.setFilter({ tag, tagScope: 'effective' });
                                             }}
                                             class="num inline-flex shrink-0 items-center rounded-[1.5px] border border-border bg-paper px-1 py-[1px] text-caption text-ink-secondary hover:border-border-strong hover:text-ink"
-                                            title="Transaction-level Tag"
+                                            title={t('Transaction-level Tag')}
                                           >
                                             #{tag}
                                           </button>
@@ -1762,7 +1781,7 @@
                                               void ledger.setFilter({ project: tx.project });
                                             }}
                                             class="num inline-flex max-w-full items-center gap-1 truncate rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1.5 py-[1px] text-caption font-bold text-accent hover:border-accent"
-                                            title="Transaction-level Project: {tx.project}"
+                                            title={t('Transaction-level Project: {0}', tx.project)}
                                           >
                                             <span
                                               class="h-[4px] w-[4px] shrink-0 rounded-[1px] bg-accent"
@@ -1796,11 +1815,20 @@
                         >
                           {#if remainingLoadedInDay > 0}
                             <span>
-                              Show more ({slicedDay.renderedCount} / {slicedDay.totalLoadedCount}
-                              loaded{hasUnloadedContinuation ? '+' : ''})
+                              {t(
+                                'Show more ({0} / {1} loaded{2})',
+                                slicedDay.renderedCount,
+                                slicedDay.totalLoadedCount,
+                                hasUnloadedContinuation ? '+' : '',
+                              )}
                             </span>
                           {:else}
-                            <span>Load next entries ({scopeEnd - item.endIndex - 1} more)</span>
+                            <span
+                              >{t(
+                                'Load next entries ({0} more)',
+                                scopeEnd - item.endIndex - 1,
+                              )}</span
+                            >
                           {/if}
                         </button>
                       {/if}
@@ -1835,8 +1863,11 @@
                   data-testid="close-opened-book"
                   onclick={() => ledger.closeArchiveMonth()}
                   style="width: {OPENED_BOOK_COVER_WIDTH_PX}px;"
-                  title="Fold {formatMonthFull(openBookStickySpan.bucket.month)} {openBookStickySpan
-                    .bucket.year} book closed"
+                  title={t(
+                    'Fold {0} {1} book closed',
+                    formatMonthFull(openBookStickySpan.bucket.month),
+                    openBookStickySpan.bucket.year,
+                  )}
                   class="animate-book-spread book-open-cover group flex h-full cursor-pointer flex-col items-center justify-between rounded-l-[3px] rounded-r-[1.5px] border border-ink py-2.5 hover:opacity-92"
                 >
                   <div class="mx-1.5 h-[4px] w-[70%] border-y border-current/35"></div>
@@ -1860,7 +1891,7 @@
                       class="num text-stamp font-bold uppercase tracking-[0.14em] opacity-80 group-hover:opacity-100"
                       style="writing-mode: vertical-rl;"
                     >
-                      FOLD BOOK
+                      {t('FOLD BOOK')}
                     </span>
                     <Icon
                       name="chevron-left"
@@ -1872,7 +1903,7 @@
                   <div class="flex flex-col items-center gap-0.5 pb-1">
                     <span class="num text-caption font-bold">{openEntries}</span>
                     <span class="num text-stamp uppercase opacity-70">
-                      {openBookStickySpan.bucket.dayCount}d
+                      {t('{0}d', openBookStickySpan.bucket.dayCount)}
                     </span>
                   </div>
 
@@ -1905,7 +1936,7 @@
           <div
             class="border-b border-dashed border-warning/55 bg-warning-soft px-2.5 py-1 text-caption font-bold uppercase tracking-[0.06em] text-warning select-none"
           >
-            Out of current filter/page · Read-only preview {activeDraftDate}
+            {t('Out of current filter/page · Read-only preview {0}', activeDraftDate)}
           </div>
 
           <header
@@ -1925,11 +1956,11 @@
             </div>
             <span class="num text-caption font-bold uppercase text-ink-muted">
               {#if !preview || preview.loading}
-                Loading...
+                {t('Loading...')}
               {:else if preview.error}
-                Error
+                {t('Error')}
               {:else}
-                {preview.totalCount} {preview.totalCount === 1 ? 'entry' : 'entries'}
+                {preview.totalCount} {preview.totalCount === 1 ? t('entry') : t('entries')}
               {/if}
             </span>
           </header>
@@ -1957,11 +1988,11 @@
                   role="alert"
                   class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2.5 py-2 text-note text-negative"
                 >
-                  Preview unavailable: {preview.error}
+                  {t('Preview unavailable: {0}', preview.error)}
                 </div>
               {:else if preview.rows.length === 0}
                 <div class="px-1 text-note text-ink-muted">
-                  No existing ledger entries on {activeDraftDate}.
+                  {t('No existing ledger entries on {0}.', activeDraftDate)}
                 </div>
               {:else}
                 {#each preview.rows as pRow, pRowIdx (pRowIdx)}
@@ -2038,7 +2069,7 @@
       totalCount={ledger.registerTotalCount}
       pageSize={REGISTER_VIEW_PAGE_SIZE}
       variant="full"
-      ariaLabel="Register pages"
+      ariaLabel={t('Register pages')}
       onPageChange={goToPage}
     />
   {/if}

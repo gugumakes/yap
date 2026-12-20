@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n/index.svelte';
 import type { PostingInput, TxKind } from '../../api/types';
 import { isValidIsoDate } from '../../lib/date';
 import {
@@ -185,7 +186,7 @@ export function buildTransactionPostings(
   balanceAnalysis: DraftBalanceAnalysis,
 ): { ok: true; postings: PostingInput[] } | { ok: false; error: string } {
   if (!isValidIsoDate(date)) {
-    return { ok: false, error: 'Date must be a valid YYYY-MM-DD value.' };
+    return { ok: false, error: t('Date must be a valid YYYY-MM-DD value.') };
   }
 
   const activeRows: { rowNum: number; row: DraftPosting }[] = [];
@@ -196,7 +197,7 @@ export function buildTransactionPostings(
   });
 
   if (activeRows.length < 2) {
-    return { ok: false, error: 'At least 2 postings are required.' };
+    return { ok: false, error: t('At least 2 postings are required.') };
   }
 
   const out: PostingInput[] = [];
@@ -204,18 +205,22 @@ export function buildTransactionPostings(
     if (!r.account.trim()) {
       return {
         ok: false,
-        error: `Posting #${rowNum} is incomplete: account is required.`,
+        error: t('Posting #{0} is incomplete: account is required.', rowNum),
       };
     }
     const parsedRes = parsePostingAmountResult(r.amount);
     if (!parsedRes.ok) {
-      return { ok: false, error: `Posting #${rowNum}: ${parsedRes.message}` };
+      return { ok: false, error: t('Posting #{0}: {1}', rowNum, parsedRes.message) };
     }
     const normalizedCcy = r.currency.trim().toUpperCase();
     if (!isValidCurrencyCode(normalizedCcy)) {
       return {
         ok: false,
-        error: `Posting #${rowNum}: currency "${r.currency.trim()}" must use uppercase letters [A-Z] only.`,
+        error: t(
+          'Posting #{0}: currency "{1}" must use uppercase letters [A-Z] only.',
+          rowNum,
+          r.currency.trim(),
+        ),
       };
     }
     out.push({
@@ -239,15 +244,19 @@ export function buildTransactionPostings(
       .join(', ');
     return {
       ok: false,
-      error: `Standard transaction does not sum to zero (${diffStr || 'missing amounts'}). Press '=' to auto-balance or switch to Exchange.`,
+      error: t(
+        "Standard transaction does not sum to zero ({0}). Press '=' to auto-balance or switch to Exchange.",
+        diffStr || t('missing amounts'),
+      ),
     };
   }
 
   if (kind === 'exchange' && !balanceAnalysis.isValidExchange) {
     return {
       ok: false,
-      error:
+      error: t(
         'Exchange transaction requires at least one net-negative currency and one net-positive currency.',
+      ),
     };
   }
 

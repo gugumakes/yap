@@ -1,3 +1,4 @@
+import { t, currentLocale } from '../i18n/index.svelte';
 import type { AccountRootType, IsoDate, RegisterRowDto } from '../../api/types';
 import { negExact, type ExactDecimal } from '../decimal';
 
@@ -62,7 +63,7 @@ export function applyAccountSign(
 }
 
 export function rootLabel(rootType: AccountRootType): string {
-  return ROOT_LABEL[rootType];
+  return currentLocale() === 'en-US' ? ROOT_LABEL[rootType] : t(rootType);
 }
 
 export function rootDotClass(rootType: AccountRootType | null): string {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { scaleBand, scaleLinear } from 'd3-scale';
   import { stack } from 'd3-shape';
   import type { UpcomingCommitmentMonthDto } from '../../api/types';
@@ -129,23 +130,23 @@
     if (!hoveredMonth) return [];
     return [
       {
-        label: 'Installments (^inst-)',
+        label: t('Installments (^inst-)'),
         value: formatValuedFull(hoveredMonth.installment),
         tone: 'accent',
         dotClass: 'bg-accent',
       },
       {
-        label: 'Recurring (^rep-)',
+        label: t('Recurring (^rep-)'),
         value: formatValuedFull(hoveredMonth.recurring),
         tone: 'default',
         dotClass: 'bg-ink',
       },
       {
-        label: 'Other scheduled',
+        label: t('Other scheduled'),
         value: formatValuedFull(hoveredMonth.other),
       },
       {
-        label: 'Scheduled entries',
+        label: t('Scheduled entries'),
         value: String(hoveredMonth.txCount),
       },
     ];
@@ -159,7 +160,7 @@
       class="w-full overflow-visible"
       style="height: {geom.H}px;"
       role="group"
-      aria-label="Upcoming scheduled commitments runway"
+      aria-label={t('Upcoming scheduled commitments runway')}
       data-testid="upcoming-runway-svg"
       onmouseleave={() => (hoveredIdx = null)}
     >
@@ -228,7 +229,7 @@
           class={onSelectFutureMonth ? 'cursor-pointer' : ''}
           role="button"
           tabindex="0"
-          aria-label="Inspect future scheduled month {col.dto.month}"
+          aria-label={t('Inspect future scheduled month {0}', col.dto.month)}
           data-upcoming-month={col.dto.month}
           opacity={dimmed ? '0.4' : '1'}
           onfocus={(e) => {
@@ -273,7 +274,7 @@
               fill="none"
               stroke="var(--semantic-negative)"
               stroke-dasharray="2 2"
-              aria-label="Unvalued"
+              aria-label={t('Unvalued')}
             />
           {/if}
           {#each col.segments as seg (seg.key)}
@@ -310,10 +311,10 @@
       x={pointerX}
       y={pointerY}
       title={hoveredMonth?.month ?? ''}
-      subtitle="Scheduled Outflow"
+      subtitle={t('Scheduled Outflow')}
       total={hoveredMonth?.total ?? null}
       rows={tooltipRows}
-      footerNote={onSelectFutureMonth ? 'Click bar to open future month in journal' : null}
+      footerNote={onSelectFutureMonth ? t('Click bar to open future month in journal') : null}
     />
   </div>
 {/if}

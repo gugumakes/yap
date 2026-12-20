@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import type {
     AutoBalanceOutcome,
@@ -233,12 +234,12 @@
 
   const memoPlaceholder = $derived(
     activeMode === 'edit'
-      ? 'Edit Transaction — add memo...'
+      ? t('Edit Transaction — add memo...')
       : activeMode === 'duplicate'
-        ? 'Duplicate Transaction — add memo...'
+        ? t('Duplicate Transaction — add memo...')
         : activeMode === 'refund'
-          ? 'Refund — add memo...'
-          : 'New Transaction — add memo...',
+          ? t('Refund — add memo...')
+          : t('New Transaction — add memo...'),
   );
 
   // Deterministic decorative barcode bars derived from editingId or date
@@ -397,8 +398,9 @@
     const target = postings[idx];
     if (!target) return;
     if (onlyIfEmpty && !isPostingRowEmpty(target)) {
-      validationError =
-        'Cmd+Backspace deletes only completely empty rows (clear Account/Amount/Payee/Tags/Memo or click trash).';
+      validationError = t(
+        'Cmd+Backspace deletes only completely empty rows (clear Account/Amount/Payee/Tags/Memo or click trash).',
+      );
       return;
     }
     validationError = null;
@@ -497,9 +499,9 @@
               {
                 sourceTxUpdate: seed.sourceTxUpdate,
                 transactions: [txPayload],
-                description: txPayload.memo || 'Refund transaction',
+                description: txPayload.memo || t('Refund transaction'),
               },
-              'Refund saved',
+              t('Refund saved'),
             )
           : await ledger.saveTransaction(txPayload);
       if (!ok) return;
@@ -784,7 +786,7 @@
   aria-modal={presentation === 'standalone' || ledger.activePage !== 'transactions'
     ? 'true'
     : undefined}
-  aria-label="Transaction Form"
+  aria-label={t('Transaction Form')}
   tabindex="-1"
   onkeydown={handleModalKeyDown}
   onfocusin={(e) => {
@@ -826,12 +828,12 @@
                   : 'border-ink/45 bg-surface-subtle text-ink'}"
             >
               {activeMode === 'edit'
-                ? 'EDIT'
+                ? t('EDIT')
                 : activeMode === 'duplicate'
-                  ? 'DUP'
+                  ? t('DUP')
                   : activeMode === 'refund'
-                    ? 'REFUND'
-                    : 'NEW'}
+                    ? t('REFUND')
+                    : t('NEW')}
             </span>
             {#if activeMode === 'refund' && seed.refundLink}
               <LinkBadge link={seed.refundLink} size="sm" />
@@ -849,7 +851,7 @@
                   ? 'bg-ink text-slip'
                   : 'text-ink-muted hover:text-ink'}"
               >
-                Standard
+                {t('Standard')}
               </button>
               <button
                 type="button"
@@ -859,11 +861,15 @@
                   : 'text-ink-muted hover:text-ink'}"
               >
                 <Icon name="arrows-exchange" size={10} />
-                Exchange
+                {t('Exchange')}
               </button>
             </div>
 
-            <TxStatusToggle bind:status compact={true} title="Toggle Cleared / Pending ({mod}.)" />
+            <TxStatusToggle
+              bind:status
+              compact={true}
+              title={t('Toggle Cleared / Pending ({0}.)', mod)}
+            />
           </div>
         </div>
 
@@ -873,7 +879,7 @@
             role="alert"
             class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-dashed border-negative/65 bg-negative-soft px-3 py-1.5 text-note text-negative"
           >
-            <span class="font-bold">Discard unsaved edits on this ticket?</span>
+            <span class="font-bold">{t('Discard unsaved edits on this ticket?')}</span>
             <div class="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
@@ -881,7 +887,7 @@
                 onclick={() => ledger.cancelDiscardDraft()}
                 class="rounded-[1.5px] border border-border-strong bg-slip px-2 py-0.5 text-caption font-bold text-ink hover:bg-surface-hover"
               >
-                Keep Editing
+                {t('Keep Editing')}
               </button>
               <button
                 type="button"
@@ -889,7 +895,7 @@
                 onclick={() => ledger.confirmDiscardDraft()}
                 class="rounded-[1.5px] border border-negative bg-negative px-2 py-0.5 text-caption font-bold text-slip hover:opacity-90"
               >
-                Discard
+                {t('Discard')}
               </button>
             </div>
           </div>
@@ -902,14 +908,17 @@
             class="flex shrink-0 items-center justify-between gap-2 border-b border-dashed border-border bg-accent-soft/45 px-3 py-1 text-note"
           >
             <span class="num text-ink-secondary">
-              Folio <strong class="text-ink">{date}</strong>
+              {t('Folio')} <strong class="text-ink">{date}</strong>
               {#if drawerPreview}
                 {#if drawerPreview.error}
-                  · <span class="text-negative">preview unavailable</span>
+                  · <span class="text-negative">{t('preview unavailable')}</span>
                 {:else}
                   <span class="inline-block"
-                    >· {drawerPreview.totalCount}
-                    {drawerPreview.totalCount === 1 ? 'entry' : 'entries'} on date</span
+                    >{t(
+                      '· {0} {1} on date',
+                      drawerPreview.totalCount,
+                      drawerPreview.totalCount === 1 ? t('entry') : t('entries'),
+                    )}</span
                   >
                 {/if}
               {/if}
@@ -920,7 +929,7 @@
               onclick={() => ledger.navigate('transactions')}
               class="shrink-0 rounded-[1.5px] border border-accent/55 bg-slip px-1.5 py-[1px] text-caption font-bold text-accent hover:border-accent"
             >
-              Open in Journal →
+              {t('Open in Journal →')}
             </button>
           </div>
         {/if}
@@ -933,7 +942,7 @@
             type="text"
             bind:value={memo}
             onkeydown={handleMemoKeyDown}
-            aria-label="Transaction memo"
+            aria-label={t('Transaction memo')}
             placeholder={memoPlaceholder}
             class="ink-display-input w-full rounded-[1.5px] border border-transparent bg-transparent px-1 py-0.5 text-section leading-[1.35] text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-paper/45 focus:outline-none"
           />
@@ -951,13 +960,13 @@
           bind:tagInputEl={txTagInputEl}
           projectItems={catalogItems.projects}
           tagItems={catalogItems.tags}
-          dateTitle="Transaction date"
-          projectTitle="Project (Tx-level)"
-          projectPlaceholder="Optional project name..."
-          projectAriaLabel="Transaction project"
-          tagsTitle="Transaction tags"
-          tagPlaceholder="+ add tx tag..."
-          tagAriaLabel="Add transaction tag"
+          dateTitle={t('Transaction date')}
+          projectTitle={t('Project (Tx-level)')}
+          projectPlaceholder={t('Optional project name...')}
+          projectAriaLabel={t('Transaction project')}
+          tagsTitle={t('Transaction tags')}
+          tagPlaceholder={t('+ add tx tag...')}
+          tagAriaLabel={t('Add transaction tag')}
           stopEscapePropagation={false}
           onDateNavigateUp={() => void focusTextInput(memoInputEl, 'end')}
           onDateNavigateDown={() => void focusPostingField(0, 'account', 'end')}
@@ -1002,11 +1011,11 @@
           <button
             type="button"
             onclick={() => void addPostingRow()}
-            title="Add posting row"
+            title={t('Add posting row')}
             class="flex w-full items-center justify-center gap-1 border-y border-dashed border-border bg-paper/55 py-1.5 text-note font-bold text-ink-muted hover:bg-surface-hover hover:text-ink"
           >
             <Icon name="plus" size={11.5} />
-            Add Row
+            {t('Add Row')}
           </button>
 
           <!-- Carbon-Copy Blue Dashed Exchange Trading Legs Box -->
@@ -1017,7 +1026,7 @@
               <div
                 class="mb-1 flex items-center justify-between border-b border-dashed border-exchange/35 pb-1 text-caption font-bold uppercase tracking-[0.06em]"
               >
-                <span>AUTO TRADING LEGS</span>
+                <span>{t('AUTO TRADING LEGS')}</span>
                 {#if balanceAnalysis.referenceRatio}
                   <span class="num">{balanceAnalysis.referenceRatio}</span>
                 {/if}
@@ -1064,8 +1073,11 @@
                 >
                   <Icon name="alert-octagon" size={11.5} />
                   <span class="truncate">
-                    Row #{balanceAnalysis.invalidRows[0]!.row}: {balanceAnalysis.invalidRows[0]!
-                      .message}
+                    {t(
+                      'Row #{0}: {1}',
+                      balanceAnalysis.invalidRows[0]!.row,
+                      balanceAnalysis.invalidRows[0]!.message,
+                    )}
                   </span>
                 </span>
               {:else if kind === 'standard'}
@@ -1073,10 +1085,10 @@
                   <span
                     data-testid="tx-balance-status"
                     class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-2 py-0.5 text-note font-bold text-positive"
-                    title="Balanced · Every currency sums strictly to 0"
+                    title={t('Balanced · Every currency sums strictly to 0')}
                   >
                     <Icon name="check-circle" size={11.5} />
-                    <span>Balanced</span>
+                    <span>{t('Balanced')}</span>
                   </span>
                 {:else if balanceAnalysis.nonZero.length > 0}
                   <span
@@ -1098,7 +1110,7 @@
                     data-testid="tx-balance-status"
                     class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-2 py-0.5 text-caption text-ink-muted"
                   >
-                    Enter amounts
+                    {t('Enter amounts')}
                   </span>
                 {/if}
               {:else}
@@ -1110,9 +1122,9 @@
                 >
                   <Icon name="arrows-exchange" size={11.5} />
                   {#if balanceAnalysis.isValidExchange}
-                    <span>Exchange Mode</span>
+                    <span>{t('Exchange Mode')}</span>
                     {#if balanceAnalysis.referenceRatio}
-                      <span class="num opacity-90" title="Read-only reference ratio">
+                      <span class="num opacity-90" title={t('Read-only reference ratio')}>
                         · {balanceAnalysis.referenceRatio}
                       </span>
                     {/if}
@@ -1122,7 +1134,7 @@
                         onclick={() => (showTradingPreview = !showTradingPreview)}
                         class="inline-flex items-center gap-0.5 rounded-[1.5px] border border-exchange/40 bg-slip px-1 text-caption font-bold text-exchange"
                       >
-                        {balanceAnalysis.tradingLegs.length} trading
+                        {t('{0} trading', balanceAnalysis.tradingLegs.length)}
                         <Icon
                           name={showTradingPreview ? 'chevron-down' : 'chevron-right'}
                           size={9.5}
@@ -1130,7 +1142,7 @@
                       </button>
                     {/if}
                   {:else}
-                    <span>Exchange needs +/- currencies</span>
+                    <span>{t('Exchange needs +/- currencies')}</span>
                   {/if}
                 </div>
               {/if}
@@ -1140,7 +1152,7 @@
             <div class="ml-auto flex shrink-0 items-center gap-2">
               {#if editingId}
                 <span class="num text-caption text-ink-muted">
-                  id {editingId}
+                  {t('id {0}', editingId)}
                 </span>
               {/if}
               <svg
@@ -1183,7 +1195,7 @@
           NO.80 PRESS
         </span>
         <span class="num text-caption uppercase tracking-[0.06em] text-[#8f8679]">
-          · DOUBLE-ENTRY TICKET
+          {t('· DOUBLE-ENTRY TICKET')}
         </span>
       </div>
 
@@ -1191,8 +1203,8 @@
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
         class="rounded-[1.5px] border border-transparent p-0.5 text-[#b8b0a1] hover:border-bezel-edge hover:text-[#efe9dc]"
-        aria-label="Close modal"
-        title="Close printer (Esc×2)"
+        aria-label={t('Close modal')}
+        title={t('Close printer (Esc×2)')}
       >
         <Icon name="x" size={13} />
       </button>
@@ -1205,7 +1217,7 @@
         onclick={() => ledger.closeModal(modalSeq)}
         class="rounded-[2px] border border-bezel-edge bg-[#292724] px-2.5 py-1 text-note font-bold text-[#cfc7b8] hover:border-[#524c44] hover:text-[#efe9dc]"
       >
-        Cancel
+        {t('Cancel')}
       </button>
 
       <div class="ml-auto flex items-center gap-1.5">
@@ -1215,9 +1227,12 @@
             disabled={saving}
             onclick={() => void submitForm(true)}
             class="inline-flex items-center gap-1 rounded-[2px] border border-[#595249] bg-[#312e29] px-2.5 py-1 text-note font-bold text-[#f4efe4] hover:border-[#787064] hover:bg-[#3b3731] disabled:opacity-50"
-            title="Tear off, paste into ledger, and feed next blank slip immediately (⇧{mod}↵)"
+            title={t(
+              'Tear off, paste into ledger, and feed next blank slip immediately (⇧{0}↵)',
+              mod,
+            )}
           >
-            <span>Save &amp; New</span>
+            <span>{t('Save & New')}</span>
           </button>
         {/if}
         <button
@@ -1225,17 +1240,17 @@
           disabled={saving}
           onclick={() => void submitForm(false)}
           class="inline-flex items-center gap-1.5 rounded-[3px] border border-slip bg-slip px-3 py-1 text-note font-bold text-ink hover:bg-paper disabled:opacity-50"
-          title="Tear off, paste into ledger, and retract printer ({mod}↵)"
+          title={t('Tear off, paste into ledger, and retract printer ({0}↵)', mod)}
         >
           <Icon name="scissors" size={11.5} />
           <span>
             {saving
-              ? 'Saving...'
+              ? t('Saving...')
               : activeMode === 'edit'
-                ? 'Save Changes'
+                ? t('Save Changes')
                 : activeMode === 'refund'
-                  ? 'Save Refund'
-                  : 'Save Transaction'}
+                  ? t('Save Refund')
+                  : t('Save Transaction')}
           </span>
         </button>
       </div>
