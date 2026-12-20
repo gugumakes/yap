@@ -13,7 +13,7 @@ use ledger_workspace::{
     prices_rel_path_for_date, WorkspaceConfig, WorkspaceError, WorkspaceManager,
 };
 use tauri::{Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::AppState;
 use crate::budget_cash_flow::{self, CashFlowIndex};
@@ -1030,7 +1030,28 @@ pub async fn sync_fx_rates(manager: &WorkspaceManager) -> Result<SyncFxRatesResu
 #[specta::specta]
 pub fn get_workspace_summary(
     state: State<'_, DesktopWorkspaces>,
+    app: tauri::AppHandle,
+    locale: Option<String>,
 ) -> Result<WorkspaceSummaryDto, String> {
+    if let Some(warning) = app.try_state::<crate::RestoreWarning>() {
+        let pending = warning.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((reason, root)) = pending {
+            let message = match locale.as_deref() {
+                Some("zh-CN") => format!(
+                    "无法重新打开上次的工作区，{reason}\n已改为打开 {}",
+                    root.display()
+                ),
+                _ => format!(
+                    "Could not reopen the last workspace: {reason}\nOpened {} instead.",
+                    root.display()
+                ),
+            };
+            app.dialog()
+                .message(message)
+                .kind(MessageDialogKind::Warning)
+                .show(|_| {});
+        }
+    }
     Ok(workspace_summary(&state.current()?.manager))
 }
 
@@ -1458,7 +1479,10 @@ pub fn open_workspace_in_folder(state: State<'_, DesktopWorkspaces>) -> Result<(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn switch_workspace(window: tauri::WebviewWindow) -> Result<bool, String> {
+pub async fn switch_workspace(
+    window: tauri::WebviewWindow,
+    locale: Option<String>,
+) -> Result<bool, String> {
     #[cfg(mobile)]
     return Err("Workspace selection requires a desktop window.".into());
 
@@ -1470,7 +1494,10 @@ pub async fn switch_workspace(window: tauri::WebviewWindow) -> Result<bool, Stri
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Open workspace or choose an empty folder")
+            .set_title(match locale.as_deref() {
+                Some("zh-CN") => "打开工作区或选择空文件夹",
+                _ => "Open workspace or choose an empty folder",
+            })
             .set_directory(directory)
             .blocking_pick_folder()
         else {

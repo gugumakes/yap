@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n/index.svelte';
 import type { BudgetCadence } from '../../api/types';
 import { addDaysIso, periodicIndexAndBounds, periodicStartForIndex } from '../../lib/ledger/budget';
 import {
@@ -101,7 +102,7 @@ export function envelopePeriods(
     // Keep extremely long daily ledgers bounded while preserving exact totals on posting dates.
     const step = Math.ceil(count / 4000);
     for (let k = first + step; k <= last; k += step)
-      chartEvents.push({ date: bounds(k).start, series: 2, name: 'Target', amount: '0' });
+      chartEvents.push({ date: bounds(k).start, series: 2, name: t('Target'), amount: '0' });
     chartEvents.sort((a, b) => a.date.localeCompare(b.date));
   }
   const days = buildSeries(chartEvents, from, asOf, to, [

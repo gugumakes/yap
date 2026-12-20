@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import type { Snippet } from 'svelte';
   import type {
@@ -49,7 +50,11 @@
   let query = $state('');
   let showArchived = $state(false);
   let book: HTMLElement;
-  const sections = ['Current', 'Outside budget period', 'Closed projects'] as const;
+  const sections = $derived([
+    t('Current'),
+    t('Outside budget period'),
+    t('Closed projects'),
+  ] as const);
   function sectionFor(project: ProjectBudgetSummaryDto | null) {
     if (!project) return 0;
     if (project.status !== 'active') return 2;
@@ -80,7 +85,7 @@
     return [null, ...projects]
       .flatMap((project) => {
         const name = project?.name ?? null;
-        const match = (name ?? 'General').toLowerCase().includes(needle);
+        const match = (name ?? t('General')).toLowerCase().includes(needle);
         const rows = (buckets.get(name) ?? []).filter(
           (env) =>
             match ||
@@ -143,13 +148,14 @@
 </script>
 
 <div class="toolbar">
-  <h1 class="ink-display">Envelopes</h1>
+  <h1 class="ink-display">{t('Envelopes')}</h1>
   <label class="finder">
-    <Icon name="search" size={14} /> Find
+    <Icon name="search" size={14} />
+    {t('Find')}
     <input
       type="search"
-      aria-label="Find project or envelope"
-      placeholder="Project or envelope"
+      aria-label={t('Find project or envelope')}
+      placeholder={t('Project or envelope')}
       bind:value={query}
       oninput={() => {
         searchFolded.clear();
@@ -163,17 +169,17 @@
         type="checkbox"
         data-testid="toggle-archived-envelopes"
         bind:checked={showArchived}
-      />Archived</label
+      />{t('Archived')}</label
     >
   {/if}
   <button type="button" class="plain" onclick={foldAll} disabled={!groups.length}
-    >{canFold ? 'Collapse all' : 'Expand all'}</button
+    >{canFold ? t('Collapse all') : t('Expand all')}</button
   >
   <button
     type="button"
     disabled={mutationsLocked}
     data-testid="new-project-btn"
-    onclick={onNewProject}><Icon name="plus" size={14} />Project</button
+    onclick={onNewProject}><Icon name="plus" size={14} />{t('Project')}</button
   >
   <button
     type="button"
@@ -181,21 +187,21 @@
     data-testid="new-envelope-btn"
     class="primary"
     onclick={() => onNewEnvelope(selectedProject)}
-    ><Icon name="plus" size={14} /> New envelope</button
+    ><Icon name="plus" size={14} /> {t('New envelope')}</button
   >
 </div>
-<div class="legend" aria-label="Envelope amounts">
-  <span><i class="spent"></i>Spent</span>
-  <span><i class="assigned"></i>Assigned</span>
-  <span><i class="target"></i>Target</span>
+<div class="legend" aria-label={t('Envelope amounts')}>
+  <span><i class="spent"></i>{t('Spent')}</span>
+  <span><i class="assigned"></i>{t('Assigned')}</span>
+  <span><i class="target"></i>{t('Target')}</span>
   {@render payments()}
-  <span class="available">Available</span>
+  <span class="available">{t('Available')}</span>
 </div>
 
 <section
   bind:this={book}
   data-testid="envelope-table-section"
-  aria-label="Budget envelopes"
+  aria-label={t('Budget envelopes')}
   class="book"
 >
   {#each groups as group, index (group.name)}
@@ -229,7 +235,7 @@
               onclick={() => onNewEnvelope(name)}
               disabled={mutationsLocked}
             >
-              <Icon name="plus" size={14} />Add first envelope
+              <Icon name="plus" size={14} />{t('Add first envelope')}
             </button>
           {/each}
         </div>
@@ -241,13 +247,13 @@
             data-testid="create-catchall-envelope-btn"
             onclick={() => onNewEnvelope(name, catchAll)}
           >
-            <Icon name="plus" size={12} />Create catch-all ({catchAll})
+            <Icon name="plus" size={12} />{t('Create catch-all ({0})', catchAll)}
           </button>
         {/if}
       {/if}
     </section>
   {:else}
-    <p class="empty">No matching projects or envelopes.</p>
+    <p class="empty">{t('No matching projects or envelopes.')}</p>
   {/each}
 </section>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type {
     BudgetEnvelopeEvaluationDto,
     DashboardMonthPointDto,
@@ -133,7 +134,7 @@
   function formatValued(total: ValuedTotalDto | undefined, showPlus = false): string {
     if (!total) return '--';
     if (total.amount === null || total.status === 'unvalued') {
-      return 'Unvalued';
+      return t('Unvalued');
     }
     const sym = currencySymbol(total.displayCurrency);
     const dec = defaultDisplayDecimals(total.displayCurrency);
@@ -156,7 +157,7 @@
         isUnvalued: true,
         sign: '',
         symbol: '',
-        intPart: 'Unvalued',
+        intPart: t('Unvalued'),
         fracPart: '',
         currency: total?.displayCurrency ?? '',
       };
@@ -201,11 +202,11 @@
   }
 
   const flowTitle = $derived.by(() => {
-    if (!ov) return 'Flow';
-    if (ov.isFiltered && !ov.periodFrom) return 'Filtered Flow';
+    if (!ov) return t('Flow');
+    if (ov.isFiltered && !ov.periodFrom) return t('Filtered Flow');
     if (ledger.filter.dateFrom)
       return `${ov.periodFrom ?? ledger.filter.dateFrom} → ${ov.periodTo}`;
-    return `${formatShortMonth(ov.month)} Flow`;
+    return t('{0} Flow', formatShortMonth(ov.month));
   });
 
   const savingsRatePct = $derived.by(() => {
@@ -352,11 +353,15 @@
               <div
                 class="flex items-center justify-between gap-2 text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
-                <span>{ov.isFiltered ? 'Filtered Net Impact' : 'Net Worth'}</span>
+                <span>{ov.isFiltered ? t('Filtered Net Impact') : t('Net Worth')}</span>
                 <span class="num">
                   {ov.isFiltered
-                    ? `${ov.matchedTxCount} matching ${ov.matchedTxCount === 1 ? 'entry' : 'entries'}`
-                    : `as of ${ov.asOfDate}`}
+                    ? t(
+                        '{0} matching {1}',
+                        ov.matchedTxCount,
+                        ov.matchedTxCount === 1 ? t('entry') : t('entries'),
+                      )
+                    : t('as of {0}', ov.asOfDate)}
                 </span>
               </div>
 
@@ -365,7 +370,9 @@
                 title={formatNativeList(heroTotal)}
               >
                 {#if heroSplit.isUnvalued}
-                  <span class="ink-display text-hero leading-[1.05] text-ink-muted">Unvalued</span>
+                  <span class="ink-display text-hero leading-[1.05] text-ink-muted"
+                    >{t('Unvalued')}</span
+                  >
                 {:else}
                   {#if heroSplit.sign}
                     <span class="ink-display text-hero leading-[1.05]">{heroSplit.sign}</span>
@@ -392,20 +399,20 @@
                     type="button"
                     onclick={() => void ledger.navigate('accounts')}
                     class="inline-flex items-center gap-1.5 hover:text-ink hover:underline"
-                    title="Assets native: {formatNativeList(ov.assets)}"
+                    title={t('Assets native: {0}', formatNativeList(ov.assets))}
                   >
                     <span class="h-[5px] w-[5px] rounded-[1px] bg-accent"></span>
-                    <span class="text-ink-muted">Assets</span>
+                    <span class="text-ink-muted">{t('Assets')}</span>
                     <strong class="num font-bold text-ink">{formatValued(ov.assets)}</strong>
                   </button>
                   <button
                     type="button"
                     onclick={() => void ledger.navigate('accounts')}
                     class="inline-flex items-center gap-1.5 hover:text-ink hover:underline"
-                    title="Liabilities native: {formatNativeList(ov.liabilities)}"
+                    title={t('Liabilities native: {0}', formatNativeList(ov.liabilities))}
                   >
                     <span class="h-[5px] w-[5px] rounded-[1px] bg-negative"></span>
-                    <span class="text-ink-muted">Liabilities</span>
+                    <span class="text-ink-muted">{t('Liabilities')}</span>
                     <strong class="num font-bold text-ink">{formatValued(ov.liabilities)}</strong>
                   </button>
                 </div>
@@ -413,7 +420,7 @@
 
               {#if heroTotal && heroTotal.missingCurrencies.length > 0}
                 <div class="num mt-1.5 text-note font-bold text-negative">
-                  Excluding unpriced: {heroTotal.missingCurrencies.join(', ')}
+                  {t('Excluding unpriced: {0}', heroTotal.missingCurrencies.join(', '))}
                 </div>
               {/if}
               {#if heroTotal && heroTotal.nativeBreakdown.length > 0}
@@ -451,7 +458,7 @@
                   <span
                     class="num rounded-[1.5px] border border-dashed border-positive/50 bg-positive-soft px-1.5 py-[1px] text-caption font-bold text-positive"
                   >
-                    {savingsRatePct}% saved
+                    {t('{0}% saved', savingsRatePct)}
                   </span>
                 {/if}
               </div>
@@ -461,11 +468,14 @@
                   type="button"
                   onclick={() => void ledger.drillToTransactions({ accountPrefix: 'Income' })}
                   class="flex w-full items-baseline justify-between gap-2 py-0.5 text-left hover:text-ink"
-                  title="View income transactions ({formatNativeList(ov.monthlyIncome) || '0'})"
+                  title={t(
+                    'View income transactions ({0})',
+                    formatNativeList(ov.monthlyIncome) || '0',
+                  )}
                 >
                   <span class="inline-flex items-center gap-1.5 text-ink-secondary hover:underline">
                     <span class="h-[5px] w-[5px] rounded-[1px] bg-positive"></span>
-                    <span>Income</span>
+                    <span>{t('Income')}</span>
                   </span>
                   <span class="slip-dots" aria-hidden="true"></span>
                   <span class="ink-display num text-section text-positive">
@@ -477,11 +487,14 @@
                   type="button"
                   onclick={() => void ledger.drillToTransactions({ accountPrefix: 'Expenses' })}
                   class="flex w-full items-baseline justify-between gap-2 py-0.5 text-left hover:text-ink"
-                  title="View expense transactions ({formatNativeList(ov.monthlyExpenses) || '0'})"
+                  title={t(
+                    'View expense transactions ({0})',
+                    formatNativeList(ov.monthlyExpenses) || '0',
+                  )}
                 >
                   <span class="inline-flex items-center gap-1.5 text-ink-secondary hover:underline">
                     <span class="h-[5px] w-[5px] rounded-[1px] bg-warning"></span>
-                    <span>Expenses</span>
+                    <span>{t('Expenses')}</span>
                   </span>
                   <span class="slip-dots" aria-hidden="true"></span>
                   <span class="ink-display num text-section text-ink">
@@ -491,7 +504,7 @@
 
                 <div class="border-t border-border pt-1.5">
                   <div class="flex items-baseline justify-between gap-2">
-                    <span class="font-bold text-ink-secondary">Net Savings</span>
+                    <span class="font-bold text-ink-secondary">{t('Net Savings')}</span>
                     <span
                       class="ink-display num text-section {ov.monthlyNetSavings.amount &&
                       isNegativeWire(ov.monthlyNetSavings.amount)
@@ -522,7 +535,7 @@
                         ? 'bg-ink font-bold text-slip'
                         : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                     >
-                      Monthly Cashflow
+                      {t('Monthly Cashflow')}
                     </button>
                     {#if !ov.isFiltered && netWorthChart}
                       <button
@@ -534,7 +547,7 @@
                           ? 'bg-ink font-bold text-slip'
                           : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                       >
-                        Net Worth
+                        {t('Net Worth')}
                       </button>
                     {/if}
                   </div>
@@ -543,7 +556,7 @@
                     <div
                       class="num inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
                       role="group"
-                      aria-label="Dashboard chart range"
+                      aria-label={t('Dashboard chart range')}
                     >
                       {#each DASHBOARD_RANGE_OPTIONS as opt, idx (opt.months)}
                         <button
@@ -557,7 +570,7 @@
                             ? 'bg-ink font-bold text-slip'
                             : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                         >
-                          {opt.label}
+                          {t(opt.label)}
                         </button>
                       {/each}
                     </div>
@@ -573,7 +586,7 @@
                         ? 'border-accent bg-accent-soft font-bold text-accent'
                         : 'border-border bg-slip text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                     >
-                      + Rate
+                      {t('+ Rate')}
                     </button>
                   {/if}
                 </div>
@@ -583,7 +596,7 @@
                     <div class="num flex items-center gap-3 text-caption text-ink-muted">
                       <span class="inline-flex items-center gap-1.5">
                         <span class="h-2.5 w-2.5 bg-positive"></span>
-                        <span>Income</span>
+                        <span>{t('Income')}</span>
                       </span>
                       <span class="inline-flex items-center gap-1.5">
                         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -615,12 +628,12 @@
                             stroke-width="1"
                           />
                         </svg>
-                        <span>Expenses (45° hatch)</span>
+                        <span>{t('Expenses (45° hatch)')}</span>
                       </span>
                       {#if showRateOverlay}
                         <span class="inline-flex items-center gap-1 text-accent">
                           <span class="h-[5px] w-[5px] border border-accent bg-paper"></span>
-                          <span>Save %</span>
+                          <span>{t('Save %')}</span>
                         </span>
                       {/if}
                     </div>
@@ -634,7 +647,7 @@
                     <span
                       class="num whitespace-nowrap text-caption uppercase tracking-[0.06em] text-ink-muted"
                     >
-                      Month-end ({ov.displayCurrency})
+                      {t('Month-end ({0})', ov.displayCurrency)}
                     </span>
                   {/if}
 
@@ -647,7 +660,7 @@
                       )}
                     class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
                   >
-                    Analytics →
+                    {t('Analytics →')}
                   </button>
                 </div>
               </div>
@@ -665,7 +678,7 @@
                   viewBox="0 0 {netWorthChart.W} {netWorthChart.H}"
                   class="h-[166px] w-full overflow-visible"
                   role="img"
-                  aria-label="Net worth trajectory"
+                  aria-label={t('Net worth trajectory')}
                   onmouseleave={() => (hoveredMonthIdx = null)}
                 >
                   {#each netWorthChart.grids as g (g.y)}
@@ -703,7 +716,7 @@
                       class="cursor-pointer"
                       role="button"
                       tabindex="0"
-                      aria-label="Net worth for {pt.point.month}"
+                      aria-label={t('Net worth for {0}', pt.point.month)}
                       onfocus={() => (hoveredMonthIdx = pt.idx)}
                       onblur={() => (hoveredMonthIdx = null)}
                       onmouseenter={() => (hoveredMonthIdx = pt.idx)}
@@ -735,7 +748,7 @@
                           class="num"
                           fill="var(--semantic-negative)"
                           font-size="var(--text-caption)"
-                          aria-label="Unvalued">?</text
+                          aria-label={t('Unvalued')}>?</text
                         >
                       {/if}
                       {#if pt.showTick}
@@ -771,7 +784,7 @@
                     ? 'bg-ink font-bold text-slip'
                     : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                 >
-                  Top Expenses
+                  {t('Top Expenses')}
                 </button>
                 {#if !ov.isFiltered || ov.assetAllocation.length > 0}
                   <button
@@ -782,13 +795,13 @@
                       ? 'bg-ink font-bold text-slip'
                       : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
                   >
-                    Assets
+                    {t('Assets')}
                   </button>
                 {/if}
               </div>
               <div class="flex items-center gap-3">
                 <span class="num text-caption uppercase tracking-[0.06em] text-ink-muted">
-                  {effectiveBreakdownMode === 'expenses' ? flowTitle : `as of ${ov.asOfDate}`}
+                  {effectiveBreakdownMode === 'expenses' ? flowTitle : t('as of {0}', ov.asOfDate)}
                 </span>
                 <button
                   type="button"
@@ -799,7 +812,7 @@
                   }}
                   class="num text-caption font-bold uppercase tracking-[0.05em] text-ink-muted hover:text-ink hover:underline"
                 >
-                  Treemap →
+                  {t('Treemap →')}
                 </button>
               </div>
             </div>
@@ -807,8 +820,8 @@
             {#if activeBreakdownItems.length === 0}
               <div class="py-6 text-body text-ink-muted">
                 {effectiveBreakdownMode === 'expenses'
-                  ? 'No expenses in this period.'
-                  : 'No positive asset balances in this scope.'}
+                  ? t('No expenses in this period.')
+                  : t('No positive asset balances in this scope.')}
               </div>
             {:else}
               <div class="space-y-1.5">
@@ -876,7 +889,7 @@
                 class="mb-2 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5"
               >
                 <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
-                  FX QUOTE TAPE · {ov.displayCurrency}
+                  {t('FX QUOTE TAPE · {0}', ov.displayCurrency)}
                 </span>
                 <button
                   type="button"
@@ -886,7 +899,7 @@
                   class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink disabled:opacity-40"
                 >
                   <Icon name="refresh" size={10.5} class={ledger.fxSyncing ? 'animate-spin' : ''} />
-                  <span>{ledger.fxSyncing ? 'Syncing…' : 'Sync rates'}</span>
+                  <span>{ledger.fxSyncing ? t('Syncing…') : t('Sync rates')}</span>
                 </button>
               </div>
 
@@ -898,8 +911,12 @@
                   <div class="num flex items-center justify-between gap-2">
                     <span>
                       {ledger.lastFxSync.syncedCount > 0
-                        ? `Synced ${ledger.lastFxSync.syncedCount} → ${ledger.lastFxSync.priceFile}`
-                        : `No rates written (${ledger.lastFxSync.date})`}
+                        ? t(
+                            'Synced {0} → {1}',
+                            ledger.lastFxSync.syncedCount,
+                            ledger.lastFxSync.priceFile,
+                          )
+                        : t('No rates written ({0})', ledger.lastFxSync.date)}
                     </span>
                     {#if ledger.lastFxSync.provider}
                       <span class="text-ink-muted">{ledger.lastFxSync.provider}</span>
@@ -907,7 +924,7 @@
                   </div>
                   {#if ledger.lastFxSync.missingCurrencies.length > 0}
                     <div class="num mt-0.5 font-bold text-warning">
-                      Unmatched: {ledger.lastFxSync.missingCurrencies.join(', ')}
+                      {t('Unmatched: {0}', ledger.lastFxSync.missingCurrencies.join(', '))}
                     </div>
                   {/if}
                 </div>
@@ -922,9 +939,9 @@
                     <tr
                       class="border-b border-dashed border-border text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
                     >
-                      <th class="w-[74px] pb-1.5 text-left">CCY</th>
-                      <th class="pb-1.5 text-right">Rate</th>
-                      <th class="w-[106px] pb-1.5 text-right">Quote Date</th>
+                      <th class="w-[74px] pb-1.5 text-left">{t('CCY')}</th>
+                      <th class="pb-1.5 text-right">{t('Rate')}</th>
+                      <th class="w-[106px] pb-1.5 text-right">{t('Quote Date')}</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-dashed divide-border/75">
@@ -942,7 +959,7 @@
                           <button
                             type="button"
                             aria-expanded={isExpanded}
-                            aria-label="Toggle {q.currency} FX quote history"
+                            aria-label={t('Toggle {0} FX quote history', q.currency)}
                             onclick={(e) => {
                               e.stopPropagation();
                               toggleFxRow(q.currency);
@@ -953,9 +970,9 @@
                             {#if q.isStale}
                               <span
                                 class="rounded-[1.5px] border border-dashed border-warning/60 bg-warning-soft px-1 text-caption font-bold uppercase text-warning"
-                                title="Stale FX quote"
+                                title={t('Stale FX quote')}
                               >
-                                STALE
+                                {t('STALE')}
                               </span>
                             {/if}
                           </button>
@@ -964,7 +981,9 @@
                           class="ink-display py-1.5 text-right text-lead {q.rate === null
                             ? 'text-ink-muted'
                             : 'text-ink'}"
-                          aria-label={q.rate === null ? `No rate for ${q.currency}` : undefined}
+                          aria-label={q.rate === null
+                            ? t('No rate for {0}', q.currency)
+                            : undefined}
                         >
                           {q.rate ?? ''}
                         </td>
@@ -972,7 +991,7 @@
                           class="py-1.5 text-right text-note {q.isStale
                             ? 'font-bold text-warning'
                             : 'text-ink-muted'}"
-                          title={q.isStale ? 'Stale quote' : undefined}
+                          title={q.isStale ? t('Stale quote') : undefined}
                         >
                           {q.quoteDate ?? ''}
                         </td>
@@ -992,7 +1011,7 @@
                               <div
                                 class="rounded-[3px] border border-dashed border-border bg-paper px-2.5 py-4 text-center text-caption text-ink-muted"
                               >
-                                Loading {q.currency} history…
+                                {t('Loading {0} history…', q.currency)}
                               </div>
                             {/if}
                           </td>
@@ -1007,7 +1026,10 @@
                 <div
                   class="num mt-2 border-t border-dashed border-border pt-1.5 text-note font-bold text-negative"
                 >
-                  Unpriced currencies excluded from totals: {ov.missingFxCurrencies.join(', ')}
+                  {t(
+                    'Unpriced currencies excluded from totals: {0}',
+                    ov.missingFxCurrencies.join(', '),
+                  )}
                 </div>
               {/if}
             </div>
@@ -1049,11 +1071,11 @@
                   class="mb-1.5 flex items-center justify-between gap-2 border-b border-dashed border-border pb-1.5 pr-6"
                 >
                   <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
-                    Audit Stamps
+                    {t('Audit Stamps')}
                   </span>
                   <span class="num text-caption text-ink-muted">
                     {attentionCount}
-                    {attentionCount === 1 ? 'notice' : 'notices'}
+                    {attentionCount === 1 ? t('notice') : t('notices')}
                   </span>
                 </div>
 
@@ -1068,21 +1090,23 @@
                       <span class="flex items-center gap-2">
                         <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-warning"></span>
                         <span class="font-bold text-ink">
-                          {ov.pendingTxCount} pending {ov.pendingTxCount === 1
-                            ? 'transaction'
-                            : 'transactions'}
+                          {t(
+                            '{0} pending {1}',
+                            ov.pendingTxCount,
+                            ov.pendingTxCount === 1 ? t('transaction') : t('transactions'),
+                          )}
                         </span>
                       </span>
                       <span
                         class="num text-caption font-bold uppercase text-ink-muted group-hover:text-ink group-hover:underline"
-                        >Review →</span
+                        >{t('Review →')}</span
                       >
                     </button>
                   {/if}
 
                   {#if budgetAuditError}
                     <p class="py-2 text-note text-warning" role="alert">
-                      Could not check automatic funding.
+                      {t('Could not check automatic funding.')}
                     </p>
                   {/if}
                   {#each budgetNotices as { env, label, amount } (env.id)}
@@ -1101,7 +1125,7 @@
                         >
                       </span>
                       <span class="max-w-full truncate text-ink-muted">
-                        {env.project ?? 'General'} / {env.name} · {ov.asOfDate}
+                        {env.project ?? t('General')} / {env.name} · {ov.asOfDate}
                       </span>
                     </button>
                   {/each}
@@ -1117,7 +1141,7 @@
                         >
                           <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] bg-negative/80"
                           ></span>
-                          <span>EOD MISMATCH</span>
+                          <span>{t('EOD MISMATCH')}</span>
                         </span>
                         <span class="num shrink-0 font-bold text-negative/85 group-hover:underline">
                           Δ {formatAmountDisplay(a.difference, { showPlus: true })}

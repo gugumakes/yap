@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { IsoDate } from '../../api/types';
   import FuzzyCombobox from '../../lib/components/FuzzyCombobox.svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -13,13 +14,13 @@
     tagDraft = $bindable<string>(''),
     projectItems,
     tagItems,
-    dateTitle = 'Transaction date',
-    projectTitle = 'Project',
-    projectPlaceholder = 'Project...',
-    projectAriaLabel = 'Project',
-    tagsTitle = 'Tags',
-    tagPlaceholder = '+ tag...',
-    tagAriaLabel = 'Add tag',
+    dateTitle = t('Transaction date'),
+    projectTitle = t('Project'),
+    projectPlaceholder = t('Project...'),
+    projectAriaLabel = t('Project'),
+    tagsTitle = t('Tags'),
+    tagPlaceholder = t('+ tag...'),
+    tagAriaLabel = t('Add tag'),
     stopEscapePropagation = true,
     splitDateRef = $bindable<SplitDateInput | null>(null),
     projectInputEl = $bindable<HTMLInputElement | null | undefined>(undefined),
@@ -128,7 +129,7 @@
             type="button"
             onclick={() => removeTag(tag)}
             class="text-ink-muted hover:text-negative"
-            aria-label="Remove tag {tag}"
+            aria-label={t('Remove tag {0}', tag)}
           >
             <Icon name="x" size={9} />
           </button>

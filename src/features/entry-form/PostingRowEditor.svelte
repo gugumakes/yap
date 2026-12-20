@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import FuzzyCombobox from '../../lib/components/FuzzyCombobox.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import LinkBadge from '../../lib/components/LinkBadge.svelte';
@@ -89,7 +90,7 @@
   <div class="flex min-w-0 items-center gap-1.5">
     <span
       class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(accInfo?.rootType ?? null)}"
-      title={accInfo?.rootType ?? 'Account'}
+      title={accInfo ? t(accInfo.rootType) : t('Account')}
     ></span>
 
     {#if hasOwnerColumn}
@@ -107,8 +108,8 @@
         bind:value={row.account}
         bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'account')]}
         items={accountItems}
-        placeholder="Account (e.g. Assets:Bank:CMB)"
-        ariaLabel="Posting {idx + 1} account"
+        placeholder={t('Account (e.g. Assets:Bank:CMB)')}
+        ariaLabel={t('Posting {0} account', idx + 1)}
         inputClass="!rounded-[1.5px] !border-transparent !bg-transparent !px-1.5 !py-0.5 !text-body hover:!border-border focus:!border-accent focus:!bg-slip"
         openOnFocus={false}
         stopEscapePropagation={false}
@@ -128,7 +129,7 @@
         bind:value={row.amount}
         onkeydown={onAmountKeyDown}
         placeholder="0.00"
-        aria-label="Posting {idx + 1} amount"
+        aria-label={t('Posting {0} amount', idx + 1)}
         class="ink-display-input num w-[104px] border-0 bg-transparent px-1.5 text-right text-section placeholder:font-normal placeholder:text-ink-muted/45 focus:outline-none {amountToneClass(
           row.amount,
         )}"
@@ -139,7 +140,7 @@
           bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'currency')]}
           items={currencyItems}
           placeholder={defaultCcy}
-          ariaLabel="Posting {idx + 1} currency"
+          ariaLabel={t('Posting {0} currency', idx + 1)}
           inputClass="num h-[28px] !rounded-none !border-0 !bg-transparent !px-0.5 !py-0 text-center !text-caption !font-bold uppercase tracking-[0.06em] !text-ink-muted focus:!bg-slip focus:!text-ink"
           openOnFocus={false}
           showAllOnOpen={true}
@@ -207,8 +208,8 @@
               bind:value={row.payee}
               bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'payee')]}
               items={payeeItems}
-              placeholder="Payee"
-              ariaLabel="Posting {idx + 1} payee"
+              placeholder={t('Payee')}
+              ariaLabel={t('Posting {0} payee', idx + 1)}
               inputClass="!border-0 !bg-transparent !p-0 !text-note !text-ink"
               openOnFocus={false}
               stopEscapePropagation={false}
@@ -223,7 +224,7 @@
               bind:value={row.tagsInput}
               bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'tagsInput')]}
               items={tagItems}
-              placeholder="#tags (comma sep)"
+              placeholder={t('#tags (comma sep)')}
               inputClass="!border-0 !bg-transparent !p-0 !text-note !text-ink"
               openOnFocus={false}
               stopEscapePropagation={false}
@@ -237,8 +238,8 @@
             bind:this={rowFieldEls[fieldRefKey(row.uid, 'memo')]}
             type="text"
             bind:value={row.memo}
-            placeholder="Posting memo..."
-            aria-label="Posting {idx + 1} memo"
+            placeholder={t('Posting memo...')}
+            aria-label={t('Posting {0} memo', idx + 1)}
             class="min-w-0 flex-1 rounded-[1.5px] border border-border bg-paper/55 px-1.5 py-0.5 text-note text-ink placeholder:text-ink-muted/60 focus:border-accent focus:bg-slip focus:outline-none"
           />
 
@@ -251,7 +252,7 @@
               type="button"
               onclick={onAutoBalance}
               class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-0.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
-              title="Auto-balance this row (=)"
+              title={t('Auto-balance this row (=)')}
             >
               =
             </button>
@@ -259,8 +260,8 @@
               type="button"
               onclick={onDuplicate}
               class="rounded-[1.5px] border border-border bg-paper p-1 text-ink-muted hover:border-border-strong hover:text-ink"
-              title="Duplicate row ({mod}D)"
-              aria-label="Duplicate row {idx + 1}"
+              title={t('Duplicate row ({0}D)', mod)}
+              aria-label={t('Duplicate row {0}', idx + 1)}
             >
               <Icon name="copy" size={11} />
             </button>
@@ -269,8 +270,8 @@
               onclick={onRemove}
               disabled={!canRemove}
               class="rounded-[1.5px] border border-border bg-paper p-1 text-ink-muted hover:border-negative/50 hover:text-negative disabled:opacity-30"
-              title="Remove row"
-              aria-label="Remove row {idx + 1}"
+              title={t('Remove row')}
+              aria-label={t('Remove row {0}', idx + 1)}
             >
               <Icon name="trash" size={11} />
             </button>

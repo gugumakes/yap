@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { ActivityDimension } from '../../api/types';
   import CalendarHeatmapChart from '../../lib/charts/CalendarHeatmapChart.svelte';
   import ChartFrame from '../../lib/charts/ChartFrame.svelte';
@@ -9,11 +10,11 @@
 
   const legendPatterns = getInkPatterns(nextChartUid('act-legend'));
 
-  const DIMENSION_TABS: readonly { id: ActivityDimension; label: string }[] = [
-    { id: 'project', label: 'Projects' },
-    { id: 'tag', label: 'Tags' },
-    { id: 'payee', label: 'Payees' },
-  ];
+  const DIMENSION_TABS: readonly { id: ActivityDimension; label: string }[] = $derived([
+    { id: 'project', label: t('Projects') },
+    { id: 'tag', label: t('Tags') },
+    { id: 'payee', label: t('Payees') },
+  ]);
 
   const UPCOMING_OPTIONS: readonly (6 | 12)[] = [6, 12];
 
@@ -34,16 +35,19 @@
   <div data-testid="analytics-activity-tab">
     <!-- Section 1: Annual Daily Spending Calendar Heatmap -->
     <ChartFrame
-      title="Annual Daily Spending Heatmap"
-      subtitle="{act.year} · {act.dailyCalendar.length} active {act.dailyCalendar.length === 1
-        ? 'day'
-        : 'days'}"
+      title={t('Annual Daily Spending Heatmap')}
+      subtitle={t(
+        '{0} · {1} active {2}',
+        act.year,
+        act.dailyCalendar.length,
+        act.dailyCalendar.length === 1 ? t('day') : t('days'),
+      )}
       testId="activity-calendar-frame"
     >
       {#snippet controls()}
         {#if act.availableYears.length > 0}
           <select
-            aria-label="Calendar heatmap year"
+            aria-label={t('Calendar heatmap year')}
             value={act.year}
             onchange={(e) => void ledger.setAnalyticsActivityYear(Number(e.currentTarget.value))}
             class="num rounded-[1.5px] border border-border bg-slip px-2 py-0.5 text-note"
@@ -69,17 +73,17 @@
 
     <!-- Section 2: Projects / Tags / Payees Breakdown -->
     <ChartFrame
-      title="Dimension Breakdown ({act.dimension})"
-      subtitle="as of {act.asOfDate} · {act.displayCurrency}"
+      title={t('Dimension Breakdown ({0})', t(act.dimension))}
+      subtitle={t('as of {0} · {1}', act.asOfDate, act.displayCurrency)}
       empty={act.dimensionItems.length === 0}
-      emptyMessage="No {act.dimension} activity recorded in this scope."
+      emptyMessage={t('No {0} activity recorded in this scope.', t(act.dimension))}
       testId="activity-dimension-frame"
     >
       {#snippet controls()}
         <div
           class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
           role="group"
-          aria-label="Activity breakdown dimension"
+          aria-label={t('Activity breakdown dimension')}
         >
           {#each DIMENSION_TABS as tab, idx (tab.id)}
             <button
@@ -113,11 +117,18 @@
 
     <!-- Section 3: Upcoming Commitments Runway -->
     <ChartFrame
-      title="Upcoming Commitments Runway"
-      subtitle="Scheduled after {act.asOfDate} · {ledger.analyticsUpcomingMonths}M horizon"
+      title={t('Upcoming Commitments Runway')}
+      subtitle={t(
+        'Scheduled after {0} · {1}M horizon',
+        act.asOfDate,
+        ledger.analyticsUpcomingMonths,
+      )}
       bordered={false}
       empty={act.upcomingCommitments.length === 0}
-      emptyMessage="No future installments (^inst-), recurring (^rep-), or scheduled expense entries beyond {act.asOfDate}."
+      emptyMessage={t(
+        'No future installments (^inst-), recurring (^rep-), or scheduled expense entries beyond {0}.',
+        act.asOfDate,
+      )}
       testId="activity-upcoming-frame"
     >
       {#snippet legend()}
@@ -193,7 +204,7 @@
                 stroke-width="1"
               />
             </svg>
-            <span>Other</span>
+            <span>{t('Other')}</span>
           </span>
         </div>
       {/snippet}
@@ -202,7 +213,7 @@
         <div
           class="inline-flex overflow-hidden rounded-[1.5px] border border-border bg-slip text-caption"
           role="group"
-          aria-label="Upcoming runway horizon"
+          aria-label={t('Upcoming runway horizon')}
         >
           {#each UPCOMING_OPTIONS as m, idx (m)}
             <button
@@ -216,7 +227,7 @@
                 ? 'bg-ink font-bold text-slip'
                 : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'}"
             >
-              {m}M
+              {t('{0}M', m)}
             </button>
           {/each}
         </div>

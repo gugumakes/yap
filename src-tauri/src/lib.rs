@@ -17,7 +17,6 @@ use ledger_core::model::{AccountType, RawAccount};
 use ledger_workspace::{SubscriptionGuard, WorkspaceEvent, WorkspaceManager, WorkspaceWatcher};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 use tauri::{Emitter, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_specta::{collect_commands, collect_events, Builder};
 
 use crate::commands::{
@@ -247,6 +246,8 @@ fn subscribe_workspace(state: &AppState, handle: &tauri::AppHandle) {
     state.git_backup.start();
 }
 
+struct RestoreWarning(Mutex<Option<(String, PathBuf)>>);
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = specta_builder();
@@ -260,17 +261,16 @@ pub fn run() {
             let app_state = if let Some(root) = workspace_override() {
                 AppState::open_or_init(&root, "CNY")?
             } else {
-                let restored = preference_path(app.handle()).and_then(|path| restore_workspace(&path));
+                let restored =
+                    preference_path(app.handle()).and_then(|path| restore_workspace(&path));
                 match restored {
                     Ok(Some(state)) => state,
                     result => {
                         let root = fallback_workspace_dir(app)?;
                         let state = AppState::open_or_init(&root, "CNY")?;
                         if let Err(reason) = result {
-                            app.dialog()
-                                .message(format!("Could not reopen the last workspace: {reason}\nOpened {} instead.", root.display()))
-                                .kind(MessageDialogKind::Warning)
-                                .show(|_| {});
+                            // Wait for the WebView to supply its saved language.
+                            app.manage(RestoreWarning(Mutex::new(Some((reason, root)))));
                         }
                         state
                     }

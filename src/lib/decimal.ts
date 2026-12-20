@@ -1,3 +1,4 @@
+import { t } from './i18n/index.svelte';
 /**
  * Pure BigInt ExactDecimal arithmetic for the frontend.
  *
@@ -89,11 +90,11 @@ function assertI128(mantissa: bigint, context?: string): bigint {
 export function parseExactDecimalResult(raw: string): ParseDecimalResult {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { ok: false, code: 'syntax', message: 'Amount is empty.' };
+    return { ok: false, code: 'syntax', message: t('Amount is empty.') };
   }
   const match = DECIMAL_RE.exec(trimmed);
   if (!match) {
-    return { ok: false, code: 'syntax', message: `Invalid decimal syntax "${raw}".` };
+    return { ok: false, code: 'syntax', message: t('Invalid decimal syntax "{0}".', raw) };
   }
 
   const signStr = match[1] ?? '';
@@ -104,7 +105,11 @@ export function parseExactDecimalResult(raw: string): ParseDecimalResult {
     return {
       ok: false,
       code: 'scale',
-      message: `Scale ${fracPart.length} exceeds maximum supported ${MAX_SCALE} decimal places.`,
+      message: t(
+        'Scale {0} exceeds maximum supported {1} decimal places.',
+        fracPart.length,
+        MAX_SCALE,
+      ),
     };
   }
 
@@ -119,7 +124,7 @@ export function parseExactDecimalResult(raw: string): ParseDecimalResult {
     return {
       ok: false,
       code: 'overflow',
-      message: `ArithmeticOverflow: "${raw}" exceeds signed 128-bit ExactDecimal bounds.`,
+      message: t('ArithmeticOverflow: "{0}" exceeds signed 128-bit ExactDecimal bounds.', raw),
     };
   }
 
@@ -141,7 +146,11 @@ function parseUnsignedDecimalWithSign(
   fullInput: string,
 ): ParseDecimalResult {
   if (!unsigned) {
-    return { ok: false, code: 'syntax', message: `Invalid posting amount syntax "${fullInput}".` };
+    return {
+      ok: false,
+      code: 'syntax',
+      message: t('Invalid posting amount syntax "{0}".', fullInput),
+    };
   }
 
   let seenDot = false;
@@ -157,7 +166,11 @@ function parseUnsignedDecimalWithSign(
           return {
             ok: false,
             code: 'scale',
-            message: `Scale ${fracDigits.length} exceeds maximum supported ${MAX_SCALE} decimal places.`,
+            message: t(
+              'Scale {0} exceeds maximum supported {1} decimal places.',
+              fracDigits.length,
+              MAX_SCALE,
+            ),
           };
         }
       } else {
@@ -168,7 +181,7 @@ function parseUnsignedDecimalWithSign(
         return {
           ok: false,
           code: 'syntax',
-          message: `Invalid posting amount syntax "${fullInput}".`,
+          message: t('Invalid posting amount syntax "{0}".', fullInput),
         };
       }
       seenDot = true;
@@ -176,13 +189,17 @@ function parseUnsignedDecimalWithSign(
       return {
         ok: false,
         code: 'syntax',
-        message: `Invalid posting amount syntax "${fullInput}".`,
+        message: t('Invalid posting amount syntax "{0}".', fullInput),
       };
     }
   }
 
   if ((intDigits.length === 0 && fracDigits.length === 0) || (seenDot && fracDigits.length === 0)) {
-    return { ok: false, code: 'syntax', message: `Invalid posting amount syntax "${fullInput}".` };
+    return {
+      ok: false,
+      code: 'syntax',
+      message: t('Invalid posting amount syntax "{0}".', fullInput),
+    };
   }
 
   const digits = `${intDigits || '0'}${fracDigits}`;
@@ -195,7 +212,10 @@ function parseUnsignedDecimalWithSign(
     return {
       ok: false,
       code: 'overflow',
-      message: `ArithmeticOverflow: "${fullInput}" exceeds signed 128-bit ExactDecimal bounds.`,
+      message: t(
+        'ArithmeticOverflow: "{0}" exceeds signed 128-bit ExactDecimal bounds.',
+        fullInput,
+      ),
     };
   }
 
@@ -246,7 +266,7 @@ export function parsePostingAmountResult(raw: string): ParsePostingAmountResult 
 
   skipHws();
   if (idx >= len) {
-    return { ok: false, code: 'syntax', message: 'Amount is empty.' };
+    return { ok: false, code: 'syntax', message: t('Amount is empty.') };
   }
 
   const terms: ExactDecimal[] = [];
@@ -270,11 +290,11 @@ export function parsePostingAmountResult(raw: string): ParsePostingAmountResult 
       idx++;
       skipHws();
     } else {
-      return { ok: false, code: 'syntax', message: `Invalid posting amount syntax "${raw}".` };
+      return { ok: false, code: 'syntax', message: t('Invalid posting amount syntax "{0}".', raw) };
     }
 
     if (idx >= len || !((raw[idx]! >= '0' && raw[idx]! <= '9') || raw[idx] === '.')) {
-      return { ok: false, code: 'syntax', message: `Invalid posting amount syntax "${raw}".` };
+      return { ok: false, code: 'syntax', message: t('Invalid posting amount syntax "{0}".', raw) };
     }
 
     const start = idx;
@@ -292,7 +312,7 @@ export function parsePostingAmountResult(raw: string): ParsePostingAmountResult 
   }
 
   if (terms.length === 0) {
-    return { ok: false, code: 'syntax', message: 'Amount is empty.' };
+    return { ok: false, code: 'syntax', message: t('Amount is empty.') };
   }
 
   let sum = terms[0]!;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { ledger } from '../../state/ledger.svelte';
   import type { CurrencyBudgetPoolDto, IsoDate, UnbudgetedOutflowItemDto } from '../../api/types';
   import DateInput from '../../lib/components/DateInput.svelte';
@@ -116,14 +117,15 @@
     <div class="row">
       {#if focus}
         <button class="link" onclick={() => expand(null)}
-          ><Icon name="chevron-left" size={14} />All currencies</button
+          ><Icon name="chevron-left" size={14} />{t('All currencies')}</button
         >
       {:else}
-        <h2>Cash flow</h2>
+        <h2>{t('Cash flow')}</h2>
       {/if}
       <label
-        >Range <select aria-label="Cash flow range" bind:value={horizon}>
-          {#each [30, 90, 180] as days}<option value={days}>± {days} days</option>{/each}
+        >{t('Range')}
+        <select aria-label={t('Cash flow range')} bind:value={horizon}>
+          {#each [30, 90, 180] as days}<option value={days}>{t('± {0} days', days)}</option>{/each}
         </select></label
       >
     </div>
@@ -133,7 +135,7 @@
           >{p.currency}</button
         >
       {/each}
-      <small>Future</small>
+      <small>{t('Future')}</small>
     </div>
   </header>
   <div bind:this={list} class="currencies">
@@ -144,9 +146,11 @@
       >
         <Icon name="calendar" size={12.5} class="shrink-0 text-ink-muted" />
         <span>
-          Viewing balances as of <strong class="num text-ink">{effectiveAsOfDate}</strong> — budget
-          tracking begins on <strong class="num text-ink">{budgetStartDate}</strong>. Earlier
-          transactions remain settled in starting cash balances.
+          {t('Viewing balances as of')} <strong class="num text-ink">{effectiveAsOfDate}</strong>
+          {t('— budget tracking begins on')}
+          <strong class="num text-ink">{budgetStartDate}</strong>{t(
+            '. Earlier transactions remain settled in starting cash balances.',
+          )}
         </span>
       </div>
     {/if}
@@ -155,7 +159,7 @@
     {#if selectedCurrency}<button
         class="link reset"
         data-testid="pool-filter-all"
-        onclick={() => onSelectCurrency(null)}>Clear {selectedCurrency} filter ×</button
+        onclick={() => onSelectCurrency(null)}>{t('Clear {0} filter ×', selectedCurrency)}</button
       >{/if}
     {#each focus ? [focus] : pools as pool (pool.currency)}
       {@const c = pool.currency}
@@ -164,13 +168,13 @@
         <button
           class="row heading"
           onclick={() => expand(focus ? null : c)}
-          title={focus ? 'All currencies' : 'View ' + c + ' cash flow and reserves'}
+          title={focus ? t('All currencies') : t('View {0} cash flow and reserves', c)}
         >
           <span>{c}<Icon name={focus ? 'chevron-down' : 'chevron-right'} size={13} /></span>
           <span
-            >Ready to assign <b
-              data-testid={'pool-ready-' + c}
-              class:negative={isNegativeWire(pool.readyToAssign)}>{fmt(pool.readyToAssign, c)}</b
+            >{t('Ready to assign')}
+            <b data-testid={'pool-ready-' + c} class:negative={isNegativeWire(pool.readyToAssign)}
+              >{fmt(pool.readyToAssign, c)}</b
             ></span
           >
         </button>
@@ -193,7 +197,7 @@
               compact
             />
           {/if}
-        {:else if !entries && !error}<p>Loading cash flow…</p>{/if}
+        {:else if !entries && !error}<p>{t('Loading cash flow…')}</p>{/if}
         {#if pool.unbudgetedItems.length}
           <button
             class="row unbudgeted"
@@ -201,7 +205,7 @@
             aria-expanded={inspectedPool === pool}
             onclick={() => (inspectedUnbudgetedCurrency = inspectedPool === pool ? null : c)}
           >
-            Unbudgeted Outflow ({pool.unbudgetedItems.length})
+            {t('Unbudgeted Outflow ({0})', pool.unbudgetedItems.length)}
             <b>{fmt(pool.unbudgetedOutflowTotal, c)}</b>
           </button>
           <!-- Unbudgeted Outflow Inspector Panel -->
@@ -216,14 +220,17 @@
                 <div class="flex items-center gap-2">
                   <Icon name="alert-triangle" size={13} class="text-warning" />
                   <span class="text-compact font-bold text-ink">
-                    Unbudgeted {inspectedPool.currency} Outflows (already reflected in Cash Pool)
+                    {t(
+                      'Unbudgeted {0} Outflows (already reflected in Cash Pool)',
+                      inspectedPool.currency,
+                    )}
                   </span>
                 </div>
                 <button
                   type="button"
                   onclick={() => (inspectedUnbudgetedCurrency = null)}
                   class="rounded-[1.5px] p-0.5 text-ink-muted hover:bg-surface-hover hover:text-ink"
-                  aria-label="Close unbudgeted breakdown"
+                  aria-label={t('Close unbudgeted breakdown')}
                 >
                   <Icon name="x" size={13} />
                 </button>
@@ -239,11 +246,11 @@
                       <span
                         class="rounded-[1.5px] border border-border bg-paper px-1.5 py-[0.5px] text-caption font-bold text-ink-muted"
                       >
-                        {item.project ?? 'General'}
+                        {item.project ?? t('General')}
                       </span>
                       <span class="num text-note text-ink-muted">
                         {item.txCount}
-                        {item.txCount === 1 ? 'tx' : 'txs'}
+                        {item.txCount === 1 ? t('tx') : t('txs')}
                       </span>
                     </div>
 
@@ -257,7 +264,7 @@
                         onclick={() => onDrillUnbudgeted(item)}
                         class="rounded-[1.5px] border border-border bg-paper px-2 py-0.5 text-caption font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
                       >
-                        View Txs
+                        {t('View Txs')}
                       </button>
                       <button
                         type="button"
@@ -265,7 +272,7 @@
                         onclick={() => onCreateEnvelopeForUnbudgeted(inspectedPool.currency, item)}
                         class="rounded-[1.5px] border border-ink bg-ink px-2 py-0.5 text-caption font-bold text-slip hover:opacity-90 disabled:opacity-40"
                       >
-                        + Envelope
+                        {t('+ Envelope')}
                       </button>
                     </div>
                   </div>
@@ -279,29 +286,29 @@
           {@const last = flow.points.at(-1)!.values}
           <div class="details">
             <div class="row">
-              Opening · {stamp(from)} <b>{fmt(flow.opening, c)}</b>
+              {t('Opening · {0}', stamp(from))} <b>{fmt(flow.opening, c)}</b>
             </div>
-            <div class="row">On-budget balance <b>{fmt(pool.cashPool, c)}</b></div>
+            <div class="row">{t('On-budget balance')} <b>{fmt(pool.cashPool, c)}</b></div>
             <div class="row">
-              Reserved <b data-testid={'pool-reserved-' + c}>{fmt(pool.reservedTotal, c)}</b>
+              {t('Reserved')} <b data-testid={'pool-reserved-' + c}>{fmt(pool.reservedTotal, c)}</b>
             </div>
-            <div class="row">Ready to assign <b>{fmt(pool.readyToAssign, c)}</b></div>
+            <div class="row">{t('Ready to assign')} <b>{fmt(pool.readyToAssign, c)}</b></div>
             <hr />
-            <div class="row">Future inflow <b>{fmt(sub(last[0], now[0]), c)}</b></div>
-            <div class="row">Scheduled outflow <b>{fmt(sub(last[2], now[2]), c)}</b></div>
+            <div class="row">{t('Future inflow')} <b>{fmt(sub(last[0], now[0]), c)}</b></div>
+            <div class="row">{t('Scheduled outflow')} <b>{fmt(sub(last[2], now[2]), c)}</b></div>
             <div class="row">
-              Balance · {stamp(to)}
+              {t('Balance · {0}', stamp(to))}
               <b>{fmt(sub(last[0], last[2]), c)}</b>
             </div>
             <button
               class="link"
               data-testid={'pool-focus-' + c}
               onclick={() => onSelectCurrency(selectedCurrency === c ? null : c)}
-              >{selectedCurrency === c ? 'Clear filter' : 'Show ' + c + ' envelopes'}</button
+              >{selectedCurrency === c ? t('Clear filter') : t('Show {0} envelopes', c)}</button
             >
           </div>
           <div class="row">
-            <h2>Activity</h2>
+            <h2>{t('Activity')}</h2>
             {stamp(from)} – {stamp(to)}
           </div>
           {#key flow}
@@ -318,10 +325,10 @@
       </section>
     {/each}
   </div>
-  <div class="settings" hidden={!settings} role="group" aria-label="Budget settings">
+  <div class="settings" hidden={!settings} role="group" aria-label={t('Budget settings')}>
     <div class="row">
-      <b>{selectedProject ?? 'General'} · Settings</b><button
-        aria-label="Close settings"
+      <b>{t('{0} · Settings', selectedProject ?? t('General'))}</b><button
+        aria-label={t('Close settings')}
         onclick={() => (settings = false)}><Icon name="x" /></button
       >
     </div>
@@ -329,12 +336,12 @@
       class="inline-flex h-[27px] items-center gap-1 rounded-[2px] border border-border bg-slip px-2"
     >
       <span class="num text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-        As of
+        {t('As of')}
       </span>
       <DateInput
         value={asOfDate}
         clearable={false}
-        ariaLabel="Budget evaluation date"
+        ariaLabel={t('Budget evaluation date')}
         onChange={(next) => {
           if (next) onChangeAsOfDate(next);
         }}
@@ -346,7 +353,7 @@
           onclick={() => onChangeAsOfDate(today)}
           class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold uppercase text-ink-secondary hover:text-ink"
         >
-          Today
+          {t('Today')}
         </button>
       {/if}
     </div>
@@ -356,16 +363,16 @@
       class="inline-flex h-[27px] items-center gap-1 rounded-[2px] border border-border bg-slip px-2"
     >
       <span class="num text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-        Start
+        {t('Start')}
       </span>
       <DateInput
         value={budgetStartDate}
-        placeholder="All history"
+        placeholder={t('All history')}
         clearable={true}
         showClearButton={false}
         autoFillTodayOnFocus={false}
         disabled={mutationsLocked}
-        ariaLabel="Budget start date"
+        ariaLabel={t('Budget start date')}
         onChange={(next) => {
           if (!mutationsLocked) onChangeBudgetStartDate(next);
         }}
@@ -378,7 +385,7 @@
           onclick={() => onChangeBudgetStartDate(today)}
           class="num rounded-[1.5px] border border-border-strong bg-paper px-1.5 py-[1px] text-caption font-bold uppercase text-ink-secondary hover:text-ink disabled:opacity-40"
         >
-          Today
+          {t('Today')}
         </button>
       {/if}
       {#if budgetStartDate !== null}
@@ -389,7 +396,7 @@
           onclick={() => onChangeBudgetStartDate(null)}
           class="num rounded-[1.5px] border border-border bg-paper px-1.5 py-[1px] text-caption font-bold uppercase text-ink-muted hover:border-border-strong hover:text-ink disabled:opacity-40"
         >
-          Clear
+          {t('Clear')}
         </button>
       {/if}
     </div>
@@ -401,7 +408,7 @@
       class="inline-flex h-[27px] items-center gap-1.5 rounded-[2px] border border-border bg-slip px-2.5 text-note font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
       <Icon name="scale" size={12} />
-      <span>On-Budget Accounts ({onBudgetCount})</span>
+      <span>{t('On-Budget Accounts ({0})', onBudgetCount)}</span>
     </button>
   </div>
   <footer class="row">
@@ -409,13 +416,13 @@
       class="action"
       data-testid="toggle-allocation-history-btn"
       aria-pressed={historyOpen}
-      onclick={onToggleHistory}><Icon name="calendar" size={14} />History</button
+      onclick={onToggleHistory}><Icon name="calendar" size={14} />{t('History')}</button
     >
     <button
       class="action date"
-      aria-label="Budget settings"
+      aria-label={t('Budget settings')}
       aria-expanded={settings}
-      title="Budget date, start and accounts"
+      title={t('Budget date, start and accounts')}
       data-testid="pool-strip-loaded-asof"
       onclick={() => (settings = !settings)}
       >{loading ? '…' : effectiveAsOfDate}<Icon name="chevron-down" size={12} /></button
@@ -425,7 +432,7 @@
       data-testid="open-allocate-btn"
       disabled={mutationsLocked}
       onclick={() => onOpenAllocate(focus?.currency ?? selectedCurrency ?? undefined)}
-      ><Icon name="arrows-exchange" size={14} />Allocate</button
+      ><Icon name="arrows-exchange" size={14} />{t('Allocate')}</button
     >
   </footer>
 </div>

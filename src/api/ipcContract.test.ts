@@ -348,7 +348,7 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
     unsub();
 
     expect(invokeCalls).toEqual([
-      { cmd: 'get_workspace_summary', args: undefined },
+      { cmd: 'get_workspace_summary', args: { locale: 'en-US' } },
       {
         cmd: 'get_overview',
         args: { asOfDate: '2026-11-29', month: '2026-11', filter: null, rangeMonths: null },
@@ -366,7 +366,7 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       { cmd: 'undo_last_action', args: undefined },
       { cmd: 'redo_last_action', args: undefined },
       { cmd: 'reload_workspace', args: undefined },
-      { cmd: 'switch_workspace', args: undefined },
+      { cmd: 'switch_workspace', args: { locale: 'en-US' } },
       { cmd: 'auto_balance_postings', args: { request: abReq } },
       { cmd: 'sync_latest_fx_rates', args: undefined },
       {

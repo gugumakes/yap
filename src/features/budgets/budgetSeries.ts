@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n/index.svelte';
 import {
   EMPTY_REGISTER_FILTER,
   type LedgerApi,
@@ -9,7 +10,7 @@ import {
   type TransactionDto,
   type BudgetAllocationDto,
 } from '../../api/types';
-import { nudgeIsoDate } from '../../lib/date';
+import { formatCalendarDate, nudgeIsoDate } from '../../lib/date';
 import {
   addWireDecimals as add,
   subWireDecimals as sub,
@@ -38,18 +39,11 @@ export interface Point {
 
 export function fmt(value: string | null, currency: string) {
   return value === null
-    ? 'Pending'
+    ? t('Pending')
     : formatAmountDisplay(value, { minDecimals: defaultDisplayDecimals(currency) });
 }
-const short = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const long = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
 export function stamp(iso: string, year = false) {
-  return (year ? long : short).format(new Date(iso + 'T00:00:00Z'));
+  return formatCalendarDate(new Date(iso + 'T00:00:00Z'), year ? 'fullDate' : 'date');
 }
 export const positive = (v: string) => (isNegativeWire(v) ? '0' : v);
 export const maxAmount = (a: string, b: string) => (isNegativeWire(sub(a, b)) ? b : a);
@@ -58,9 +52,9 @@ export const byDate = (a: Movement, b: Movement) => a.date.localeCompare(b.date)
 export function autoAllocationNotice(env: BudgetEnvelopeEvaluationDto) {
   if (!env.autoAllocateRules?.length) return null;
   if (isNegativeWire(env.periodAssigned))
-    return { label: 'Negative assigned', amount: env.periodAssigned };
+    return { label: t('Negative assigned'), amount: env.periodAssigned };
   if (!isZeroWire(env.autoAllocationShortfall ?? '0'))
-    return { label: 'Autoallocate shortfall', amount: env.autoAllocationShortfall! };
+    return { label: t('Autoallocate shortfall'), amount: env.autoAllocationShortfall! };
   return null;
 }
 
@@ -71,7 +65,7 @@ function automaticMovements(
 ): Movement[] {
   return (env.autoAllocations ?? [])
     .filter((grant) => grant.date >= from && grant.date <= to)
-    .map(({ date, amount }) => ({ date, amount, series: 1, name: 'Autoallocate' }));
+    .map(({ date, amount }) => ({ date, amount, series: 1, name: t('Autoallocate') }));
 }
 
 // Only request the displayed forecast horizon. An unbounded history query
@@ -90,7 +84,7 @@ export async function projectedAllocations(
     projection.snapshotVersion !== overview.snapshotVersion ||
     projection.asOfDate !== through
   )
-    throw Error('Refresh the budget to see the latest projections.');
+    throw Error(t('Refresh the budget to see the latest projections.'));
   return automaticMovements(env, overview.asOfDate, through).filter(
     (e) => e.date > overview.asOfDate,
   );
@@ -125,14 +119,14 @@ export function cashMovements(tx: TransactionDto, accounts: Set<string>): [strin
   for (const p of tx.postings) {
     if (!accounts.has(p.account) || p.autoTrading) continue;
     const amount = parsePostingAmount(p.amount);
-    if (!amount) throw Error('Invalid posting amount');
+    if (!amount) throw Error(t('Invalid posting amount'));
     net.set(p.currency, add(net.get(p.currency) ?? '0', formatExactDecimal(amount.sum)));
   }
   const name =
     tx.memo ||
     tx.postings.find((p) => p.payee)?.payee ||
     tx.postings.find((p) => !accounts.has(p.account) && !p.autoTrading)?.account ||
-    'Transfer';
+    t('Transfer');
   const rows: [string, Movement][] = [];
   for (const [currency, value] of net) {
     if (isZeroWire(value)) continue;
@@ -169,7 +163,7 @@ function checkCashSnapshot(
     request.expectedVersion !== response.snapshotVersion ||
     request.asOfDate !== response.asOfDate
   )
-    throw Error('Refresh the budget to see the latest cash flow.');
+    throw Error(t('Refresh the budget to see the latest cash flow.'));
 }
 
 export type CashActivityPage = {
@@ -267,7 +261,7 @@ export async function loadCashFlow(
     checkCashSnapshot(input, response);
     for (const { currency, opening, points } of response.series) {
       if (!points.some((p) => p.date === asOf))
-        throw Error('Missing cash flow balance for ' + currency + ' on ' + asOf + '.');
+        throw Error(t('Missing cash flow balance for {0} on {1}.', currency, asOf));
       result.set(currency, { opening, points, activity: [] });
     }
     return result;
@@ -284,7 +278,7 @@ export async function loadCashFlow(
   for (const env of overview.envelopes) {
     for (const event of automaticMovements(env, from, asOf)) {
       record(env.id, event);
-      rows.get(env.currency)?.push({ ...event, name: 'Autoallocate · ' + env.name });
+      rows.get(env.currency)?.push({ ...event, name: t('Autoallocate · {0}', env.name) });
     }
   }
   const filter = { ...EMPTY_REGISTER_FILTER, dateFrom: from, dateTo: to };
@@ -292,19 +286,22 @@ export async function loadCashFlow(
   for (const a of allocations) {
     if (a.date < from || a.date > asOf) continue;
     if (a.fromEnvelope)
-      record(a.fromEnvelope, assignment(a, false, a.fromEnvelopeName ?? 'Allocation'));
-    if (a.toEnvelope) record(a.toEnvelope, assignment(a, true, a.toEnvelopeName ?? 'Allocation'));
+      record(a.fromEnvelope, assignment(a, false, a.fromEnvelopeName ?? t('Allocation')));
+    if (a.toEnvelope)
+      record(a.toEnvelope, assignment(a, true, a.toEnvelopeName ?? t('Allocation')));
     if (a.fromEnvelope && a.toEnvelope) continue;
     rows
       .get(a.currency)
-      ?.push(assignment(a, !!a.toEnvelope, a.toEnvelopeName ?? a.fromEnvelopeName ?? 'Allocation'));
+      ?.push(
+        assignment(a, !!a.toEnvelope, a.toEnvelopeName ?? a.fromEnvelopeName ?? t('Allocation')),
+      );
   }
   let offset = 0;
   while (accounts.size) {
     signal.throwIfAborted();
     const page = await api.queryRegister({ filter, sortDirection: 'asc', limit: 500, offset });
     if (page.snapshotVersion !== overview.snapshotVersion)
-      throw Error('Refresh the budget to see the latest cash flow.');
+      throw Error(t('Refresh the budget to see the latest cash flow.'));
     for (const row of page.rows)
       if (row.transaction && row.transaction.date >= from && row.transaction.date <= to) {
         for (const [currency, event] of cashMovements(row.transaction, accounts))
@@ -320,7 +317,7 @@ export async function loadCashFlow(
     signal.throwIfAborted();
     const page = await api.getBudgetResolutionItems({ asOfDate: asOf, offset, limit: 200 });
     if (page.snapshotVersion !== overview.snapshotVersion || page.asOfDate !== asOf)
-      throw Error('Refresh the budget to see the latest cash flow.');
+      throw Error(t('Refresh the budget to see the latest cash flow.'));
     for (const item of page.items) {
       if (item.conflict || item.date < from || item.date > asOf) continue;
       for (const [index, p] of item.parts.entries()) {
@@ -337,7 +334,7 @@ export async function loadCashFlow(
         record(p.envelopeId, {
           date: item.date,
           series: 1,
-          name: 'Payment',
+          name: t('Payment'),
           amount: status === 'refund' ? p.targetAmount : neg(p.targetAmount),
         });
       }
@@ -390,8 +387,8 @@ export async function loadEnvelopeSeries(
         a,
         into,
         into
-          ? 'From ' + (a.fromEnvelopeName ?? 'unassigned funds')
-          : 'To ' + (a.toEnvelopeName ?? 'unassigned funds'),
+          ? t('From {0}', a.fromEnvelopeName ?? t('unassigned funds'))
+          : t('To {0}', a.toEnvelopeName ?? t('unassigned funds')),
       ),
     );
   }
@@ -408,7 +405,7 @@ export async function loadEnvelopeSeries(
         limit: 200,
       });
       if (page.snapshotVersion !== overview.snapshotVersion || page.asOfDate !== cutoff)
-        throw Error('Refresh the budget to see the latest payments.');
+        throw Error(t('Refresh the budget to see the latest payments.'));
       for (const item of page.items) {
         if (item.conflict || item.date < from || item.date > to || item.date > asOf !== future)
           continue;

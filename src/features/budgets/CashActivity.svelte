@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { BudgetCashFlowRequest } from '../../api/types';
   import { ledger } from '../../state/ledger.svelte';
   import {
@@ -22,7 +23,7 @@
     highlight?: string | null;
   } = $props();
 
-  const names = ['Inflow', 'Assigned', 'Outflow'];
+  const names = $derived([t('Inflow'), t('Assigned'), t('Outflow')]);
   const colors = ['var(--semantic-positive)', 'var(--accent-primary)', 'var(--spent-ink)'];
   const limit = 100;
   let page = $state.raw({ offset: 0 });
@@ -58,24 +59,26 @@
 
 <div bind:this={start}>
   {#if total > limit}
-    <nav aria-label="Cash activity pages">
-      <button disabled={page.offset === 0} onclick={() => go(page.offset - limit)}>Previous</button>
+    <nav aria-label={t('Cash activity pages')}>
+      <button disabled={page.offset === 0} onclick={() => go(page.offset - limit)}
+        >{t('Previous')}</button
+      >
       <span aria-live="polite"
-        >{page.offset + 1}–{Math.min(page.offset + limit, total)} of {total}</span
+        >{t('{0}–{1} of {2}', page.offset + 1, Math.min(page.offset + limit, total), total)}</span
       >
       <button disabled={page.offset + limit >= total} onclick={() => go(page.offset + limit)}
-        >Next</button
+        >{t('Next')}</button
       >
     </nav>
   {/if}
   {#if error}
     <p role="alert">{error}</p>
-    <button onclick={() => go(page.offset)}>Retry</button>
+    <button onclick={() => go(page.offset)}>{t('Retry')}</button>
   {:else if data}
     {#each data.rows as row, i}
       {@const future = row.date > asOfDate}
       {#if i === 0 || data.rows[i - 1]!.date > asOfDate !== future}
-        <h3>{future ? 'Upcoming' : 'Posted'}</h3>
+        <h3>{future ? t('Upcoming') : t('Posted')}</h3>
       {/if}
       <div
         class="move"
@@ -89,10 +92,10 @@
         >
       </div>
     {:else}
-      <p>No activity in this range.</p>
+      <p>{t('No activity in this range.')}</p>
     {/each}
   {:else}
-    <p role="status">Loading activity…</p>
+    <p role="status">{t('Loading activity…')}</p>
   {/if}
 </div>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import ChartFrame from '../../lib/charts/ChartFrame.svelte';
   import TreemapChart from '../../lib/charts/TreemapChart.svelte';
   import { formatPct, formatValuedFull, valuationStampInfo } from '../../lib/charts/format';
@@ -9,12 +10,12 @@
   const ROOT_TABS: readonly {
     id: 'expenses' | 'assets' | 'liabilities' | 'income';
     label: string;
-  }[] = [
-    { id: 'expenses', label: 'Expenses' },
-    { id: 'assets', label: 'Assets' },
-    { id: 'liabilities', label: 'Liabilities' },
-    { id: 'income', label: 'Income' },
-  ];
+  }[] = $derived([
+    { id: 'expenses', label: t('Expenses') },
+    { id: 'assets', label: t('Assets') },
+    { id: 'liabilities', label: t('Liabilities') },
+    { id: 'income', label: t('Income') },
+  ]);
 
   const EXPOSURE_BAR_CLASSES = [
     'bg-accent',
@@ -30,9 +31,9 @@
     if (!bd) return '';
     const isFlow = bd.rootType === 'expenses' || bd.rootType === 'income';
     if (!isFlow && !bd.periodFrom && !bd.isFiltered) {
-      return `Stock as of ${bd.asOfDate}`;
+      return t('Stock as of {0}', bd.asOfDate);
     }
-    return `${bd.periodFrom ?? 'Inception'} → ${bd.periodTo}`;
+    return `${bd.periodFrom ?? t('Inception')} → ${bd.periodTo}`;
   });
 
   function handleDrillAccount(account: string, _isLeaf: boolean) {
@@ -51,7 +52,7 @@
       <div
         class="inline-flex flex-wrap overflow-hidden rounded-[1.5px] border border-border bg-slip text-note"
         role="group"
-        aria-label="Breakdown root category"
+        aria-label={t('Breakdown root category')}
       >
         {#each ROOT_TABS as item, idx (item.id)}
           {@const active = ledger.analyticsBreakdownRoot === item.id}
@@ -84,16 +85,18 @@
     <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_292px]">
       <!-- Left: Zoomable Hierarchical Treemap -->
       <ChartFrame
-        title="{bd.root.account} Hierarchy Treemap"
-        subtitle="{bd.root.children.length} top {bd.root.children.length === 1
-          ? 'branch'
-          : 'branches'}"
+        title={t('{0} Hierarchy Treemap', t(bd.rootType))}
+        subtitle={t(
+          '{0} top {1}',
+          bd.root.children.length,
+          bd.root.children.length === 1 ? t('branch') : t('branches'),
+        )}
         bordered={false}
         valuationStatus={bd.root.total.status}
         missingCurrencies={bd.root.total.missingCurrencies}
         staleCurrencies={bd.root.total.staleCurrencies}
         empty={bd.root.children.length === 0}
-        emptyMessage="No positive {bd.rootType} balances in this scope."
+        emptyMessage={t('No positive {0} balances in this scope.', t(bd.rootType))}
         testId="breakdown-treemap-frame"
       >
         {#snippet children(frameWidth)}
@@ -116,21 +119,21 @@
           class="mb-2 flex items-center justify-between border-b border-dashed border-border pb-1.5"
         >
           <span class="num text-caption font-bold uppercase tracking-[0.08em] text-ink">
-            CURRENCY EXPOSURE
+            {t('CURRENCY EXPOSURE')}
           </span>
-          <span class="num text-caption text-ink-muted">{bd.displayCurrency} base</span>
+          <span class="num text-caption text-ink-muted">{t('{0} base', bd.displayCurrency)}</span>
         </div>
 
         {#if bd.currencyExposure.length === 0}
           <div class="py-5 text-center text-note text-ink-muted">
-            No currency exposure in scope.
+            {t('No currency exposure in scope.')}
           </div>
         {:else}
           {#if bd.currencyExposure.some((exp) => exp.sharePct !== null && exp.sharePct > 0)}
             <!-- 100% Stacked Rectangular Exposure Tape -->
             <div
               class="mb-3 flex h-[12px] w-full overflow-hidden border border-ink bg-paper"
-              aria-label="Currency concentration bar"
+              aria-label={t('Currency concentration bar')}
             >
               {#each bd.currencyExposure as exp, idx (exp.currency)}
                 {#if exp.sharePct !== null && exp.sharePct > 0}

@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.svelte';
 /**
  * Pure exact helpers for transaction posting drafts & auto-balance:
  * - Single consistent empty-row predicate (P2.3)
@@ -125,7 +126,7 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
     if (!parsedRes.ok) {
       return {
         kind: 'error',
-        message: `Cannot auto-balance: row #${i + 1} — ${parsedRes.message}`,
+        message: t('Cannot auto-balance: row #{0} — {1}', i + 1, parsedRes.message),
       };
     }
 
@@ -134,7 +135,11 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
       if (!isValidCurrencyCode(ccy)) {
         return {
           kind: 'error',
-          message: `Cannot auto-balance: row #${i + 1} has invalid currency '${p.currency.trim()}'`,
+          message: t(
+            "Cannot auto-balance: row #{0} has invalid currency '{1}'",
+            i + 1,
+            p.currency.trim(),
+          ),
         };
       }
       allPopulatedCurrencies.add(ccy);
@@ -151,7 +156,7 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
         );
       } catch (err) {
         if (err instanceof DecimalOverflowError) {
-          return { kind: 'error', message: `Cannot auto-balance: ${err.message}` };
+          return { kind: 'error', message: t('Cannot auto-balance: {0}', err.message) };
         }
         throw err;
       }
@@ -165,7 +170,7 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
   if (otherEmptyCcyRow !== null && allPopulatedCurrencies.size > 0) {
     return {
       kind: 'error',
-      message: `Cannot auto-balance: row #${otherEmptyCcyRow} is missing a currency.`,
+      message: t('Cannot auto-balance: row #{0} is missing a currency.', otherEmptyCcyRow),
     };
   }
 
@@ -183,7 +188,11 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
   if (targetCcy && !isValidCurrencyCode(targetCcy)) {
     return {
       kind: 'error',
-      message: `Cannot auto-balance: row #${targetIndex + 1} has invalid currency '${target.currency.trim()}'`,
+      message: t(
+        "Cannot auto-balance: row #{0} has invalid currency '{1}'",
+        targetIndex + 1,
+        target.currency.trim(),
+      ),
     };
   }
 
@@ -200,7 +209,7 @@ export function evaluateAutoBalanceDraft(request: AutoBalanceRequest): AutoBalan
     };
   } catch (err) {
     if (err instanceof DecimalOverflowError) {
-      return { kind: 'error', message: `Cannot auto-balance: ${err.message}` };
+      return { kind: 'error', message: t('Cannot auto-balance: {0}', err.message) };
     }
     throw err;
   }

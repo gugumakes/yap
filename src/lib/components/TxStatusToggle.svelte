@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { TxStatus } from '../../api/types';
 
   let {
@@ -24,5 +25,5 @@
 >
   <span class="h-[5px] w-[5px] rounded-[1px] {status === 'cleared' ? 'bg-positive' : 'bg-warning'}"
   ></span>
-  {status === 'cleared' ? 'Cleared' : 'Pending'}
+  {status === 'cleared' ? t('Cleared') : t('Pending')}
 </button>

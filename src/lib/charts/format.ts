@@ -1,9 +1,10 @@
+import { t } from '../i18n/index.svelte';
 /**
  * Shared Plotter Chart Formatting & Valuation Stamp Utilities.
  */
 
 import type { ValuationStatus, ValuedTotalDto, WireDecimal } from '../../api/types';
-import { formatAxisTick, niceCeiling } from '../chart';
+import { formatAxisTick, formatCompactMagnitude, niceCeiling } from '../chart';
 import { currencySymbol, defaultDisplayDecimals, formatAmountDisplay } from '../decimal';
 
 export { formatAxisTick, niceCeiling };
@@ -20,7 +21,7 @@ export function formatValuedFull(
 ): string {
   if (!total) return '--';
   if (total.status === 'unvalued' || total.amount === null) {
-    return 'Unvalued';
+    return t('Unvalued');
   }
   const sym = currencySymbol(total.displayCurrency);
   const dec = defaultDisplayDecimals(total.displayCurrency);
@@ -39,15 +40,14 @@ export function formatValuedCompact(
 ): string {
   if (!total) return '--';
   if (total.status === 'unvalued' || total.amount === null) {
-    return 'Unvalued';
+    return t('Unvalued');
   }
   const num = parseWireNumber(total.amount);
   const sym = currencySymbol(total.displayCurrency);
   const abs = Math.abs(num);
   const sign = num < 0 ? '-' : options.showPlus && num > 0 ? '+' : '';
-  if (abs >= 1_000_000) return `${sign}${sym}${(abs / 1_000_000).toFixed(1)}M`;
-  if (abs >= 10_000) return `${sign}${sym}${Math.round(abs / 1_000)}k`;
-  if (abs >= 1_000) return `${sign}${sym}${(abs / 1_000).toFixed(1)}k`;
+  const compact = formatCompactMagnitude(abs);
+  if (compact !== null) return sign + sym + compact;
   const dec = defaultDisplayDecimals(total.displayCurrency);
   const formatted = formatAmountDisplay(total.amount, { minDecimals: dec });
   const unsigned = formatted.startsWith('-') ? formatted.slice(1) : formatted;
@@ -72,7 +72,7 @@ export function formatNativeBreakdownLines(
 }
 
 export interface ValuationStampDescriptor {
-  label: 'STALE' | 'PARTIAL' | 'UNVALUED';
+  label: string;
   detail: string | null;
   tone: 'warning' | 'negative';
 }
@@ -85,28 +85,30 @@ export function valuationStampInfo(
   if (!status || status === 'complete') return null;
   if (status === 'stale') {
     return {
-      label: 'STALE',
+      label: t('STALE'),
       detail:
-        staleCurrencies.length > 0 ? `STALE FX: ${staleCurrencies.join(', ')}` : 'STALE FX QUOTE',
+        staleCurrencies.length > 0
+          ? t('STALE FX: {0}', staleCurrencies.join(', '))
+          : t('STALE FX QUOTE'),
       tone: 'warning',
     };
   }
   if (status === 'partial') {
     return {
-      label: 'PARTIAL',
+      label: t('PARTIAL'),
       detail:
         missingCurrencies.length > 0
-          ? `EXCLUDING: ${missingCurrencies.join(', ')}`
-          : 'PARTIAL FX COVERAGE',
+          ? t('EXCLUDING: {0}', missingCurrencies.join(', '))
+          : t('PARTIAL FX COVERAGE'),
       tone: 'warning',
     };
   }
   return {
-    label: 'UNVALUED',
+    label: t('UNVALUED'),
     detail:
       missingCurrencies.length > 0
-        ? `MISSING FX: ${missingCurrencies.join(', ')}`
-        : 'NO FX QUOTE AVAILABLE',
+        ? t('MISSING FX: {0}', missingCurrencies.join(', '))
+        : t('NO FX QUOTE AVAILABLE'),
     tone: 'negative',
   };
 }

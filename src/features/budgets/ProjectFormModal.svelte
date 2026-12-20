@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onMount, untrack } from 'svelte';
   import type {
     ProjectBudgetCapDto,
@@ -86,7 +87,7 @@
 
     const trimmedName = name.trim();
     if (!trimmedName) {
-      error = 'Project name is required.';
+      error = t('Project name is required.');
       return;
     }
 
@@ -98,7 +99,7 @@
         (p) => p.name.trim().toLowerCase() === lower,
       );
       if (dupInOverview || dupInCatalog) {
-        error = `A project named "${trimmedName}" already exists.`;
+        error = t('A project named "{0}" already exists.', trimmedName);
         return;
       }
     }
@@ -106,15 +107,15 @@
     const normStart = startDate.trim() || null;
     const normEnd = endDate.trim() || null;
     if (normStart && !isValidPersistedIsoDate(normStart)) {
-      error = 'Start date must be a valid YYYY-MM-DD date.';
+      error = t('Start date must be a valid YYYY-MM-DD date.');
       return;
     }
     if (normEnd && !isValidPersistedIsoDate(normEnd)) {
-      error = 'End date must be a valid YYYY-MM-DD date.';
+      error = t('End date must be a valid YYYY-MM-DD date.');
       return;
     }
     if (normStart && normEnd && normEnd < normStart) {
-      error = 'End date cannot precede start date.';
+      error = t('End date cannot precede start date.');
       return;
     }
 
@@ -129,7 +130,12 @@
           candidateProjBounds,
         );
         if (effStart && effEnd && effStart > effEnd) {
-          error = `Project dates conflict with envelope "${env.name}": effective Total window start (${effStart}) would be after end (${effEnd}).`;
+          error = t(
+            'Project dates conflict with envelope "{0}": effective Total window start ({1}) would be after end ({2}).',
+            env.name,
+            effStart,
+            effEnd,
+          );
           return;
         }
       }
@@ -142,17 +148,20 @@
       const rawTarget = row.target.trim();
       if (!ccy && !rawTarget) continue;
       if (!isValidCurrencyCode(ccy)) {
-        error = `Invalid cap currency "${row.currency}". Use uppercase ASCII letters (e.g. CNY, USD).`;
+        error = t(
+          'Invalid cap currency "{0}". Use uppercase ASCII letters (e.g. CNY, USD).',
+          row.currency,
+        );
         return;
       }
       if (seenCapCurrencies.has(ccy)) {
-        error = `Duplicate budget cap currency "${ccy}".`;
+        error = t('Duplicate budget cap currency "{0}".', ccy);
         return;
       }
       seenCapCurrencies.add(ccy);
       const parsedTarget = parseExactDecimalResult(rawTarget);
       if (!parsedTarget.ok || isNegativeExact(parsedTarget.value)) {
-        error = `Budget cap target for ${ccy} must be a non-negative exact decimal.`;
+        error = t('Budget cap target for {0} must be a non-negative exact decimal.', ccy);
         return;
       }
       validatedCaps.push({
@@ -218,7 +227,7 @@
 </script>
 
 <ModalShell
-  ariaLabel={isEdit ? `Edit Project ${initial?.name}` : 'New Project'}
+  ariaLabel={isEdit ? t('Edit Project {0}', initial?.name) : t('New Project')}
   testId="project-form-modal"
   maxWidthClass="max-w-[514px]"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -229,12 +238,12 @@
     class="flex items-center justify-between border-b border-dashed border-border bg-paper px-[17px] py-[10px]"
   >
     <h2 class="ink-display pt-[3px] text-[17px] leading-tight text-ink">
-      {isEdit ? 'Edit project' : 'New project'}
+      {isEdit ? t('Edit project') : t('New project')}
     </h2>
     <button
       type="button"
       onclick={onClose}
-      aria-label="Close project form"
+      aria-label={t('Close project form')}
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
       <Icon name="x" size={16} />
@@ -247,7 +256,8 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="proj-name-input">Name</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-name-input"
+        >{t('Name')}</label
       ><input
         id="proj-name-input"
         bind:this={nameInputEl}
@@ -255,29 +265,31 @@
         bind:value={name}
         disabled={isEdit}
         data-testid="project-name-input"
-        placeholder="e.g. Kyoto Autumn 2027"
+        placeholder={t('e.g. Kyoto Autumn 2027')}
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent disabled:bg-surface-subtle disabled:text-ink-secondary"
       />
     </div>
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="proj-status-select">Status</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-status-select"
+        >{t('Status')}</label
       ><select
         id="proj-status-select"
         bind:value={status}
         data-testid="project-status-select"
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       >
-        <option value="active">Active</option>
-        <option value="completed">Completed</option>
-        <option value="archived">Archived</option>
+        <option value="active">{t('Active')}</option>
+        <option value="completed">{t('Completed')}</option>
+        <option value="archived">{t('Archived')}</option>
       </select>
     </div>
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="proj-start-input">Start</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="proj-start-input"
+        >{t('Start')}</label
       ><input
         id="proj-start-input"
         type="text"
@@ -301,13 +313,13 @@
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
       <label class="text-[12px] font-bold text-ink-secondary" for="proj-desc-input"
-        >Description</label
+        >{t('Description')}</label
       ><input
         id="proj-desc-input"
         type="text"
         bind:value={description}
         data-testid="project-description-input"
-        placeholder="Optional notes"
+        placeholder={t('Optional notes')}
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       />
     </div>
@@ -316,9 +328,9 @@
     <div class="min-w-0">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <div class="text-[12px] font-bold text-ink-secondary">Budget caps</div>
+          <div class="text-[12px] font-bold text-ink-secondary">{t('Budget caps')}</div>
           <p class="text-[12px] text-ink-muted">
-            Optional limit on total assignments per currency.
+            {t('Optional limit on total assignments per currency.')}
           </p>
         </div>
         <button
@@ -328,7 +340,7 @@
           class="inline-flex shrink-0 items-center gap-1 rounded-[1.5px] border border-border-strong bg-slip px-2 py-1 text-note font-bold text-ink hover:border-ink"
         >
           <Icon name="plus" size={11} />
-          <span>Add cap</span>
+          <span>{t('Add cap')}</span>
         </button>
       </div>
 
@@ -340,7 +352,7 @@
                 type="text"
                 bind:value={row.currency}
                 placeholder={displayCurrency}
-                aria-label={`Cap currency ${idx + 1}`}
+                aria-label={t('Cap currency {0}', idx + 1)}
                 data-testid={`project-cap-currency-${idx}`}
                 class="num h-[32px] min-w-0 w-[86px] rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent text-center uppercase"
               />
@@ -349,14 +361,14 @@
                 bind:value={row.target}
                 placeholder="25000.00"
                 inputmode="decimal"
-                aria-label={`Cap target amount ${idx + 1}`}
+                aria-label={t('Cap target amount {0}', idx + 1)}
                 data-testid={`project-cap-target-${idx}`}
                 class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent flex-1 text-right font-bold"
               />
               <button
                 type="button"
                 onclick={() => removeCapRow(idx)}
-                aria-label={`Remove cap ${idx + 1}`}
+                aria-label={t('Remove cap {0}', idx + 1)}
                 class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-negative"
               >
                 <Icon name="trash" size={12.5} />
@@ -386,7 +398,7 @@
       onclick={onClose}
       class="rounded-[1.5px] border border-border bg-slip px-3 min-h-[30px] text-[12px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
-      Cancel
+      {t('Cancel')}
     </button>
     <button
       type="button"
@@ -395,7 +407,7 @@
       onclick={() => void submit()}
       class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3.5 min-h-[30px] text-[12px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Saving…' : isEdit ? 'Save' : 'Create project'}
+      {saving ? t('Saving…') : isEdit ? t('Save') : t('Create project')}
       <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[11px] opacity-85">
         {mod}↵
       </span>

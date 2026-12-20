@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { portalFloating } from '../floating';
   import type { FuzzyItem, ScoredFuzzyItem } from '../fuzzy';
 
@@ -74,6 +75,6 @@
       {/if}
     </button>
   {:else}
-    <div class="px-2 py-1 text-compact text-ink-muted" role="status">No matches</div>
+    <div class="px-2 py-1 text-compact text-ink-muted" role="status">{t('No matches')}</div>
   {/each}
 </div>

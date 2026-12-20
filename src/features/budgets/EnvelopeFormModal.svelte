@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onMount, untrack } from 'svelte';
   import type {
     AutocompleteAccountItem,
@@ -145,10 +146,10 @@
 
       const sublabel =
         acc.rootType === 'expenses'
-          ? 'Expense category'
+          ? t('Expense category')
           : acc.rootType === 'assets'
-            ? 'Off-budget asset (savings / investment)'
-            : 'Off-budget liability (debt payoff)';
+            ? t('Off-budget asset (savings / investment)')
+            : t('Off-budget liability (debt payoff)');
 
       prefixes.set(acc.name, { sublabel, usageCount: acc.usageCount });
 
@@ -157,7 +158,7 @@
         const ancestor = parts.slice(0, len).join(':');
         if (!onBudgetNameSet.has(ancestor) && !prefixes.has(ancestor)) {
           prefixes.set(ancestor, {
-            sublabel: `${sublabel} subtree`,
+            sublabel: t('{0} subtree', sublabel),
             usageCount: acc.usageCount,
           });
         }
@@ -194,19 +195,19 @@
 
     const trimmedName = name.trim();
     if (!trimmedName) {
-      error = 'Envelope name is required.';
+      error = t('Envelope name is required.');
       return;
     }
 
     const normCcy = currency.trim().toUpperCase();
     if (!isValidCurrencyCode(normCcy)) {
-      error = 'Currency must use uppercase ASCII letters (e.g. CNY, USD).';
+      error = t('Currency must use uppercase ASCII letters (e.g. CNY, USD).');
       return;
     }
 
     const parsedTarget = parseExactDecimalResult(target.trim() || '0');
     if (!parsedTarget.ok || isNegativeExact(parsedTarget.value)) {
-      error = 'Target must be a non-negative exact decimal.';
+      error = t('Target must be a non-negative exact decimal.');
       return;
     }
 
@@ -221,13 +222,17 @@
           ? [...selectedCategories, pending]
           : [...selectedCategories];
       if (merged.length === 0) {
-        error =
-          'Add at least one account/category prefix, or switch mode to Pure Savings or All Outflows.';
+        error = t(
+          'Add at least one account/category prefix, or switch mode to Pure Savings or All Outflows.',
+        );
         return;
       }
       for (const cat of merged) {
         if (onBudgetNameSet.has(cat)) {
-          error = `"${cat}" is an on-budget cash/card account and cannot be a budget category.`;
+          error = t(
+            '"{0}" is an on-budget cash/card account and cannot be a budget category.',
+            cat,
+          );
           return;
         }
         if (!(
@@ -238,7 +243,7 @@
           cat === 'Liabilities' ||
           cat.startsWith('Liabilities:')
         )) {
-          error = `Category "${cat}" must start with Expenses, Assets, or Liabilities.`;
+          error = t('Category "{0}" must start with Expenses, Assets, or Liabilities.', cat);
           return;
         }
       }
@@ -256,16 +261,20 @@
       const s = totalStart.trim() || null;
       const e = totalEnd.trim() || null;
       if (s && !isValidPersistedIsoDate(s)) {
-        error = 'Total start date must be a valid YYYY-MM-DD date.';
+        error = t('Total start date must be a valid YYYY-MM-DD date.');
         return;
       }
       if (e && !isValidPersistedIsoDate(e)) {
-        error = 'Total end date must be a valid YYYY-MM-DD date.';
+        error = t('Total end date must be a valid YYYY-MM-DD date.');
         return;
       }
       const { start: effStart, end: effEnd } = resolveTotalCadenceBounds(s, e, selectedProj);
       if (effStart && effEnd && effStart > effEnd) {
-        error = `Effective Total window start (${effStart}) must not be after end (${effEnd}).`;
+        error = t(
+          'Effective Total window start ({0}) must not be after end ({1}).',
+          effStart,
+          effEnd,
+        );
         return;
       }
       cadence = { kind: 'total', start: s, end: e };
@@ -274,12 +283,16 @@
       const maxCount = MAX_CADENCE_COUNTS[cadenceKind];
       const countNum = /^\d+$/.test(rawCount) ? Number(rawCount) : Number.NaN;
       if (!Number.isInteger(countNum) || countNum < 1 || countNum > maxCount) {
-        error = `Cadence interval count for ${cadenceKind} must be an integer between 1 and ${maxCount}.`;
+        error = t(
+          'Cadence interval count for {0} must be an integer between 1 and {1}.',
+          t(cadenceKind),
+          maxCount,
+        );
         return;
       }
       const anc = cadenceAnchor.trim();
       if (!isValidPersistedIsoDate(anc)) {
-        error = 'Cadence anchor date must be a valid YYYY-MM-DD date.';
+        error = t('Cadence anchor date must be a valid YYYY-MM-DD date.');
         return;
       }
       cadence = { kind: cadenceKind, count: countNum, anchor: anc };
@@ -323,7 +336,7 @@
 </script>
 
 <ModalShell
-  ariaLabel={isEdit ? `Edit Envelope ${initial?.name}` : 'New Budget Envelope'}
+  ariaLabel={isEdit ? t('Edit Envelope {0}', initial?.name) : t('New Budget Envelope')}
   testId="envelope-form-modal"
   maxWidthClass="max-w-[514px]"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -334,12 +347,12 @@
     class="flex items-center justify-between border-b border-dashed border-border bg-paper px-[17px] py-[10px]"
   >
     <h2 class="ink-display pt-[3px] text-[17px] leading-tight text-ink">
-      {isEdit ? 'Edit envelope' : 'New envelope'}
+      {isEdit ? t('Edit envelope') : t('New envelope')}
     </h2>
     <button
       type="button"
       onclick={onClose}
-      aria-label="Close envelope form"
+      aria-label={t('Close envelope form')}
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
       <Icon name="x" size={16} />
@@ -352,14 +365,15 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="env-name-input">Name</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="env-name-input"
+        >{t('Name')}</label
       ><input
         id="env-name-input"
         bind:this={nameInputEl}
         type="text"
         bind:value={name}
         data-testid="envelope-name-input"
-        placeholder="e.g. Groceries & Dining"
+        placeholder={t('e.g. Groceries & Dining')}
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       />
     </div>
@@ -367,7 +381,7 @@
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
       <label class="text-[12px] font-bold text-ink-secondary" for="env-project-select"
-        >Project</label
+        >{t('Project')}</label
       ><select
         id="env-project-select"
         value={projectValue}
@@ -375,7 +389,7 @@
         data-testid="envelope-project-select"
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       >
-        <option value="">General (Everyday)</option>
+        <option value="">{t('General (Everyday)')}</option>
         {#each projects as proj (proj.name)}
           <option value={proj.name}>{proj.name}</option>
         {/each}
@@ -385,7 +399,9 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="env-target-input">Target</label>
+      <label class="text-[12px] font-bold text-ink-secondary" for="env-target-input"
+        >{t('Target')}</label
+      >
       <div class="grid grid-cols-[minmax(0,1fr)_85px] items-center gap-[8px]">
         <input
           id="env-target-input"
@@ -400,7 +416,7 @@
           <FuzzyCombobox
             bind:value={currency}
             items={currencyItems}
-            ariaLabel="Envelope currency"
+            ariaLabel={t('Envelope currency')}
             placeholder={defaultCurrency}
             showAllOnOpen={true}
             limit={0}
@@ -412,7 +428,8 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-kind">Period</label
+      <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-kind"
+        >{t('Period')}</label
       ><select
         id="env-cadence-kind"
         value={cadenceKind}
@@ -420,17 +437,18 @@
         data-testid="envelope-cadence-select"
         class="num h-[32px] min-w-0 w-full rounded-[2px] border border-border-strong bg-slip px-[9px] text-[13px] text-ink focus:border-accent focus:outline-accent"
       >
-        <option value="months">Months</option>
-        <option value="weeks">Weeks</option>
-        <option value="days">Days</option>
-        <option value="years">Years</option>
-        <option value="total">Total</option>
+        <option value="months">{t('Months')}</option>
+        <option value="weeks">{t('Weeks')}</option>
+        <option value="days">{t('days')}</option>
+        <option value="years">{t('Years')}</option>
+        <option value="total">{t('Total')}</option>
       </select>
     </div>
     {#if cadenceKind !== 'total'}<div
         class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
       >
-        <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-count">Every</label
+        <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-count"
+          >{t('Every')}</label
         >
         <div class="flex items-center gap-[8px]">
           <input
@@ -447,7 +465,7 @@
         class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
       >
         <label class="text-[12px] font-bold text-ink-secondary" for="env-cadence-anchor"
-          >Starting</label
+          >{t('Starting')}</label
         ><input
           id="env-cadence-anchor"
           type="text"
@@ -457,7 +475,7 @@
         />
       </div>
       <p class="min-[431px]:ml-[94px] text-[12px] text-ink-muted">
-        Unused funds carry into Assigned. Unfunded spending carries into Spent.
+        {t('Unused funds carry into Assigned. Unfunded spending carries into Spent.')}
       </p>
       <div class="min-[431px]:ml-[94px] border-t border-dashed border-border pt-2">
         <label class="flex cursor-pointer items-center gap-2 font-bold text-ink">
@@ -467,16 +485,18 @@
             onchange={(e) => (autoChoice = e.currentTarget.checked)}
             data-testid="envelope-auto-allocate"
           />
-          Autoallocate
+          {t('Autoallocate')}
         </label>
         <p class="mt-1 text-[12px] text-ink-secondary">
-          Fill to target once per period from available funds. Manual adjustments apply afterward.
+          {t(
+            'Fill to target once per period from available funds. Manual adjustments apply afterward.',
+          )}
         </p>
         {#if autoFrom && (autoEnabled || priorRule?.target != null)}
           <p class="num mt-1 text-[12px] text-ink" data-testid="auto-allocate-effective">
-            {autoEnabled ? 'Applies' : 'Stops'} from {autoFrom}
+            {t('{0} from {1}', autoEnabled ? t('Applies') : t('Stops'), autoFrom)}
             {#if autoEnabled && priorRule?.target != null && target === initial?.target && priorRule.target !== target}
-              · Saved rule {priorRule.target} {currency}
+              {t('· Saved rule {0} {1}', priorRule.target, currency)}
             {/if}
           </p>
         {/if}
@@ -484,13 +504,14 @@
     {:else}
       {#if rules.length}
         <p class="text-warning min-[431px]:ml-[94px] text-[12px]" role="alert">
-          Switching to Total removes all Autoallocate rules and recalculates past funding.
+          {t('Switching to Total removes all Autoallocate rules and recalculates past funding.')}
         </p>
       {/if}
       <div
         class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
       >
-        <label class="text-[12px] font-bold text-ink-secondary" for="env-total-start">Start</label
+        <label class="text-[12px] font-bold text-ink-secondary" for="env-total-start"
+          >{t('Start')}</label
         ><input
           id="env-total-start"
           type="text"
@@ -516,11 +537,11 @@
     <div
       class="grid min-w-0 grid-cols-[86px_minmax(0,1fr)] items-center gap-[8px] max-[430px]:grid-cols-1 max-[430px]:gap-1"
     >
-      <strong class="text-[12px] font-bold text-ink-secondary">Track</strong>
+      <strong class="text-[12px] font-bold text-ink-secondary">{t('Track')}</strong>
       <div
         class="flex flex-wrap items-center justify-between gap-x-[8px] gap-y-1 text-[12px]"
         role="radiogroup"
-        aria-label="Envelope matching mode"
+        aria-label={t('Envelope matching mode')}
       >
         <button
           type="button"
@@ -533,7 +554,7 @@
             class="h-[13px] w-[13px] rounded-full border {mode === 'categories'
               ? 'border-[4px] border-accent'
               : 'border-border-strong'}"
-          ></span>Categories</button
+          ></span>{t('Categories')}</button
         ><button
           type="button"
           role="radio"
@@ -545,7 +566,7 @@
             class="h-[13px] w-[13px] rounded-full border {mode === 'catch-all'
               ? 'border-[4px] border-accent'
               : 'border-border-strong'}"
-          ></span>Unmatched outflows</button
+          ></span>{t('Unmatched outflows')}</button
         ><button
           type="button"
           role="radio"
@@ -557,7 +578,7 @@
             class="h-[13px] w-[13px] rounded-full border {mode === 'savings'
               ? 'border-[4px] border-accent'
               : 'border-border-strong'}"
-          ></span>Savings</button
+          ></span>{t('Savings')}</button
         >
       </div>
     </div>
@@ -572,7 +593,7 @@
                 <button
                   type="button"
                   onclick={() => removeCategoryPrefix(cat)}
-                  aria-label={`Remove ${cat}`}
+                  aria-label={t('Remove {0}', cat)}
                   class="text-ink-muted hover:text-negative"
                 >
                   <Icon name="x" size={11} />
@@ -587,8 +608,8 @@
             <FuzzyCombobox
               bind:value={categoryDraft}
               items={eligiblePrefixItems}
-              ariaLabel="Add category prefix"
-              placeholder="Search accounts"
+              ariaLabel={t('Add category prefix')}
+              placeholder={t('Search accounts')}
               showAllOnOpen={true}
               limit={16}
               onSelect={(picked) => addCategoryPrefix(picked)}
@@ -600,7 +621,7 @@
             onclick={() => addCategoryPrefix(categoryDraft)}
             class="h-[29px] shrink-0 rounded-[1.5px] border border-border-strong bg-slip px-2.5 text-note font-bold text-ink hover:border-ink"
           >
-            Add
+            {t('Add')}
           </button>
         </div>
       </div>
@@ -625,7 +646,7 @@
       onclick={onClose}
       class="rounded-[1.5px] border border-border bg-slip px-3 min-h-[30px] text-[12px] font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
-      Cancel
+      {t('Cancel')}
     </button>
     <button
       type="button"
@@ -634,7 +655,7 @@
       onclick={() => void submit()}
       class="inline-flex items-center gap-1.5 rounded-[2px] border border-ink bg-ink px-3.5 min-h-[30px] text-[12px] font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Saving…' : isEdit ? 'Save' : 'Create envelope'}
+      {saving ? t('Saving…') : isEdit ? t('Save') : t('Create envelope')}
       <span class="num rounded-[1.5px] border border-slip/30 px-1 text-[11px] opacity-85">
         {mod}↵
       </span>

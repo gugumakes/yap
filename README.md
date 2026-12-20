@@ -10,6 +10,7 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 
 ## Features
 
+- **Interface language.** Open the workspace menu at the top left and choose **Language**. Select English, 简体中文, or follow the system language. The choice is saved locally across workspaces.
 - **Transaction entry.** Create and edit transactions in a form with one row per posting. Split a payment across accounts or currencies and check that the entries balance in each currency.
 - **Installments, repeats, and refunds.** Split a purchase into dated installments with optional interest, generate a series of rent payments, or record a full or partial refund linked to the original purchase.
 - **Multi-currency budgets.** Fund recurring envelopes automatically at each period opening, adjust allocations by hand, and review shortfalls on the dashboard. Split foreign payments across envelopes and preview how settlements and refunds change your reserves.

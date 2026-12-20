@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { untrack } from 'svelte';
   import {
     EMPTY_REGISTER_FILTER,
@@ -67,7 +68,7 @@
     if (!isValidPersistedIsoDate(trimmed)) {
       previewReqSeq++;
       previewLoading = false;
-      previewError = 'Close date must be a valid YYYY-MM-DD date.';
+      previewError = t('Close date must be a valid YYYY-MM-DD date.');
       futureAllocCount = 0;
       futureScheduledTxCount = 0;
       return;
@@ -75,7 +76,7 @@
     if (trimmedEnd && !isValidPersistedIsoDate(trimmedEnd)) {
       previewReqSeq++;
       previewLoading = false;
-      previewError = 'End date must be a valid YYYY-MM-DD date.';
+      previewError = t('End date must be a valid YYYY-MM-DD date.');
       futureAllocCount = 0;
       futureScheduledTxCount = 0;
       return;
@@ -155,7 +156,7 @@
   const hasFuturePostCloseActivity = $derived(futureAllocCount > 0 || futureScheduledTxCount > 0);
 
   function fmt(amount: string | null, currency: string): string {
-    if (amount === null) return 'Pending';
+    if (amount === null) return t('Pending');
     return formatAmountDisplay(amount, {
       minDecimals: defaultDisplayDecimals(currency),
     });
@@ -167,16 +168,20 @@
 
     const trimmedClose = closeDate.trim();
     if (!isValidPersistedIsoDate(trimmedClose)) {
-      error = 'Close date must be a valid YYYY-MM-DD date.';
+      error = t('Close date must be a valid YYYY-MM-DD date.');
       return;
     }
     const trimmedEnd = endDate.trim() || null;
     if (trimmedEnd && !isValidPersistedIsoDate(trimmedEnd)) {
-      error = 'End date must be a valid YYYY-MM-DD date.';
+      error = t('End date must be a valid YYYY-MM-DD date.');
       return;
     }
     if (project.startDate && trimmedEnd && trimmedEnd < project.startDate) {
-      error = `End date (${trimmedEnd}) cannot precede project start date (${project.startDate}).`;
+      error = t(
+        'End date ({0}) cannot precede project start date ({1}).',
+        trimmedEnd,
+        project.startDate,
+      );
       return;
     }
     const candidateProjBounds = {
@@ -191,7 +196,12 @@
           candidateProjBounds,
         );
         if (effStart && effEnd && effStart > effEnd) {
-          error = `End date conflicts with envelope "${env.name}": effective Total window start (${effStart}) would be after end (${effEnd}).`;
+          error = t(
+            'End date conflicts with envelope "{0}": effective Total window start ({1}) would be after end ({2}).',
+            env.name,
+            effStart,
+            effEnd,
+          );
           return;
         }
       }
@@ -216,7 +226,7 @@
 </script>
 
 <ModalShell
-  ariaLabel={`Close Project ${project.name}`}
+  ariaLabel={t('Close Project {0}', project.name)}
   testId="close-project-modal"
   maxWidthClass="max-w-lg"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -228,12 +238,12 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="check-circle" size={14} class="text-positive" />
-      <h2 class="ink-display text-amount text-ink">Close Project: {project.name}</h2>
+      <h2 class="ink-display text-amount text-ink">{t('Close Project: {0}', project.name)}</h2>
     </div>
     <button
       type="button"
       onclick={onClose}
-      aria-label="Close modal"
+      aria-label={t('Close modal')}
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
       <Icon name="x" size={14} />
@@ -247,7 +257,7 @@
           for="close-proj-status"
           class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
-          Target Status
+          {t('Target Status')}
         </label>
         <select
           id="close-proj-status"
@@ -255,8 +265,8 @@
           data-testid="close-project-status-select"
           class="w-full rounded-[1.5px] border border-border bg-slip px-2 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
         >
-          <option value="completed">Completed</option>
-          <option value="archived">Archived</option>
+          <option value="completed">{t('Completed')}</option>
+          <option value="archived">{t('Archived')}</option>
         </select>
       </div>
 
@@ -265,7 +275,7 @@
           for="close-proj-end-date"
           class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
-          Project End Date
+          {t('Project End Date')}
         </label>
         <input
           id="close-proj-end-date"
@@ -281,7 +291,7 @@
           for="close-proj-sweep-date"
           class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
         >
-          Close / Sweep Date
+          {t('Close / Sweep Date')}
         </label>
         <input
           id="close-proj-sweep-date"
@@ -304,24 +314,26 @@
         />
         <span class="text-body text-ink">
           <strong>
-            Sweep remaining positive balances back to Ready to Assign &amp; archive project
-            envelopes
+            {t(
+              'Sweep remaining positive balances back to Ready to Assign & archive project envelopes',
+            )}
           </strong>
           <span class="mt-0.5 block text-note text-ink-muted">
-            Commits project status, envelope archiving, and sweep-back allocations in a single Undo
-            step.
+            {t(
+              'Commits project status, envelope archiving, and sweep-back allocations in a single Undo step.',
+            )}
           </span>
         </span>
       </label>
 
       {#each previewEnvelopes.filter((e) => Object.keys(e.pendingCounts).length > 0) as env (env.id)}
         <p class="text-note text-warning">
-          {env.name} · reserve retained until payments are resolved
+          {t('{0} · reserve retained until payments are resolved', env.name)}
         </p>
       {/each}
       {#if previewLoading}
         <p data-testid="close-project-preview-loading" class="mt-2 text-note text-ink-muted">
-          Recalculating sweep preview for {closeDate.trim()}...
+          {t('Recalculating sweep preview for {0}...', closeDate.trim())}
         </p>
       {:else if previewError}
         <div
@@ -338,7 +350,7 @@
           class="mt-2.5 border-t border-dashed border-border pt-2"
         >
           <div class="text-caption font-bold uppercase tracking-[0.06em] text-ink-muted">
-            Remaining Positive Balances to Return (as of {closeDate.trim()})
+            {t('Remaining Positive Balances to Return (as of {0})', closeDate.trim())}
           </div>
           <div class="mt-1.5 space-y-1">
             {#each positiveEnvelopes as env (env.id)}
@@ -354,7 +366,7 @@
           <div
             class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-1.5 text-note font-bold text-ink"
           >
-            <span>Total Returned to Pool</span>
+            <span>{t('Total Returned to Pool')}</span>
             <span class="num">
               {sweepTotalsByCurrency
                 .map((s) => `+${fmt(s.total, s.currency)} ${s.currency}`)
@@ -364,7 +376,7 @@
         </div>
       {:else}
         <p class="mt-2 text-note text-ink-muted">
-          No positive envelope balances remain in this project as of {closeDate.trim()}.
+          {t('No positive envelope balances remain in this project as of {0}.', closeDate.trim())}
         </p>
       {/if}
     </div>
@@ -378,13 +390,21 @@
         <Icon name="alert-triangle" size={13.5} class="mt-0.5 shrink-0" />
         <span>
           {#if futureAllocCount > 0 && futureScheduledTxCount > 0}
-            {futureAllocCount} allocation(s) and {futureScheduledTxCount} scheduled transaction(s)
+            {t(
+              '{0} allocation(s) and {1} scheduled transaction(s)',
+              futureAllocCount,
+              futureScheduledTxCount,
+            )}
           {:else if futureAllocCount > 0}
-            {futureAllocCount} allocation(s)
+            {t('{0} allocation(s)', futureAllocCount)}
           {:else}
-            {futureScheduledTxCount} scheduled transaction(s)
+            {t('{0} scheduled transaction(s)', futureScheduledTxCount)}
           {/if}
-          exist after {closeDate.trim()} on this project and will not be swept by closing on {closeDate.trim()}.
+          {t(
+            'exist after {0} on this project and will not be swept by closing on {1}.',
+            closeDate.trim(),
+            closeDate.trim(),
+          )}
         </span>
       </div>
     {/if}
@@ -408,7 +428,7 @@
       onclick={onClose}
       class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
-      Cancel
+      {t('Cancel')}
     </button>
     <button
       type="button"
@@ -417,7 +437,7 @@
       onclick={() => void submit()}
       class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Closing...' : 'Confirm Close Project'}
+      {saving ? t('Closing...') : t('Confirm Close Project')}
       <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85">
         {mod}↵
       </span>

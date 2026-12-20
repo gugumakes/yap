@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onMount, untrack } from 'svelte';
   import FuzzyCombobox from '../../lib/components/FuzzyCombobox.svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -71,20 +72,20 @@
     error = null;
 
     if (!isValidIsoDate(date)) {
-      error = 'Please enter a valid YYYY-MM-DD date.';
+      error = t('Please enter a valid YYYY-MM-DD date.');
       return;
     }
     if (!account.trim()) {
-      error = 'Account is required.';
+      error = t('Account is required.');
       return;
     }
     if (!parseExactDecimal(amount)) {
-      error = 'Amount must be a valid exact decimal (up to 18 decimal places).';
+      error = t('Amount must be a valid exact decimal (up to 18 decimal places).');
       return;
     }
     const normalizedCcy = currency.trim().toUpperCase();
     if (!isValidCurrencyCode(normalizedCcy)) {
-      error = 'Currency must use uppercase letters [A-Z] only (1–24 chars).';
+      error = t('Currency must use uppercase letters [A-Z] only (1–24 chars).');
       return;
     }
 
@@ -107,7 +108,7 @@
 </script>
 
 <ModalShell
-  ariaLabel="New End-of-Day Balance Assertion"
+  ariaLabel={t('New End-of-Day Balance Assertion')}
   maxWidthClass="max-w-lg"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
   onClose={() => ledger.closeModal(modalSeq)}
@@ -118,12 +119,12 @@
   >
     <div class="flex items-center gap-2">
       <Icon name="scale" size={14} class="text-ink-secondary" />
-      <h2 class="ink-display text-amount text-ink">End-of-Day Balance Assertion</h2>
+      <h2 class="ink-display text-amount text-ink">{t('End-of-Day Balance Assertion')}</h2>
     </div>
     <button
       type="button"
       onclick={() => ledger.closeModal()}
-      aria-label="Close balance assertion"
+      aria-label={t('Close balance assertion')}
       class="rounded-[1.5px] p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
     >
       <Icon name="x" size={14} />
@@ -134,13 +135,15 @@
     <p
       class="rounded-[1.5px] border border-dashed border-border bg-paper px-3 py-2 text-compact text-ink-secondary"
     >
-      Checks the exact account balance at <strong>End-of-Day</strong> (including all transactions on the
-      selected date). Use raw ledger sign (e.g., negative for credit card liabilities).
+      {t('Checks the exact account balance at')} <strong>{t('End-of-Day')}</strong>
+      {t(
+        '(including all transactions on the selected date). Use raw ledger sign (e.g., negative for credit card liabilities).',
+      )}
     </p>
 
     <div>
       <div class="mb-1 text-note font-bold uppercase tracking-[0.06em] text-ink-muted">
-        Statement Date (End-of-Day)
+        {t('Statement Date (End-of-Day)')}
       </div>
       <input
         type="text"
@@ -160,13 +163,13 @@
             ? rootDotClass(accountRootType(account.trim()))
             : 'bg-border-strong'}"
         ></span>
-        <span>Account</span>
+        <span>{t('Account')}</span>
       </div>
       <FuzzyCombobox
         bind:value={account}
         bind:inputEl={accountInputEl}
         items={catalogItems.accounts}
-        placeholder="e.g. Assets:Bank:CMB or Liabilities:Card:Chase"
+        placeholder={t('e.g. Assets:Bank:CMB or Liabilities:Card:Chase')}
         onSelect={onAccountSelected}
         onInput={onAccountInput}
       />
@@ -178,7 +181,7 @@
           class="mb-1 block text-note font-bold uppercase tracking-[0.06em] text-ink-muted"
           for="bal-amt"
         >
-          Expected Exact Balance (Raw Sign)
+          {t('Expected Exact Balance (Raw Sign)')}
         </label>
         <input
           id="bal-amt"
@@ -191,7 +194,7 @@
       </div>
       <div>
         <div class="mb-1 text-note font-bold uppercase tracking-[0.06em] text-ink-muted">
-          Currency
+          {t('Currency')}
         </div>
         <FuzzyCombobox
           bind:value={currency}
@@ -229,7 +232,7 @@
       onclick={() => ledger.closeModal()}
       class="rounded-[1.5px] border border-border bg-slip px-3 py-1.5 text-compact font-bold text-ink-secondary hover:border-border-strong hover:text-ink"
     >
-      Cancel
+      {t('Cancel')}
     </button>
     <button
       type="button"
@@ -237,7 +240,7 @@
       onclick={() => void submit()}
       class="inline-flex items-center gap-1.5 rounded-[3px] border border-ink bg-ink px-3.5 py-1.5 text-compact font-bold text-slip hover:opacity-90 disabled:opacity-50"
     >
-      {saving ? 'Recording...' : 'Record Assertion'}
+      {saving ? t('Recording...') : t('Record Assertion')}
       <span class="num rounded-[1.5px] border border-slip/30 px-1 text-caption opacity-85"
         >{mod}↵</span
       >

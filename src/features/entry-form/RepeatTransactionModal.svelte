@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { onMount, untrack } from 'svelte';
   import type { TransactionDto, TxStatus } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
@@ -161,13 +162,13 @@
     if (txTagDraft.trim()) metaStripRef?.addTag();
 
     if (parsedCount === null || rows.length < 1) {
-      validationError = 'Count must be an integer ≥ 1.';
+      validationError = t('Count must be an integer ≥ 1.');
       countInputEl?.focus();
       return;
     }
     for (let i = 0; i < rows.length; i++) {
       if (!isValidIsoDate(rows[i]!.date)) {
-        validationError = `#${i + 1}: invalid date (${rows[i]!.date}).`;
+        validationError = t('#{0}: invalid date ({1}).', i + 1, rows[i]!.date);
         return;
       }
     }
@@ -192,7 +193,7 @@
     try {
       const ok = await ledger.saveTransactionsBatch(
         built.batch,
-        `Repeated ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`,
+        t('Repeated {0} {1}', rows.length, rows.length === 1 ? t('entry') : t('entries')),
       );
       if (ok) {
         ledger.closeModal(mySeq);
@@ -204,7 +205,7 @@
 </script>
 
 <ModalShell
-  ariaLabel="Repeat Transaction"
+  ariaLabel={t('Repeat Transaction')}
   testId="repeat-transaction-modal"
   maxWidthClass="max-w-3xl"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -219,15 +220,15 @@
       <span
         class="num shrink-0 rounded-[1.5px] border border-dashed border-positive/55 bg-positive-soft px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-positive"
       >
-        REPEAT
+        {t('REPEAT')}
       </span>
       <LinkBadge link={seed.link} size="sm" />
       <input
         type="text"
-        aria-label="Memo template"
+        aria-label={t('Memo template')}
         bind:value={memoTemplate}
         oninput={syncRowMemos}
-        placeholder={'Memo ({i}/{n})'}
+        placeholder={t('Memo ({i}/{n})')}
         class="ink-display-input min-w-0 flex-1 rounded-[1.5px] border border-transparent bg-transparent px-1.5 py-1 text-section text-ink placeholder:text-ink-muted/60 hover:border-border focus:border-accent focus:bg-slip focus:outline-none"
       />
     </div>
@@ -238,7 +239,7 @@
         type="button"
         onclick={() => ledger.closeModal(modalSeq)}
         class="rounded-[1.5px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
-        aria-label="Close modal"
+        aria-label={t('Close modal')}
       >
         <Icon name="x" size={14} />
       </button>
@@ -255,9 +256,9 @@
     bind:splitDateRef
     projectItems={catalogItems.projects}
     tagItems={catalogItems.tags}
-    dateTitle="First repeated date"
-    projectAriaLabel="Repeat project"
-    tagAriaLabel="Add repeat tag"
+    dateTitle={t('First repeated date')}
+    projectAriaLabel={t('Repeat project')}
+    tagAriaLabel={t('Add repeat tag')}
   />
 
   <!-- Body -->
@@ -310,7 +311,7 @@
     <!-- Parameters Row: Count | Pay Period -->
     <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[140px_minmax(0,1fr)]">
       <label class="flex flex-col gap-1">
-        <span class="text-note font-medium text-ink-muted">Count *</span>
+        <span class="text-note font-medium text-ink-muted">{t('Count *')}</span>
         <div
           class="flex h-8 items-center gap-1.5 rounded-[3px] border border-border bg-surface px-2.5 focus-within:border-border-strong"
         >
@@ -319,10 +320,10 @@
             data-testid="repeat-count-input"
             type="text"
             inputmode="numeric"
-            aria-label="Repeat count"
+            aria-label={t('Repeat count')}
             value={countInput}
             oninput={(e) => handleCountInput(e.currentTarget.value)}
-            placeholder="e.g. 6, 12, 26"
+            placeholder={t('e.g. 6, 12, 26')}
             class="num w-full bg-transparent text-body font-semibold text-ink placeholder:font-normal placeholder:text-ink-muted/60 focus:outline-none"
           />
         </div>
@@ -346,8 +347,8 @@
             >
               <tr>
                 <th class="w-14 px-2.5 py-1.5 text-left">#</th>
-                <th class="w-36 px-2.5 py-1.5 text-left">Date</th>
-                <th class="px-2.5 py-1.5 text-left">Memo</th>
+                <th class="w-36 px-2.5 py-1.5 text-left">{t('Date')}</th>
+                <th class="px-2.5 py-1.5 text-left">{t('Memo')}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-border/70 bg-surface">
@@ -360,7 +361,7 @@
                     <input
                       data-testid="repeat-date-{idx}"
                       type="text"
-                      aria-label="Date occurrence {idx + 1}"
+                      aria-label={t('Date occurrence {0}', idx + 1)}
                       bind:value={row.date}
                       class="num w-full rounded-[2px] border border-border bg-surface px-1.5 py-0.5 text-compact text-ink focus:border-border-strong focus:outline-none"
                     />
@@ -368,7 +369,7 @@
                   <td class="px-2.5 py-1.5">
                     <input
                       type="text"
-                      aria-label="Memo occurrence {idx + 1}"
+                      aria-label={t('Memo occurrence {0}', idx + 1)}
                       bind:value={row.memo}
                       class="w-full rounded-[2px] border border-transparent bg-transparent px-1.5 py-0.5 text-compact text-ink hover:border-border focus:border-border-strong focus:bg-surface focus:outline-none"
                     />
@@ -410,7 +411,7 @@
         onclick={() => ledger.closeModal(modalSeq)}
         class="rounded-[3px] border border-border bg-surface px-3 py-1.5 text-compact font-medium text-ink-secondary hover:border-border-strong hover:text-ink"
       >
-        Cancel
+        {t('Cancel')}
       </button>
       <button
         type="button"
@@ -418,13 +419,13 @@
         disabled={saving || rows.length < 1}
         onclick={() => void submitRepeat()}
         class="inline-flex items-center gap-1.5 rounded-[3px] bg-ink px-3.5 py-1.5 text-compact font-semibold text-surface hover:opacity-90 disabled:opacity-45"
-        title="Create repeated entries ({mod}↵)"
+        title={t('Create repeated entries ({0}↵)', mod)}
       >
         {saving
-          ? 'Saving...'
+          ? t('Saving...')
           : rows.length >= 1
-            ? `Create ${rows.length} ${rows.length === 1 ? 'Entry' : 'Entries'}`
-            : 'Create'}
+            ? t('Create {0} {1}', rows.length, rows.length === 1 ? t('Entry') : t('Entries'))
+            : t('Create')}
       </button>
     </div>
   </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { TransactionDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import LinkBadge from '../../lib/components/LinkBadge.svelte';
@@ -24,7 +25,7 @@
 </script>
 
 <ModalShell
-  ariaLabel="Posting Actions"
+  ariaLabel={t('Posting Actions')}
   testId="posting-actions-modal"
   maxWidthClass="max-w-3xl"
   suspendShortcuts={ledger.commandPaletteOpen || ledger.shortcutsHelpOpen}
@@ -39,7 +40,7 @@
       <span
         class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-slip px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
       >
-        POSTINGS
+        {t('POSTINGS')}
       </span>
       <span class="ink-display shrink-0 text-section text-ink-secondary">
         {transaction.date}
@@ -55,7 +56,7 @@
       type="button"
       onclick={() => ledger.closeModal(modalSeq)}
       class="rounded-[1.5px] border border-transparent p-1 text-ink-muted hover:border-border hover:bg-surface-hover hover:text-ink"
-      aria-label="Close modal"
+      aria-label={t('Close modal')}
     >
       <Icon name="x" size={14} />
     </button>
@@ -126,7 +127,7 @@
             class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-note font-bold text-ink hover:border-exchange/60 hover:bg-exchange-soft hover:text-exchange"
           >
             <Icon name="refund" size={11.5} />
-            <span>Refund</span>
+            <span>{t('Refund')}</span>
           </button>
           <button
             type="button"
@@ -135,7 +136,7 @@
             class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-note font-bold text-ink hover:border-accent/60 hover:bg-accent-soft hover:text-accent"
           >
             <Icon name="calendar" size={11.5} />
-            <span>Installment</span>
+            <span>{t('Installment')}</span>
           </button>
           <button
             type="button"
@@ -144,7 +145,7 @@
             class="inline-flex items-center gap-1 rounded-[1.5px] border border-border bg-paper px-2 py-1 text-note font-bold text-ink hover:border-positive/60 hover:bg-positive-soft hover:text-positive"
           >
             <Icon name="repeat" size={11.5} />
-            <span>Repeat</span>
+            <span>{t('Repeat')}</span>
           </button>
         </div>
       </div>

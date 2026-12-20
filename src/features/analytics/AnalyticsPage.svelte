@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import { ledger, type AnalyticsTab } from '../../state/ledger.svelte';
   const loadTab = {
     cashflow: () => import('./CashflowTab.svelte'),
@@ -8,12 +9,12 @@
   };
   const tabComponent = $derived(loadTab[ledger.analyticsTab]());
 
-  const SUB_TABS: readonly { id: AnalyticsTab; label: string }[] = [
-    { id: 'cashflow', label: 'Cashflow' },
-    { id: 'breakdown', label: 'Breakdown' },
-    { id: 'networth', label: 'Net Worth' },
-    { id: 'activity', label: 'Activity & Projects' },
-  ];
+  const SUB_TABS: readonly { id: AnalyticsTab; label: string }[] = $derived([
+    { id: 'cashflow', label: t('Cashflow') },
+    { id: 'breakdown', label: t('Breakdown') },
+    { id: 'networth', label: t('Net Worth') },
+    { id: 'activity', label: t('Activity & Projects') },
+  ]);
 
   const hasCurrentTabData = $derived.by(() => {
     switch (ledger.analyticsTab) {
@@ -50,10 +51,14 @@
         <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <div class="flex flex-wrap items-baseline gap-2.5">
             <h1 class="ink-display text-title leading-[1.15] tracking-[0.01em] text-ink">
-              Analytics & Plotter Reports
+              {t('Analytics & Plotter Reports')}
             </h1>
             <span class="num text-note uppercase tracking-[0.06em] text-ink-muted">
-              {ledger.summary?.displayCurrency ?? 'CNY'} · as of {ledger.effectiveAsOfDate}
+              {t(
+                '{0} · as of {1}',
+                ledger.summary?.displayCurrency ?? 'CNY',
+                ledger.effectiveAsOfDate,
+              )}
             </span>
           </div>
 
@@ -62,7 +67,7 @@
               <span
                 class="num rounded-[1.5px] border border-dashed border-accent/60 bg-accent-soft px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-accent"
               >
-                FILTERED SCOPE
+                {t('FILTERED SCOPE')}
               </span>
             {/if}
             {#if ledger.analyticsLoading}
@@ -70,13 +75,17 @@
                 data-testid="analytics-loading-stamp"
                 class="num rounded-[1.5px] border border-dashed border-border-strong bg-surface-subtle px-1.5 py-[1px] text-caption font-bold uppercase tracking-[0.06em] text-ink-muted"
               >
-                COMPUTING…
+                {t('COMPUTING…')}
               </span>
             {/if}
           </div>
         </div>
 
-        <div class="flex flex-wrap items-end gap-1" role="tablist" aria-label="Analytics views">
+        <div
+          class="flex flex-wrap items-end gap-1"
+          role="tablist"
+          aria-label={t('Analytics views')}
+        >
           {#each SUB_TABS as tab, idx (tab.id)}
             {@const active = ledger.analyticsTab === tab.id}
             <button
@@ -102,13 +111,13 @@
           data-testid="analytics-error-banner"
           class="mb-4 flex items-center justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2 text-compact text-negative"
         >
-          <span>Failed to compute analytics report: {ledger.analyticsError}</span>
+          <span>{t('Failed to compute analytics report: {0}', ledger.analyticsError)}</span>
           <button
             type="button"
             onclick={() => void ledger.refreshActiveAnalytics()}
             class="num shrink-0 rounded-[1.5px] border border-negative/55 bg-slip px-2 py-0.5 text-caption font-bold uppercase text-negative hover:bg-paper"
           >
-            Retry
+            {t('Retry')}
           </button>
         </div>
       {/if}
@@ -122,7 +131,9 @@
         {#await tabComponent then { default: Tab }}
           <Tab />
         {:catch error}
-          <p role="alert" class="text-negative">Could not open this report. {String(error)}</p>
+          <p role="alert" class="text-negative">
+            {t('Could not open this report. {0}', String(error))}
+          </p>
         {/await}
       {/if}
     </div>

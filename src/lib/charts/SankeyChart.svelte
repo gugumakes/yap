@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, systemLabel } from '../i18n/index.svelte';
   import {
     sankey,
     sankeyJustify,
@@ -57,7 +58,14 @@
     const padT = 26;
     const padB = 14;
 
-    const clonedNodes: NodeDatum[] = nodes.map((n) => ({ ...n }));
+    const clonedNodes: NodeDatum[] = nodes.map((n) => ({
+      ...n,
+      label: !n.accountPrefix
+        ? systemLabel(n.label)
+        : n.id.startsWith('expense-direct:')
+          ? t('{0} (Direct)', n.label.replace(/ \(Direct\)$/, ''))
+          : n.label,
+    }));
     const clonedLinks: LinkDatum[] = links
       .map((l, idx) => ({
         linkKey: `${l.source}->${l.target}#${idx}`,
@@ -233,7 +241,7 @@
       const tgt = layout.nodes.find((n) => n.id === found.link.targetId);
       return {
         title: `${src?.label ?? found.link.sourceId} → ${tgt?.label ?? found.link.targetId}`,
-        subtitle: 'Flow Ribbon',
+        subtitle: t('Flow Ribbon'),
         total: found.link.dto.total,
         tone: found.link.sourceId === 'income:drawdown' ? 'negative' : 'default',
         rows: [],
@@ -245,7 +253,7 @@
       if (!n) return null;
       const rows: TooltipMetricRow[] = [];
       if (n.accountPrefix) {
-        rows.push({ label: 'Account', value: n.accountPrefix });
+        rows.push({ label: t('Account'), value: n.accountPrefix });
       }
       return {
         title: n.label,
@@ -258,7 +266,7 @@
               ? 'positive'
               : 'default',
         rows,
-        note: n.accountPrefix && onDrillAccount ? 'Click node to drill into journal' : null,
+        note: n.accountPrefix && onDrillAccount ? t('Click node to drill into journal') : null,
       };
     }
     return null;
@@ -272,7 +280,7 @@
       class="w-full overflow-visible"
       style="height: {layout.H}px;"
       role="group"
-      aria-label="Cashflow Sankey diagram"
+      aria-label={t('Cashflow Sankey diagram')}
       data-testid="sankey-chart-svg"
       onmouseleave={() => {
         hoveredNodeId = null;
@@ -425,7 +433,12 @@
               class="cursor-pointer"
               role="button"
               tabindex="0"
-              aria-label={`${node.label} · ${formatValuedCompact(node.total)} — Drill into ${node.accountPrefix}`}
+              aria-label={t(
+                '{0} · {1} — Drill into {2}',
+                node.label,
+                formatValuedCompact(node.total),
+                node.accountPrefix,
+              )}
               data-sankey-node={node.id}
               opacity={isActive ? '1' : '0.35'}
               onfocus={(e) => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { ProjectBudgetSummaryDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { fmt, stamp } from './budgetSeries';
@@ -29,7 +30,7 @@
     onNewEnvelope: () => void;
   } = $props();
 
-  const name = $derived(project?.name ?? 'General');
+  const name = $derived(project?.name ?? t('General'));
   const currencies = $derived(
     project?.currencies.filter((c) => !selectedCurrency || c.currency === selectedCurrency) ?? [],
   );
@@ -56,15 +57,15 @@
       <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} />
       <span>{name}</span><small>{count}</small>
     </button>
-    {#if project && project.status !== 'active'}<small>{project.status}</small>{/if}
+    {#if project && project.status !== 'active'}<small>{t(project.status)}</small>{/if}
     {#if dates}<small class="dates">{dates}</small>{/if}
     <div class="actions">
       {#if project}
         <button
           type="button"
           class="square"
-          title="Project totals"
-          aria-label={`Project totals for ${name}`}
+          title={t('Project totals')}
+          aria-label={t('Project totals for {0}', name)}
           aria-expanded={showSummary}
           onclick={() => (showSummary = !showSummary)}
         >
@@ -73,8 +74,8 @@
         <button
           type="button"
           class="square"
-          title="Edit project and caps"
-          aria-label={`Edit ${name}`}
+          title={t('Edit project and caps')}
+          aria-label={t('Edit {0}', name)}
           data-testid={selected ? 'edit-project-btn' : undefined}
           disabled={mutationsLocked}
           onclick={onEditProject}
@@ -85,8 +86,8 @@
           <button
             type="button"
             class="square"
-            title="Close project"
-            aria-label={`Close ${name}`}
+            title={t('Close project')}
+            aria-label={t('Close {0}', name)}
             data-testid={selected ? 'close-project-btn' : undefined}
             disabled={mutationsLocked}
             onclick={onCloseProject}
@@ -97,8 +98,8 @@
           <button
             type="button"
             class="square"
-            title="Reopen project"
-            aria-label={`Reopen ${name}`}
+            title={t('Reopen project')}
+            aria-label={t('Reopen {0}', name)}
             data-testid={selected ? 'reopen-project-btn' : undefined}
             disabled={mutationsLocked}
             onclick={onReopenProject}
@@ -110,11 +111,11 @@
       <button
         type="button"
         class="add"
-        aria-label={`Add envelope to ${name}`}
+        aria-label={t('Add envelope to {0}', name)}
         disabled={mutationsLocked}
         onclick={onNewEnvelope}
       >
-        <Icon name="plus" size={15} /><span>Envelope</span>
+        <Icon name="plus" size={15} /><span>{t('Envelope')}</span>
       </button>
     </div>
   </div>
@@ -124,20 +125,20 @@
       {#each currencies as c (c.currency)}
         <div class="totals" data-testid={`project-cap-card-${c.currency}`}>
           <b>{c.currency}</b>
-          <span>Assigned {fmt(c.assignedTotal, c.currency)}</span>
-          <span>Spent {fmt(c.activityTotal, c.currency)}</span>
-          <span>Reserved {fmt(c.reservedTotal, c.currency)}</span>
-          <span>Available {fmt(c.availableTotal, c.currency)}</span>
-          <span>Scheduled {fmt(c.scheduledTotal, c.currency)}</span>
+          <span>{t('Assigned {0}', fmt(c.assignedTotal, c.currency))}</span>
+          <span>{t('Spent {0}', fmt(c.activityTotal, c.currency))}</span>
+          <span>{t('Reserved {0}', fmt(c.reservedTotal, c.currency))}</span>
+          <span>{t('Available {0}', fmt(c.availableTotal, c.currency))}</span>
+          <span>{t('Scheduled {0}', fmt(c.scheduledTotal, c.currency))}</span>
         </div>
       {:else}
-        <p>No budget activity.</p>
+        <p>{t('No budget activity.')}</p>
       {/each}
     </div>
   {/if}
   {#if !folded && caps.length}
     <div class="caps">
-      Assigned / cap
+      {t('Assigned / cap')}
       {#each caps as c (c.currency)}
         <span>{c.currency} {fmt(c.assignedTotal, c.currency)} / {fmt(c.capTarget, c.currency)}</span
         >

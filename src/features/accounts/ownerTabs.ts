@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n/index.svelte';
 import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../../api/types';
 import { parseExactDecimal, type ExactDecimal } from '../../lib/decimal';
 import {
@@ -67,7 +68,7 @@ export function buildOwnerTabs(
   const knownOwners = detectKnownOwners(combined, ownerEmojis);
   if (knownOwners.size === 0) {
     return {
-      tabs: [{ id: OWNER_TAB_ALL, label: 'All', emoji: null }],
+      tabs: [{ id: OWNER_TAB_ALL, label: t('All'), emoji: null }],
       knownOwners,
     };
   }
@@ -94,7 +95,7 @@ export function buildOwnerTabs(
     }
   }
 
-  const tabs: OwnerTabItem[] = [{ id: OWNER_TAB_ALL, label: 'All', emoji: null }];
+  const tabs: OwnerTabItem[] = [{ id: OWNER_TAB_ALL, label: t('All'), emoji: null }];
   for (const owner of orderedOwners) {
     tabs.push({
       id: owner,
@@ -103,7 +104,7 @@ export function buildOwnerTabs(
     });
   }
   if (hasUnowned) {
-    tabs.push({ id: OWNER_TAB_OTHER, label: 'Other', emoji: null });
+    tabs.push({ id: OWNER_TAB_OTHER, label: t('Other'), emoji: null });
   }
 
   return { tabs, knownOwners };

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { CurrencyAmount, TransactionDto } from '../../api/types';
   import {
     defaultDisplayDecimals,
@@ -72,13 +73,13 @@
               <span
                 class="num shrink-0 rounded-[1.5px] border border-dashed border-accent/60 bg-slip px-1 text-caption font-bold text-accent"
               >
-                THIS
+                {t('THIS')}
               </span>
             {:else if showCoBadge}
               <span
                 class="num shrink-0 rounded-[1.5px] border border-dashed border-border-strong bg-paper px-1 text-caption font-bold text-ink-muted"
               >
-                {isAllocation ? 'CO-LEG' : 'CO-PAYER'}
+                {isAllocation ? t('CO-LEG') : t('CO-PAYER')}
               </span>
             {/if}
             {#if leg.posting.payee}
@@ -110,27 +111,27 @@
         class="mb-2 flex items-center justify-between border-b border-dashed border-exchange/40 pb-1 font-mono text-caption text-exchange"
       >
         <span class="font-bold">
-          COMPLETE BALANCED JOURNAL · tx #{tx.id}
+          {t('COMPLETE BALANCED JOURNAL · tx #{0}', tx.id)}
           {#if analyzed.topology === 'pool-m-n'}
-            (Unattributed M:N Pool)
+            {t('(Unattributed M:N Pool)')}
           {:else if analyzed.topology === 'fx-exchange'}
-            (Multi-Currency Exchange)
+            {t('(Multi-Currency Exchange)')}
           {/if}
         </span>
         <span class="font-bold text-positive">
-          {analyzed.isBalancedSingleCurrency ? 'Σ = 0.00 ✓' : 'Balanced ✓'}
+          {analyzed.isBalancedSingleCurrency ? 'Σ = 0.00 ✓' : t('Balanced ✓')}
         </span>
       </div>
 
       <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
         {@render poolSideCard(
-          'Sources (− Outflow)',
+          t('Sources (− Outflow)'),
           analyzed.sourceTotalsByCurrency,
           analyzed.sources,
           'source',
         )}
         {@render poolSideCard(
-          'Allocations (+ Inflow)',
+          t('Allocations (+ Inflow)'),
           analyzed.allocationTotalsByCurrency,
           analyzed.allocations,
           'allocation',

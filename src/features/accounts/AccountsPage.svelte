@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { AccountRootType, AccountTreeNodeDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../lib/decimal';
-  import { rootAccentClass, rootDotClass } from '../../lib/ledger/account';
+  import { rootAccentClass, rootDotClass, rootLabel } from '../../lib/ledger/account';
   import { ledger } from '../../state/ledger.svelte';
   import AccountTreeNode from './AccountTreeNode.svelte';
   import SingleAccountView from './SingleAccountView.svelte';
@@ -106,7 +107,7 @@
         <div
           class="flex items-end gap-1"
           role="tablist"
-          aria-label="Account owners"
+          aria-label={t('Account owners')}
           data-testid="owner-subtabs"
         >
           {#each ownerTabInfo.tabs as tab (tab.id)}
@@ -144,15 +145,15 @@
             autocorrect="off"
             spellcheck="false"
             writingsuggestions="false"
-            placeholder="Filter accounts..."
-            aria-label="Filter accounts"
+            placeholder={t('Filter accounts...')}
+            aria-label={t('Filter accounts')}
             class="h-[26px] w-full rounded-[1.5px] border border-border bg-slip py-0.5 pl-7 pr-6 text-compact text-ink placeholder:text-ink-muted/75 focus:border-accent focus:outline-none"
           />
           {#if treeSearch}
             <button
               type="button"
               onclick={() => (treeSearch = '')}
-              aria-label="Clear account filter"
+              aria-label={t('Clear account filter')}
               class="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink"
             >
               <Icon name="x" size={11.5} />
@@ -166,9 +167,9 @@
           class="h-[26px] rounded-[1.5px] border px-2 text-note font-bold {showRawSign
             ? 'border-dashed border-exchange/55 bg-exchange-soft text-exchange'
             : 'border-border bg-slip text-ink-secondary hover:border-border-strong hover:text-ink'}"
-          title="Toggle Display Sign vs Raw Double-Entry Sign"
+          title={t('Toggle Display Sign vs Raw Double-Entry Sign')}
         >
-          {showRawSign ? 'Raw ±' : 'Display ±'}
+          {showRawSign ? t('Raw ±') : t('Display ±')}
         </button>
 
         <div
@@ -178,17 +179,17 @@
             type="button"
             onclick={() => expandAll(true)}
             class="px-2 font-bold text-ink-secondary hover:bg-surface-hover hover:text-ink"
-            title="Expand all"
+            title={t('Expand all')}
           >
-            Expand
+            {t('Expand')}
           </button>
           <button
             type="button"
             onclick={() => expandAll(false)}
             class="border-l border-border px-2 font-bold text-ink-secondary hover:bg-surface-hover hover:text-ink"
-            title="Collapse all"
+            title={t('Collapse all')}
           >
-            Collapse
+            {t('Collapse')}
           </button>
         </div>
 
@@ -197,10 +198,10 @@
           disabled={ledger.isMutationsLocked}
           onclick={() => ledger.openNewBalanceAssertion()}
           class="inline-flex h-[26px] items-center gap-1 rounded-[1.5px] border border-border bg-slip px-2 text-note font-bold text-ink hover:border-border-strong disabled:opacity-40"
-          title="New End-of-Day Balance Assertion"
+          title={t('New End-of-Day Balance Assertion')}
         >
           <Icon name="scale" size={11.5} />
-          <span>Assert EOD</span>
+          <span>{t('Assert EOD')}</span>
         </button>
       </div>
     </div>
@@ -218,7 +219,7 @@
             <span class="h-[5px] w-[5px] shrink-0 rounded-[1px] {rootDotClass(root.rootType)}"
             ></span>
             <span class="ink-display text-amount leading-tight {rootAccentClass(root.rootType)}">
-              {root.segment}
+              {rootLabel(root.rootType)}
             </span>
           </button>
           <div class="flex flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5">
@@ -244,7 +245,7 @@
         </div>
 
         {#if root.children.length === 0}
-          <div class="py-2 text-compact text-ink-muted">No accounts</div>
+          <div class="py-2 text-compact text-ink-muted">{t('No accounts')}</div>
         {:else}
           <div class="space-y-0.5">
             {#each root.children as child (child.name)}

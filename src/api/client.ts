@@ -1,3 +1,4 @@
+import { currentLocale } from '../lib/i18n/index.svelte';
 import type {
   BudgetCashActivityRequest,
   BudgetCashActivityResponse,
@@ -152,7 +153,7 @@ export class TauriLedgerClient implements LedgerApi {
   }
 
   getWorkspaceSummary(): Promise<WorkspaceSummaryDto> {
-    return this.invokeCmd(TAURI_IPC_COMMANDS.getWorkspaceSummary);
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getWorkspaceSummary, { locale: currentLocale() });
   }
 
   getOverview(params?: {
@@ -316,7 +317,7 @@ export class TauriLedgerClient implements LedgerApi {
   }
 
   switchWorkspace(): Promise<boolean> {
-    return this.invokeCmd(TAURI_IPC_COMMANDS.switchWorkspace);
+    return this.invokeCmd(TAURI_IPC_COMMANDS.switchWorkspace, { locale: currentLocale() });
   }
 
   autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome> {

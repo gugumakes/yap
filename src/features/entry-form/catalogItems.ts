@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n/index.svelte';
 import type { AutocompleteCatalogDto } from '../../api/types';
 import type { FuzzyItem } from '../../lib/fuzzy';
 
@@ -16,7 +17,7 @@ export function buildCatalogFuzzyItems(catalog: AutocompleteCatalogDto): Catalog
     sublabel:
       a.allowedCurrencies.length > 0
         ? a.allowedCurrencies.join('/')
-        : (a.autofillCurrency ?? a.rootType),
+        : (a.autofillCurrency ?? t(a.rootType)),
     usageCount: a.usageCount,
     lastUsedDate: a.lastUsedDate ?? null,
   }));
@@ -26,7 +27,7 @@ export function buildCatalogFuzzyItems(catalog: AutocompleteCatalogDto): Catalog
     .concat(catalog.accounts.filter((a) => a.rootType !== 'expenses' && a.rootType !== 'income'))
     .map((a) => ({
       value: a.name,
-      sublabel: a.autofillCurrency ?? a.rootType,
+      sublabel: a.autofillCurrency ?? t(a.rootType),
       usageCount: a.usageCount,
       lastUsedDate: a.lastUsedDate ?? null,
     }));
@@ -41,7 +42,7 @@ export function buildCatalogFuzzyItems(catalog: AutocompleteCatalogDto): Catalog
   const projects: FuzzyItem[] = catalog.projects.map((p) => ({
     value: p.name,
     label: p.name,
-    sublabel: p.status,
+    sublabel: t(p.status),
     usageCount: p.usageCount,
     lastUsedDate: p.lastUsedDate ?? null,
   }));

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { BudgetOverviewDto, ResolutionItem, ResolutionPart } from '../../api/types';
   import { isNegativeWire, isZeroWire } from '../../lib/decimal';
   import { pricePart, excludedPart } from '../../lib/ledger/budgetSettlement';
@@ -81,13 +82,13 @@
           {leg.currency}
           {#if diff === null || !isZeroWire(diff)}
             <strong class="text-negative">
-              · {diff === null ? 'Invalid' : fmt(diff, leg.currency) + ' left'}</strong
+              · {diff === null ? t('Invalid') : t('{0} left', fmt(diff, leg.currency))}</strong
             >
             {#if pay && diff && !isNegativeWire(diff)}
               <button
                 type="button"
                 class="text-accent"
-                onclick={() => parts.push(excludedPart(leg, diff))}>Exclude transfer</button
+                onclick={() => parts.push(excludedPart(leg, diff))}>{t('Exclude transfer')}</button
               >
             {/if}
           {/if}
@@ -101,7 +102,7 @@
   {@const refund = p.kind === 'refund' || p.kind === 'inflow'}
   <fieldset class="min-w-0 space-y-2 py-2">
     {#if advanced}
-      <legend class="font-bold">{expense?.account ?? 'Transfer'} · {i + 1}</legend>
+      <legend class="font-bold">{expense?.account ?? t('Transfer')} · {i + 1}</legend>
     {:else if parts.length > 1 && expense}
       <legend class="num font-bold" title={expense.account}
         >{expense.account.split(':').at(-1)} · {fmt(expense.amount, expense.currency)}
@@ -109,23 +110,23 @@
       >
     {/if}
     {#if p.kind === 'excluded'}
-      <span class="num">{p.paidAmount} {p.paidCurrency} excluded from spending</span>
+      <span class="num">{t('{0} {1} excluded from spending', p.paidAmount, p.paidCurrency)}</span>
     {:else}
       {#if advanced}
         <div class="grid grid-cols-[minmax(0,1.5fr)_1fr_1fr] gap-2">
           <label
-            >Payment<select
+            >{t('Payment')}<select
               value={p.paymentIndex ?? ''}
               onchange={(e) => choosePayment(p, e.currentTarget.value)}
             >
-              <option value="" disabled>Choose source</option>
+              <option value="" disabled>{t('Choose source')}</option>
               {#each item.payments as l (l.index)}<option value={l.index}
                   >{l.account} · {l.currency}</option
                 >{/each}
             </select></label
           >
           <label
-            >Paid {p.paidCurrency ?? ''}<input
+            >{t('Paid {0}', p.paidCurrency ?? '')}<input
               inputmode="decimal"
               value={p.paidAmount ?? ''}
               oninput={(e) => {
@@ -135,7 +136,7 @@
             /></label
           >
           <label
-            >Expense {p.expenseCurrency ?? ''}<input
+            >{t('Expense {0}', p.expenseCurrency ?? '')}<input
               inputmode="decimal"
               value={p.expenseAmount ?? ''}
               oninput={(e) => {
@@ -148,18 +149,18 @@
       {/if}
       <div class="flex flex-wrap items-start gap-x-5 gap-y-2">
         {#if refund}
-          {#if loadingSources}Loading original payments…{:else if moreSources}
+          {#if loadingSources}{t('Loading original payments…')}{:else if moreSources}
             <button type="button" class="underline" onclick={() => loadMore()}
-              >Load earlier payments</button
+              >{t('Load earlier payments')}</button
             >
           {/if}
           <label
-            >Original payment
+            >{t('Original payment')}
             <select onchange={(e) => linkRefund(p, e.currentTarget.value)}>
               <option value="" disabled selected={p.kind === 'refund' && !p.originalTransactionId}
-                >Choose payment</option
+                >{t('Choose payment')}</option
               >
-              <option value="" selected={p.kind === 'inflow'}>Independent inflow</option>
+              <option value="" selected={p.kind === 'inflow'}>{t('Independent inflow')}</option>
               {#each originals.filter((o) => o.date <= item.date && o.transactionId !== item.transactionId) as o (o.transactionId)}
                 {#each o.parts as src, j (j)}
                   {#if src.kind === 'expense' && src.envelopeId && src.paidAmount && (src.id || o.parts.length === 1)}
@@ -167,7 +168,7 @@
                       value={o.transactionId + '/' + j}
                       selected={p.originalTransactionId === o.transactionId &&
                         p.originalPartId === src.id}
-                      >{linked(item, o) ? 'Linked · ' : ''}{o.date} · {envelope(src.envelopeId)
+                      >{linked(item, o) ? t('Linked · ') : ''}{o.date} · {envelope(src.envelopeId)
                         ?.name} · {src.paidAmount}
                       {src.paidCurrency} · #{o.transactionId}/{j + 1}</option
                     >
@@ -177,18 +178,18 @@
             </select>
           </label>
           {#if p.originalTransactionId}<label
-              >Reverse original payment<input
+              >{t('Reverse original payment')}<input
                 class="num"
                 bind:value={p.reversedPaidAmount}
               /></label
             >{/if}
         {:else}
           <label
-            >Envelope<select
+            >{t('Envelope')}<select
               value={p.envelopeId ?? 0}
               onchange={(e) => chooseEnvelope(p, envelope(Number(e.currentTarget.value)))}
             >
-              <option value={0}>Unbudgeted</option>
+              <option value={0}>{t('Unbudgeted')}</option>
               {#each expense?.candidates ?? [] as id (id)}<option value={id}
                   >{envelope(id)?.name} · {envelope(id)?.currency}</option
                 >{/each}
@@ -198,7 +199,7 @@
         {#if p.targetCurrency && (refund || (p.targetCurrency !== p.paidCurrency && p.targetCurrency !== p.expenseCurrency))}
           {@const rate = exchangeRate(p)}
           <label class="total"
-            >Total ({p.targetCurrency})
+            >{t('Total ({0})', p.targetCurrency)}
             <input
               class="num font-bold"
               data-testid="settlement-target-amount"
@@ -216,7 +217,7 @@
           </label>
         {:else if p.targetCurrency && p.targetAmount && (parts.length === 1 || p.targetCurrency !== p.expenseCurrency)}
           <div class="total text-ink-muted">
-            Amount ({p.targetCurrency})<strong class="num mt-1 block py-2 text-ink"
+            {t('Amount ({0})', p.targetCurrency)}<strong class="num mt-1 block py-2 text-ink"
               >{fmt(p.targetAmount, p.targetCurrency)}</strong
             >
           </div>
@@ -234,14 +235,14 @@
               expenseAmount: null,
               targetAmount: null,
               settled: false,
-            })}>+ Add portion</button
+            })}>{t('+ Add portion')}</button
         >
       {/if}
     {/if}
     {#if advanced && parts.length > 1}<button
         type="button"
         class="ml-3 text-negative"
-        onclick={() => parts.splice(i, 1)}>Remove</button
+        onclick={() => parts.splice(i, 1)}>{t('Remove')}</button
       >{/if}
   </fieldset>
 {/each}

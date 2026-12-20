@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import { onDestroy } from 'svelte';
   import { rankFuzzyItems, type FuzzyItem } from '../fuzzy';
   import { isComposing } from '../shortcuts';
@@ -11,7 +12,7 @@
   let {
     value = $bindable(''),
     items,
-    placeholder = '#tags (comma sep)',
+    placeholder = t('#tags (comma sep)'),
     disabled = false,
     inputClass = '',
     openOnFocus = true,

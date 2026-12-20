@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { initLanguage, t } from './lib/i18n/index.svelte';
   import { onDestroy, onMount } from 'svelte';
   import AccountsPage from './features/accounts/AccountsPage.svelte';
   import AnalyticsPage from './features/analytics/AnalyticsPage.svelte';
@@ -24,6 +25,8 @@
     isEditableTarget,
   } from './lib/shortcuts';
   import { ledger, type PastedSlipFeedback } from './state/ledger.svelte';
+
+  onDestroy(initLanguage());
 
   const GO_CHORD_WINDOW_MS = 700;
 
@@ -461,12 +464,12 @@
           >
             <div class="flex items-center justify-between gap-2 text-caption text-positive">
               <span class="num font-bold uppercase tracking-[0.08em]">
-                {ghost.mutationKind === 'update' ? 'UPDATING LEDGER' : 'PASTING TO LEDGER'}
+                {ghost.mutationKind === 'update' ? t('UPDATING LEDGER') : t('PASTING TO LEDGER')}
               </span>
               <span class="num font-bold">{ghost.date}</span>
             </div>
             <div class="ink-display mt-1 truncate text-lead text-ink">
-              {ghost.memo || 'Journal Entry'}
+              {ghost.memo || t('Journal Entry')}
             </div>
             {#if ghost.summaryLine}
               <div class="num mt-0.5 truncate text-note text-ink-muted">
@@ -507,7 +510,7 @@
                     NO.80 PRESS
                   </span>
                   <span class="num text-caption uppercase tracking-[0.06em] text-[#8f8679]">
-                    · DOUBLE-ENTRY TICKET
+                    {t('· DOUBLE-ENTRY TICKET')}
                   </span>
                 </div>
               </div>
@@ -601,31 +604,38 @@
   {#if ledger.budgetImpact}
     {@const impact = ledger.budgetImpact}
     <ModalShell
-      ariaLabel="Review budget changes"
+      ariaLabel={t('Review budget changes')}
       maxWidthClass="max-w-lg"
       zIndexClass="z-[75]"
       onClose={() => ledger.finishBudgetImpact(false)}
       focusDialogOnMount
     >
       <section class="space-y-3 p-5 text-note">
-        <h2 class="ink-display text-section">Review budget changes</h2>
+        <h2 class="ink-display text-section">{t('Review budget changes')}</h2>
         <p>
-          Saving will suspend confirmed payments for {impact.affected
-            .map((id) => '#' + id)
-            .join(', ')}. Review them under Budgets → Payments.
+          {t(
+            'Saving will suspend confirmed payments for {0}. Review them under Budgets → Payments.',
+            impact.affected.map((id) => '#' + id).join(', '),
+          )}
         </p>
         {#each impact.after.pools as pool (pool.currency)}
           <div class="num">
-            Ready {pool.currency} · {impact.before.pools.find((b) => b.currency === pool.currency)
-              ?.readyToAssign ?? '0'} → {pool.readyToAssign}
+            {t(
+              'Ready {0} · {1} → {2}',
+              pool.currency,
+              impact.before.pools.find((b) => b.currency === pool.currency)?.readyToAssign ?? '0',
+              pool.readyToAssign,
+            )}
           </div>
         {/each}
         <div class="flex justify-end gap-3">
-          <button type="button" onclick={() => ledger.finishBudgetImpact(false)}>Cancel</button>
+          <button type="button" onclick={() => ledger.finishBudgetImpact(false)}
+            >{t('Cancel')}</button
+          >
           <button
             type="button"
             class="bg-ink px-3 py-2 text-slip"
-            onclick={() => ledger.finishBudgetImpact(true)}>Save changes</button
+            onclick={() => ledger.finishBudgetImpact(true)}>{t('Save changes')}</button
           >
         </div>
       </section>
@@ -665,7 +675,7 @@
             type="button"
             onclick={() => ledger.dismissToast(toast.id)}
             class="opacity-70 hover:opacity-100"
-            aria-label="Dismiss"
+            aria-label={t('Dismiss')}
           >
             <Icon name="x" size={12} />
           </button>

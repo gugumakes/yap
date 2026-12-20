@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n/index.svelte';
   import type { AccountTreeNodeDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../lib/decimal';
-  import { rootAccentClass, rootDotClass } from '../../lib/ledger/account';
+  import { rootAccentClass, rootDotClass, rootLabel } from '../../lib/ledger/account';
   import AccountTreeNode from './AccountTreeNode.svelte';
 
   let {
@@ -49,7 +50,7 @@
           type="button"
           onclick={() => onToggleExpand(node.name)}
           class="flex h-4 w-4 shrink-0 items-center justify-center rounded-[1.5px] text-ink-muted hover:bg-surface-subtle hover:text-ink"
-          aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
+          aria-label={isExpanded ? t('Collapse {0}', node.name) : t('Expand {0}', node.name)}
         >
           <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11.5} />
         </button>
@@ -71,7 +72,7 @@
               ? 'text-body font-bold text-ink-secondary'
               : 'text-body font-normal text-ink'} {node.isClosed ? 'line-through opacity-55' : ''}"
         >
-          {node.segment}
+          {isCanonicalRoot ? rootLabel(node.rootType) : node.segment}
         </span>
 
         {#if node.latestAssertion}
@@ -79,8 +80,16 @@
           <span
             class="shrink-0"
             title={a.passed
-              ? `Balance assertion PASSED (${a.date}): ${a.expected} ${a.currency}`
-              : `Balance assertion FAILED (${a.date}): expected ${a.expected} ${a.currency}, actual ${a.actual} ${a.currency} (diff ${a.difference})`}
+              ? t('Balance assertion PASSED ({0}): {1} {2}', a.date, a.expected, a.currency)
+              : t(
+                  'Balance assertion FAILED ({0}): expected {1} {2}, actual {3} {4} (diff {5})',
+                  a.date,
+                  a.expected,
+                  a.currency,
+                  a.actual,
+                  a.currency,
+                  a.difference,
+                )}
           >
             {#if a.passed}
               <Icon name="check-circle" size={11.5} class="text-positive" />
@@ -99,8 +108,8 @@
             onAssertAccount(node.name);
           }}
           class="hidden h-4 w-4 shrink-0 items-center justify-center rounded-[1.5px] text-ink-muted hover:bg-surface-subtle hover:text-accent group-hover:flex"
-          aria-label="Add End-of-Day Balance Assertion for {node.name}"
-          title="Add End-of-Day Balance Assertion for {node.name}"
+          aria-label={t('Add End-of-Day Balance Assertion for {0}', node.name)}
+          title={t('Add End-of-Day Balance Assertion for {0}', node.name)}
         >
           <Icon name="scale" size={11} />
         </button>
