@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { DemoLedgerBackend } from '../../api/mockBackend';
-import type { TransactionDto } from '../../api/types';
+import type { BudgetCashFlowResponse, LedgerApi, TransactionDto } from '../../api/types';
 import {
   buildSeries,
   cashMovements,
@@ -8,6 +8,7 @@ import {
   cashFlowRange,
   reserveMovements,
   loadCashFlow,
+  loadCashActivity,
   loadEnvelopeSeries,
   projectedAllocations,
   autoAllocationNotice,
@@ -270,4 +271,76 @@ test('automatic funding, manual returns and projected grants reconcile without w
   expect((await api.getWorkspaceSummary()).snapshotVersion).toBe(release.snapshotVersion);
   await api.undoLastAction();
   await expect(projectedAllocations(api, snapshot, id, '2027-01-31')).rejects.toThrow('Refresh');
+});
+
+test('native cash flow uses one aggregate, without register, resolution or allocation pages', async () => {
+  const api: LedgerApi = new DemoLedgerBackend();
+  const asOfDate = '2026-11-30';
+  const summary = await api.getBudgetOverview({ asOfDate });
+  const expectedVersion = summary.snapshotVersion;
+  const signal = new AbortController().signal;
+  const response: BudgetCashFlowResponse = {
+    asOfDate,
+    snapshotVersion: expectedVersion,
+    series: summary.pools.map(({ currency }) => ({
+      currency,
+      opening: '0.000000000000000001',
+      points: [{ date: asOfDate, values: ['9007199254740993.01', '0', '0'] }],
+    })),
+  };
+  let calls = 0;
+  api.getBudgetCashFlow = async (input) => {
+    expect(input).toEqual({ asOfDate, expectedVersion, horizon: 180 });
+    calls++;
+    return response;
+  };
+  const unexpected = async () => {
+    throw Error('Unexpected detail request');
+  };
+  api.queryRegister = api.getBudgetResolutionItems = api.getBudgetAllocations = unexpected;
+  const result = await loadCashFlow(api, summary, 180, signal);
+  expect(calls).toBe(1);
+  expect(result.size).toBe(summary.pools.length);
+  expect(result.get('CNY')).toEqual({
+    opening: '0.000000000000000001',
+    activity: [],
+    points: [{ date: asOfDate, values: ['9007199254740993.01', '0', '0'] }],
+  });
+
+  response.snapshotVersion++;
+  await expect(loadCashFlow(api, summary, 180, signal)).rejects.toThrow('Refresh');
+  response.snapshotVersion--;
+  response.asOfDate = '2026-11-29';
+  await expect(loadCashFlow(api, summary, 180, signal)).rejects.toThrow('Refresh');
+  const task = new AbortController();
+  const pending = loadCashFlow(api, summary, 180, task.signal);
+  task.abort();
+  await expect(pending).rejects.toThrow(/abort/i);
+});
+
+test('demo activity pages put upcoming first, then reverse posted rows across the page boundary', async () => {
+  const api = new DemoLedgerBackend();
+  const signal = new AbortController().signal;
+  const input = {
+    asOfDate: '2026-11-30',
+    expectedVersion: 1,
+    currency: 'CNY',
+    horizon: 30,
+    limit: 3,
+  };
+  const activity: Movement[] = ['29', '30', '30', '01', '01'].map((day, i) => ({
+    name: String(i),
+    date: (i < 3 ? '2026-11-' : '2026-12-') + day,
+    amount: '1',
+    series: 0,
+  }));
+  const page = async (offset: number) => {
+    const data = await loadCashActivity(api, { ...input, offset }, activity, signal);
+    expect(data.total).toBe(5);
+    return data.rows.map((row) => row.name);
+  };
+  expect(await page(0)).toEqual(['3', '4', '2']);
+  expect(await page(3)).toEqual(['1', '0']);
+  input.asOfDate = '2026-12-01';
+  expect(await page(0)).toEqual(['4', '3', '2']);
 });

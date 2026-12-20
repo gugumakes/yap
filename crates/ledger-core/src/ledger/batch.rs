@@ -342,7 +342,7 @@ impl Ledger {
     }
 
     // A net delta may exceed the decimal domain even when the canonical ledger balances fit.
-    fn replay_batch_checkpoints(
+    pub(super) fn replay_batch_checkpoints(
         &self,
         overlay: TransactionOverlay<'_>,
         dirty: YearMonth,
@@ -392,6 +392,18 @@ impl<'a> TransactionOverlay<'a> {
 
     fn is_removed(self, slot: TxIdx) -> bool {
         self.removed.binary_search(&slot).is_ok()
+    }
+
+    pub(super) fn transaction_by_id(
+        self,
+        ledger: &'a Ledger,
+        id: EntityId,
+    ) -> Option<&'a Transaction> {
+        if let Some(tx) = self.added.iter().copied().find(|tx| tx.id == id) {
+            return Some(tx);
+        }
+        let slot = *ledger.indexes.tx_idx_by_id.get(&id)?;
+        (!self.is_removed(slot)).then(|| &ledger.transactions[slot.as_usize()])
     }
 
     pub(super) fn transactions_in_range(

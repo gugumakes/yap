@@ -1,5 +1,6 @@
 //! Tauri v2 desktop host library (`yap_lib`).
 
+mod budget_cash_flow;
 pub mod commands;
 mod desktop_workspace;
 pub mod dto;
@@ -156,6 +157,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::set_accounts_on_budget,
             commands::set_budget_start_date,
             commands::get_budget_overview,
+            commands::get_budget_cash_flow,
+            commands::get_budget_cash_activity,
             commands::preview_budget_impact,
             commands::apply_budget_resolution,
             commands::preview_budget_resolution,
@@ -445,6 +448,8 @@ mod tests {
             "set_accounts_on_budget",
             "set_budget_start_date",
             "get_budget_overview",
+            "get_budget_cash_flow",
+            "get_budget_cash_activity",
             "preview_budget_impact",
             "apply_budget_resolution",
             "preview_budget_resolution",

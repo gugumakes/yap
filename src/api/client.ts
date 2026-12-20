@@ -1,4 +1,8 @@
 import type {
+  BudgetCashActivityRequest,
+  BudgetCashActivityResponse,
+  BudgetCashFlowRequest,
+  BudgetCashFlowResponse,
   BudgetImpact,
   BudgetPreview,
   ResolutionFilter,
@@ -108,6 +112,8 @@ export const TAURI_IPC_COMMANDS = {
   resolveGitConflict: 'resolve_git_conflict',
   openWorkspaceInTerminal: 'open_workspace_in_terminal',
   openWorkspaceInFolder: 'open_workspace_in_folder',
+  getBudgetCashFlow: 'get_budget_cash_flow',
+  getBudgetCashActivity: 'get_budget_cash_activity',
   getBudgetResolutionItems: 'get_budget_resolution_items',
   previewBudgetResolution: 'preview_budget_resolution',
   applyBudgetResolution: 'apply_budget_resolution',
@@ -349,6 +355,12 @@ export class TauriLedgerClient implements LedgerApi {
     return this.invokeCmd(TAURI_IPC_COMMANDS.openWorkspaceInFolder);
   }
 
+  getBudgetCashFlow(input: BudgetCashFlowRequest): Promise<BudgetCashFlowResponse> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getBudgetCashFlow, { input });
+  }
+  getBudgetCashActivity(input: BudgetCashActivityRequest): Promise<BudgetCashActivityResponse> {
+    return this.invokeCmd(TAURI_IPC_COMMANDS.getBudgetCashActivity, { input });
+  }
   getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage> {
     return this.invokeCmd(TAURI_IPC_COMMANDS.getBudgetResolutionItems, { input });
   }

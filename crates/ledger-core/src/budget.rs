@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::decimal::WireDecimal;
 use crate::decimal::{DecimalError, ExactDecimal};
 use crate::id::{deserialize_entity_id_or_unassigned, AccountId, EntityId};
-use crate::ledger::{Diagnostic, DiagnosticCode, Ledger};
+use crate::ledger::{BudgetView, Diagnostic, DiagnosticCode, Ledger};
 use crate::model::{is_valid_currency_code, Account, AccountType, Project, ProjectStatus};
 
 pub const MIN_PERSISTED_YEAR: i32 = 1;
@@ -1288,7 +1288,7 @@ pub fn budget_resolution_items(
         .map(|_| EnvelopeDatedEvents::default())
         .collect();
     activity::collect(
-        ledger,
+        &BudgetView::new(ledger),
         as_of,
         envelopes,
         ledger.budget_resolutions(),
@@ -1316,7 +1316,7 @@ pub fn evaluate_budgets_with_overrides(
     allocations_override: Option<&[RawBudgetAllocation]>,
 ) -> Result<BudgetSnapshot, DecimalError> {
     evaluate_with_resolutions(
-        ledger,
+        &BudgetView::new(ledger),
         as_of,
         projects_override,
         caps_override,
@@ -1326,8 +1326,8 @@ pub fn evaluate_budgets_with_overrides(
     )
 }
 
-fn evaluate_with_resolutions(
-    ledger: &Ledger,
+pub(crate) fn evaluate_with_resolutions(
+    ledger: &BudgetView<'_>,
     as_of: NaiveDate,
     projects_override: Option<&[Project]>,
     caps_override: Option<&[RawProjectBudgetCap]>,
@@ -1335,18 +1335,18 @@ fn evaluate_with_resolutions(
     allocations_override: Option<&[RawBudgetAllocation]>,
     records: &[RawBudgetResolution],
 ) -> Result<BudgetSnapshot, DecimalError> {
-    let projects = projects_override.unwrap_or_else(|| ledger.projects());
-    let envelopes = envelopes_override.unwrap_or_else(|| ledger.budget_envelopes());
-    let allocations = allocations_override.unwrap_or_else(|| ledger.budget_allocations());
-    let caps = caps_override.unwrap_or_else(|| ledger.budget_project_caps());
-    let budget_start_date = ledger.budget_start_date();
+    let projects = projects_override.unwrap_or_else(|| ledger.base.projects());
+    let envelopes = envelopes_override.unwrap_or_else(|| ledger.base.budget_envelopes());
+    let allocations = allocations_override.unwrap_or_else(|| ledger.base.budget_allocations());
+    let caps = caps_override.unwrap_or_else(|| ledger.base.budget_project_caps());
+    let budget_start_date = ledger.start_date;
 
     // 1. Identify on-budget accounts B and relevant currencies.
     let mut on_budget_ids: HashSet<AccountId> = HashSet::new();
     let mut on_budget_accounts: Vec<String> = Vec::new();
     let mut relevant_currencies: BTreeSet<String> = BTreeSet::new();
 
-    for acc in ledger.accounts() {
+    for acc in ledger.accounts {
         if !acc.is_system_trading && acc.on_budget {
             on_budget_ids.insert(acc.id);
             on_budget_accounts.push(acc.name.clone());
@@ -1818,6 +1818,7 @@ pub fn evaluate_project_close_sweep_snapshot(
 
 #[cfg(test)]
 mod tests {
+    mod preview;
     use super::*;
     use crate::decimal::PostingAmount;
     use crate::model::{

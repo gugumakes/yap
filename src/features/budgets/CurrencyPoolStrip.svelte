@@ -3,6 +3,7 @@
   import type { CurrencyBudgetPoolDto, IsoDate, UnbudgetedOutflowItemDto } from '../../api/types';
   import DateInput from '../../lib/components/DateInput.svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import CashActivity from './CashActivity.svelte';
   import BudgetPlot from './BudgetPlot.svelte';
   import { cashFlowRange, loadCashFlow, stamp, fmt, type CashFlow } from './budgetSeries';
   import { todayIso } from '../../lib/date';
@@ -59,30 +60,28 @@
   );
 
   let horizon = $state(90);
-  let entries = $state.raw(new Map<string, CashFlow>());
+  const request = $derived(
+    !loading && ledger.budgetOverview ? { snapshot: ledger.budgetOverview, horizon } : null,
+  );
+  let result = $state.raw<{ request: typeof request; entries: Map<string, CashFlow> } | null>(null);
+  const entries = $derived(result?.request === request ? result.entries : null);
   let error = $state('');
-  let ready = $state(false);
   let highlight = $state<string | null>(null);
   let list: HTMLDivElement;
   let settings = $state(false);
   let focused = $state<string | null>(null);
   const { from, to } = $derived(cashFlowRange(effectiveAsOfDate, horizon, budgetStartDate));
   const focus = $derived(pools.find((p) => p.currency === focused));
-  const names = ['Inflow', 'Assigned', 'Outflow'];
-  const colors = ['var(--semantic-positive)', 'var(--accent-primary)', 'var(--spent-ink)'];
   $effect(() => {
-    const snapshot = ledger.budgetOverview;
-    ready = false;
+    const current = request;
+    result = null;
     error = '';
-    entries = new Map();
-    if (!snapshot) return;
+    highlight = null;
+    if (!current) return;
     const task = new AbortController();
-    loadCashFlow(ledger.api, snapshot, horizon, task.signal)
+    loadCashFlow(ledger.api, current.snapshot, current.horizon, task.signal)
       .then((rows) => {
-        if (!task.signal.aborted) {
-          entries = rows;
-          ready = true;
-        }
+        if (!task.signal.aborted) result = { request: current, entries: rows };
       })
       .catch((e) => {
         if (!task.signal.aborted) error = String(e);
@@ -160,7 +159,7 @@
       >{/if}
     {#each focus ? [focus] : pools as pool (pool.currency)}
       {@const c = pool.currency}
-      {@const flow = entries.get(c)}
+      {@const flow = entries?.get(c)}
       <section id={'flow-' + c} data-testid={'pool-card-' + c}>
         <button
           class="row heading"
@@ -175,7 +174,7 @@
             ></span
           >
         </button>
-        {#if ready && flow}
+        {#if flow}
           {#if focus}
             <BudgetPlot
               points={flow.points}
@@ -194,7 +193,7 @@
               compact
             />
           {/if}
-        {:else if !ready && !error}<p>Loading cash flow…</p>{/if}
+        {:else if !entries && !error}<p>Loading cash flow…</p>{/if}
         {#if pool.unbudgetedItems.length}
           <button
             class="row unbudgeted"
@@ -275,8 +274,7 @@
             </div>
           {/if}
         {/if}
-        {#if focus && ready && flow}
-          {@const flows = flow.activity}
+        {#if focus && flow && request}
           {@const now = flow.points.find((p) => p.date === effectiveAsOfDate)!.values}
           {@const last = flow.points.at(-1)!.values}
           <div class="details">
@@ -306,26 +304,16 @@
             <h2>Activity</h2>
             {stamp(from)} – {stamp(to)}
           </div>
-          {#each [true, false] as future}
-            {@const rows = flows.filter((e) => e.date > effectiveAsOfDate === future)}
-            {#if rows.length}
-              <h3>{future ? 'Upcoming' : 'Posted'}</h3>
-              {#each future ? rows : rows.reverse() as row}
-                <div
-                  class="move"
-                  role="group"
-                  onpointerenter={() => (highlight = row.date)}
-                  onpointerleave={() => (highlight = null)}
-                >
-                  <span>{stamp(row.date)}</span><span>{row.name}</span>
-                  <span style:color={colors[row.series]}
-                    >{fmt(row.amount, c)}<br />{names[row.series]}</span
-                  >
-                </div>
-              {/each}
-            {/if}
-          {/each}
-          {#if !flows.length}<p>No activity in this range.</p>{/if}
+          {#key flow}
+            <CashActivity
+              currency={c}
+              asOfDate={request.snapshot.asOfDate}
+              expectedVersion={request.snapshot.snapshotVersion}
+              horizon={request.horizon}
+              activity={flow.activity}
+              bind:highlight
+            />
+          {/key}
         {/if}
       </section>
     {/each}
@@ -568,24 +556,6 @@
   hr {
     color: var(--border-default);
     margin: 7px 0;
-  }
-  h3 {
-    font-weight: bold;
-    margin: 12px 0 4px;
-  }
-  .move {
-    display: grid;
-    grid-template-columns: 55px 1fr auto;
-    gap: 8px;
-    border-top: 1px dashed var(--border-default);
-    padding: 8px 0;
-    overflow-wrap: anywhere;
-  }
-  .move:hover {
-    background: var(--bg-paper);
-  }
-  .move span:last-child {
-    text-align: right;
   }
   .settings:not([hidden]) {
     display: grid;

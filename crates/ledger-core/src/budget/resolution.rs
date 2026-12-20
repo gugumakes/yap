@@ -132,6 +132,10 @@ pub struct ResolutionItem {
 }
 
 pub fn source_hash(ledger: &Ledger, tx: &Transaction) -> String {
+    source_hash_in_view(&BudgetView::new(ledger), tx)
+}
+
+pub(super) fn source_hash_in_view(ledger: &BudgetView<'_>, tx: &Transaction) -> String {
     let mut sha = Sha256::new();
     let mut field = |s: &str| {
         sha.update((s.len() as u32).to_be_bytes());
@@ -351,13 +355,14 @@ pub fn prepare_resolutions(
         });
     }
     validate_resolutions(&records)?;
-    let result = evaluate_with_resolutions(ledger, date, None, None, None, None, &records)
+    let view = BudgetView::new(ledger);
+    let result = evaluate_with_resolutions(&view, date, None, None, None, None, &records)
         .map_err(|e| e.to_string())?;
     // A backdated correction must not orphan refunds confirmed later.
     let latest = records.iter().map(|r| r.date).max().unwrap_or(date);
     let future = if latest > date {
         Some(
-            evaluate_with_resolutions(ledger, latest, None, None, None, None, &records)
+            evaluate_with_resolutions(&view, latest, None, None, None, None, &records)
                 .map_err(|e| e.to_string())?,
         )
     } else {

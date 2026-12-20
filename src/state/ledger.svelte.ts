@@ -1727,17 +1727,16 @@ export class LedgerStore {
       return;
     }
     if (page === 'budgets') {
-      if (changed) {
-        await this.syncRegisterForActiveView();
-      }
-      if (
+      // Set budgetLoading before the page mounts and checks for a missing overview.
+      const refresh =
         changed ||
         this.budgetStale ||
         this.budgetOverview === null ||
-        this.budgetLoadedAsOf !== this.budgetAsOfDate
-      ) {
-        await this.refreshBudgetOverview();
-      }
+        this.budgetLoadedAsOf !== this.budgetAsOfDate;
+      await Promise.all([
+        changed && this.syncRegisterForActiveView(),
+        refresh && this.refreshBudgetOverview(),
+      ]);
       return;
     }
     if (changed || (page === 'transactions' && this.needsArchiveIndex && this.archiveIndexStale)) {
