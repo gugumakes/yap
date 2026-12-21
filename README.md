@@ -2,7 +2,7 @@
   <img src="assets/yap-wordmark.png" alt="YAP · Yet Another Penny" width="360">
 </h1>
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) · [Documentation](https://yap.gugumakes.com/)
 
 A desktop application for multi-currency, double-entry bookkeeping. YAP stores your ledger on your computer as plain-text TOML files, with one journal per month. Its account hierarchy and balance checks draw on [Beancount](https://github.com/beancount/beancount).
 
@@ -16,6 +16,7 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 - **Multi-currency budgets.** Fund recurring envelopes automatically at each period opening, adjust allocations by hand, and review shortfalls on the dashboard. Split foreign payments across envelopes and preview how settlements and refunds change your reserves.
 - **Fast register queries.** Combine account, project, tag, payee, and date filters. For example, you can find all payments to one hotel during a particular trip. Amounts retain their original currency, and balances can be valued in your display currency as of a chosen date.
 - **Vim-style shortcuts.** Press `/` to search, `j` or `k` to move through the register, and `e` to edit the selected transaction. Press `?` for the full list.
+- **Git backups.** Save local commits or sync with your own private remote. See [Backup and sync](https://yap.gugumakes.com/workspace.html).
 - **Local storage.** Read, edit, and search your ledger offline. Open a monthly journal in a text editor or copy the workspace folder to back it up. An optional exchange-rate update sends the display currency code to a quote service. Transaction details stay local.
 
 ## Budget upgrades
@@ -66,7 +67,7 @@ On macOS, run `cargo tauri build` and open `target/release/bundle/macos/YAP.app`
 ## Roadmap
 
 - Additional charts for spending, account balances, and projects
-- Built-in Git backups and ledger history
+- Browse earlier ledger versions inside YAP
 
 ## License
 

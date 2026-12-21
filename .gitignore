@@ -23,3 +23,6 @@ bookkeeper.db-*
 !.vscode/settings.json
 !.vscode/extensions.json
 .idea/
+
+# VitePress
+docs/.vitepress/cache/
