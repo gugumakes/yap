@@ -1082,6 +1082,19 @@ mod tests {
                 .unwrap();
         }
 
+        let initial = state
+            .manager
+            .with_ledger(|ledger| {
+                crate::mapper::register_filter_options(
+                    ledger,
+                    &RegisterFilter::default(),
+                    Some(cutoff),
+                )
+            })
+            .unwrap();
+        assert_eq!(initial.tags, ["family", "food", "payment"]);
+        assert_eq!(initial.payees, ["Bank", "Market"]);
+
         let mut filter = RegisterFilter {
             tag: Some("payment".into()),
             payee: Some("Market".into()),
@@ -1104,6 +1117,15 @@ mod tests {
             ["Assets:Bank:USD", "Expenses:Food:Groceries"]
         );
 
+        filter.status = Some(TransactionStatus::Pending);
+        let no_pending = options(&filter);
+        assert!(no_pending.tags.is_empty() && no_pending.payees.is_empty());
+        filter.status = None;
+        filter.kind = Some(TransactionKind::Exchange);
+        let no_exchange = options(&filter);
+        assert!(no_exchange.tags.is_empty() && no_exchange.payees.is_empty());
+        filter.kind = None;
+
         filter.account_prefix = Some("Expenses".into());
         filter.tag = Some("family".into());
         filter.tag_scope = TagFilterScope::Posting;
@@ -1116,6 +1138,73 @@ mod tests {
         let empty = options(&filter);
         assert!(empty.payees.is_empty() && empty.tags.is_empty());
         assert_eq!(empty.accounts, result.accounts);
+    }
+
+    #[test]
+    fn historical_options_follow_transaction_moves_and_undo() {
+        let (_dir, state) = sample_disk_state();
+        let manager = &state.manager;
+        manager
+            .upsert_project(ledger_core::RawProject {
+                name: "Trip".into(),
+                status: ledger_core::ProjectStatus::Active,
+                start_date: None,
+                end_date: None,
+                description: None,
+            })
+            .unwrap();
+        let cutoff = d(2026, 1, 31);
+        let mut row = RawTransaction {
+            id: EntityId::UNASSIGNED,
+            date: cutoff,
+            seq: None,
+            status: TransactionStatus::Pending,
+            kind: TransactionKind::Standard,
+            project: Some("Trip".into()),
+            tags: vec!["journey".into()],
+            memo: String::new(),
+            postings: vec![
+                posting("Assets:Bank:USD", "-1", "USD", None, &[]),
+                posting(
+                    "Expenses:Food:Groceries",
+                    "1",
+                    "USD",
+                    Some("Market"),
+                    &["food"],
+                ),
+            ],
+        };
+        let saved = manager
+            .upsert_transaction(manager.version(), row.clone())
+            .unwrap();
+        let options = || {
+            manager
+                .with_ledger(|ledger| {
+                    crate::mapper::register_filter_options(
+                        ledger,
+                        &RegisterFilter::default(),
+                        Some(cutoff),
+                    )
+                })
+                .unwrap()
+        };
+        let before = options();
+        assert_eq!(before.projects, ["Trip"]);
+        assert_eq!(before.tags, ["food", "journey"]);
+        assert_eq!(before.payees, ["Market"]);
+        assert_eq!(before.accounts.len(), 2);
+
+        row.id = EntityId::new(saved.entity_id.unwrap()).unwrap();
+        row.date = d(2026, 2, 1);
+        row.status = TransactionStatus::Cleared;
+        manager.update_transaction(manager.version(), row).unwrap();
+        let after = options();
+        assert!(after.projects.is_empty() && after.accounts.is_empty());
+        assert!(after.tags.is_empty() && after.payees.is_empty());
+        manager.undo().unwrap();
+        assert_eq!(options().projects, before.projects);
+        manager.redo().unwrap();
+        assert!(options().accounts.is_empty());
     }
 
     #[test]

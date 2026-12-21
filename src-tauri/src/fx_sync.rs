@@ -38,12 +38,10 @@ pub fn collect_workspace_fx_currencies(ledger: &Ledger, display_currency: &str) 
     let display_trimmed = display_currency.trim();
     let mut currencies = BTreeSet::new();
 
-    for tx in ledger.live_transactions() {
-        for p in &tx.postings {
-            if let Some(code) = ledger.symbols.currency_code(p.currency_id) {
-                if code != display_trimmed && is_valid_currency_code(code) {
-                    currencies.insert(code);
-                }
+    for cid in ledger.indexes().posting_currencies() {
+        if let Some(code) = ledger.symbols.currency_code(cid) {
+            if code != display_trimmed && is_valid_currency_code(code) {
+                currencies.insert(code);
             }
         }
     }
@@ -358,6 +356,41 @@ mod tests {
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn fx_currencies_follow_live_postings_assertions_and_account_rules() {
+        use ledger_core::{EntityId, LedgerDelta};
+        use serde_json::json;
+
+        let data = serde_json::from_value(json!({
+            "accounts": [
+                {"name":"Assets:Cash","rootType":"assets","openDate":"2025-01-01"},
+                {"name":"Expenses:Food","rootType":"expenses","openDate":"2025-01-01"},
+                {"name":"Assets:Bank","rootType":"assets","openDate":"2025-01-01",
+                 "allowedCurrencies":["JPY","USD"]}
+            ],
+            "balance_assertions":[
+                {"id":1,"date":"2025-01-01","amount":"0","currency":"CAD","account":"Assets:Cash"}
+            ],
+            "transactions":[
+                {"id":2,"date":"2030-01-01","postings":[
+                    {"account":"Assets:Cash","amount":"-1","currency":"CNY"},
+                    {"account":"Expenses:Food","amount":"1","currency":"CNY"}
+                ]}
+            ],
+            "budget_resolutions":[]
+        })).unwrap();
+        let mut ledger = Ledger::build(data).unwrap();
+        let currencies = |ledger: &Ledger| collect_workspace_fx_currencies(ledger, " USD ");
+        assert_eq!(currencies(&ledger), ["CAD", "CNY", "JPY"]);
+        let removed = ledger
+            .apply_delta(LedgerDelta::DeleteTransaction(EntityId::new(2).unwrap()))
+            .unwrap();
+        // CNY remains interned, but no active posting uses it anymore.
+        assert_eq!(currencies(&ledger), ["CAD", "JPY"]);
+        ledger.toggle_tx_change(None, removed.removed_tx_idx).unwrap();
+        assert_eq!(currencies(&ledger), ["CAD", "CNY", "JPY"]);
     }
 
     #[test]

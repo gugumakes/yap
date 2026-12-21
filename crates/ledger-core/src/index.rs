@@ -1,6 +1,11 @@
 //! Account tree with Euler tour `[enter, exit]` intervals, multi-dimensional inverted indexes,
 //! monthly balance checkpoints (`Arc<BTreeMap<AccountId, Arc<AccountBalance>>>`), and `nucleo-matcher` fuzzy search.
 
+mod calendar;
+mod usage;
+
+pub use usage::UsageSummary;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Bound, Range};
 use std::sync::Arc;
@@ -458,10 +463,13 @@ pub fn fuzzy_search(
 /// Multi-dimensional append-only inverted indexes with tombstone masking and live chronological order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InvertedIndexes {
+    pub(crate) activity: crate::ledger::ActivityIndex,
+    usage: usage::Usage,
     /// Fast map from `EntityId` to the current LIVE dense `TxIdx`.
     pub tx_idx_by_id: HashMap<EntityId, TxIdx>,
     /// Canonical chronological order of LIVE transactions only: `O(log N)` insert/remove.
     pub order: BTreeMap<SortKey, TxIdx>,
+    pub(crate) calendar: calendar::Calendar,
 
     /// Tombstoned transaction indices in the append-only `transactions` array.
     pub deleted_txs: RoaringBitmap,
@@ -478,6 +486,8 @@ pub struct InvertedIndexes {
     pub tx_by_tag: HashMap<TagId, RoaringBitmap>,
     /// Transaction-level project index (`tx.project_id`).
     pub tx_by_project: HashMap<ProjectId, RoaringBitmap>,
+    pub tx_by_status: HashMap<TransactionStatus, RoaringBitmap>,
+    pub tx_by_kind: HashMap<TransactionKind, RoaringBitmap>,
     /// Posting-level causal link index (`posting.link_ids`, e.g. `rf-412`, `inst-412`).
     pub postings_by_link: HashMap<LinkId, RoaringBitmap>,
 }
@@ -508,11 +518,18 @@ impl InvertedIndexes {
         posting_locs: &mut Vec<PostingLoc>,
     ) {
         debug_assert_eq!(self.posting_ranges.len(), tx_idx.as_usize());
+        self.usage.add(tx);
 
         self.tx_idx_by_id.insert(tx.id, tx_idx);
         let sort_key = SortKey::new(tx.date, KindOrder::Transaction, tx.id);
         self.order.insert(sort_key, tx_idx);
+        self.calendar.add(tx.date, tx.status);
 
+        self.tx_by_status
+            .entry(tx.status)
+            .or_default()
+            .insert(tx_idx.0);
+        self.tx_by_kind.entry(tx.kind).or_default().insert(tx_idx.0);
         if let Some(proj_id) = tx.project_id {
             self.tx_by_project
                 .entry(proj_id)
@@ -528,6 +545,7 @@ impl InvertedIndexes {
             .expect("posting count exceeded u32::MAX");
 
         for (p_i, p) in tx.postings.iter().enumerate() {
+            self.activity.add(p);
             let posting_idx = PostingIdx(
                 u32::try_from(posting_locs.len()).expect("posting count exceeded u32::MAX"),
             );
@@ -577,13 +595,21 @@ impl InvertedIndexes {
     }
 
     /// Tombstone an existing live transaction in O(log N) without rebuilding bitmaps.
+    /// Call `repair_usage` after the batch to refresh invalidated date extrema.
     pub fn tombstone_tx(&mut self, tx_idx: TxIdx, tx: &Transaction) {
-        self.deleted_txs.insert(tx_idx.0);
+        if !self.deleted_txs.insert(tx_idx.0) {
+            return;
+        }
+        self.usage.remove(tx);
+        for p in &tx.postings {
+            self.activity.remove(p);
+        }
         if let Some(range) = self.posting_ranges.get(tx_idx.as_usize()).cloned() {
             self.deleted_postings.insert_range(range);
         }
         let key = SortKey::new(tx.date, KindOrder::Transaction, tx.id);
         self.order.remove(&key);
+        self.calendar.remove(tx.date, tx.status);
         if self.tx_idx_by_id.get(&tx.id) == Some(&tx_idx) {
             self.tx_idx_by_id.remove(&tx.id);
         }
@@ -591,12 +617,19 @@ impl InvertedIndexes {
 
     /// Restore a previously tombstoned transaction in O(log N) without rebuilding bitmaps.
     pub fn restore_tx(&mut self, tx_idx: TxIdx, tx: &Transaction) {
-        self.deleted_txs.remove(tx_idx.0);
+        if !self.deleted_txs.remove(tx_idx.0) {
+            return;
+        }
+        self.usage.add(tx);
+        for p in &tx.postings {
+            self.activity.add(p);
+        }
         if let Some(range) = self.posting_ranges.get(tx_idx.as_usize()).cloned() {
             self.deleted_postings.remove_range(range);
         }
         let key = SortKey::new(tx.date, KindOrder::Transaction, tx.id);
         self.order.insert(key, tx_idx);
+        self.calendar.add(tx.date, tx.status);
         self.tx_idx_by_id.insert(tx.id, tx_idx);
     }
 
@@ -685,9 +718,12 @@ impl InvertedIndexes {
     /// Returns `true` iff at least one live transaction falls in calendar month `ym`.
     #[inline]
     pub fn has_live_tx_in_month(&self, ym: YearMonth) -> bool {
-        self.order_range_dates(Some(ym.start_date()), Some(ym.end_date()))
-            .next()
-            .is_some()
+        self.calendar.contains(ym)
+    }
+
+    /// Chronological months containing at least one live transaction.
+    pub fn live_months(&self) -> impl DoubleEndedIterator<Item = YearMonth> + '_ {
+        self.calendar.months()
     }
 }
 
@@ -747,6 +783,14 @@ pub struct RegisterFilter {
 impl RegisterFilter {
     /// Returns `true` when any non-date slice predicate is active.
     pub fn has_slice_predicates(&self) -> bool {
+        self.has_indexed_predicates()
+            || self
+                .search
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    pub(crate) fn has_indexed_predicates(&self) -> bool {
         self.account_prefix.is_some()
             || self.project.is_some()
             || self.tag.is_some()
@@ -755,10 +799,6 @@ impl RegisterFilter {
             || self.status.is_some()
             || self.kind.is_some()
             || self.tx_ids.is_some()
-            || self
-                .search
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
     }
 
     pub(crate) fn search_matcher(&self) -> Option<FuzzyMatcher> {
