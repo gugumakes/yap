@@ -32,8 +32,13 @@ use crate::model::{
     TransactionKind, TransactionStatus, MAX_POSTINGS_PER_TX,
 };
 
+mod activity;
 mod batch;
 mod preview;
+#[cfg(test)]
+mod query_tests;
+pub(crate) use activity::ActivityIndex;
+pub use activity::ActivityQuery;
 pub(crate) use preview::BudgetView;
 pub use batch::TransactionBatchSlots;
 use batch::{BatchTransactionPlan, TransactionOverlay};
@@ -47,6 +52,44 @@ pub struct FilteredPostingSummary {
     pub monthly: Vec<Result<AccountBalances, DecimalError>>,
     pub matched: u32,
     pub pending: u32,
+}
+
+enum IndexedCandidates<'a> {
+    Transactions(Cow<'a, RoaringBitmap>),
+    Postings(RoaringBitmap),
+}
+
+impl IndexedCandidates<'_> {
+    /// Posting slots are contiguous and ordered by transaction slot. Translate the
+    /// half-open bounds before expanding a potentially ledger-wide account bitmap.
+    fn slots_in<'a>(
+        &'a self,
+        ledger: &'a Ledger,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = TxIdx> + 'a {
+        let posting_start = |slot: usize| {
+            ledger
+                .indexes
+                .posting_ranges
+                .get(slot)
+                .map_or(ledger.posting_locs.len() as u32, |postings| postings.start)
+        };
+        let values = match self {
+            Self::Transactions(txs) => txs.range(range.start as u32..range.end as u32),
+            Self::Postings(postings) => {
+                postings.range(posting_start(range.start)..posting_start(range.end))
+            }
+        };
+        let is_posting = matches!(self, Self::Postings(_));
+        let mut prev = None;
+        values.filter_map(move |value| {
+            if !is_posting {
+                return Some(TxIdx(value));
+            }
+            let idx = ledger.posting_locs[value as usize].tx_idx;
+            (prev.replace(idx) != Some(idx)).then_some(idx)
+        })
+    }
 }
 
 /// Canonical event kind precedence within the same business date (§4.2).
@@ -674,6 +717,8 @@ pub struct Ledger {
     project_by_id: HashMap<ProjectId, usize>,
     tag_metas: Vec<TagMeta>,
     transactions: Vec<Transaction>,
+    /// Slots before this boundary remain in canonical order, even after tombstoning.
+    sorted_tx_count: usize,
     posting_locs: Vec<PostingLoc>,
     balance_assertions: Vec<BalanceAssertion>,
     balance_assertion_results: Vec<BalanceAssertionResult>,
@@ -918,6 +963,7 @@ impl Ledger {
             projects,
             project_by_id,
             tag_metas,
+            sorted_tx_count: transactions.len(),
             transactions,
             posting_locs,
             balance_assertions,
@@ -1994,16 +2040,7 @@ impl Ledger {
         from: Option<NaiveDate>,
         to: NaiveDate,
     ) -> (u32, u32) {
-        if from.is_some_and(|date| date > to) {
-            return (0, 0);
-        }
-        self.indexes
-            .order_range_dates(from, Some(to))
-            .fold((0, 0), |(total, pending), index| {
-                let is_pending =
-                    self.transactions[index.as_usize()].status == TransactionStatus::Pending;
-                (total + 1, pending + u32::from(is_pending))
-            })
+        self.indexes.calendar.count(from, to)
     }
 
     /// Compute exact period activity (sum of postings in `from..=to`) in deterministic `AccountId` order.
@@ -2011,21 +2048,8 @@ impl Ledger {
         &self,
         from: NaiveDate,
         to: NaiveDate,
-    ) -> Result<BTreeMap<AccountId, AccountBalance>, DecimalError> {
-        let mut out: BTreeMap<AccountId, AccountBalance> = BTreeMap::new();
-        if from > to {
-            return Ok(out);
-        }
-        for tx_idx in self.indexes.order_range_dates(Some(from), Some(to)) {
-            let tx = &self.transactions[tx_idx.as_usize()];
-            for p in &tx.postings {
-                out.entry(p.account_id)
-                    .or_default()
-                    .add_amount(p.currency_id, p.amount.sum())?;
-            }
-        }
-        out.retain(|_, bal| !bal.is_empty());
-        Ok(out)
+    ) -> Result<AccountBalances, DecimalError> {
+        self.activity_query().period_activity(from, to)
     }
 
     /// Compute exact subtree rollup balance for any account path (including parent/root nodes) at `date`.
@@ -2106,254 +2130,171 @@ impl Ledger {
             }
         }
 
-        // Transaction-scoped bitmap filters
-        let proj_bm = match filter.project {
-            Some(ref project_name) => {
-                let Some(proj_id) = self.symbols.get_project(project_name) else {
-                    return Vec::new();
-                };
-                let Some(bm) = self.indexes.tx_by_project.get(&proj_id) else {
-                    return Vec::new();
-                };
-                if !self.indexes.has_live_txs(bm) {
-                    return Vec::new();
-                }
-                Some(bm)
-            }
-            None => None,
+        let mut search = filter.search_matcher();
+        let mut matches_search = |idx: &TxIdx| {
+            search.as_mut().is_none_or(|matcher| {
+                self.transaction_matches_search(&self.transactions[idx.as_usize()], matcher)
+            })
+        };
+        if !filter.has_indexed_predicates() {
+            return self
+                .indexes
+                .order_range_dates(filter.date_from, filter.date_to)
+                .filter(matches_search)
+                .collect();
+        }
+
+        let Some(candidates) = self.indexed_candidates(filter) else {
+            return Vec::new();
         };
 
-        let tx_tag_bm = match (&filter.tag, filter.tag_scope) {
-            (Some(tag_name), TagFilterScope::Transaction) => {
-                let Some(tag_id) = self.symbols.get_tag(tag_name) else {
-                    return Vec::new();
-                };
-                let Some(bm) = self.indexes.tx_by_tag.get(&tag_id) else {
-                    return Vec::new();
-                };
-                if !self.indexes.has_live_txs(bm) {
-                    return Vec::new();
-                }
-                Some(bm)
-            }
-            _ => None,
-        };
-
-        let tx_ids_bm = match filter.tx_ids {
-            Some(ref ids) => {
-                if ids.is_empty() {
-                    return Vec::new();
-                }
-                let mut bm = RoaringBitmap::new();
-                for id in ids {
-                    if let Some(&tx_idx) = self.indexes.tx_idx_by_id.get(id) {
-                        if !self.indexes.deleted_txs.contains(tx_idx.0) {
-                            bm.insert(tx_idx.0);
-                        }
-                    }
-                }
-                if bm.is_empty() {
-                    return Vec::new();
-                }
-                Some(bm)
-            }
-            None => None,
-        };
-
-        let mut tx_bms: Vec<&RoaringBitmap> = [proj_bm, tx_tag_bm, tx_ids_bm.as_ref()]
-            .into_iter()
-            .flatten()
+        // Apply dates only after intersecting all structural predicates. Binary-search
+        // the sorted prefix so even a dense status/kind bitmap can skip whole years.
+        let sorted = &self.transactions[..self.sorted_tx_count];
+        let start = filter
+            .date_from
+            .map_or(0, |from| sorted.partition_point(|tx| tx.date < from));
+        let end = filter
+            .date_to
+            .map_or(sorted.len(), |to| sorted.partition_point(|tx| tx.date <= to));
+        let mut results: Vec<_> = candidates
+            .slots_in(self, start..end)
+            .filter(&mut matches_search)
             .collect();
-        tx_bms.sort_unstable_by_key(|b| b.len());
 
-        // Posting-scoped bitmap filters (intersected at PostingIdx granularity for same-leg semantics)
-        let mut allowed_postings: Option<RoaringBitmap> = None;
-
-        // Account subtree filter via Euler [enter, exit]
-        if let Some(ref prefix) = filter.account_prefix {
-            let acc_ids = self.account_tree.subtree_account_ids(prefix);
-            if acc_ids.is_empty() {
-                return Vec::new();
-            }
-            let mut subtree_postings = RoaringBitmap::new();
-            for acc_id in acc_ids {
-                if let Some(bm) = self.indexes.postings_by_account.get(&acc_id) {
-                    subtree_postings |= bm;
-                }
-            }
-            if subtree_postings.is_empty() {
-                return Vec::new();
-            }
-            allowed_postings = Some(subtree_postings);
-        }
-
-        // Posting-level payee filter
-        if let Some(ref payee_name) = filter.payee {
-            let Some(payee_id) = self.symbols.get_payee(payee_name) else {
-                return Vec::new();
-            };
-            let Some(bm) = self.indexes.postings_by_payee.get(&payee_id) else {
-                return Vec::new();
-            };
-            if bm.is_empty() {
-                return Vec::new();
-            }
-            intersect_bitmap(&mut allowed_postings, bm);
-        }
-
-        // Posting-level causal link filter (`^rf-*`, `^inst-*`, etc.)
-        if let Some(ref raw_link) = filter.link {
-            let normalized = raw_link.trim().trim_start_matches('^');
-            let Some(link_id) = self.symbols.get_link(normalized) else {
-                return Vec::new();
-            };
-            let Some(bm) = self.indexes.postings_by_link.get(&link_id) else {
-                return Vec::new();
-            };
-            if bm.is_empty() {
-                return Vec::new();
-            }
-            intersect_bitmap(&mut allowed_postings, bm);
-        }
-
-        // Posting-scoped tag filter: `Effective` (tx.tags ∪ posting.tags) or `Posting` (posting.tags only)
-        let posting_tag_id = match (&filter.tag, filter.tag_scope) {
-            (Some(tag_name), TagFilterScope::Effective | TagFilterScope::Posting) => {
-                let Some(tag_id) = self.symbols.get_tag(tag_name) else {
-                    return Vec::new();
-                };
-                let Some(bm) = self.indexes.postings_by_tag.get(&tag_id) else {
-                    return Vec::new();
-                };
-                if bm.is_empty() {
-                    return Vec::new();
-                }
-                intersect_bitmap(&mut allowed_postings, bm);
-                (filter.tag_scope == TagFilterScope::Posting).then_some(tag_id)
-            }
-            _ => None,
-        };
-
-        let mut search_matcher = filter.search_matcher();
-
-        let mut results = Vec::new();
-
-        if let Some(mut p_bm) = allowed_postings {
-            p_bm -= &self.indexes.deleted_postings;
-            if p_bm.is_empty() {
-                return results;
-            }
-            let mut last_done_tx: Option<u32> = None;
-            for p_idx in p_bm.iter() {
-                let loc = self.posting_locs[p_idx as usize];
-                let tx_u32 = loc.tx_idx.0;
-                if last_done_tx == Some(tx_u32) {
-                    continue;
-                }
-                if tx_bms.iter().any(|b| !b.contains(tx_u32)) {
-                    last_done_tx = Some(tx_u32);
-                    continue;
-                }
-                let tx = &self.transactions[loc.tx_idx.as_usize()];
-                if filter.date_from.is_some_and(|from| tx.date < from)
-                    || filter.date_to.is_some_and(|to| tx.date > to)
+        // Backdated edits append new slots outside the sorted prefix.
+        if self.sorted_tx_count < self.transactions.len() {
+            let before = results.len();
+            for slot in candidates.slots_in(self, self.sorted_tx_count..self.transactions.len()) {
+                let tx = &self.transactions[slot.as_usize()];
+                if filter.date_from.is_none_or(|from| tx.date >= from)
+                    && filter.date_to.is_none_or(|to| tx.date <= to)
+                    && matches_search(&slot)
                 {
-                    last_done_tx = Some(tx_u32);
-                    continue;
+                    results.push(slot);
                 }
-                if let Some(status) = filter.status {
-                    if tx.status != status {
-                        last_done_tx = Some(tx_u32);
-                        continue;
-                    }
-                }
-                if let Some(kind) = filter.kind {
-                    if tx.kind != kind {
-                        last_done_tx = Some(tx_u32);
-                        continue;
-                    }
-                }
-                if let Some(ptag) = posting_tag_id {
-                    if !tx.postings[loc.index_in_tx as usize].tag_ids.contains(&ptag) {
-                        continue;
-                    }
-                }
-                if let Some(ref mut matcher) = search_matcher {
-                    if !self.transaction_matches_search(tx, matcher) {
-                        last_done_tx = Some(tx_u32);
-                        continue;
-                    }
-                }
-                results.push(loc.tx_idx);
-                last_done_tx = Some(tx_u32);
             }
-            results.sort_unstable_by_key(|&idx| {
-                let tx = &self.transactions[idx.as_usize()];
-                SortKey::new(tx.date, KindOrder::Transaction, tx.id)
-            });
-            return results;
+            if results.len() != before {
+                results.sort_unstable_by_key(|idx| {
+                    let tx = &self.transactions[idx.as_usize()];
+                    (tx.date, tx.id)
+                });
+            }
         }
-
-        if let Some((&driver, secondaries)) = tx_bms.split_first() {
-            for tx_u32 in driver.iter() {
-                if self.indexes.deleted_txs.contains(tx_u32) {
-                    continue;
-                }
-                if secondaries.iter().any(|b| !b.contains(tx_u32)) {
-                    continue;
-                }
-                let tx = &self.transactions[tx_u32 as usize];
-                if filter.date_from.is_some_and(|from| tx.date < from)
-                    || filter.date_to.is_some_and(|to| tx.date > to)
-                {
-                    continue;
-                }
-                if let Some(status) = filter.status {
-                    if tx.status != status {
-                        continue;
-                    }
-                }
-                if let Some(kind) = filter.kind {
-                    if tx.kind != kind {
-                        continue;
-                    }
-                }
-                if let Some(ref mut matcher) = search_matcher {
-                    if !self.transaction_matches_search(tx, matcher) {
-                        continue;
-                    }
-                }
-                results.push(TxIdx(tx_u32));
-            }
-            results.sort_unstable_by_key(|&idx| {
-                let tx = &self.transactions[idx.as_usize()];
-                SortKey::new(tx.date, KindOrder::Transaction, tx.id)
-            });
-            return results;
-        }
-
-        // Unfiltered by inverted bitmaps: iterate `indexes.order` directly (live-only & canonical order!).
-        for tx_idx in self.indexes.order_range_dates(filter.date_from, filter.date_to) {
-            let tx = &self.transactions[tx_idx.as_usize()];
-            if let Some(status) = filter.status {
-                if tx.status != status {
-                    continue;
-                }
-            }
-            if let Some(kind) = filter.kind {
-                if tx.kind != kind {
-                    continue;
-                }
-            }
-            if let Some(ref mut matcher) = search_matcher {
-                if !self.transaction_matches_search(tx, matcher) {
-                    continue;
-                }
-            }
-            results.push(tx_idx);
-        }
-
         results
+    }
+
+    /// Live slots matching every indexed predicate, independent of date and fuzzy search.
+    /// An unknown symbol or absent bitmap means no matches.
+    fn indexed_candidates(&self, filter: &RegisterFilter) -> Option<IndexedCandidates<'_>> {
+        let indexes = &self.indexes;
+        let mut tx_bms = Vec::new();
+        if let Some(name) = &filter.project {
+            let id = self.symbols.get_project(name)?;
+            tx_bms.push(Cow::Borrowed(indexes.tx_by_project.get(&id)?));
+        }
+        if let (Some(name), TagFilterScope::Transaction) = (&filter.tag, filter.tag_scope) {
+            let id = self.symbols.get_tag(name)?;
+            tx_bms.push(Cow::Borrowed(indexes.tx_by_tag.get(&id)?));
+        }
+        if let Some(status) = filter.status {
+            tx_bms.push(Cow::Borrowed(indexes.tx_by_status.get(&status)?));
+        }
+        if let Some(kind) = filter.kind {
+            tx_bms.push(Cow::Borrowed(indexes.tx_by_kind.get(&kind)?));
+        }
+        if let Some(ids) = &filter.tx_ids {
+            let slots = ids
+                .iter()
+                .filter_map(|id| indexes.tx_idx_by_id.get(id).map(|idx| idx.0));
+            tx_bms.push(Cow::Owned(slots.collect()));
+        }
+        tx_bms.sort_unstable_by_key(|bm| bm.len());
+        let mut txs = tx_bms.into_iter().reduce(|mut acc, bm| {
+            *acc.to_mut() &= bm.as_ref();
+            acc
+        });
+        if let Some(bm) = &mut txs {
+            if !indexes.deleted_txs.is_empty() {
+                *bm.to_mut() -= &indexes.deleted_txs;
+            }
+            if bm.is_empty() {
+                return None;
+            }
+        }
+
+        // Intersect posting filters before projecting to transactions: one leg
+        // must satisfy account, payee, link and posting-scoped tag together.
+        let mut allowed_postings = None;
+        if let Some(prefix) = &filter.account_prefix {
+            let mut subtree = RoaringBitmap::new();
+            for id in self.account_tree.subtree_account_ids(prefix) {
+                if let Some(bm) = indexes.postings_by_account.get(&id) {
+                    subtree |= bm;
+                }
+            }
+            allowed_postings = Some(subtree);
+        }
+        if let Some(name) = &filter.payee {
+            let id = self.symbols.get_payee(name)?;
+            intersect_bitmap(&mut allowed_postings, indexes.postings_by_payee.get(&id)?);
+        }
+        if let Some(link) = &filter.link {
+            let id = self.symbols.get_link(link.trim().trim_start_matches('^'))?;
+            intersect_bitmap(&mut allowed_postings, indexes.postings_by_link.get(&id)?);
+        }
+        let mut posting_tag = None;
+        if let (Some(name), TagFilterScope::Effective | TagFilterScope::Posting) =
+            (&filter.tag, filter.tag_scope)
+        {
+            let id = self.symbols.get_tag(name)?;
+            intersect_bitmap(&mut allowed_postings, indexes.postings_by_tag.get(&id)?);
+            posting_tag = (filter.tag_scope == TagFilterScope::Posting).then_some(id);
+        }
+        let Some(mut postings) = allowed_postings else {
+            return txs.map(IndexedCandidates::Transactions);
+        };
+        postings -= &indexes.deleted_postings;
+        if postings.is_empty() {
+            return None;
+        }
+        // No remaining cross-scope join or explicit posting tag to check. Keep
+        // the intersection in posting space until the date bounds are known.
+        let all_txs = txs
+            .as_ref()
+            .is_none_or(|bm| bm.len() == indexes.order.len() as u64);
+        if all_txs && posting_tag.is_none() {
+            return Some(IndexedCandidates::Postings(postings));
+        }
+        let matches_tag = |loc: PostingLoc| {
+            posting_tag.is_none_or(|tag| {
+                self.transactions[loc.tx_idx.as_usize()].postings[loc.index_in_tx as usize]
+                    .tag_ids
+                    .contains(&tag)
+            })
+        };
+        // Both scans visit transaction slots in ascending order. push also
+        // deduplicates adjacent matches from a split transaction.
+        let mut matches = RoaringBitmap::new();
+        if let Some(slots) = txs.as_ref().filter(|bm| bm.len() < postings.len()) {
+            // A selective project or ID list need not traverse all postings of a popular payee.
+            for slot in slots.iter() {
+                if indexes.posting_ranges[slot as usize]
+                    .clone()
+                    .any(|p| postings.contains(p) && matches_tag(self.posting_locs[p as usize]))
+                {
+                    matches.push(slot);
+                }
+            }
+        } else {
+            for p in postings.iter() {
+                let loc = self.posting_locs[p as usize];
+                if txs.as_ref().is_none_or(|bm| bm.contains(loc.tx_idx.0)) && matches_tag(loc) {
+                    matches.push(loc.tx_idx.0);
+                }
+            }
+        }
+        Some(IndexedCandidates::Transactions(Cow::Owned(matches)))
     }
 
     /// Sum the register's filtered transactions in chronological (date, sequence, ID) order.
@@ -2457,11 +2398,6 @@ impl Ledger {
 
         let mut results = Vec::new();
         for result in &self.balance_assertion_results {
-            if filter.date_from.is_some_and(|from| result.date < from)
-                || filter.date_to.is_some_and(|to| result.date > to)
-            {
-                continue;
-            }
             if let Some(prefix) = filter.account_prefix.as_deref() {
                 if result.account_name != prefix
                     && !result
@@ -2471,6 +2407,11 @@ impl Ledger {
                 {
                     continue;
                 }
+            }
+            if filter.date_from.is_some_and(|from| result.date < from)
+                || filter.date_to.is_some_and(|to| result.date > to)
+            {
+                continue;
             }
             if let Some(matcher) = &mut search_matcher {
                 if !matcher.matches(&result.account_name)
@@ -3055,6 +2996,14 @@ impl Ledger {
                 self.entity_ids.insert(tx.id);
                 self.indexes
                     .index_transaction(slot, &tx, &mut self.posting_locs);
+                if self.sorted_tx_count == self.transactions.len()
+                    && self
+                        .transactions
+                        .last()
+                        .is_none_or(|prev| (prev.date, prev.id) <= (tx.date, tx.id))
+                {
+                    self.sorted_tx_count += 1;
+                }
                 self.transactions.push(tx);
             } else {
                 let tx = &self.transactions[slot.as_usize()];
@@ -3062,6 +3011,8 @@ impl Ledger {
                 self.entity_ids.insert(tx.id);
             }
         }
+        self.indexes
+            .repair_usage(&self.transactions, &self.posting_locs, self.sorted_tx_count);
         commit_checkpoint_patch(&mut self.checkpoints, checkpoints);
     }
 

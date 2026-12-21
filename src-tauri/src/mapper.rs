@@ -350,10 +350,11 @@ struct DashboardValues {
     savings: ValuedAmount,
 }
 
-/// Replays only the union of the requested activity period and chart months.
-/// A chart month identical to the period shares the period balance map.
+/// One date-only query shares the opening and closing stocks across the period
+/// and all chart months. Retain the final stock for the overview, if computed.
 pub(crate) struct DashboardActivity {
     pub(crate) period: AccountBalances,
+    end_stock: Option<Arc<BalanceMap>>,
     // Keep chart errors separate so callers reading only the period can still use it.
     months: Vec<Option<Result<AccountBalances, ledger_core::DecimalError>>>,
 }
@@ -363,75 +364,15 @@ fn dashboard_activity(
     period: (NaiveDate, NaiveDate),
     months: &[(NaiveDate, NaiveDate)],
 ) -> Result<DashboardActivity, ledger_core::DecimalError> {
-    let mut activity = AccountBalances::new();
-    let mut chart: Vec<_> = months
+    let mut query = ledger.activity_query();
+    let activity = query.period_activity(period.0, period.1)?;
+    let chart = months
         .iter()
-        .map(|&range| (range != period).then(|| Ok(AccountBalances::new())))
+        .map(|&(from, to)| ((from, to) != period).then(|| query.period_activity(from, to)))
         .collect();
-    let valid = |&&(from, to): &&(NaiveDate, NaiveDate)| from <= to;
-    let chart_span = months
-        .iter()
-        .filter(valid)
-        .copied()
-        .reduce(|(start, _), (_, end)| (start, end));
-    let separate_period = chart_span.is_none_or(|(start, end)| period.1 < start || period.0 > end);
-    if separate_period {
-        activity = ledger.period_activity(period.0, period.1)?;
-    }
-    let mut windows = (!separate_period)
-        .then_some(&period)
-        .into_iter()
-        .chain(months)
-        .filter(valid);
-    let Some(&(first_from, first_to)) = windows.next() else {
-        return Ok(DashboardActivity {
-            period: activity,
-            months: chart,
-        });
-    };
-    let (from, to) = windows.fold((first_from, first_to), |(start, end), &(from, to)| {
-        (start.min(from), end.max(to))
-    });
-    let mut month_index = 0;
-    for tx in ledger.live_transactions_in_date_range(from, to) {
-        let in_period = !separate_period && (period.0..=period.1).contains(&tx.date);
-        while months
-            .get(month_index)
-            .is_some_and(|&(_, end)| end < tx.date)
-        {
-            month_index += 1;
-        }
-        let month = months
-            .get(month_index)
-            .filter(|&&(start, end)| (start..=end).contains(&tx.date))
-            .and_then(|_| chart[month_index].as_mut());
-        if !in_period && month.is_none() {
-            continue;
-        }
-        let mut month = month;
-        for posting in &tx.postings {
-            let amount = posting.amount.sum();
-            if in_period {
-                activity
-                    .entry(posting.account_id)
-                    .or_default()
-                    .add_amount(posting.currency_id, amount)?;
-            }
-            if let Some(result) = month.as_deref_mut() {
-                if let Ok(balances) = result {
-                    if let Err(error) = balances
-                        .entry(posting.account_id)
-                        .or_default()
-                        .add_amount(posting.currency_id, amount)
-                    {
-                        *result = Err(error);
-                    }
-                }
-            }
-        }
-    }
     Ok(DashboardActivity {
         period: activity,
+        end_stock: months.last().and_then(|&(_, to)| query.cached_balances_at(to)),
         months: chart,
     })
 }
@@ -540,15 +481,16 @@ pub(crate) fn build_overview_with_aggregation(
 
     let owned_activity;
     let unfiltered = if slice.is_none() {
-        let stock = ledger
-            .all_balances_at(effective_as_of)
-            .map_err(valuation_error)?;
         let activity = if let Some(DashboardAggregation::Period(activity)) = shared {
             activity
         } else {
             owned_activity = dashboard_activity(ledger, (period_from, period_to), &month_ranges)
                 .map_err(valuation_error)?;
             &owned_activity
+        };
+        let stock = match &activity.end_stock {
+            Some(stock) => Arc::clone(stock),
+            None => ledger.all_balances_at(effective_as_of).map_err(valuation_error)?,
         };
         Some((stock, activity))
     } else {
@@ -1045,16 +987,25 @@ pub fn register_filter_options(
     cutoff: Option<NaiveDate>,
 ) -> RegisterFilterOptionsDto {
     let symbols = &ledger.symbols;
+    let indexes = ledger.indexes();
     let mut projects = BTreeSet::new();
     let mut accounts = BTreeSet::new();
     if let Some(end) = cutoff {
-        for tx in ledger.live_transactions_in_date_range(NaiveDate::MIN, end) {
-            projects.extend(tx.project_id.and_then(|id| symbols.project_name(id)));
-            accounts.extend(
-                tx.postings
-                    .iter()
-                    .filter_map(|p| symbols.account_name(p.account_id)),
-            );
+        for &id in indexes.tx_by_project.keys() {
+            if indexes
+                .first_project_date(id)
+                .is_some_and(|date| date <= end)
+            {
+                projects.extend(symbols.project_name(id));
+            }
+        }
+        for &id in indexes.postings_by_account.keys() {
+            if indexes
+                .first_account_date(id)
+                .is_some_and(|date| date <= end)
+            {
+                accounts.extend(symbols.account_name(id));
+            }
         }
         for assertion in ledger.balance_assertion_results() {
             if assertion.date <= end {
@@ -1063,73 +1014,82 @@ pub fn register_filter_options(
         }
     }
 
-    // Query common transaction predicates once, then evaluate both facets on the same leg.
-    let common = RegisterFilter {
-        payee: None,
-        tag: None,
-        date_to: filter.date_to.into_iter().chain(cutoff).min(),
-        ..filter.clone()
-    };
-    let subtree = filter.account_prefix.as_ref().map(|prefix| {
-        ledger
-            .account_tree()
-            .subtree_account_ids(prefix)
-            .into_iter()
-            .collect::<HashSet<_>>()
-    });
-    let mut tags = BTreeSet::new();
-    let mut payees = BTreeSet::new();
-    let tag_id = filter.tag.as_deref().and_then(|name| symbols.get_tag(name));
-    let link_id = filter
-        .link
-        .as_deref()
-        .map(|name| name.trim().trim_start_matches('^'))
-        .and_then(|name| symbols.get_link(name));
-    for idx in ledger.query_transactions(&common) {
-        let tx = ledger.transaction(idx).expect("live query result");
-        let tx_tag_matches = tag_id.is_some_and(|id| tx.tag_ids.contains(&id));
-        for posting in &tx.postings {
-            if subtree
-                .as_ref()
-                .is_some_and(|ids| !ids.contains(&posting.account_id))
-            {
-                continue;
+    // Each facet ignores only its own selection. Keep the other predicate in the
+    // indexed query, and collect values from the same matching posting leg.
+    let mut tags = HashSet::new();
+    let mut payees = HashSet::new();
+    let mut collect = |query: &RegisterFilter, want_tags: bool, want_payees: bool| {
+        if !query.has_slice_predicates()
+            && query.date_from.is_none()
+            && (!want_tags || query.tag_scope == TagFilterScope::Effective)
+        {
+            // First occurrence answers a cutoff-only query exactly for payees and
+            // effective tags. Posting-only and transaction-only tags can differ.
+            if want_payees {
+                payees.extend(indexes.postings_by_payee.keys().copied().filter(|&id| {
+                    indexes
+                        .payee_usage(id)
+                        .is_some_and(|s| query.date_to.is_none_or(|d| s.first <= d))
+                }));
             }
-            if link_id.is_some_and(|id| !posting.link_ids.contains(&id)) {
-                continue;
+            if want_tags {
+                tags.extend(indexes.postings_by_tag.keys().copied().filter(|&id| {
+                    indexes
+                        .tag_usage(id)
+                        .is_some_and(|s| query.date_to.is_none_or(|d| s.first <= d))
+                }));
             }
-            let payee = posting.payee_id.and_then(|id| symbols.payee_name(id));
-            if filter.payee.is_none() || payee == filter.payee.as_deref() {
-                if filter.tag_scope != TagFilterScope::Posting {
-                    tags.extend(tx.tag_ids.iter().filter_map(|&id| symbols.tag_name(id)));
+            return;
+        }
+
+        let matcher = PostingSliceMatcher::new(ledger, Some(query));
+        for idx in ledger.query_transactions(query) {
+            let tx = ledger.transaction(idx).expect("live query result");
+            for posting in &tx.postings {
+                if !matcher.matches(tx, posting) {
+                    continue;
                 }
-                if filter.tag_scope != TagFilterScope::Transaction {
-                    tags.extend(
-                        posting
-                            .tag_ids
-                            .iter()
-                            .filter_map(|&id| symbols.tag_name(id)),
-                    );
+                if want_tags {
+                    if query.tag_scope != TagFilterScope::Posting {
+                        tags.extend(tx.tag_ids.iter().copied());
+                    }
+                    if query.tag_scope != TagFilterScope::Transaction {
+                        tags.extend(posting.tag_ids.iter().copied());
+                    }
                 }
-            }
-            let posting_tag_matches = tag_id.is_some_and(|id| posting.tag_ids.contains(&id));
-            if filter.tag.is_none()
-                || match filter.tag_scope {
-                    TagFilterScope::Effective => tx_tag_matches || posting_tag_matches,
-                    TagFilterScope::Transaction => tx_tag_matches,
-                    TagFilterScope::Posting => posting_tag_matches,
+                if want_payees {
+                    payees.extend(posting.payee_id);
                 }
-            {
-                payees.extend(payee);
             }
         }
+    };
+    let mut query = filter.clone();
+    query.date_to = filter.date_to.into_iter().chain(cutoff).min();
+    if filter.tag.is_none() && filter.payee.is_none() {
+        collect(&query, true, true);
+    } else {
+        query.tag = None;
+        collect(&query, true, false);
+        query.tag.clone_from(&filter.tag);
+        query.payee = None;
+        collect(&query, false, true);
     }
+
     let names = |set: BTreeSet<&str>| set.into_iter().map(str::to_owned).collect();
     RegisterFilterOptionsDto {
         projects: names(projects),
         accounts: names(accounts),
-        tags: names(tags),
-        payees: names(payees),
+        tags: names(
+            tags.into_iter()
+                .filter_map(|id| symbols.tag_name(id))
+                .collect(),
+        ),
+        payees: names(
+            payees
+                .into_iter()
+                .filter_map(|id| symbols.payee_name(id))
+                .collect(),
+        ),
     }
 }
 
@@ -1137,106 +1097,7 @@ pub fn build_autocomplete_catalog(
     ledger: &Ledger,
     display_currency: &str,
 ) -> AutocompleteCatalogDto {
-    #[derive(Clone, Copy)]
-    struct AccountCurrencyStats {
-        latest_date: NaiveDate,
-        count: u32,
-        latest_seq: i64,
-        latest_tx_id: u64,
-    }
-
     let indexes = ledger.indexes();
-    let mut acc_usage: HashMap<AccountId, u32> = HashMap::new();
-    let mut acc_last: HashMap<AccountId, NaiveDate> = HashMap::new();
-    let mut acc_ccy_stats: HashMap<AccountId, HashMap<ledger_core::CurrencyId, AccountCurrencyStats>> =
-        HashMap::new();
-    let mut payee_last: HashMap<ledger_core::PayeeId, NaiveDate> = HashMap::new();
-    let mut tag_last: HashMap<ledger_core::TagId, NaiveDate> = HashMap::new();
-    let mut proj_last: HashMap<ledger_core::ProjectId, NaiveDate> = HashMap::new();
-
-    for (&acc_id, bm) in &indexes.postings_by_account {
-        let live_cnt = indexes.live_posting_count(bm) as u32;
-        if live_cnt > 0 {
-            acc_usage.insert(acc_id, live_cnt);
-        }
-    }
-    for tx in ledger.live_transactions() {
-        let tx_seq = tx.seq.unwrap_or(0);
-        let tx_id_raw = tx.id.raw();
-        if let Some(pid) = tx.project_id {
-            proj_last
-                .entry(pid)
-                .and_modify(|d| {
-                    if tx.date > *d {
-                        *d = tx.date;
-                    }
-                })
-                .or_insert(tx.date);
-        }
-        for &tid in &tx.tag_ids {
-            tag_last
-                .entry(tid)
-                .and_modify(|d| {
-                    if tx.date > *d {
-                        *d = tx.date;
-                    }
-                })
-                .or_insert(tx.date);
-        }
-        for p in &tx.postings {
-            acc_last
-                .entry(p.account_id)
-                .and_modify(|d| {
-                    if tx.date > *d {
-                        *d = tx.date;
-                    }
-                })
-                .or_insert(tx.date);
-            if !p.auto_trading {
-                acc_ccy_stats
-                    .entry(p.account_id)
-                    .or_default()
-                    .entry(p.currency_id)
-                    .and_modify(|stats| {
-                        stats.count = stats.count.saturating_add(1);
-                        if (tx.date, tx_seq, tx_id_raw)
-                            > (stats.latest_date, stats.latest_seq, stats.latest_tx_id)
-                        {
-                            stats.latest_date = tx.date;
-                            stats.latest_seq = tx_seq;
-                            stats.latest_tx_id = tx_id_raw;
-                        }
-                    })
-                    .or_insert(AccountCurrencyStats {
-                        latest_date: tx.date,
-                        count: 1,
-                        latest_seq: tx_seq,
-                        latest_tx_id: tx_id_raw,
-                    });
-            }
-            if let Some(payee_id) = p.payee_id {
-                payee_last
-                    .entry(payee_id)
-                    .and_modify(|d| {
-                        if tx.date > *d {
-                            *d = tx.date;
-                        }
-                    })
-                    .or_insert(tx.date);
-            }
-            for &tid in &p.tag_ids {
-                tag_last
-                    .entry(tid)
-                    .and_modify(|d| {
-                        if tx.date > *d {
-                            *d = tx.date;
-                        }
-                    })
-                    .or_insert(tx.date);
-            }
-        }
-    }
-
     let mut accounts: Vec<AutocompleteAccountItemDto> = ledger
         .accounts()
         .iter()
@@ -1247,31 +1108,20 @@ pub fn build_autocomplete_catalog(
                 Some(ids) if ids.len() == 1 => {
                     ledger.symbols.currency_code(ids[0]).map(str::to_owned)
                 }
-                allowed_opt => acc_ccy_stats.get(&a.id).and_then(|stats_by_ccy| {
-                    stats_by_ccy
-                        .iter()
-                        .filter(|(&cid, _)| {
-                            allowed_opt.is_none_or(|allowed| allowed.contains(&cid))
-                        })
-                        .filter_map(|(&cid, stats)| {
-                            ledger
-                                .symbols
-                                .currency_code(cid)
-                                .map(|code| (code, *stats))
-                        })
-                        .min_by(|(a_code, a_stats), (b_code, b_stats)| {
-                            b_stats
-                                .latest_date
-                                .cmp(&a_stats.latest_date)
-                                .then_with(|| b_stats.count.cmp(&a_stats.count))
-                                .then_with(|| b_stats.latest_seq.cmp(&a_stats.latest_seq))
-                                .then_with(|| b_stats.latest_tx_id.cmp(&a_stats.latest_tx_id))
-                                .then_with(|| a_code.cmp(b_code))
-                        })
-                        .map(|(code, _)| code.to_owned())
-                }),
+                allowed => indexes
+                    .account_currency_ranks(a.id)
+                    .filter(|(cid, _)| allowed.is_none_or(|ids| ids.contains(cid)))
+                    .filter_map(|(cid, rank)| {
+                        ledger
+                            .symbols
+                            .currency_code(cid)
+                            .map(|code| (rank, std::cmp::Reverse(code)))
+                    })
+                    .max()
+                    .map(|(_, code)| code.0.to_owned()),
             };
 
+            let usage = indexes.account_usage(a.id);
             AutocompleteAccountItemDto {
                 name: a.name.clone(),
                 root_type: a.root_type,
@@ -1286,8 +1136,8 @@ pub fn build_autocomplete_catalog(
                     .unwrap_or_default(),
                 autofill_currency,
                 on_budget: a.on_budget,
-                usage_count: acc_usage.get(&a.id).copied().unwrap_or(0),
-                last_used_date: acc_last.get(&a.id).copied().map(format_iso_date),
+                usage_count: usage.map_or(0, |s| s.count),
+                last_used_date: usage.map(|s| format_iso_date(s.last)),
             }
         })
         .collect();
@@ -1300,19 +1150,16 @@ pub fn build_autocomplete_catalog(
 
     let mut payees: Vec<AutocompletePayeeItemDto> = indexes
         .postings_by_payee
-        .iter()
-        .filter_map(|(&pid, bm)| {
-            let live_cnt = indexes.live_posting_count(bm) as u32;
-            if live_cnt == 0 {
-                return None;
-            }
+        .keys()
+        .filter_map(|&pid| {
+            let usage = indexes.payee_usage(pid)?;
             ledger
                 .symbols
                 .payee_name(pid)
                 .map(|name| AutocompletePayeeItemDto {
                     name: name.to_owned(),
-                    usage_count: live_cnt,
-                    last_used_date: payee_last.get(&pid).copied().map(format_iso_date),
+                    usage_count: usage.count,
+                    last_used_date: Some(format_iso_date(usage.last)),
                 })
         })
         .collect();
@@ -1328,24 +1175,9 @@ pub fn build_autocomplete_catalog(
         .iter()
         .map(|tm| (tm.name.as_str(), tm.color.clone()))
         .collect();
-    let registered_tags: BTreeSet<&str> = ledger
-        .tag_metas()
-        .iter()
-        .map(|tm| tm.name.as_str())
-        .collect();
-    let mut tag_names: BTreeSet<String> = registered_tags
-        .iter()
-        .map(|&s| s.to_owned())
-        .collect();
-    for (&tid, bm) in &indexes.postings_by_tag {
-        if indexes.has_live_postings(bm) {
-            if let Some(name) = ledger.symbols.tag_name(tid) {
-                tag_names.insert(name.to_owned());
-            }
-        }
-    }
-    for (&tid, bm) in &indexes.tx_by_tag {
-        if indexes.has_live_txs(bm) {
+    let mut tag_names: BTreeSet<String> = tag_color_map.keys().map(|s| (*s).to_owned()).collect();
+    for &tid in indexes.postings_by_tag.keys() {
+        if indexes.tag_usage(tid).is_some() {
             if let Some(name) = ledger.symbols.tag_name(tid) {
                 tag_names.insert(name.to_owned());
             }
@@ -1354,14 +1186,12 @@ pub fn build_autocomplete_catalog(
     let mut tags: Vec<AutocompleteTagItemDto> = tag_names
         .into_iter()
         .map(|name| {
-            let tid_opt = ledger.symbols.get_tag(&name);
-            let usage_count = tid_opt
-                .and_then(|tid| indexes.postings_by_tag.get(&tid))
-                .map(|bm| indexes.live_posting_count(bm) as u32)
-                .unwrap_or(0);
-            let last_used_date = tid_opt
-                .and_then(|tid| tag_last.get(&tid).copied())
-                .map(format_iso_date);
+            let usage = ledger
+                .symbols
+                .get_tag(&name)
+                .and_then(|tid| indexes.tag_usage(tid));
+            let usage_count = usage.map_or(0, |s| s.count);
+            let last_used_date = usage.map(|s| format_iso_date(s.last));
             let color = tag_color_map.get(name.as_str()).cloned().flatten();
             AutocompleteTagItemDto {
                 name,
@@ -1382,16 +1212,12 @@ pub fn build_autocomplete_catalog(
         .projects()
         .iter()
         .map(|p| {
-            let usage_count = indexes
-                .tx_by_project
-                .get(&p.id)
-                .map(|bm| indexes.live_tx_count_in(bm) as u32)
-                .unwrap_or(0);
+            let usage = indexes.project_usage(p.id);
             AutocompleteProjectItemDto {
                 name: p.name.clone(),
                 status: p.status,
-                usage_count,
-                last_used_date: proj_last.get(&p.id).copied().map(format_iso_date),
+                usage_count: usage.map_or(0, |s| s.count),
+                last_used_date: usage.map(|s| format_iso_date(s.last)),
             }
         })
         .collect();
@@ -3116,8 +2942,13 @@ pub fn build_activity_analytics(
     // 1. Available years (always includes effective_as_of.year(), sorted descending)
     let mut year_set = BTreeSet::new();
     year_set.insert(effective_as_of.year());
-    for tx in ledger.live_transactions_in_date_range(NaiveDate::MIN, effective_as_of) {
-        year_set.insert(tx.date.year());
+    // The cutoff year is always available, even when its only transactions are future.
+    for month in ledger
+        .indexes()
+        .live_months()
+        .take_while(|m| m.year < effective_as_of.year())
+    {
+        year_set.insert(month.year);
     }
     let available_years: Vec<i32> = year_set.into_iter().rev().collect();
     let target_year = year.unwrap_or_else(|| effective_as_of.year());

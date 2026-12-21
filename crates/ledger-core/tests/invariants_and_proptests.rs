@@ -1905,6 +1905,13 @@ fn assert_ledgers_equivalent(inc: &Ledger, full: &Ledger, probe_dates: &[NaiveDa
 
     // 4. Point-in-time balances match across all probe dates + global currency conservation == 0
     for &dt in probe_dates {
+        let expected = full.live_transactions().filter(|tx| tx.date <= dt).fold(
+            (0, 0),
+            |(total, pending), tx| {
+                (total + 1, pending + u32::from(tx.status == TransactionStatus::Pending))
+            },
+        );
+        assert_eq!(inc.count_transactions_in_range(None, dt), expected);
         assert_eq!(
             inc.resolved_balances_at(dt).unwrap(),
             full.resolved_balances_at(dt).unwrap(),

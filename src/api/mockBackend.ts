@@ -1857,8 +1857,6 @@ export class DemoLedgerBackend implements LedgerApi {
   }
 
   private matchesTxFilter(tx: TransactionDto, f: RegisterPageRequest['filter']): boolean {
-    if (f.dateFrom && tx.date < f.dateFrom) return false;
-    if (f.dateTo && tx.date > f.dateTo) return false;
     if (f.status && tx.status !== f.status) return false;
     if (f.kind && tx.kind !== f.kind) return false;
     if (f.project && tx.project !== f.project) return false;
@@ -1878,6 +1876,9 @@ export class DemoLedgerBackend implements LedgerApi {
     if (hasPostingFilters && !tx.postings.some((p) => this.matchesPostingFilter(tx, p, f))) {
       return false;
     }
+
+    if (f.dateFrom && tx.date < f.dateFrom) return false;
+    if (f.dateTo && tx.date > f.dateTo) return false;
 
     if (f.search && f.search.trim()) {
       const q = f.search.trim().toLowerCase();
