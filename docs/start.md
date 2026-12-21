@@ -1,8 +1,12 @@
 # Get started
 
-Already running the desktop app? Skip to [opening a ledger](#workspace). To try the interface first, run the sample ledger locally with [Bun](https://bun.sh/) and Git.
+[Try the sample ledger on the homepage](./#demo) without installing anything. Follow the [lunch example](./transactions) and reset or refresh to clear your edits.
 
-## Run the browser demo
+Already running the desktop app? Skip to [opening a ledger](#workspace).
+
+## Run the demo locally
+
+To work with the source on your computer, install [Bun](https://bun.sh/) and Git first.
 
 ```sh
 git clone https://github.com/gugumakes/yap.git

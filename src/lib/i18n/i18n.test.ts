@@ -20,6 +20,17 @@ afterEach(() => {
   window.localStorage.removeItem('ledger-language');
 });
 
+test('a demo can start in the guide language without overwriting a saved preference', () => {
+  setLanguage('en-US');
+  const dispose = initLanguage('zh-CN');
+  expect(currentLocale()).toBe('zh-CN');
+  expect(window.localStorage.getItem('ledger-language')).toBe('en-US');
+  dispose();
+  const cleanup = initLanguage('unknown');
+  expect(currentLocale()).toBe('en-US');
+  cleanup();
+});
+
 test('Chinese families, unsupported languages and invalid stored preferences', () => {
   expect(resolveLocale(null, 'zh-Hans-CN')).toBe('zh-CN');
   expect(resolveLocale('system', 'zh-TW')).toBe('zh-CN');

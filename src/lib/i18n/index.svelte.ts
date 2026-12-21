@@ -46,14 +46,14 @@ export function setLanguage(value: string) {
   }
 }
 
-export function initLanguage() {
+export function initLanguage(initial: string | null = null) {
   let saved: string | null = null;
   try {
     saved = window.localStorage.getItem(storageKey);
   } catch {
     // Use the system language when preferences cannot be read.
   }
-  applyLanguage(saved);
+  applyLanguage(initial && Object.hasOwn(languages, initial) ? initial : saved);
   function onLanguageChange() {
     if (preference === 'system') applyLanguage('system');
   }

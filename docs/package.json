@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vitepress dev",
-    "build": "vitepress build",
+    "demo": "bun run --cwd .. build --mode demo --base ./ --outDir docs/public/demo",
+    "dev": "bun run demo && vitepress dev",
+    "build": "bun run demo && vitepress build",
     "preview": "vitepress preview"
   },
   "devDependencies": {

@@ -6,13 +6,27 @@ on:
     paths:
       - 'docs/**'
       - 'assets/**'
-      - 'public/fonts/**'
+      - 'public/**'
+      - 'src/**'
+      - 'index.html'
+      - 'package.json'
+      - 'bun.lock'
+      - 'vite.config.ts'
+      - 'svelte.config.js'
+      - 'tsconfig.json'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
       - 'docs/**'
       - 'assets/**'
-      - 'public/fonts/**'
+      - 'public/**'
+      - 'src/**'
+      - 'index.html'
+      - 'package.json'
+      - 'bun.lock'
+      - 'vite.config.ts'
+      - 'svelte.config.js'
+      - 'tsconfig.json'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -29,6 +43,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: docs
       - run: bun run build

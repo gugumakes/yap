@@ -26,7 +26,9 @@
   } from './lib/shortcuts';
   import { ledger, type PastedSlipFeedback } from './state/ledger.svelte';
 
-  onDestroy(initLanguage());
+  const demoLanguage =
+    ledger.api.mode === 'demo' ? new URLSearchParams(window.location.search).get('lang') : null;
+  onDestroy(initLanguage(demoLanguage));
 
   const GO_CHORD_WINDOW_MS = 700;
 

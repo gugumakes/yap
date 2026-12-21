@@ -1,8 +1,12 @@
 # 快速开始
 
-已经打开桌面应用？直接跳到[创建账本](#workspace)。想先熟悉界面，可以安装 [Bun](https://bun.sh/) 和 Git，在本机试用示例账本。
+先在[主页试用示例账本](./#demo)，无需安装。可以跟着[午餐示例](./transactions)记一笔账。刷新或重置后修改会清空。
 
-## 运行浏览器演示
+已经打开桌面应用？直接跳到[创建账本](#workspace)。
+
+## 在本地运行演示
+
+如果需要在本机运行源码，请先安装 [Bun](https://bun.sh/) 和 Git。
 
 ```sh
 git clone https://github.com/gugumakes/yap.git

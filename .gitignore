@@ -26,3 +26,4 @@ bookkeeper.db-*
 
 # VitePress
 docs/.vitepress/cache/
+docs/public/demo/
