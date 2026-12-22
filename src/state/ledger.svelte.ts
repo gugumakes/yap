@@ -134,6 +134,7 @@ export class LedgerStore {
   });
 
   activePage = $state<AppPage>('dashboard');
+  accountTreeExpanded = $state<Record<string, boolean>>({});
   accountsOwnerTab = $state<string>(OWNER_TAB_ALL);
   analyticsTab = $state<AnalyticsTab>('cashflow');
   dashboardRangeMonths = $state<6 | 12 | 60>(6);
