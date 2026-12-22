@@ -160,6 +160,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       target.querySelector<HTMLInputElement>('input[aria-label="Filter accounts"]')!;
     searchFilter(search(), 'Bank');
     await ledger.navigate('transactions');
+    await ledger.setRegisterViewPref('days');
     await tick();
     const back = (el: EventTarget) =>
       el.dispatchEvent(
@@ -182,6 +183,7 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       await tick();
       expect(ledger.activePage).toBe('accounts');
       expect(search().value).toBe('Bank');
+      expect(ledger.registerViewPref).toBe('days');
       expect(back(window)).toBe(true);
       expect(goBack).toHaveBeenCalledTimes(1);
     } finally {
