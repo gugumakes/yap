@@ -961,6 +961,39 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(ledger.hasFilterBarFilter).toBe(false);
   });
 
+  test('Cmd+B uses a non-clearable calendar and keeps balance assertion date shortcuts', async () => {
+    await ledger.init();
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await tick();
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'b', metaKey: true, bubbles: true, cancelable: true }),
+    );
+    await tick();
+
+    const date = target.querySelector<HTMLInputElement>(
+      '[role="dialog"] input[type="date"][aria-label="Statement Date (End-of-Day)"]',
+    )!;
+    expect(date.value).toBe(todayIso());
+    date.focus();
+    date.value = '2024-02-29';
+    date.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    date.value = '';
+    date.dispatchEvent(new Event('input', { bubbles: true }));
+    date.blur();
+    flushSync();
+    expect(date.value).toBe('2024-02-29');
+
+    date.focus();
+    date.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+    flushSync();
+    expect(date.value).toBe('2024-03-01');
+    date.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
+    flushSync();
+    expect(date.value).toBe(todayIso());
+  });
+
   test('Issue #2: DateInput with clearable={false} ignores partial years and restores on empty blur', async () => {
     let committed = todayIso();
     const target = mountTarget();

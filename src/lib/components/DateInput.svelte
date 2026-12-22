@@ -8,6 +8,7 @@
   let {
     value = null,
     onChange,
+    onKeyDown,
     ariaLabel,
     placeholder = 'YYYY-MM-DD',
     clearable = true,
@@ -20,6 +21,7 @@
   }: {
     value: IsoDate | null;
     onChange: (next: IsoDate | null) => void;
+    onKeyDown?: (e: KeyboardEvent) => void;
     ariaLabel: string;
     placeholder?: string;
     clearable?: boolean;
@@ -170,6 +172,7 @@
     onblur={handleBlur}
     oninput={handleDateEvent}
     onchange={handleDateEvent}
+    onkeydown={onKeyDown}
     class="num w-[14ch] bg-transparent text-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 {isEmptyMask
       ? 'opacity-0'
       : ''}"
