@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { restoreScroll } from '../../state/viewSnapshots';
   import { t } from '../../lib/i18n/index.svelte';
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
   import { untrack } from 'svelte';
@@ -51,6 +52,11 @@
   let virtualItems = $state.raw<VirtualItem[]>([]);
   let totalSize = $state<number>(0);
 
+  function selectRowIndex(event: MouseEvent, idx: number) {
+    if (event.target instanceof Element && event.target.closest('button, a')) return;
+    ledger.selectedRowIndex = idx;
+  }
+
   const accountName = $derived(ledger.filter.accountPrefix ?? '');
   let lastAccountName = '';
   $effect(() => {
@@ -60,6 +66,23 @@
       scrollEl?.scrollTo({ top: 0 });
     }
   });
+  ledger.viewSnapshots.track(
+    'statement',
+    () => ({
+      showRawSign,
+      showAutoTrading,
+      showChart,
+      flowCumMode,
+      expandedTxIds: new Set(expandedTxIds),
+      top: scrollEl?.scrollTop ?? 0,
+      left: scrollEl?.scrollLeft ?? 0,
+    }),
+    (state) => {
+      ({ showRawSign, showAutoTrading, showChart, flowCumMode, expandedTxIds } = state);
+      void restoreScroll(scrollEl, state.top, state.left);
+    },
+  );
+
   const accountNode = $derived<AccountTreeNodeDto | null>(
     accountName ? findAccountTreeNode(ledger.accountTree, accountName) : null,
   );
@@ -555,7 +578,7 @@
               )}
               <tr
                 data-statement-row="balance"
-                onmousedown={() => (ledger.selectedRowIndex = item.rowIndex)}
+                onmousedown={(event) => selectRowIndex(event, item.rowIndex)}
                 class="group {bal.passed
                   ? 'bg-positive-soft/60 hover:bg-positive-soft'
                   : 'bg-negative-soft/65 hover:bg-negative-soft'} {isSelected
@@ -649,7 +672,7 @@
               <tr
                 data-statement-row="transaction"
                 data-topology={analyzed.topology}
-                onmousedown={() => (ledger.selectedRowIndex = item.rowIndex)}
+                onmousedown={(event) => selectRowIndex(event, item.rowIndex)}
                 onclick={() => {
                   if (isExpandable) toggleExpanded(tx.id);
                 }}

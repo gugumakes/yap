@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { restoreScroll } from '../../state/viewSnapshots';
   import { t } from '../../lib/i18n/index.svelte';
   import type {
     BudgetEnvelopeEvaluationDto,
@@ -336,9 +337,28 @@
   const hasFxSection = $derived(
     Boolean(ov && (ov.fxQuotes.length > 0 || ov.fxCoverageStatus !== 'complete')),
   );
+  let viewport: HTMLElement;
+  ledger.viewSnapshots.track(
+    'dashboard',
+    () => ({
+      chartMode,
+      breakdownMode,
+      showRateOverlay,
+      expandedFxCurrency,
+      scrollTop: viewport?.scrollTop ?? 0,
+    }),
+    (state) => {
+      ({ chartMode, breakdownMode, showRateOverlay, expandedFxCurrency } = state);
+      void restoreScroll(viewport, state.scrollTop);
+    },
+  );
 </script>
 
-<section class="min-h-0 flex-1 overflow-y-auto bg-desk" data-testid="dashboard-overview">
+<section
+  class="min-h-0 flex-1 overflow-y-auto bg-desk"
+  bind:this={viewport}
+  data-testid="dashboard-overview"
+>
   <div class="mx-auto w-full max-w-[1260px] p-4">
     {#if ov}
       <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_300px]">

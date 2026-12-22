@@ -149,6 +149,46 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     }
   });
 
+  test('Cmd+Left consumes one view and restores account search without intercepting editing', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.resetFilter();
+    await ledger.navigate('accounts');
+    await tick();
+    const search = () =>
+      target.querySelector<HTMLInputElement>('input[aria-label="Filter accounts"]')!;
+    searchFilter(search(), 'Bank');
+    await ledger.navigate('transactions');
+    await tick();
+    const back = (el: EventTarget) =>
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowLeft',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    expect(back(target.querySelector('[data-global-filter-search]')!)).toBe(true);
+    ledger.openCommandPalette();
+    expect(back(window)).toBe(true);
+    ledger.closeCommandPalette(false);
+    expect(ledger.activePage).toBe('transactions');
+    const goBack = spyOn(ledger, 'goBack');
+    try {
+      expect(back(window)).toBe(false);
+      await goBack.mock.results[0]!.value;
+      await tick();
+      expect(ledger.activePage).toBe('accounts');
+      expect(search().value).toBe('Bank');
+      expect(back(window)).toBe(true);
+      expect(goBack).toHaveBeenCalledTimes(1);
+    } finally {
+      goBack.mockRestore();
+    }
+  });
+
   test('day-grouped card register groups by day, omits running/final balance clutter, places tags bottom-left & project bottom-right, keeps payee on posting, and renders per-posting owner emojis', async () => {
     await ledger.init();
     await ledger.setRegisterViewPref('days');

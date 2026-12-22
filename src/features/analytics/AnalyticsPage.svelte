@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { restoreScroll } from '../../state/viewSnapshots';
   import { t } from '../../lib/i18n/index.svelte';
   import { ledger, type AnalyticsTab } from '../../state/ledger.svelte';
   const loadTab = {
@@ -30,6 +31,7 @@
   });
 
   function handleTabKeyDown(e: KeyboardEvent, idx: number) {
+    if (e.metaKey || e.ctrlKey) return;
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!step) return;
     e.preventDefault();
@@ -39,9 +41,21 @@
       [next]?.focus();
     void ledger.setAnalyticsTab(SUB_TABS[next]!.id);
   }
+  let viewport: HTMLElement;
+  ledger.viewSnapshots.track(
+    'analytics',
+    () => ({ scrollTop: viewport?.scrollTop ?? 0 }),
+    (state) => {
+      void restoreScroll(viewport, state.scrollTop);
+    },
+  );
 </script>
 
-<section class="min-h-0 flex-1 overflow-y-auto bg-desk" data-testid="analytics-page">
+<section
+  class="min-h-0 flex-1 overflow-y-auto bg-desk"
+  bind:this={viewport}
+  data-testid="analytics-page"
+>
   <div class="mx-auto w-full max-w-[1260px] p-4">
     <div
       class="ledger-spine rounded-[3px] border border-border bg-paper py-4 pr-5 shadow-[0_1px_3px_rgba(28,25,22,0.08)]"

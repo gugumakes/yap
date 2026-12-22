@@ -7,6 +7,7 @@ These shortcuts apply inside YAP. Use **⌘** on macOS or **Ctrl** on Windows an
 | Press | Action |
 | --- | --- |
 | `?` | Show keyboard help |
+| `Mod ←` | Return one step, including filters and selection |
 | `Mod K` | Open the command palette |
 | `/` | Focus search |
 | `g d` / `g t` | Dashboard / Transactions |

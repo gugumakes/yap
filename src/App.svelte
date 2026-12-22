@@ -290,6 +290,19 @@
       return;
     }
 
+    if (
+      e.key === 'ArrowLeft' &&
+      hasPrimaryMod(e) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !e.defaultPrevented &&
+      ledger.canGoBack
+    ) {
+      e.preventDefault();
+      if (!e.repeat) void ledger.goBack();
+      return;
+    }
+
     if (!hasPrimaryMod(e) && !e.altKey && !e.shiftKey) {
       // Focus global filter search with '/'
       if (e.key === '/') {

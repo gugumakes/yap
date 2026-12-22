@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { restoreScroll } from '../../state/viewSnapshots';
   import { t } from '../../lib/i18n/index.svelte';
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
   import { tick, untrack } from 'svelte';
@@ -72,6 +73,36 @@
   let stretchActive = $state<boolean>(false);
   let stretchReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   let dayRowLimits = $state<Record<string, number>>({});
+  ledger.viewSnapshots.track(
+    'register',
+    () => ({
+      columnDensity,
+      showAutoTrading,
+      dayRowLimits: { ...dayRowLimits },
+      left: scrollEl?.scrollLeft ?? 0,
+      dayOffsets: [
+        ...(scrollEl?.querySelectorAll<HTMLElement>('[data-day-group] .day-col-scroll') ?? []),
+      ]
+        .filter((el) => el.scrollTop > 0)
+        .map((el) => ({
+          date: el.closest<HTMLElement>('[data-day-group]')!.dataset.dayGroup,
+          top: el.scrollTop,
+        })),
+    }),
+    async (state) => {
+      ({ columnDensity, showAutoTrading, dayRowLimits } = state);
+      await restoreScroll(scrollEl, 0, state.left);
+      // Horizontal virtualization mounts day columns after the scroll event.
+      await tick();
+      for (const { date, top } of state.dayOffsets) {
+        const body = scrollEl?.querySelector<HTMLElement>(
+          `[data-day-group="${date}"] .day-col-scroll`,
+        );
+        if (body) body.scrollTop = top;
+      }
+    },
+  );
+
   const wheelState = createWheelArbitrationState();
 
   function sliceDaySections(
@@ -176,7 +207,9 @@
     isBooksMode ? ledger.archiveMonthSelectedIndex : ledger.selectedRowIndex,
   );
 
-  function selectRowIndex(idx: number) {
+  function selectRowIndex(event: MouseEvent, idx: number) {
+    // Nested drill-down buttons must not change the selection before capture.
+    if (event.target instanceof Element && event.target.closest('button, a')) return;
     if (isBooksMode) {
       ledger.archiveMonthSelectedIndex = idx;
     } else {
@@ -1358,7 +1391,7 @@
                                 aria-selected={isSelected}
                                 tabindex="-1"
                                 data-row-index={entry.rowIndex}
-                                onmousedown={() => selectRowIndex(entry.rowIndex)}
+                                onmousedown={(event) => selectRowIndex(event, entry.rowIndex)}
                                 class="group flex flex-col gap-1 rounded-[1.5px] border border-dashed px-2.5 py-1.5 text-note {bal.passed
                                   ? 'border-positive/60 bg-positive-soft text-ink'
                                   : 'border-negative/65 bg-negative-soft text-ink'} {isSelected
@@ -1466,7 +1499,7 @@
                                   data-tx-card={tx.id}
                                   data-detached-slot="true"
                                   data-row-index={entry.rowIndex}
-                                  onmousedown={() => selectRowIndex(entry.rowIndex)}
+                                  onmousedown={(event) => selectRowIndex(event, entry.rowIndex)}
                                   class="flex flex-col gap-1 rounded-[2px] border border-dashed border-accent bg-accent-soft/55 px-2.5 py-3 text-note text-accent select-none"
                                 >
                                   <div class="flex items-center justify-between gap-2">
@@ -1488,7 +1521,7 @@
                                   tabindex="-1"
                                   data-tx-card={tx.id}
                                   data-row-index={entry.rowIndex}
-                                  onmousedown={() => selectRowIndex(entry.rowIndex)}
+                                  onmousedown={(event) => selectRowIndex(event, entry.rowIndex)}
                                   ondblclick={() => ledger.openEditTransaction(tx)}
                                   class="group relative flex min-w-0 flex-col rounded-[2px] border border-t-2 px-2.5 py-2 shadow-[0_1px_2px_rgba(28,25,22,0.06)] {isCardJustPasted
                                     ? 'animate-slip-land'

@@ -181,6 +181,13 @@
   let register: EnvelopeRegister | undefined = $state();
   let cashPane = $state(false);
   let openId = $state<EntityId | null>(null);
+  ledger.viewSnapshots.track(
+    'budgets',
+    () => ({ cashPane, openId }),
+    (state) => {
+      ({ cashPane, openId } = state);
+    },
+  );
   const opened = $derived(envelopes.find((env) => env.id === openId));
   const orderedIds = $derived(opened && register ? register.visibleIds() : []);
   const position = $derived(orderedIds.indexOf(opened?.id ?? -1));

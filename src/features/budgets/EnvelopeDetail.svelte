@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import type { BudgetEnvelopeEvaluationDto, BudgetOverviewDto } from '../../api/types';
+  import { restoreScroll } from '../../state/viewSnapshots';
   import { ledger } from '../../state/ledger.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { formatCadenceLabel } from '../../lib/ledger/budget';
@@ -107,6 +108,27 @@
   let included = $state(true);
   let draft = $state<Movement | null>(null);
   let invalid = $state('');
+  let viewport: HTMLDivElement;
+  ledger.viewSnapshots.track(
+    'envelope-detail',
+    () => ({
+      tab,
+      range,
+      selectedDate,
+      scope,
+      targetPage,
+      highlight,
+      included,
+      estimates: $state.snapshot(estimates),
+      nextId,
+      top: viewport.scrollTop,
+    }),
+    (state) => {
+      ({ tab, range, selectedDate, scope, targetPage, highlight, included, estimates, nextId } =
+        state);
+      void restoreScroll(viewport, state.top);
+    },
+  );
   let nextId = 0;
   $effect(() => {
     const task = new AbortController();
@@ -408,7 +430,7 @@
         >{/if}
     </div>
   </header>
-  <div class="scroll">
+  <div class="scroll" bind:this={viewport}>
     {#if beforeBudget && !total}
       <p class="before-start">
         {t('Budget tracking begins {0}.', stamp(overview.budgetStartDate!, true))}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { restoreScroll } from '../../state/viewSnapshots';
+  import { ledger } from '../../state/ledger.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import type { Snippet } from 'svelte';
@@ -68,6 +70,24 @@
   }
   const overrides = new SvelteMap<string | null, { section: number; folded: boolean }>();
   const searchFolded = new SvelteSet<string | null>();
+  ledger.viewSnapshots.track(
+    'envelopes',
+    () => ({
+      query,
+      showArchived,
+      overrides: [...overrides],
+      searchFolded: [...searchFolded],
+      top: book.scrollTop,
+    }),
+    (state) => {
+      ({ query, showArchived } = state);
+      overrides.clear();
+      for (const [key, value] of state.overrides) overrides.set(key, value);
+      searchFolded.clear();
+      for (const key of state.searchFolded) searchFolded.add(key);
+      void restoreScroll(book, state.top);
+    },
+  );
   const needle = $derived(query.trim().toLowerCase());
 
   const groups = $derived.by(() => {

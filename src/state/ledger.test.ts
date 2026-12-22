@@ -27,6 +27,72 @@ function deferred<T>() {
 }
 
 describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1.5, P1.7)', () => {
+  test('back restores the last register view even when the payee query finishes late', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    await store.setRegisterViewPref('days');
+    await store.drillToTransactions({
+      ...EMPTY_REGISTER_FILTER,
+      kind: 'standard',
+      tagScope: 'posting',
+    });
+    await store.toggleSortDirection();
+    store.selectedRowIndex = 3;
+    const row = store.getSelectedRow();
+    expect(row).toBeTruthy();
+    const filter = { ...store.filter };
+    const wait = deferred<void>();
+    const original = api.queryRegister.bind(api);
+    api.queryRegister = async (req) => {
+      if (req.filter.payee) await wait.promise;
+      return original(req);
+    };
+    const filtering = store.setFilter({ payee: 'Landlord Chen' });
+    await store.goBack();
+    wait.resolve();
+    await filtering;
+    expect(store.filter).toEqual(filter);
+    expect(store.sortDirection).toBe('asc');
+    expect(store.selectedRowIndex).toBe(3);
+    expect(store.getSelectedRow()).toEqual(row);
+    expect(store.canGoBack).toBe(false);
+    await store.goBack();
+    expect(store.activePage).toBe('transactions');
+    store.destroy();
+  });
+
+  test('back restores the open book, selection and the original cutoff before a future drill', async () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    await store.init();
+    await store.setRegisterViewPref('books');
+    await store.drillToTransactions({ ...EMPTY_REGISTER_FILTER, dateTo: '2026-11-30' });
+    await store.overrideAutoFlattenToBooks();
+    await store.openArchiveMonthBook('2026-11');
+    store.archiveMonthSelectedIndex = 2;
+    const selected = store.getSelectedRow();
+    expect(selected).toBeTruthy();
+    await store.openAccountView('Assets:Bank:CMB');
+    await store.goBack();
+    expect(store.activePage).toBe('transactions');
+    expect(store.openArchiveMonth).toBe('2026-11');
+    expect(store.manualBooksOverride).toBe(true);
+    expect(store.archiveMonthSelectedIndex).toBe(2);
+    expect(store.getSelectedRow()).toEqual(selected);
+
+    await store.setAsOfDate('2026-10-01');
+    await store.openAnalytics('activity');
+    const filter = { ...store.filter };
+    await store.drillToFutureMonth('2027-01');
+    await store.goBack();
+    expect(store.activePage).toBe('analytics');
+    expect(store.analyticsTab).toBe('activity');
+    expect(store.asOfDate).toBe('2026-10-01');
+    expect(store.filter).toEqual(filter);
+    expect(store.canGoBack).toBe(false);
+    store.destroy();
+  });
+
   test('budget navigation starts the overview before the mount fallback can request it', async () => {
     const api = new DemoLedgerBackend();
     const store = new LedgerStore(api);

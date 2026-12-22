@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { restoreScroll } from '../../state/viewSnapshots';
   import { t } from '../../lib/i18n/index.svelte';
   import type { AccountRootType, AccountTreeNodeDto } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
@@ -28,6 +29,23 @@
       treeSearch = '';
     }
   });
+
+  let treeViewport = $state<HTMLDivElement>();
+  ledger.viewSnapshots.track(
+    'account-tree',
+    () => ({
+      treeSearch,
+      showRawSign,
+      expanded: { ...expandedMap },
+      top: treeViewport?.scrollTop ?? 0,
+    }),
+    (state) => {
+      ({ treeSearch, showRawSign } = state);
+      for (const key of Object.keys(expandedMap)) delete expandedMap[key];
+      Object.assign(expandedMap, state.expanded);
+      void restoreScroll(treeViewport ?? null, state.top);
+    },
+  );
 
   const ownerTabInfo = $derived(
     ledger.ownerMode
@@ -266,7 +284,7 @@
       </div>
     {/snippet}
 
-    <div class="min-h-0 flex-1 overflow-y-auto p-3.5">
+    <div bind:this={treeViewport} class="min-h-0 flex-1 overflow-y-auto p-3.5">
       <div
         class="mx-auto grid w-full max-w-[1320px] grid-cols-1 overflow-hidden rounded-[3px] border border-border bg-paper shadow-[0_1px_3px_rgba(28,25,22,0.08)] lg:grid-cols-2"
       >

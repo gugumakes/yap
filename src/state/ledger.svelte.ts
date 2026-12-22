@@ -1,3 +1,5 @@
+import { tick } from 'svelte';
+import { ViewSnapshots } from './viewSnapshots';
 import { t, systemLabel } from '../lib/i18n/index.svelte';
 import type {
   BudgetImpact,
@@ -583,6 +585,8 @@ export class LedgerStore {
   }
 
   destroy(): void {
+    this.previousView = null;
+    this.navigationSeq++;
     this.markAllAnalyticsStale();
     this.markBudgetStale();
     this.unsubEvents?.();
@@ -1322,10 +1326,14 @@ export class LedgerStore {
     }
   }
 
-  private async refreshFilteredViews(errorPrefix: string): Promise<void> {
-    this.selectedRowIndex = 0;
-    this.archiveMonthSelectedIndex = 0;
-    this.manualBooksOverride = false;
+  private async refreshFilteredViews(errorPrefix: string, preserveWindow = false): Promise<void> {
+    if (!preserveWindow) {
+      this.selectedRowIndex = 0;
+      this.archiveMonthSelectedIndex = 0;
+      this.manualBooksOverride = false;
+    }
+    const loadFlat = () =>
+      preserveWindow ? this.reloadRegisterPreservingWindow() : this.reloadRegisterFromStart();
     const errGen = ++this.refreshErrGen;
     const ovGen = ++this.overviewGen;
     const trGen = ++this.treeGen;
@@ -1350,8 +1358,8 @@ export class LedgerStore {
         this.api.getOverview(overviewParams),
         this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
         this.refreshFilterOptions(),
-        wantArchive ? this.refreshArchiveState(false) : Promise.resolve(false),
-        initiallyWantFlat ? this.reloadRegisterFromStart() : Promise.resolve(false),
+        wantArchive ? this.refreshArchiveState(preserveWindow) : Promise.resolve(false),
+        initiallyWantFlat ? loadFlat() : Promise.resolve(false),
         this.activePage === 'analytics' ? this.refreshActiveAnalytics() : Promise.resolve(),
       ]);
 
@@ -1359,9 +1367,11 @@ export class LedgerStore {
         this.archiveIndexStale = true;
       }
 
+      // A late archive response must not reset the restored register.
+      if (trGen !== this.treeGen) return;
       let flatApplied = flatInitialApplied;
       if (this.needsFlatRegister && !initiallyWantFlat) {
-        flatApplied = await this.reloadRegisterFromStart();
+        flatApplied = await loadFlat();
       } else if (!this.needsFlatRegister) {
         this.markFlatRegisterStaleAndRelease();
       }
@@ -1411,6 +1421,7 @@ export class LedgerStore {
   }
 
   async setAsOfDate(date: IsoDate): Promise<void> {
+    if (date !== this.asOfDate) this.rememberView();
     const wasDefaultDateTo = this.filter.dateTo === this.defaultDateTo;
     this.asOfDate = date;
     this.overviewMonth = currentMonthIso(date);
@@ -1445,7 +1456,17 @@ export class LedgerStore {
   }
 
   async setFilter(patch: Partial<RegisterFilter>): Promise<void> {
-    this.filter = this.boundedFilter({ ...this.filter, ...patch });
+    const next = this.boundedFilter({ ...this.filter, ...patch });
+    if (
+      (Object.keys(patch) as (keyof RegisterFilter)[]).some((key) => next[key] !== this.filter[key])
+    ) {
+      this.rememberView();
+    }
+    await this.applyFilter(next);
+  }
+
+  private async applyFilter(next: RegisterFilter): Promise<void> {
+    this.filter = next;
     this.clampAnalyticsActivityYear();
     await this.refreshFilteredViews(t('Failed to apply global filter'));
   }
@@ -1582,6 +1603,7 @@ export class LedgerStore {
   }
 
   async setAnalyticsTab(tab: AnalyticsTab): Promise<void> {
+    if (this.activePage === 'analytics' && tab !== this.analyticsTab) this.rememberView();
     this.analyticsTab = tab;
     if (
       this.activePage === 'analytics' &&
@@ -1592,10 +1614,9 @@ export class LedgerStore {
   }
 
   async openAnalytics(tab?: AnalyticsTab): Promise<void> {
-    if (tab) {
-      this.analyticsTab = tab;
-    }
-    await this.navigate('analytics');
+    if (this.activePage !== 'analytics' || (tab && tab !== this.analyticsTab)) this.rememberView();
+    if (tab) this.analyticsTab = tab;
+    await this.showPage('analytics');
   }
 
   async setAnalyticsCashflowMonths(months: 6 | 12 | 36 | 60): Promise<void> {
@@ -1688,27 +1709,99 @@ export class LedgerStore {
     }
   }
 
+  readonly viewSnapshots = new ViewSnapshots();
+  private previousView: ReturnType<LedgerStore['captureView']> | null = null;
+  private navigationSeq = 0;
+
+  private captureView() {
+    return {
+      components: this.viewSnapshots.capture(),
+      visibleRange: this.visibleRange,
+      archiveMonthVisibleRange: this.archiveMonthVisibleRange,
+      state: {
+        activePage: this.activePage,
+        filter: $state.snapshot(this.filter),
+        asOfDate: this.asOfDate,
+        overviewMonth: this.overviewMonth,
+        accountsOwnerTab: this.accountsOwnerTab,
+        dashboardRangeMonths: this.dashboardRangeMonths,
+        analyticsTab: this.analyticsTab,
+        analyticsCashflowMonths: this.analyticsCashflowMonths,
+        analyticsSankeyDepth: this.analyticsSankeyDepth,
+        analyticsBreakdownRoot: this.analyticsBreakdownRoot,
+        analyticsNetWorthMonths: this.analyticsNetWorthMonths,
+        analyticsNetWorthGroupBy: this.analyticsNetWorthGroupBy,
+        analyticsActivityYear: this.analyticsActivityYear,
+        analyticsActivityDimension: this.analyticsActivityDimension,
+        analyticsSelectedProject: this.analyticsSelectedProject,
+        analyticsUpcomingMonths: this.analyticsUpcomingMonths,
+        budgetAsOfDate: this.budgetAsOfDate,
+        selectedBudgetProject: this.selectedBudgetProject,
+        selectedBudgetCurrency: this.selectedBudgetCurrency,
+        sortDirection: this.sortDirection,
+        registerViewPref: this.registerViewPref,
+        manualBooksOverride: this.manualBooksOverride,
+        activeArchiveYear: this.activeArchiveYear,
+        openArchiveMonth: this.openArchiveMonth,
+        archiveMonthSelectedIndex: this.archiveMonthSelectedIndex,
+        registerPage: this.registerPage,
+        selectedRowIndex: this.selectedRowIndex,
+      },
+    };
+  }
+
+  private rememberView() {
+    this.navigationSeq++;
+    this.previousView = this.captureView();
+  }
+
+  get canGoBack() {
+    return this.previousView !== null;
+  }
+
+  async goBack(): Promise<void> {
+    const view = this.previousView;
+    if (!view) return;
+    this.previousView = null;
+    const seq = ++this.navigationSeq;
+    // Restore view choices only. Requery the current ledger, including any edits since leaving.
+    this.markFlatRegisterStaleAndRelease();
+    this.archiveIndexGen++;
+    this.archiveIndexStale = true;
+    this.closeArchiveMonth();
+    this.pendingScrollReset = false;
+    this.visibleRange = view.visibleRange;
+    this.archiveMonthVisibleRange = view.archiveMonthVisibleRange;
+    Object.assign(this, view.state);
+    this.filterResetSeq++;
+    await Promise.all([
+      this.refreshFilteredViews(t('Failed to refresh view'), true),
+      this.activePage === 'budgets' && this.refreshBudgetOverview(),
+    ]);
+    await tick();
+    if (seq !== this.navigationSeq) return;
+    this.viewSnapshots.restore(view.components);
+  }
+
   async drillToFutureMonth(ym: string): Promise<void> {
     const { from, to } = monthDateRange(ym);
-    this.releaseCutoffForFutureDate(to);
-    this.activePage = 'transactions';
-    this.filterResetSeq++;
-    await this.setFilter({ ...EMPTY_REGISTER_FILTER, dateFrom: from, dateTo: to });
+    await this.drillToTransactions({ ...EMPTY_REGISTER_FILTER, dateFrom: from, dateTo: to }, to);
   }
 
   async drillToFutureDate(date: IsoDate): Promise<void> {
-    this.releaseCutoffForFutureDate(date);
-    this.activePage = 'transactions';
-    this.filterResetSeq++;
-    await this.setFilter({ dateFrom: date, dateTo: date });
+    await this.drillToTransactions({ dateFrom: date, dateTo: date }, date);
   }
 
   async drillToSingleDate(date: IsoDate): Promise<void> {
-    this.activePage = 'transactions';
-    await this.setFilter({ dateFrom: date, dateTo: date });
+    await this.drillToTransactions({ dateFrom: date, dateTo: date });
   }
 
   async navigate(page: AppPage): Promise<void> {
+    if (this.activePage !== page) this.rememberView();
+    await this.showPage(page);
+  }
+
+  private async showPage(page: AppPage): Promise<void> {
     const changed = this.activePage !== page;
     if (changed && this.activePage === 'analytics') {
       this.analyticsGen++;
@@ -1750,20 +1843,30 @@ export class LedgerStore {
     }
   }
 
-  async drillToTransactions(patch: Partial<RegisterFilter>): Promise<void> {
+  async drillToTransactions(
+    patch: Partial<RegisterFilter>,
+    releaseThrough?: IsoDate,
+  ): Promise<void> {
+    this.rememberView();
+    if (releaseThrough) {
+      this.releaseCutoffForFutureDate(releaseThrough);
+      this.filterResetSeq++;
+    }
     this.activePage = 'transactions';
-    await this.setFilter(patch);
+    await this.applyFilter(this.boundedFilter({ ...this.filter, ...patch }));
   }
 
   async openAccountView(accountName: string): Promise<void> {
     const prevPage = this.activePage;
+    if (prevPage === 'accounts' && this.filter.accountPrefix === accountName) return;
+    this.rememberView();
     if (prevPage === 'analytics') {
       this.analyticsGen++;
       this.analyticsLoading = false;
     }
     this.activePage = 'accounts';
     if (this.filter.accountPrefix !== accountName) {
-      await this.setFilter({ accountPrefix: accountName });
+      await this.applyFilter({ ...this.filter, accountPrefix: accountName });
     } else if (prevPage !== 'accounts') {
       await this.syncRegisterForActiveView();
     }
@@ -3958,18 +4061,19 @@ export class LedgerStore {
     if (env.periodActivityTxIds.length === 0) return;
     const loadedAsOf = this.budgetOverview?.asOfDate ?? this.budgetAsOfDate;
     const effectiveTo = env.periodEnd && env.periodEnd < loadedAsOf ? env.periodEnd : loadedAsOf;
-    this.releaseCutoffForFutureDate(effectiveTo);
-    this.filterResetSeq++;
     const accountPrefix =
       !env.matchAllOutflows && env.categories.length === 1 ? env.categories[0]! : null;
-    await this.drillToTransactions({
-      ...EMPTY_REGISTER_FILTER,
-      project: env.project ?? null,
-      accountPrefix,
-      dateFrom: env.periodStart ?? null,
-      dateTo: effectiveTo,
-      txIds: [...env.periodActivityTxIds],
-    });
+    await this.drillToTransactions(
+      {
+        ...EMPTY_REGISTER_FILTER,
+        project: env.project ?? null,
+        accountPrefix,
+        dateFrom: env.periodStart ?? null,
+        dateTo: effectiveTo,
+        txIds: [...env.periodActivityTxIds],
+      },
+      effectiveTo,
+    );
   }
 
   async drillUnbudgetedToTransactions(
@@ -3977,16 +4081,17 @@ export class LedgerStore {
     asOfDate: IsoDate,
   ): Promise<void> {
     if (item.txIds.length === 0) return;
-    this.releaseCutoffForFutureDate(asOfDate);
-    this.filterResetSeq++;
-    await this.drillToTransactions({
-      ...EMPTY_REGISTER_FILTER,
-      project: item.project ?? null,
-      accountPrefix: item.account,
-      dateFrom: null,
-      dateTo: asOfDate,
-      txIds: [...item.txIds],
-    });
+    await this.drillToTransactions(
+      {
+        ...EMPTY_REGISTER_FILTER,
+        project: item.project ?? null,
+        accountPrefix: item.account,
+        dateFrom: null,
+        dateTo: asOfDate,
+        txIds: [...item.txIds],
+      },
+      asOfDate,
+    );
   }
 
   private errMsg(err: unknown): string {

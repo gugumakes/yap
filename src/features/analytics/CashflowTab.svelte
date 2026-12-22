@@ -14,6 +14,14 @@
 
   let showSavingsRate = $state(true);
 
+  ledger.viewSnapshots.track(
+    'cashflow',
+    () => showSavingsRate,
+    (value) => {
+      showSavingsRate = value;
+    },
+  );
+
   const cf = $derived(ledger.cashflowAnalytics);
 
   const RANGE_OPTIONS: readonly { value: 6 | 12 | 36 | 60; label: '6M' | '1Y' | '3Y' | 'ALL' }[] = [
