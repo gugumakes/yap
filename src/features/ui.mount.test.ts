@@ -2031,6 +2031,44 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(target.querySelector('[data-testid="shortcuts-help-modal"]')).toBeTruthy();
   });
 
+  test('C clears a pending selection once and respects editing and key repeat', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.navigate('transactions');
+    await ledger.setFilter({ ...EMPTY_REGISTER_FILTER, status: 'pending' });
+    const tx = ledger.getSelectedRow()!.transaction!;
+    expect(tx.status).toBe('pending');
+    const save = spyOn(ledger, 'saveTransaction').mockResolvedValue(true);
+    const press = (el: EventTarget, repeat = false) =>
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'c', repeat, bubbles: true, cancelable: true }),
+      );
+    try {
+      press(target.querySelector('[data-global-filter-search]')!);
+      press(window, true);
+      ledger.openEditTransaction(tx);
+      press(window);
+      ledger.closeModal();
+      expect(save).not.toHaveBeenCalled();
+      press(window);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save.mock.calls[0]![0]).toMatchObject({
+        id: tx.id,
+        status: 'cleared',
+        memo: tx.memo,
+        tags: tx.tags,
+      });
+      await ledger.setFilter({ status: 'cleared' });
+      press(window);
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      save.mockRestore();
+      await ledger.resetFilter();
+    }
+  });
+
   test('Register Cmd+N and A open New Transaction seeded with the selected row date, and 1,000-entry pagination controls switch pages cleanly', async () => {
     const target = mountTarget();
     const inst = mount(App, { target });

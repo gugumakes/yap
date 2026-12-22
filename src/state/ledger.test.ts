@@ -45,6 +45,29 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     expect(calls).toBe(1);
   });
 
+  test('clearing a pending row persists the change and supports undo', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    await store.setRegisterViewPref('days');
+    await store.drillToTransactions({ ...EMPTY_REGISTER_FILTER, status: 'pending' });
+    const tx = store.getSelectedRow()!.transaction!;
+    const read = async () =>
+      (
+        await api.queryRegister({
+          filter: { ...EMPTY_REGISTER_FILTER, txIds: [tx.id] },
+          offset: 0,
+          limit: 1,
+          sortDirection: 'desc',
+        })
+      ).rows[0]!.transaction!;
+    await store.clearSelectedTransaction();
+    expect(await read()).toMatchObject({ ...tx, status: 'cleared' });
+    await store.undo();
+    expect(await read()).toMatchObject(tx);
+    store.destroy();
+  });
+
   test('P1.4: saveTransaction returns true when write succeeds even if follow-up refresh fails', async () => {
     const inner = new DemoLedgerBackend();
     let failOverview = false;

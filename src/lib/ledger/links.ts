@@ -116,25 +116,22 @@ export function buildSourceTxWithLink(
   businessPostingIndex: number,
   link: string,
 ): UpsertTransactionInput | null {
-  const business = getBusinessPostings(tx);
-  const target = business[businessPostingIndex];
-  if (!target) return null;
-  if ((target.links ?? []).includes(link)) {
-    return null;
-  }
+  const input = buildTransactionInput(tx);
+  const target = input.postings[businessPostingIndex];
+  if (!target || target.links?.includes(link)) return null;
+  target.links = [...(target.links ?? []), link];
+  return input;
+}
 
-  const postings: PostingInput[] = business.map((p, idx) => {
-    const existingLinks = [...(p.links ?? [])];
-    if (idx === businessPostingIndex && !existingLinks.includes(link)) {
-      existingLinks.push(link);
-    }
+export function buildTransactionInput(tx: TransactionDto): UpsertTransactionInput {
+  const postings: PostingInput[] = getBusinessPostings(tx).map((p) => {
     return {
       account: p.account,
       amount: p.amount,
       currency: p.currency,
       payee: p.payee,
       tags: [...p.tags],
-      links: existingLinks,
+      links: [...(p.links ?? [])],
       memo: p.memo,
     };
   });

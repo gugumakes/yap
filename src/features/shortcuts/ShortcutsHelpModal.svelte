@@ -42,6 +42,7 @@
         { keys: ['←', '→'], label: t('Jump across day columns') },
         { keys: ['A', `${mod}N`], label: t('New transaction (selected date)') },
         { keys: ['Enter', 'E'], label: t('Edit selected transaction') },
+        { keys: ['C'], label: t('Mark selected pending transaction as cleared') },
         { keys: ['D'], label: t('Duplicate selected transaction') },
         { keys: ['R'], label: t('Refund / Installment / Repeat') },
         { keys: ['Esc'], label: t('Clear global filters') },
