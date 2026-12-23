@@ -1,5 +1,8 @@
+<script module lang="ts">
+  let showAutoTrading = $state<boolean>(false);
+</script>
+
 <script lang="ts">
-  import { restoreScroll } from '../../state/viewSnapshots';
   import { t } from '../../lib/i18n/index.svelte';
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
   import { tick, untrack } from 'svelte';
@@ -67,41 +70,10 @@
   let columnDensity = $state<DayColumnDensity>(loadInitialDensity());
   let virtualItems = $state.raw<VirtualItem[]>([]);
   let totalSize = $state<number>(0);
-  let showAutoTrading = $state<boolean>(false);
   let stretchColKey = $state<string | null>(null);
   let stretchOffsetPx = $state<number>(0);
   let stretchActive = $state<boolean>(false);
   let stretchReleaseTimer: ReturnType<typeof setTimeout> | null = null;
-  let dayRowLimits = $state<Record<string, number>>({});
-  ledger.viewSnapshots.track(
-    'register',
-    () => ({
-      columnDensity,
-      showAutoTrading,
-      dayRowLimits: { ...dayRowLimits },
-      left: scrollEl?.scrollLeft ?? 0,
-      dayOffsets: [
-        ...(scrollEl?.querySelectorAll<HTMLElement>('[data-day-group] .day-col-scroll') ?? []),
-      ]
-        .filter((el) => el.scrollTop > 0)
-        .map((el) => ({
-          date: el.closest<HTMLElement>('[data-day-group]')!.dataset.dayGroup,
-          top: el.scrollTop,
-        })),
-    }),
-    async (state) => {
-      ({ columnDensity, showAutoTrading, dayRowLimits } = state);
-      await restoreScroll(scrollEl, 0, state.left);
-      // Horizontal virtualization mounts day columns after the scroll event.
-      await tick();
-      for (const { date, top } of state.dayOffsets) {
-        const body = scrollEl?.querySelector<HTMLElement>(
-          `[data-day-group="${date}"] .day-col-scroll`,
-        );
-        if (body) body.scrollTop = top;
-      }
-    },
-  );
 
   const wheelState = createWheelArbitrationState();
 
@@ -159,7 +131,7 @@
     hasUnloadedContinuation: boolean,
   ) {
     const nextLimit = currentLimit + DAY_ROWS_STEP;
-    dayRowLimits = { ...dayRowLimits, [limitKey]: nextLimit };
+    ledger.dayRowLimits = { ...ledger.dayRowLimits, [limitKey]: nextLimit };
     if (hasUnloadedContinuation && nextLimit >= totalLoadedInDay) {
       loadChunkAt(dayEndIndex + 1);
     }
@@ -613,8 +585,8 @@
     void _books;
     void _sort;
     untrack(() => {
-      if (Object.keys(dayRowLimits).length > 0) {
-        dayRowLimits = {};
+      if (!ledger.restoring && Object.keys(ledger.dayRowLimits).length > 0) {
+        ledger.dayRowLimits = {};
       }
     });
   });
@@ -952,6 +924,7 @@
   >
     <!-- Horizontal Day-Column Folio Canvas on Desk (explicit 12px horizontal gutter independent of 12.5px root rem) -->
     <div
+      data-back-scroll="register"
       bind:this={scrollEl}
       data-testid="register-horizontal-scroller"
       class="relative min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-desk px-[12px] py-2.5"
@@ -1289,7 +1262,7 @@
                 {@const hasUnloadedContinuation =
                   item.endIndex + 1 < scopeEnd && !scopeRows.has(item.endIndex + 1)}
                 {@const dayLimitKey = `${isBooksMode ? (ledger.openArchiveMonth ?? 'books') : `days:${ledger.registerPage}`}:${item.date}`}
-                {@const baseDayLimit = dayRowLimits[dayLimitKey] ?? INITIAL_ROWS_PER_DAY}
+                {@const baseDayLimit = ledger.dayRowLimits[dayLimitKey] ?? INITIAL_ROWS_PER_DAY}
                 {@const selectedWithinDay =
                   activeSelectedIndex >= item.startIndex && activeSelectedIndex <= item.endIndex
                     ? activeSelectedIndex - item.startIndex + 1

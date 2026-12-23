@@ -1,8 +1,14 @@
+<script module lang="ts">
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  let query = $state('');
+  let showArchived = $state(false);
+  const overrides = new SvelteMap<string | null, { section: number; folded: boolean }>();
+  const searchFolded = new SvelteSet<string | null>();
+</script>
+
 <script lang="ts">
-  import { restoreScroll } from '../../state/viewSnapshots';
   import { ledger } from '../../state/ledger.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import type { Snippet } from 'svelte';
   import type {
     BudgetEnvelopeEvaluationDto,
@@ -49,8 +55,13 @@
     onReopenProject: (project: ProjectBudgetSummaryDto) => void;
   } = $props();
 
-  let query = $state('');
-  let showArchived = $state(false);
+  // Only Back reopens the previous search and folded groups.
+  if (!ledger.restoring) {
+    query = '';
+    showArchived = false;
+    overrides.clear();
+    searchFolded.clear();
+  }
   let book: HTMLElement;
   const sections = $derived([
     t('Current'),
@@ -68,26 +79,6 @@
       return 1;
     return 0;
   }
-  const overrides = new SvelteMap<string | null, { section: number; folded: boolean }>();
-  const searchFolded = new SvelteSet<string | null>();
-  ledger.viewSnapshots.track(
-    'envelopes',
-    () => ({
-      query,
-      showArchived,
-      overrides: [...overrides],
-      searchFolded: [...searchFolded],
-      top: book.scrollTop,
-    }),
-    (state) => {
-      ({ query, showArchived } = state);
-      overrides.clear();
-      for (const [key, value] of state.overrides) overrides.set(key, value);
-      searchFolded.clear();
-      for (const key of state.searchFolded) searchFolded.add(key);
-      void restoreScroll(book, state.top);
-    },
-  );
   const needle = $derived(query.trim().toLowerCase());
 
   const groups = $derived.by(() => {
@@ -219,6 +210,7 @@
 </div>
 
 <section
+  data-back-scroll="envelopes"
   bind:this={book}
   data-testid="envelope-table-section"
   aria-label={t('Budget envelopes')}

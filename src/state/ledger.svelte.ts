@@ -1,5 +1,5 @@
 import { tick } from 'svelte';
-import { ViewSnapshots } from './viewSnapshots';
+import { readScroll, restoreScroll } from '../lib/navigationScroll';
 import { t, systemLabel } from '../lib/i18n/index.svelte';
 import type {
   BudgetImpact,
@@ -175,7 +175,8 @@ export class LedgerStore {
   asOfDate = $state<IsoDate>(todayIso());
   overviewMonth = $state<string>(currentMonthIso());
 
-  filter = $state<RegisterFilter>({ ...EMPTY_REGISTER_FILTER, dateTo: todayIso() });
+  // Filter updates replace the entire value. History can share even large txIds arrays.
+  filter = $state.raw<Readonly<RegisterFilter>>({ ...EMPTY_REGISTER_FILTER, dateTo: todayIso() });
   readonly registerCutoff = $derived(this.asOfDate === todayIso() ? null : this.asOfDate);
   readonly defaultDateTo = $derived<IsoDate>(this.registerCutoff ?? todayIso());
   readonly effectiveAsOfDate = $derived<IsoDate>(this.filter.dateTo ?? this.asOfDate);
@@ -239,8 +240,10 @@ export class LedgerStore {
 
   /** Monotonic counter incremented on filter resets so FilterBar cancels pending search debounce even when committed search was null */
   filterResetSeq = $state<number>(0);
-  /** Monotonic counter incremented on double-ESC so AccountsPage clears its local account search */
-  accountTreeFilterResetSeq = $state<number>(0);
+  accountTreeSearch = $state('');
+  dayRowLimits = $state.raw<Record<string, number>>({});
+  expandedTxIds = $state.raw<ReadonlySet<number>>(new Set());
+  openBudgetEnvelope = $state<EntityId | null>(null);
   sortDirection = $state<'desc' | 'asc'>('desc');
 
   registerFinalBalance = $state.raw<CurrencyAmount[] | undefined>();
@@ -586,8 +589,9 @@ export class LedgerStore {
   }
 
   destroy(): void {
-    this.previousView = null;
-    this.navigationSeq++;
+    this.previous = null;
+    this.accountTreeSearch = '';
+    this.returning = null;
     this.markAllAnalyticsStale();
     this.markBudgetStale();
     this.unsubEvents?.();
@@ -1364,12 +1368,9 @@ export class LedgerStore {
         this.activePage === 'analytics' ? this.refreshActiveAnalytics() : Promise.resolve(),
       ]);
 
-      if (!wantArchive) {
-        this.archiveIndexStale = true;
-      }
-
       // A late archive response must not reset the restored register.
       if (trGen !== this.treeGen) return;
+      if (!wantArchive) this.archiveIndexStale = true;
       let flatApplied = flatInitialApplied;
       if (this.needsFlatRegister && !initiallyWantFlat) {
         flatApplied = await loadFlat();
@@ -1407,7 +1408,8 @@ export class LedgerStore {
           this.flatRegisterStale ||
           (this.registerTotalCount > 0 && this.registerRows.size === 0)
         ) {
-          await this.reloadRegisterFromStart(false);
+          if (this.restoring) await this.reloadRegisterPreservingWindow();
+          else await this.reloadRegisterFromStart(false);
         }
       } else {
         this.markFlatRegisterStaleAndRelease();
@@ -1710,90 +1712,94 @@ export class LedgerStore {
     }
   }
 
-  readonly viewSnapshots = new ViewSnapshots();
-  private previousView: ReturnType<LedgerStore['captureView']> | null = null;
-  private navigationSeq = 0;
+  // Navigation shares immutable filter and register values, never rows or component instances.
+  private previous: ReturnType<LedgerStore['navigationState']> | null = null;
+  private returning = $state.raw<ReturnType<LedgerStore['navigationState']> | null>(null);
+  readonly restoring = $derived(this.returning !== null);
 
-  private captureView() {
+  private navigationState() {
     return {
-      components: this.viewSnapshots.capture(),
-      visibleRange: this.visibleRange,
-      archiveMonthVisibleRange: this.archiveMonthVisibleRange,
-      state: {
-        activePage: this.activePage,
-        filter: $state.snapshot(this.filter),
-        asOfDate: this.asOfDate,
-        overviewMonth: this.overviewMonth,
-        ...(this.activePage === 'accounts' && {
-          accountsOwnerTab: this.accountsOwnerTab,
-        }),
-        ...(this.activePage === 'dashboard' && {
-          dashboardRangeMonths: this.dashboardRangeMonths,
-        }),
-        ...(this.activePage === 'analytics' && {
-          analyticsTab: this.analyticsTab,
-          analyticsCashflowMonths: this.analyticsCashflowMonths,
-          analyticsSankeyDepth: this.analyticsSankeyDepth,
-          analyticsBreakdownRoot: this.analyticsBreakdownRoot,
-          analyticsNetWorthMonths: this.analyticsNetWorthMonths,
-          analyticsNetWorthGroupBy: this.analyticsNetWorthGroupBy,
-          analyticsActivityYear: this.analyticsActivityYear,
-          analyticsActivityDimension: this.analyticsActivityDimension,
-          analyticsSelectedProject: this.analyticsSelectedProject,
-          analyticsUpcomingMonths: this.analyticsUpcomingMonths,
-        }),
-        ...(this.activePage === 'budgets' && {
-          budgetAsOfDate: this.budgetAsOfDate,
-          selectedBudgetProject: this.selectedBudgetProject,
-          selectedBudgetCurrency: this.selectedBudgetCurrency,
-        }),
-        ...(this.isRegisterActive && {
-          sortDirection: this.sortDirection,
-          registerPage: this.registerPage,
-          selectedRowIndex: this.selectedRowIndex,
-        }),
-        ...(this.activePage === 'transactions' && {
-          registerViewPref: this.registerViewPref,
-          manualBooksOverride: this.manualBooksOverride,
-          activeArchiveYear: this.activeArchiveYear,
-          openArchiveMonth: this.openArchiveMonth,
-          archiveMonthSelectedIndex: this.archiveMonthSelectedIndex,
-        }),
-      },
+      page: this.activePage,
+      filter: this.filter,
+      asOfDate: this.asOfDate,
+      version: this.summary?.snapshotVersion,
+      tab: this.analyticsTab,
+      activityYear: this.analyticsActivityYear,
+      envelope: this.activePage === 'budgets' ? this.openBudgetEnvelope : null,
+      scroll: readScroll(),
+      register: this.isRegisterActive
+        ? {
+            sortDirection: this.sortDirection,
+            registerPage: this.registerPage,
+            selectedRowIndex: this.selectedRowIndex,
+            visibleRange: this.visibleRange,
+            expandedTxIds: this.expandedTxIds,
+            dayRowLimits: this.dayRowLimits,
+            manualBooksOverride: this.manualBooksOverride,
+            activeArchiveYear: this.activeArchiveYear,
+            openArchiveMonth: this.openArchiveMonth,
+            archiveMonthSelectedIndex: this.archiveMonthSelectedIndex,
+            archiveMonthVisibleRange: this.archiveMonthVisibleRange,
+          }
+        : null,
     };
   }
 
   private rememberView() {
-    this.navigationSeq++;
-    this.previousView = this.captureView();
+    this.returning = null;
+    this.previous = this.navigationState();
   }
 
   get canGoBack() {
-    return this.previousView !== null;
+    return this.previous !== null;
   }
 
   async goBack(): Promise<void> {
-    const view = this.previousView;
-    if (!view) return;
-    this.previousView = null;
-    const seq = ++this.navigationSeq;
-    // Restore view choices only. Requery the current ledger, including any edits since leaving.
-    this.markFlatRegisterStaleAndRelease();
-    this.archiveIndexGen++;
-    this.archiveIndexStale = true;
-    this.closeArchiveMonth();
+    const target = this.previous;
+    if (!target) return;
+    this.previous = null;
+    const sameQuery =
+      this.filter === target.filter &&
+      this.asOfDate === target.asOfDate &&
+      this.summary?.snapshotVersion === target.version;
+    this.returning = target;
+    if (!sameQuery || (target.register && target.register.sortDirection !== this.sortDirection)) {
+      // Cancel outstanding reads before exposing a different filter or sort.
+      this.markFlatRegisterStaleAndRelease();
+      this.archiveIndexGen++;
+      this.archiveIndexStale = true;
+      this.closeArchiveMonth();
+    }
     this.pendingScrollReset = false;
-    this.visibleRange = view.visibleRange;
-    this.archiveMonthVisibleRange = view.archiveMonthVisibleRange;
-    Object.assign(this, view.state);
     this.filterResetSeq++;
-    await Promise.all([
-      this.refreshFilteredViews(t('Failed to refresh view'), true),
-      this.activePage === 'budgets' && this.refreshBudgetOverview(),
-    ]);
-    await tick();
-    if (seq !== this.navigationSeq) return;
-    this.viewSnapshots.restore(view.components);
+    this.asOfDate = target.asOfDate;
+    this.overviewMonth = currentMonthIso(target.asOfDate);
+    this.filter = target.filter;
+    if (target.page === 'analytics') {
+      this.analyticsTab = target.tab;
+      this.analyticsActivityYear = target.activityYear;
+    }
+    if (target.page === 'budgets') this.budgetEnvelopeToOpen = target.envelope;
+    if (target.register) {
+      Object.assign(this, target.register);
+      if (target.register.openArchiveMonth) this.archiveIndexStale = true;
+    }
+
+    try {
+      if (sameQuery) {
+        await this.showPage(target.page);
+      } else {
+        this.activePage = target.page;
+        await Promise.all([
+          this.refreshFilteredViews(t('Failed to refresh view'), true),
+          target.page === 'budgets' && this.budgetSnapshotStale && this.refreshBudgetOverview(),
+        ]);
+      }
+      await tick();
+      if (this.returning === target) await restoreScroll(target.scroll);
+    } finally {
+      if (this.returning === target) this.returning = null;
+    }
   }
 
   async drillToFutureMonth(ym: string): Promise<void> {
@@ -1900,7 +1906,7 @@ export class LedgerStore {
   }
 
   async resetAccountTreeFilter(): Promise<void> {
-    this.accountTreeFilterResetSeq++;
+    this.accountTreeSearch = '';
     if (!this.filter.accountPrefix) {
       return;
     }
@@ -2277,6 +2283,7 @@ export class LedgerStore {
   }
 
   async ensureArchiveMonthRangeLoaded(startIndex: number, endIndex: number): Promise<void> {
+    if (this.restoring) return;
     const ym = this.openArchiveMonth;
     if (!ym || this.archiveMonthTotalCount === 0) return;
     const safeStart = Math.max(0, startIndex);
@@ -2592,7 +2599,8 @@ export class LedgerStore {
     endIndex: number,
     throwOnError = false,
   ): Promise<void> {
-    if (this.pendingScrollReset) return;
+    // The back action loads the saved window. Let the virtualizer fill gaps only after it settles.
+    if (this.pendingScrollReset || (this.restoring && !throwOnError)) return;
     const safeStart = Math.max(0, startIndex);
     const safeEnd = Math.max(safeStart, endIndex);
     this.visibleRange = { start: safeStart, end: safeEnd };

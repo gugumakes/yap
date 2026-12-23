@@ -1,5 +1,11 @@
+<script module lang="ts">
+  let chartMode = $state<'cashflow' | 'networth'>('cashflow');
+  let breakdownMode = $state<'expenses' | 'assets'>('expenses');
+  let showRateOverlay = $state<boolean>(false);
+  let expandedFxCurrency = $state<string | null>(null);
+</script>
+
 <script lang="ts">
-  import { restoreScroll } from '../../state/viewSnapshots';
   import { t } from '../../lib/i18n/index.svelte';
   import type {
     BudgetEnvelopeEvaluationDto,
@@ -34,13 +40,9 @@
     { months: 60, label: 'ALL' },
   ];
 
-  let chartMode = $state<'cashflow' | 'networth'>('cashflow');
-  let breakdownMode = $state<'expenses' | 'assets'>('expenses');
   let hoveredMonthIdx = $state<number | null>(null);
-  let showRateOverlay = $state<boolean>(false);
   let zone2El = $state<HTMLDivElement | null>(null);
   let zone2Width = $state(720);
-  let expandedFxCurrency = $state<string | null>(null);
   let activeFxHistory = $state.raw<FxHistoryDto | null>(null);
   let fxHistoryLoading = $state<boolean>(false);
   let fxHistoryError = $state<string | null>(null);
@@ -337,26 +339,11 @@
   const hasFxSection = $derived(
     Boolean(ov && (ov.fxQuotes.length > 0 || ov.fxCoverageStatus !== 'complete')),
   );
-  let viewport: HTMLElement;
-  ledger.viewSnapshots.track(
-    'dashboard',
-    () => ({
-      chartMode,
-      breakdownMode,
-      showRateOverlay,
-      expandedFxCurrency,
-      scrollTop: viewport?.scrollTop ?? 0,
-    }),
-    (state) => {
-      ({ chartMode, breakdownMode, showRateOverlay, expandedFxCurrency } = state);
-      void restoreScroll(viewport, state.scrollTop);
-    },
-  );
 </script>
 
 <section
   class="min-h-0 flex-1 overflow-y-auto bg-desk"
-  bind:this={viewport}
+  data-back-scroll="dashboard"
   data-testid="dashboard-overview"
 >
   <div class="mx-auto w-full max-w-[1260px] p-4">

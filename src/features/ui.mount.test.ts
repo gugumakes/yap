@@ -192,6 +192,40 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     }
   });
 
+  test('Back loads the visible register once and reuses unchanged overview and tree data', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.drillToTransactions({ ...EMPTY_REGISTER_FILTER, dateTo: '2026-11-30' });
+    const query = spyOn(ledger.api, 'queryRegister');
+    const overview = spyOn(ledger.api, 'getOverview');
+    const tree = spyOn(ledger.api, 'getAccountTree');
+    try {
+      await ledger.navigate('dashboard');
+      await ledger.goBack();
+      await tick();
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(overview).not.toHaveBeenCalled();
+      expect(tree).not.toHaveBeenCalled();
+
+      await ledger.setFilter({ payee: 'ChinaAMC' });
+      query.mockClear();
+      overview.mockClear();
+      tree.mockClear();
+      await ledger.goBack();
+      await tick();
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(overview).toHaveBeenCalledTimes(1);
+      expect(tree).toHaveBeenCalledTimes(1);
+    } finally {
+      query.mockRestore();
+      overview.mockRestore();
+      tree.mockRestore();
+      await ledger.resetFilter();
+    }
+  });
+
   test('day-grouped card register groups by day, omits running/final balance clutter, places tags bottom-left & project bottom-right, keeps payee on posting, and renders per-posting owner emojis', async () => {
     await ledger.init();
     await ledger.setRegisterViewPref('days');

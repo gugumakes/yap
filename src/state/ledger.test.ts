@@ -27,6 +27,20 @@ function deferred<T>() {
 }
 
 describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1.5, P1.7)', () => {
+  test('one-step navigation shares immutable transaction ID filters', async () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    await store.init();
+    const txIds = Array.from({ length: 10000 }, (_, i) => i);
+    await store.setFilter({ txIds });
+    const before = store.filter;
+    await store.setFilter({ payee: 'ChinaAMC', txIds: null });
+    expect(before.payee).toBeNull();
+    await store.goBack();
+    expect(store.filter).toBe(before);
+    expect(store.filter.txIds).toBe(txIds);
+    store.destroy();
+  });
+
   test('back restores the last register view even when the payee query finishes late', async () => {
     const api = new DemoLedgerBackend();
     const store = new LedgerStore(api);

@@ -1,3 +1,7 @@
+<script module lang="ts">
+  let showSavingsRate = $state(true);
+</script>
+
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import CashflowComboChart from '../../lib/charts/CashflowComboChart.svelte';
@@ -11,16 +15,6 @@
 
   const legendUid = nextChartUid('cf-legend');
   const legendPatterns = getInkPatterns(legendUid);
-
-  let showSavingsRate = $state(true);
-
-  ledger.viewSnapshots.track(
-    'cashflow',
-    () => showSavingsRate,
-    (value) => {
-      showSavingsRate = value;
-    },
-  );
 
   const cf = $derived(ledger.cashflowAnalytics);
 

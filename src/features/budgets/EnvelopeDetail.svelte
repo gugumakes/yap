@@ -1,7 +1,21 @@
+<script module lang="ts">
+  import type { PeriodScope } from './envelopePeriods';
+  import type { Movement } from './budgetSeries';
+
+  // Keep only the active envelope's controls while visiting its transactions.
+  let tab = $state<number | null>(null);
+  let range = $state(0);
+  let selectedDate = $state<string | null>(null);
+  let scope = $state<PeriodScope>('period');
+  let targetPage = $state<number | null>(null);
+  let estimates = $state<Movement[]>([]);
+  let included = $state(true);
+  let nextId = 0;
+</script>
+
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import type { BudgetEnvelopeEvaluationDto, BudgetOverviewDto } from '../../api/types';
-  import { restoreScroll } from '../../state/viewSnapshots';
   import { ledger } from '../../state/ledger.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { formatCadenceLabel } from '../../lib/ledger/budget';
@@ -28,15 +42,9 @@
     stamp,
     positive,
     maxAmount,
-    type Movement,
     type Point,
   } from './budgetSeries';
-  import {
-    envelopeHorizon,
-    envelopePeriods,
-    periodLabel,
-    type PeriodScope,
-  } from './envelopePeriods';
+  import { envelopeHorizon, envelopePeriods, periodLabel } from './envelopePeriods';
   import PeriodPicker from './PeriodPicker.svelte';
   import BudgetPlot from './BudgetPlot.svelte';
 
@@ -81,11 +89,6 @@
   const total = $derived(env.cadence.kind === 'total');
   const actualDate = $derived(asOf === todayIso() ? t('Available today') : t('Available'));
   const tabs = $derived([t('Upcoming'), t('Activity'), t('Allocations'), t('Targets')] as const);
-  let tab = $state<number | null>(null);
-  let range = $state(0);
-  let selectedDate = $state<string | null>(null);
-  let scope = $state<PeriodScope>('period');
-  let targetPage = $state<number | null>(null);
   function changeView(view: PeriodScope, date: string | null = selectedDate) {
     scope = view;
     selectedDate = date;
@@ -104,32 +107,15 @@
   let projection = $state.raw<Movement[]>([]);
   const busy = $derived(loadingActivity || loadingProjection);
   const error = $derived(activityError || projectionError);
-  let estimates = $state<Movement[]>([]);
-  let included = $state(true);
   let draft = $state<Movement | null>(null);
   let invalid = $state('');
-  let viewport: HTMLDivElement;
-  ledger.viewSnapshots.track(
-    'envelope-detail',
-    () => ({
-      tab,
-      range,
-      selectedDate,
-      scope,
-      targetPage,
-      highlight,
-      included,
-      estimates: $state.snapshot(estimates),
-      nextId,
-      top: viewport.scrollTop,
-    }),
-    (state) => {
-      ({ tab, range, selectedDate, scope, targetPage, highlight, included, estimates, nextId } =
-        state);
-      void restoreScroll(viewport, state.top);
-    },
-  );
-  let nextId = 0;
+  if (!ledger.restoring) {
+    tab = null;
+    changeView('period', null);
+    estimates = [];
+    included = true;
+    nextId = 0;
+  }
   $effect(() => {
     const task = new AbortController();
     const snapshot = overview;
@@ -430,7 +416,7 @@
         >{/if}
     </div>
   </header>
-  <div class="scroll" bind:this={viewport}>
+  <div class="scroll" data-back-scroll="detail">
     {#if beforeBudget && !total}
       <p class="before-start">
         {t('Budget tracking begins {0}.', stamp(overview.budgetStartDate!, true))}

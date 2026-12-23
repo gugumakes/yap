@@ -101,6 +101,10 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(target.textContent).toContain('Materials & Furnishings');
     openEnvelope(target, 2026090180000201);
 
+    const tabs = () =>
+      target.querySelectorAll<HTMLButtonElement>('[data-testid="envelope-detail"] .tabs button');
+    tabs()[2]!.click();
+    flushSync();
     // Click Activity link on Materials & Furnishings (id 2026090180000201) to drill into Transactions
     const activityBtn = target.querySelector<HTMLButtonElement>(
       '[data-testid="envelope-activity-2026090180000201"]',
@@ -111,6 +115,12 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(ledger.activePage).toBe('transactions');
     expect(ledger.filter.project).toBe('Home Renovation 2026');
     expect(ledger.filter.accountPrefix).toBe('Expenses:Home:Supplies');
+
+    await ledger.goBack();
+    await flushAsync();
+    expect(tabs()[2]!.getAttribute('aria-pressed')).toBe('true');
+    expect(ledger.selectedBudgetProject).toBe('Home Renovation 2026');
+    backToEnvelopes(target);
 
     // Switch back to General via nav-budgets and scope-general
     target.querySelector<HTMLButtonElement>('[data-testid="nav-budgets"]')!.click();
