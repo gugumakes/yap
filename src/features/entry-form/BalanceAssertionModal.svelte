@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import { onMount, untrack } from 'svelte';
+  import DateInput from '../../lib/components/DateInput.svelte';
   import FuzzyCombobox from '../../lib/components/FuzzyCombobox.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import ModalShell from '../../lib/components/ModalShell.svelte';
@@ -145,13 +146,19 @@
       <div class="mb-1 text-note font-bold uppercase tracking-[0.06em] text-ink-muted">
         {t('Statement Date (End-of-Day)')}
       </div>
-      <input
-        type="text"
-        bind:value={date}
-        onkeydown={handleDateKeyDown}
-        placeholder="YYYY-MM-DD"
-        class="num w-full rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 text-body text-ink focus:border-accent focus:outline-none"
-      />
+      <div
+        class="inline-flex items-center rounded-[1.5px] border border-border bg-slip px-2.5 py-1.5 focus-within:border-accent"
+      >
+        <DateInput
+          ariaLabel={t('Statement Date (End-of-Day)')}
+          value={date}
+          clearable={false}
+          onKeyDown={handleDateKeyDown}
+          onChange={(next) => {
+            if (next) date = next;
+          }}
+        />
+      </div>
     </div>
 
     <div>
