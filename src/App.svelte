@@ -395,6 +395,11 @@
         }
         return;
       }
+      if (key === 'c' && !e.repeat && !e.defaultPrevented) {
+        e.preventDefault();
+        void ledger.clearSelectedTransaction();
+        return;
+      }
       if (key === 'e') {
         const selected = ledger.getSelectedRow();
         if (selected?.kind === 'transaction' && selected.transaction) {

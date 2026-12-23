@@ -1166,6 +1166,7 @@
   "Jump across day columns": "在每日分栏间跳转",
   "New transaction (selected date)": "新增交易（选中日期）",
   "Edit selected transaction": "编辑选中交易",
+  "Mark selected pending transaction as cleared": "将选中的待确认交易标为已结清",
   "Duplicate selected transaction": "复制选中交易",
   "Clear global filters": "清除全局筛选",
   "Close account view / reset account search": "关闭账户视图 / 重置账户搜索",

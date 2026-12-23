@@ -58,7 +58,7 @@ import { clampFilterToMonth } from '../features/register/registerLayout';
 import { currentMonthIso, isValidIsoDate, monthDateRange, todayIso } from '../lib/date';
 import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from '../lib/ledger/account';
 import { isValidPersistedIsoDate } from '../lib/ledger/budget';
-import { buildRefundDraft } from '../lib/ledger/links';
+import { buildRefundDraft, buildTransactionInput } from '../lib/ledger/links';
 
 export type ActiveModal =
   | { kind: 'none' }
@@ -136,6 +136,7 @@ export class LedgerStore {
   });
 
   activePage = $state<AppPage>('dashboard');
+  accountTreeExpanded = $state<Record<string, boolean>>({});
   accountsOwnerTab = $state<string>(OWNER_TAB_ALL);
   analyticsTab = $state<AnalyticsTab>('cashflow');
   dashboardRangeMonths = $state<6 | 12 | 60>(6);
@@ -2877,6 +2878,25 @@ export class LedgerStore {
       }),
       t('Writes are locked while viewing LKG snapshot. Fix diagnostics first.'),
     );
+  }
+
+  async clearSelectedTransaction(): Promise<void> {
+    if (!this.isRegisterActive || this.busy) return;
+    const row = this.getSelectedRow();
+    if (row?.kind !== 'transaction' || row.transaction?.status !== 'pending') return;
+    if (this.isMutationsLocked) {
+      this.pushToast(
+        'warning',
+        this.resolveLockToastMessage(t('Editing is locked while viewing LKG snapshot.')),
+      );
+      return;
+    }
+    // A write may have finished while the register is still displaying the old snapshot.
+    const version = this.isBookshelfActive
+      ? this.archiveMonthLoadedVersion
+      : this.registerLoadedVersion;
+    if (version !== this.summary?.snapshotVersion) return;
+    await this.saveTransaction({ ...buildTransactionInput(row.transaction), status: 'cleared' });
   }
 
   openEditTransaction(tx: TransactionDto): void {

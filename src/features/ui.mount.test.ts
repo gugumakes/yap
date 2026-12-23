@@ -87,6 +87,7 @@ afterEach(async () => {
   ledger.closeArchiveMonth();
   ledger.setRegisterViewPref('books');
   ledger.activePage = 'dashboard';
+  ledger.accountTreeExpanded = {};
   ledger.accountsOwnerTab = '__all__';
   ledger.analyticsTab = 'cashflow';
   ledger.dashboardRangeMonths = 6;
@@ -374,6 +375,34 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(editTarget.textContent).toContain(`id ${firstTx.id}`);
   });
 
+  test('editing an account only suggests a currency for an empty posting currency', async () => {
+    await ledger.init();
+    const target = mountTarget();
+    const initial = structuredClone(await firstRegisterTransaction());
+    initial.postings[0]!.currency = 'JPY';
+    mountedApps.push(mount(TransactionFormModal, { target, props: { mode: 'edit', initial } }));
+    flushSync();
+    const account = target.querySelector<HTMLInputElement>(
+      'input[placeholder*="Assets:Bank:CMB"]',
+    )!;
+    const currency = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Posting 1 currency"]',
+    )!;
+    searchFilter(account, 'Assets:Bank:USD');
+    expect(currency.value).toBe('JPY');
+    searchFilter(account, 'CMB');
+    pressFilterKey(account, 'Enter');
+    expect(account.value).toBe('Assets:Bank:CMB');
+    expect(currency.value).toBe('JPY');
+
+    searchFilter(currency, '');
+    expect(currency.placeholder).toBe('');
+    searchFilter(account, 'Assets:Bank:USD');
+    expect(currency.value).toBe('USD');
+    searchFilter(account, 'Assets:Bank:CMB');
+    expect(currency.value).toBe('USD');
+  });
+
   test('P1.2: pressing "=" on 2nd amount with -100 USD & 720.50 CNY preserves both amounts & switches to Exchange', async () => {
     await ledger.init();
     const target = mountTarget();
@@ -386,7 +415,11 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
-    const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
+    const ccyInputs = [
+      ...target.querySelectorAll<HTMLInputElement>(
+        'input[aria-label^="Posting "][aria-label$=" currency"]',
+      ),
+    ];
     expect(amt1).toBeTruthy();
     expect(amt2).toBeTruthy();
     expect(ccyInputs.length).toBeGreaterThanOrEqual(2);
@@ -550,7 +583,11 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const accInputs = [
       ...target.querySelectorAll<HTMLInputElement>('input[placeholder*="Assets:Bank:CMB"]'),
     ];
-    const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
+    const ccyInputs = [
+      ...target.querySelectorAll<HTMLInputElement>(
+        'input[aria-label^="Posting "][aria-label$=" currency"]',
+      ),
+    ];
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
     const memoEl = target.querySelector<HTMLInputElement>('#tx-memo')!;
@@ -1003,6 +1040,39 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(ledger.hasFilterBarFilter).toBe(false);
   });
 
+  test('Cmd+B uses a non-clearable calendar and keeps balance assertion date shortcuts', async () => {
+    await ledger.init();
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await tick();
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'b', metaKey: true, bubbles: true, cancelable: true }),
+    );
+    await tick();
+
+    const date = target.querySelector<HTMLInputElement>(
+      '[role="dialog"] input[type="date"][aria-label="Statement Date (End-of-Day)"]',
+    )!;
+    expect(date.value).toBe(todayIso());
+    date.focus();
+    date.value = '2024-02-29';
+    date.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    date.value = '';
+    date.dispatchEvent(new Event('input', { bubbles: true }));
+    date.blur();
+    flushSync();
+    expect(date.value).toBe('2024-02-29');
+
+    date.focus();
+    date.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+    flushSync();
+    expect(date.value).toBe('2024-03-01');
+    date.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
+    flushSync();
+    expect(date.value).toBe(todayIso());
+  });
+
   test('Issue #2: DateInput with clearable={false} ignores partial years and restores on empty blur', async () => {
     let committed = todayIso();
     const target = mountTarget();
@@ -1423,7 +1493,11 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     ];
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
-    const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
+    const ccyInputs = [
+      ...target.querySelectorAll<HTMLInputElement>(
+        'input[aria-label^="Posting "][aria-label$=" currency"]',
+      ),
+    ];
     const payeeInputs = [
       ...target.querySelectorAll<HTMLInputElement>('input[placeholder="Payee"]'),
     ];
@@ -2073,6 +2147,44 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(target.querySelector('[data-testid="shortcuts-help-modal"]')).toBeTruthy();
   });
 
+  test('C clears a pending selection once and respects editing and key repeat', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.navigate('transactions');
+    await ledger.setFilter({ ...EMPTY_REGISTER_FILTER, status: 'pending' });
+    const tx = ledger.getSelectedRow()!.transaction!;
+    expect(tx.status).toBe('pending');
+    const save = spyOn(ledger, 'saveTransaction').mockResolvedValue(true);
+    const press = (el: EventTarget, repeat = false) =>
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'c', repeat, bubbles: true, cancelable: true }),
+      );
+    try {
+      press(target.querySelector('[data-global-filter-search]')!);
+      press(window, true);
+      ledger.openEditTransaction(tx);
+      press(window);
+      ledger.closeModal();
+      expect(save).not.toHaveBeenCalled();
+      press(window);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save.mock.calls[0]![0]).toMatchObject({
+        id: tx.id,
+        status: 'cleared',
+        memo: tx.memo,
+        tags: tx.tags,
+      });
+      await ledger.setFilter({ status: 'cleared' });
+      press(window);
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      save.mockRestore();
+      await ledger.resetFilter();
+    }
+  });
+
   test('Register Cmd+N and A open New Transaction seeded with the selected row date, and 1,000-entry pagination controls switch pages cleanly', async () => {
     const target = mountTarget();
     const inst = mount(App, { target });
@@ -2481,6 +2593,33 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       await ledger.resetFilter();
       await ledger.navigate('dashboard');
     }
+  });
+
+  test('account tree remembers individual and bulk expansion across page remounts', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.resetFilter();
+    await ledger.navigate('accounts');
+    flushSync();
+    const roundTrip = async () => {
+      await ledger.navigate('dashboard');
+      await tick();
+      expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
+      await ledger.navigate('accounts');
+      await tick();
+    };
+    const bank = () => target.querySelector('button[title="Assets:Bank:CMB"]');
+    expect(bank()).toBeTruthy();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Collapse Assets:Bank"]')!.click();
+    await roundTrip();
+    expect(bank()).toBeNull();
+    target.querySelector<HTMLButtonElement>('button[title="Expand all"]')!.click();
+    await roundTrip();
+    expect(bank()).toBeTruthy();
+    target.querySelector<HTMLButtonElement>('button[title="Collapse all"]')!.click();
+    await roundTrip();
+    expect(bank()).toBeNull();
   });
 
   test('Accounts page automatically shows SingleAccountView when FilterBar has an account selected, and shows the account tree only when no account is selected', async () => {
