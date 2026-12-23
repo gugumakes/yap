@@ -87,6 +87,7 @@ afterEach(async () => {
   ledger.closeArchiveMonth();
   ledger.setRegisterViewPref('books');
   ledger.activePage = 'dashboard';
+  ledger.accountTreeExpanded = {};
   ledger.accountsOwnerTab = '__all__';
   ledger.analyticsTab = 'cashflow';
   ledger.dashboardRangeMonths = 6;
@@ -2477,6 +2478,33 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
       await ledger.resetFilter();
       await ledger.navigate('dashboard');
     }
+  });
+
+  test('account tree remembers individual and bulk expansion across page remounts', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.resetFilter();
+    await ledger.navigate('accounts');
+    flushSync();
+    const roundTrip = async () => {
+      await ledger.navigate('dashboard');
+      await tick();
+      expect(target.querySelector('[data-testid="accounts-page"]')).toBeNull();
+      await ledger.navigate('accounts');
+      await tick();
+    };
+    const bank = () => target.querySelector('button[title="Assets:Bank:CMB"]');
+    expect(bank()).toBeTruthy();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Collapse Assets:Bank"]')!.click();
+    await roundTrip();
+    expect(bank()).toBeNull();
+    target.querySelector<HTMLButtonElement>('button[title="Expand all"]')!.click();
+    await roundTrip();
+    expect(bank()).toBeTruthy();
+    target.querySelector<HTMLButtonElement>('button[title="Collapse all"]')!.click();
+    await roundTrip();
+    expect(bank()).toBeNull();
   });
 
   test('Accounts page automatically shows SingleAccountView when FilterBar has an account selected, and shows the account tree only when no account is selected', async () => {

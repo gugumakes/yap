@@ -19,7 +19,7 @@
   let treeSearch = $state('');
   let lastTreeResetSeq = ledger.accountTreeFilterResetSeq;
   let showRawSign = $state(false);
-  let expandedMap = $state<Record<string, boolean>>({});
+  const expandedMap = $derived(ledger.accountTreeExpanded);
 
   $effect(() => {
     const seq = ledger.accountTreeFilterResetSeq;
@@ -70,21 +70,19 @@
 
   function toggleExpand(name: string) {
     const current = expandedMap[name] ?? true;
-    expandedMap = { ...expandedMap, [name]: !current };
+    expandedMap[name] = !current;
   }
 
   function expandAll(expand: boolean) {
-    const next: Record<string, boolean> = {};
     const visit = (nodes: AccountTreeNodeDto[]) => {
       for (const n of nodes) {
         if (n.children.length > 0) {
-          next[n.name] = expand;
+          expandedMap[n.name] = expand;
           visit(n.children);
         }
       }
     };
     visit(ownerSlicedRoots);
-    expandedMap = next;
   }
 
   function handleSelectAccount(name: string) {
