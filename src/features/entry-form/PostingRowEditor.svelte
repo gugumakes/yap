@@ -18,7 +18,6 @@
     hasOwnerColumn,
     knownOwners,
     ownerEmojis,
-    defaultCcy,
     mod,
     expressionPreview = undefined,
     accountItems,
@@ -29,7 +28,6 @@
     fieldRefKey,
     onFocusIn,
     onRowKeyDown,
-    onAccountSelected,
     onAccountInput,
     onAmountKeyDown,
     onAutoBalance,
@@ -43,7 +41,6 @@
     hasOwnerColumn: boolean;
     knownOwners: ReadonlySet<string>;
     ownerEmojis: Readonly<Record<string, string>>;
-    defaultCcy: string;
     mod: string;
     expressionPreview?: string;
     accountItems: readonly FuzzyItem[];
@@ -54,7 +51,6 @@
     fieldRefKey: (uid: number, field: PostingFieldKey) => string;
     onFocusIn: () => void;
     onRowKeyDown: (e: KeyboardEvent) => void;
-    onAccountSelected: (val: string) => void;
     onAccountInput: (val: string) => void;
     onAmountKeyDown: (e: KeyboardEvent) => void;
     onAutoBalance: () => void;
@@ -113,7 +109,7 @@
         inputClass="!rounded-[1.5px] !border-transparent !bg-transparent !px-1.5 !py-0.5 !text-body hover:!border-border focus:!border-accent focus:!bg-slip"
         openOnFocus={false}
         stopEscapePropagation={false}
-        onSelect={onAccountSelected}
+        onSelect={onAccountInput}
         onInput={onAccountInput}
         onKeyDown={onRowKeyDown}
       />
@@ -139,7 +135,6 @@
           bind:value={row.currency}
           bind:inputEl={rowFieldEls[fieldRefKey(row.uid, 'currency')]}
           items={currencyItems}
-          placeholder={defaultCcy}
           ariaLabel={t('Posting {0} currency', idx + 1)}
           inputClass="num h-[28px] !rounded-none !border-0 !bg-transparent !px-0.5 !py-0 text-center !text-caption !font-bold uppercase tracking-[0.06em] !text-ink-muted focus:!bg-slip focus:!text-ink"
           openOnFocus={false}

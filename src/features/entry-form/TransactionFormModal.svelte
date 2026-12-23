@@ -63,7 +63,6 @@
   } = $props();
 
   let nextUid = 1;
-  const defaultCcy = ledger.summary?.displayCurrency ?? 'CNY';
   const seed = untrack(() => ({
     mode,
     initial,
@@ -304,20 +303,13 @@
     }
   });
 
-  function autofillCurrencyForAccount(idx: number, accName: string, forceFromSelect: boolean) {
+  function autofillCurrencyForAccount(idx: number, accName: string) {
     const row = postings[idx];
-    if (!row) return;
+    if (!row || row.currency.trim()) return;
     const suggestion = suggestAccountCurrency(ledger.catalog.accounts, accName);
     if (!suggestion) return;
-    if (
-      forceFromSelect ||
-      suggestion.isSingleAllowed ||
-      !row.currency.trim() ||
-      row.currencyAutoFilled
-    ) {
-      row.currency = suggestion.currency;
-      row.currencyAutoFilled = true;
-    }
+    row.currency = suggestion.currency;
+    row.currencyAutoFilled = true;
   }
 
   function focusTextInput(
@@ -986,7 +978,6 @@
                 {hasOwnerColumn}
                 {knownOwners}
                 {ownerEmojis}
-                {defaultCcy}
                 {mod}
                 expressionPreview={balanceAnalysis.expressionPreviews.get(row.uid)}
                 accountItems={catalogItems.accounts}
@@ -997,8 +988,7 @@
                 {fieldRefKey}
                 onFocusIn={() => (activeRowIdx = idx)}
                 onRowKeyDown={(e) => handlePostingRowKeyDown(idx, e)}
-                onAccountSelected={(val) => autofillCurrencyForAccount(idx, val, true)}
-                onAccountInput={(val) => autofillCurrencyForAccount(idx, val, false)}
+                onAccountInput={(val) => autofillCurrencyForAccount(idx, val)}
                 onAmountKeyDown={(e) => handleAmountKeyDown(idx, e)}
                 onAutoBalance={() => void autoBalanceRow(idx)}
                 onDuplicate={() => void duplicateRow(idx)}

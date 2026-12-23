@@ -333,6 +333,34 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     expect(editTarget.textContent).toContain(`id ${firstTx.id}`);
   });
 
+  test('editing an account only suggests a currency for an empty posting currency', async () => {
+    await ledger.init();
+    const target = mountTarget();
+    const initial = structuredClone(await firstRegisterTransaction());
+    initial.postings[0]!.currency = 'JPY';
+    mountedApps.push(mount(TransactionFormModal, { target, props: { mode: 'edit', initial } }));
+    flushSync();
+    const account = target.querySelector<HTMLInputElement>(
+      'input[placeholder*="Assets:Bank:CMB"]',
+    )!;
+    const currency = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Posting 1 currency"]',
+    )!;
+    searchFilter(account, 'Assets:Bank:USD');
+    expect(currency.value).toBe('JPY');
+    searchFilter(account, 'CMB');
+    pressFilterKey(account, 'Enter');
+    expect(account.value).toBe('Assets:Bank:CMB');
+    expect(currency.value).toBe('JPY');
+
+    searchFilter(currency, '');
+    expect(currency.placeholder).toBe('');
+    searchFilter(account, 'Assets:Bank:USD');
+    expect(currency.value).toBe('USD');
+    searchFilter(account, 'Assets:Bank:CMB');
+    expect(currency.value).toBe('USD');
+  });
+
   test('P1.2: pressing "=" on 2nd amount with -100 USD & 720.50 CNY preserves both amounts & switches to Exchange', async () => {
     await ledger.init();
     const target = mountTarget();
@@ -345,7 +373,11 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
 
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
-    const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
+    const ccyInputs = [
+      ...target.querySelectorAll<HTMLInputElement>(
+        'input[aria-label^="Posting "][aria-label$=" currency"]',
+      ),
+    ];
     expect(amt1).toBeTruthy();
     expect(amt2).toBeTruthy();
     expect(ccyInputs.length).toBeGreaterThanOrEqual(2);
@@ -509,7 +541,11 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     const accInputs = [
       ...target.querySelectorAll<HTMLInputElement>('input[placeholder*="Assets:Bank:CMB"]'),
     ];
-    const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
+    const ccyInputs = [
+      ...target.querySelectorAll<HTMLInputElement>(
+        'input[aria-label^="Posting "][aria-label$=" currency"]',
+      ),
+    ];
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
     const memoEl = target.querySelector<HTMLInputElement>('#tx-memo')!;
@@ -1382,7 +1418,11 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     ];
     const amt1 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 1 amount"]')!;
     const amt2 = target.querySelector<HTMLInputElement>('input[aria-label="Posting 2 amount"]')!;
-    const ccyInputs = [...target.querySelectorAll<HTMLInputElement>('input[placeholder="CNY"]')];
+    const ccyInputs = [
+      ...target.querySelectorAll<HTMLInputElement>(
+        'input[aria-label^="Posting "][aria-label$=" currency"]',
+      ),
+    ];
     const payeeInputs = [
       ...target.querySelectorAll<HTMLInputElement>('input[placeholder="Payee"]'),
     ];
