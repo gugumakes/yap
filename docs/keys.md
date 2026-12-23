@@ -24,6 +24,7 @@ For a sequence such as `g t`, tap the two keys in order. Click outside text fiel
 | `←` / `→` | Previous / next day in Transactions |
 | `a` | New transaction on the selected date |
 | `e` / `d` | Edit / duplicate the selected transaction |
+| `c` | Mark the selected pending transaction as cleared |
 | `r` | Open posting actions |
 | `Mod Enter` | Save transaction |
 | `Mod Shift Enter` | Save and start another |
