@@ -19,9 +19,6 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 - **Git backups.** Save local commits or sync with your own private remote. See [Backup and sync](https://yap.gugumakes.com/workspace.html).
 - **Local storage.** Read, edit, and search your ledger offline. Open a monthly journal in a text editor or copy the workspace folder to back it up. An optional exchange-rate update sends the display currency code to a quote service. Transaction details stay local.
 
-## Budget upgrades
-
-Back up the whole workspace before upgrading. YAP rejects the old `rollover` field and has no automatic budget migration. Automatic funding is off for existing envelopes without `auto_allocate_rules`. Keep settlement files with the ledger to preserve splits and refund history. To downgrade, save a copy of the current workspace and restore the complete pre-upgrade backup.
 
 ## Running from source
 
