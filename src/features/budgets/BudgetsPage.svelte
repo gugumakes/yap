@@ -98,14 +98,13 @@
   });
 
   onMount(() => {
-    ledger.openBudgetEnvelope = ledger.budgetEnvelopeToOpen;
-    ledger.budgetEnvelopeToOpen = null;
     if (ledger.budgetOverview === null && !ledger.budgetLoading) {
       void ledger.refreshBudgetOverview();
     }
   });
 
   onDestroy(() => {
+    ledger.openBudgetEnvelope = null;
     ledger.budgetModalOpen = false;
   });
 

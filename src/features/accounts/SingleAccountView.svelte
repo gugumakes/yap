@@ -181,7 +181,7 @@
   });
 
   // Keep selected row scrolled into view on J/K navigation and filter resets
-  let lastScrolledNavSeq = 0;
+  let lastScrolledNavSeq = ledger.selectionNavSeq;
   $effect(() => {
     const navSeq = ledger.selectionNavSeq;
     if (navSeq === lastScrolledNavSeq) return;

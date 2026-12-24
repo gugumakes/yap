@@ -161,7 +161,7 @@ export class LedgerStore {
   budgetAsOfDate = $state<IsoDate>(todayIso());
   selectedBudgetProject = $state<string | null>(null);
   selectedBudgetCurrency = $state<string | null>(null);
-  budgetEnvelopeToOpen = $state<EntityId | null>(null);
+  openBudgetEnvelope = $state<EntityId | null>(null);
   budgetProjectModalSignal = $state<number>(0);
   budgetModalOpen = $state<boolean>(false);
   readonly ownerMode = $derived(this.summary?.ownerMode ?? false);
@@ -243,7 +243,6 @@ export class LedgerStore {
   accountTreeSearch = $state('');
   dayRowLimits = $state.raw<Record<string, number>>({});
   expandedTxIds = $state.raw<ReadonlySet<number>>(new Set());
-  openBudgetEnvelope = $state<EntityId | null>(null);
   sortDirection = $state<'desc' | 'asc'>('desc');
 
   registerFinalBalance = $state.raw<CurrencyAmount[] | undefined>();
@@ -1717,6 +1716,10 @@ export class LedgerStore {
   private returning = $state.raw<ReturnType<LedgerStore['navigationState']> | null>(null);
   readonly restoring = $derived(this.returning !== null);
 
+  restoredScrollTop(key: string) {
+    return this.returning?.scroll.get(key)?.[1] ?? 0;
+  }
+
   private navigationState() {
     return {
       page: this.activePage,
@@ -1763,8 +1766,12 @@ export class LedgerStore {
       this.asOfDate === target.asOfDate &&
       this.summary?.snapshotVersion === target.version;
     this.returning = target;
-    if (!sameQuery || (target.register && target.register.sortDirection !== this.sortDirection)) {
-      // Cancel outstanding reads before exposing a different filter or sort.
+    const registerChanged =
+      target.register &&
+      (target.register.sortDirection !== this.sortDirection ||
+        target.register.registerPage !== this.registerPage);
+    if (!sameQuery || registerChanged) {
+      // Cancel outstanding reads before exposing a different filter, sort or page.
       this.markFlatRegisterStaleAndRelease();
       this.archiveIndexGen++;
       this.archiveIndexStale = true;
@@ -1779,10 +1786,15 @@ export class LedgerStore {
       this.analyticsTab = target.tab;
       this.analyticsActivityYear = target.activityYear;
     }
-    if (target.page === 'budgets') this.budgetEnvelopeToOpen = target.envelope;
+    if (target.page === 'budgets') this.openBudgetEnvelope = target.envelope;
     if (target.register) {
       Object.assign(this, target.register);
-      if (target.register.openArchiveMonth) this.archiveIndexStale = true;
+      if (this.registerViewPref === 'days') {
+        this.manualBooksOverride = false;
+        if (this.openArchiveMonth) this.closeArchiveMonth();
+      } else if (this.openArchiveMonth) {
+        this.archiveIndexStale = true;
+      }
     }
 
     try {
@@ -1792,7 +1804,9 @@ export class LedgerStore {
         this.activePage = target.page;
         await Promise.all([
           this.refreshFilteredViews(t('Failed to refresh view'), true),
-          target.page === 'budgets' && this.budgetSnapshotStale && this.refreshBudgetOverview(),
+          target.page === 'budgets' &&
+            (this.budgetOverview === null || this.budgetSnapshotStale) &&
+            this.refreshBudgetOverview(),
         ]);
       }
       await tick();
@@ -3754,7 +3768,7 @@ export class LedgerStore {
     await this.setBudgetAsOfDate(date);
     this.selectedBudgetProject = env.project;
     this.selectedBudgetCurrency = env.currency;
-    this.budgetEnvelopeToOpen = env.id;
+    this.openBudgetEnvelope = env.id;
     await this.navigate('budgets');
   }
 

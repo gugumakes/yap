@@ -33,6 +33,25 @@ try {
     );
     assert.equal(await filter.inputValue(), '');
     assert.equal(await selected.getAttribute('data-row-index'), originalRow);
+
+    // Returning to an already loaded register must not replay the last j/k scroll.
+    const account = page.getByRole('combobox', { name: 'Filter by Account' });
+    await account.fill('Assets:Bank:CMB');
+    await account.press('Enter');
+    const statement = page.getByRole('button', { name: 'Statement view' });
+    await statement.focus();
+    await page.keyboard.press('j');
+    await scroller.locator('[aria-selected="true"][data-row-index="1"]').waitFor();
+    const offset = await scroller.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+      return el.scrollLeft;
+    });
+    assert.ok(offset > 0);
+    await statement.click();
+    await page.getByTestId('single-account-view').waitFor();
+    await page.keyboard.press('Control+ArrowLeft');
+    await scroller.waitFor();
+    assert.equal(await scroller.evaluate((el) => el.scrollLeft), offset);
   } finally {
     await server.close();
   }

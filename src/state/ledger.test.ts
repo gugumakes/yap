@@ -76,6 +76,53 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     store.destroy();
   });
 
+  test('back from a statement reloads the previous page only when the page changed', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    await store.setRegisterViewPref('days');
+    const query = api.queryRegister.bind(api);
+    const offsets: number[] = [];
+    api.queryRegister = async (req) => {
+      offsets.push(req.offset);
+      const page = await query({ ...req, offset: 0 });
+      return { ...page, offset: req.offset, totalCount: 1200 };
+    };
+    const accountPrefix = 'Assets:Bank:CMB';
+    await store.drillToTransactions({ ...EMPTY_REGISTER_FILTER, accountPrefix });
+    const selected = store.getSelectedRow();
+    expect(selected).toBeTruthy();
+    await store.openAccountView(accountPrefix);
+    await store.goBack();
+    expect(offsets).toEqual([0]);
+
+    await store.openAccountView(accountPrefix);
+    await store.setRegisterPage(1);
+    expect(store.registerRows.has(0)).toBe(false);
+    await store.goBack();
+    expect(offsets).toEqual([0, 1000, 0]);
+    expect(store.registerPage).toBe(0);
+    expect(store.getSelectedRow()).toEqual(selected);
+    store.destroy();
+  });
+
+  test('back after switching to days does not revive a previously open month', async () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    await store.init();
+    await store.drillToTransactions({ ...EMPTY_REGISTER_FILTER, dateTo: '2026-11-30' });
+    await store.overrideAutoFlattenToBooks();
+    await store.openArchiveMonthBook('2026-11');
+    await store.setFilter({ payee: 'ChinaAMC' });
+    await store.setRegisterViewPref('days');
+    await store.goBack();
+    expect(store.filter.payee).toBeNull();
+    expect(store.effectiveRegisterViewMode).toBe('days');
+    expect(store.openArchiveMonth).toBeNull();
+    expect(store.manualBooksOverride).toBe(false);
+    expect(store.getSelectedRow()).toBeTruthy();
+    store.destroy();
+  });
+
   test('back restores the open book, selection and the original cutoff before a future drill', async () => {
     const store = new LedgerStore(new DemoLedgerBackend());
     await store.init();
@@ -123,6 +170,30 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     expect(store.budgetOverview).not.toBeNull();
     await store.navigate('budgets');
     expect(calls).toBe(1);
+  });
+
+  test('back waits for the missing budget overview after a filter change', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    const wait = deferred<void>();
+    const getOverview = api.getBudgetOverview.bind(api);
+    api.getBudgetOverview = async (params) => {
+      await wait.promise;
+      return getOverview(params);
+    };
+    const initial = store.navigate('budgets');
+    api.getBudgetOverview = getOverview;
+    await store.drillToTransactions({ payee: 'ChinaAMC' });
+    expect(store.budgetOverview).toBeNull();
+    const back = store.goBack();
+    expect(store.restoring).toBe(true);
+    await back;
+    expect(store.budgetOverview).not.toBeNull();
+    expect(store.restoring).toBe(false);
+    wait.resolve();
+    await initial;
+    store.destroy();
   });
 
   test('clearing a pending row persists the change and supports undo', async () => {

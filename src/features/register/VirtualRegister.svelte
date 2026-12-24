@@ -489,7 +489,7 @@
   });
 
   // Scroll an opened month book smoothly into view when user clicks its spine
-  let lastOpenedBookSeq = 0;
+  let lastOpenedBookSeq = ledger.archiveMonthOpenSeq;
   $effect(() => {
     const openSeq = ledger.archiveMonthOpenSeq;
     const openYm = ledger.openArchiveMonth;
@@ -645,7 +645,7 @@
   });
 
   // Keep selected slip/assertion scrolled into view horizontally AND vertically on keyboard navigation
-  let lastScrolledNavSeq = 0;
+  let lastScrolledNavSeq = ledger.selectionNavSeq;
   $effect(() => {
     const navSeq = ledger.selectionNavSeq;
     if (navSeq === lastScrolledNavSeq) return;
@@ -958,7 +958,7 @@
         </div>
       {:else}
         <div
-          class="relative h-full"
+          class="relative h-full transition-none"
           style="width: {Math.max(0, totalSize - DAY_COLUMN_GAP_PX)}px;"
           role="listbox"
           aria-label={t('Transaction Register')}

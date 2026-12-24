@@ -107,6 +107,9 @@
   let projection = $state.raw<Movement[]>([]);
   const busy = $derived(loadingActivity || loadingProjection);
   const error = $derived(activityError || projectionError);
+  // Loading placeholders can clamp the initial scroll until the full list is rendered.
+  let viewport: HTMLDivElement;
+  let pendingTop = ledger.restoredScrollTop('detail');
   let draft = $state<Movement | null>(null);
   let invalid = $state('');
   if (!ledger.restoring) {
@@ -208,6 +211,11 @@
     return () => {
       current = false;
     };
+  });
+  $effect(() => {
+    if (!pendingTop || busy) return;
+    viewport.scrollTop = pendingTop;
+    pendingTop = 0;
   });
   const allEvents = $derived(
     [...activity, ...projection, ...(included ? estimates : [])].sort(byDate),
@@ -416,7 +424,7 @@
         >{/if}
     </div>
   </header>
-  <div class="scroll" data-back-scroll="detail">
+  <div class="scroll" data-back-scroll="detail" bind:this={viewport}>
     {#if beforeBudget && !total}
       <p class="before-start">
         {t('Budget tracking begins {0}.', stamp(overview.budgetStartDate!, true))}
