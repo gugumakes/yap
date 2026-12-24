@@ -3,6 +3,7 @@ import type {
   BudgetEnvelopeEvaluationDto,
   BudgetOverviewDto,
   LedgerApi,
+  OverviewDto,
   ResolutionItem,
   ResolutionPart,
 } from '../../api/types';
@@ -17,6 +18,7 @@ import {
   isNegativeWire,
   isZeroWire,
   defaultDisplayDecimals,
+  divRoundHalfToEven,
   pow10,
   isWithinI128,
   computeReadOnlyRatio,
@@ -49,6 +51,61 @@ export function setShare(p: ResolutionPart, amount: string | null) {
 
 export function positiveAmount(value: string | null) {
   return (parseExactDecimal(value ?? '')?.mantissa ?? 0n) > 0n;
+}
+
+export function setPaymentTotal(p: ResolutionPart, value: string) {
+  p.targetAmount = value.trim() || null;
+  p.valueSource = p.targetAmount ? 'manual' : 'pending';
+}
+
+// Both quotes are expressed in the workspace display currency. Keep the ratio
+// exact until rounding the suggested total to the envelope currency's precision.
+export function convertedTotal(amount: string, fromRate: string, toRate: string, currency: string) {
+  const paid = parseExactDecimal(amount);
+  const from = parseExactDecimal(fromRate);
+  const to = parseExactDecimal(toRate);
+  if (!paid || !from || !to || paid.mantissa <= 0n || from.mantissa <= 0n || to.mantissa <= 0n)
+    return null;
+  const scale = defaultDisplayDecimals(currency);
+  const mantissa = divRoundHalfToEven(
+    paid.mantissa * from.mantissa * pow10(to.scale + scale),
+    to.mantissa * pow10(paid.scale + from.scale),
+  );
+  return mantissa > 0n && isWithinI128(mantissa) ? formatExactDecimal({ mantissa, scale }) : null;
+}
+
+export async function paymentRates(
+  api: Pick<LedgerApi, 'getFxHistory'>,
+  overview: Pick<OverviewDto, 'asOfDate' | 'displayCurrency' | 'fxQuotes'> | null,
+  from: string,
+  to: string,
+  today: string,
+) {
+  async function quote(currency: string) {
+    if (currency === overview?.displayCurrency)
+      return { rate: '1', quoteDate: today, isStale: false };
+    // A filtered dashboard may show a historical date. Read today's local
+    // history in that case, or for currencies used only by an envelope.
+    const cached =
+      overview?.asOfDate === today && overview.fxQuotes.find((q) => q.currency === currency);
+    if (cached) return cached;
+    const history = await api.getFxHistory({ currency, asOfDate: today, rangeMonths: 1 });
+    if (currency === history.displayCurrency)
+      return { rate: '1', quoteDate: today, isStale: false };
+    return {
+      rate: history.latestRate,
+      quoteDate: history.latestDate,
+      isStale: history.points.at(-1)?.isStale ?? false,
+    };
+  }
+  const [a, b] = await Promise.all([quote(from), quote(to)]);
+  if (!a.rate || !b.rate || !a.quoteDate || !b.quoteDate) return null;
+  return {
+    fromRate: a.rate,
+    toRate: b.rate,
+    date: a.quoteDate < b.quoteDate ? a.quoteDate : b.quoteDate,
+    stale: a.isStale || b.isStale,
+  };
 }
 
 export function exchangeRate(p: ResolutionPart) {

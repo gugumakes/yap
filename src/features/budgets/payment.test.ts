@@ -1,7 +1,14 @@
 import { expect, test } from 'bun:test';
 import type { TransactionDto } from '../../api/types';
 import { resolveItems } from '../../lib/ledger/budgetSettlement';
-import { isReceiptSplit, proportionalShares, exchangeRate } from './payment';
+import { DemoLedgerBackend } from '../../api/mockBackend';
+import {
+  isReceiptSplit,
+  proportionalShares,
+  exchangeRate,
+  convertedTotal,
+  paymentRates,
+} from './payment';
 
 function receipt(costs: string[], paid = '42', currency = 'AUD') {
   const tx: TransactionDto = {
@@ -93,4 +100,31 @@ test('the rate follows the entered total without changing the amount', () => {
   expect(part.targetAmount).toBe('12.01');
   part.targetAmount = '-12.01';
   expect(exchangeRate(part)).toBeNull();
+});
+
+test('payment estimates round once in the envelope currency, including inverse and cross rates', () => {
+  expect(convertedTotal('100.00', '1', '4.7300', 'AUD')).toBe('21.14');
+  expect(convertedTotal('40', '7.245', '1', 'CNY')).toBe('289.80');
+  expect(convertedTotal('100', '7.245', '4.73', 'AUD')).toBe('153.17');
+  expect(convertedTotal('1', '102.50', '1', 'JPY')).toBe('102');
+  expect(convertedTotal('9007199254740993.01', '1', '1', 'CNY')).toBe('9007199254740993.01');
+  for (const invalid of ['0', '-1', '', 'invalid']) {
+    expect(convertedTotal('1', invalid, '1', 'CNY')).toBeNull();
+    expect(convertedTotal('1', '1', invalid, 'CNY')).toBeNull();
+  }
+  expect(convertedTotal('0.01', '0.01', '1', 'JPY')).toBeNull();
+  expect(convertedTotal('10000000000000000000000000000000000000', '10', '1', 'AUD')).toBeNull();
+});
+
+test('payment rates use current local quotes even with a historical dashboard and flag stale legs', async () => {
+  const api = new DemoLedgerBackend();
+  const historical = await api.getOverview({ asOfDate: '2026-10-01' });
+  const today = '2026-11-30';
+  expect(await paymentRates(api, historical, 'USD', 'EUR', today)).toEqual({
+    fromRate: '7.2450',
+    toRate: '7.6820',
+    date: '2026-11-05',
+    stale: true,
+  });
+  expect(await paymentRates(api, historical, 'CNY', 'XYZ', today)).toBeNull();
 });

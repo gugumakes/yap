@@ -20,7 +20,7 @@ Manual adjustments apply after automatic funding. Switching to **Total** removes
 Suppose a 10 USD meal came from a USD account and the CNY envelope has 100 reserved.
 
 1. Record the meal in USD, then find it in **Budgets → Payments**. Check whether it was already settled.
-2. For a payment needing valuation, choose the food envelope and enter the equivalent cost in the requested currency. At 7.20 CNY per USD the value is 72 CNY. Use the actual cost from your statement when available.
+2. If the payment needs a value, choose the Food envelope and select **Use current rate** under **Total**. This uses the latest rate saved in your ledger as of today. At 7.20 CNY per USD the total is 72 CNY. Check the quote date and enter the actual cost from your statement when available.
 3. For a shared purchase, use **Split payment** and add portions. Check that the shares cover the payment and that each envelope shows the correct currency.
 4. Review the preview before confirming. If the entire 72 comes from Food, the remaining reserve should be 28 CNY. The original cash outflow is still 10 USD.
 
