@@ -3,7 +3,8 @@
   import type { BudgetOverviewDto, ResolutionItem, ResolutionPart } from '../../api/types';
   import { isNegativeWire, isZeroWire } from '../../lib/decimal';
   import { pricePart, excludedPart } from '../../lib/ledger/budgetSettlement';
-  import { exchangeRate, remainder, chooseEnvelope } from './payment';
+  import { exchangeRate, remainder, chooseEnvelope, setPaymentTotal } from './payment';
+  import PaymentRateFill from './PaymentRateFill.svelte';
   import { fmt } from './budgetSeries';
   let {
     item,
@@ -198,23 +199,23 @@
         {/if}
         {#if p.targetCurrency && (refund || (p.targetCurrency !== p.paidCurrency && p.targetCurrency !== p.expenseCurrency))}
           {@const rate = exchangeRate(p)}
-          <label class="total"
-            >{t('Total ({0})', p.targetCurrency)}
-            <input
-              class="num font-bold"
-              data-testid="settlement-target-amount"
-              inputmode="decimal"
-              placeholder="—"
-              value={p.targetAmount ?? ''}
-              oninput={(e) => {
-                p.targetAmount = e.currentTarget.value.trim() || null;
-                p.valueSource = p.targetAmount ? 'manual' : 'pending';
-              }}
-            />
+          <div class="total">
+            <label
+              >{t('Total ({0})', p.targetCurrency)}
+              <input
+                class="num font-bold"
+                data-testid="settlement-target-amount"
+                inputmode="decimal"
+                placeholder="—"
+                value={p.targetAmount ?? ''}
+                oninput={(e) => setPaymentTotal(p, e.currentTarget.value)}
+              />
+            </label>
+            {#if !refund}<PaymentRateFill part={p} />{/if}
             {#if rate && !refund}<output class="num mt-1 block text-right text-note text-ink-muted"
                 >1 {p.paidCurrency} = {rate} {p.targetCurrency}</output
               >{/if}
-          </label>
+          </div>
         {:else if p.targetCurrency && p.targetAmount && (parts.length === 1 || p.targetCurrency !== p.expenseCurrency)}
           <div class="total text-ink-muted">
             {t('Amount ({0})', p.targetCurrency)}<strong class="num mt-1 block py-2 text-ink"

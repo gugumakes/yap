@@ -552,6 +552,8 @@
   "Envelope": "信封",
   "Unbudgeted": "预算外",
   "Total ({0})": "合计（{0}）",
+  "Use current rate": "按当前汇率填充",
+  "No estimate available. Enter the total manually.": "暂无可用估值，请手动填写合计。",
   "Amount ({0})": "金额（{0}）",
   "+ Add portion": "+ 添加分摊",
   "Payment breakdown": "付款明细",

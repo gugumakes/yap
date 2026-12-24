@@ -3,7 +3,14 @@
   import type { BudgetOverviewDto, ResolutionItem, ResolutionPart } from '../../api/types';
   import { sumWireDecimals, subWireDecimals } from '../../lib/decimal';
   import { fmt } from './budgetSeries';
-  import { proportionalShares, setShare, chooseEnvelope, exchangeRate } from './payment';
+  import {
+    proportionalShares,
+    setShare,
+    chooseEnvelope,
+    exchangeRate,
+    setPaymentTotal,
+  } from './payment';
+  import PaymentRateFill from './PaymentRateFill.svelte';
   let {
     item,
     overview,
@@ -88,10 +95,11 @@
       {#if p.targetCurrency && p.targetCurrency !== source.currency && p.targetCurrency !== p.expenseCurrency}
         {@const rate = exchangeRate(p)}
         <tr class="text-note text-ink-muted">
-          <td colspan="2"
-            >{#if rate}1 {source.currency} = {rate} {p.targetCurrency} ·
-            {/if}{t('Total ({0})', p.targetCurrency)}</td
-          >
+          <td colspan="2">
+            {#if rate}1 {source.currency} = {rate} {p.targetCurrency} ·
+            {/if}{t('Total ({0})', p.targetCurrency)}
+            {#if editing}<PaymentRateFill part={p} />{/if}
+          </td>
           <td>
             {#if editing}
               <input
@@ -100,10 +108,7 @@
                 inputmode="decimal"
                 placeholder="—"
                 value={p.targetAmount ?? ''}
-                oninput={(e) => {
-                  p.targetAmount = e.currentTarget.value.trim() || null;
-                  p.valueSource = p.targetAmount ? 'manual' : 'pending';
-                }}
+                oninput={(e) => setPaymentTotal(p, e.currentTarget.value)}
               />
             {:else}{p.targetAmount ? fmt(p.targetAmount, p.targetCurrency) : '—'}{/if}
           </td>

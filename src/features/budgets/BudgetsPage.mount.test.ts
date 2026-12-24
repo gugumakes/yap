@@ -8,6 +8,7 @@ import type {
   LedgerApi,
 } from '../../api/types';
 import App from '../../App.svelte';
+import { todayIso } from '../../lib/date';
 import { addWireDecimals, isZeroWire, negWireDecimal, subWireDecimals } from '../../lib/decimal';
 import { LedgerStore, ledger } from '../../state/ledger.svelte';
 import BudgetsPage from './BudgetsPage.svelte';
@@ -1713,6 +1714,21 @@ test('pricing a foreign payment settles it in a single confirmation', async () =
   expect(amount.value).toBe('');
   const review = document.querySelector<HTMLButtonElement>('[data-testid="settlement-review"]')!;
   expect(review.disabled).toBe(true);
+  const quote = { currency: 'USD', rate: '7.2450', quoteDate: todayIso(), isStale: false };
+  ledger.overview = { ...ledger.overview!, asOfDate: todayIso(), fxQuotes: [quote] };
+  await flushAsync();
+  const fill = document.querySelector<HTMLButtonElement>('[data-testid="settlement-fill-rate"]')!;
+  expect(fill.textContent?.replace(/\s+/g, ' ')).toContain('289.80 CNY');
+  expect(amount.value).toBe('');
+  fill.click();
+  flushSync();
+  expect(amount.value).toBe('289.80');
+  expect(review.disabled).toBe(false);
+  expect(document.querySelector('[data-testid="settlement-confirm"]')).toBeNull();
+  ledger.overview = { ...ledger.overview, fxQuotes: [{ ...quote, rate: null, quoteDate: null }] };
+  await flushAsync();
+  expect(document.querySelector('[data-testid="settlement-fill-rate"]')).toBeNull();
+  expect(amount.value).toBe('289.80');
   amount.value = '280';
   amount.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
