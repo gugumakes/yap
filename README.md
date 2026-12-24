@@ -64,11 +64,6 @@ On macOS, run `cargo tauri build` and open `target/release/bundle/macos/YAP.app`
 ![transaction-list](assets/screenshot-create.png)
 ![transaction-dashboard](assets/screenshot-dashboard.png)
 
-## Roadmap
-
-- Additional charts for spending, account balances, and projects
-- Browse earlier ledger versions inside YAP
-
 ## License
 
 YAP’s source code is licensed under the [Apache License 2.0](LICENSE).
