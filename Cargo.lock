@@ -2203,7 +2203,7 @@ dependencies = [
 
 [[package]]
 name = "ledger-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "clap",
@@ -2217,7 +2217,7 @@ dependencies = [
 
 [[package]]
 name = "ledger-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "nucleo-matcher",
@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "ledger-workspace"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "fs2",
@@ -5746,7 +5746,7 @@ dependencies = [
 
 [[package]]
 name = "yap"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "ledger-core",
