@@ -135,6 +135,7 @@
     );
   }
   function key(e: KeyboardEvent) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const next =
       e.key === 'ArrowLeft'
         ? (reversed.find((p) => p.date < current)?.date ?? start)

@@ -150,6 +150,82 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     }
   });
 
+  test('Cmd+Left consumes one view and restores account search without intercepting editing', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.resetFilter();
+    await ledger.navigate('accounts');
+    await tick();
+    const search = () =>
+      target.querySelector<HTMLInputElement>('input[aria-label="Filter accounts"]')!;
+    searchFilter(search(), 'Bank');
+    await ledger.navigate('transactions');
+    await ledger.setRegisterViewPref('days');
+    await tick();
+    const back = (el: EventTarget) =>
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'ArrowLeft',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    expect(back(target.querySelector('[data-global-filter-search]')!)).toBe(true);
+    ledger.openCommandPalette();
+    expect(back(window)).toBe(true);
+    ledger.closeCommandPalette(false);
+    expect(ledger.activePage).toBe('transactions');
+    const goBack = spyOn(ledger, 'goBack');
+    try {
+      expect(back(window)).toBe(false);
+      await goBack.mock.results[0]!.value;
+      await tick();
+      expect(ledger.activePage).toBe('accounts');
+      expect(search().value).toBe('Bank');
+      expect(ledger.registerViewPref).toBe('days');
+      expect(back(window)).toBe(true);
+      expect(goBack).toHaveBeenCalledTimes(1);
+    } finally {
+      goBack.mockRestore();
+    }
+  });
+
+  test('Back loads the visible register once and reuses unchanged overview and tree data', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await ledger.init();
+    await ledger.setRegisterViewPref('days');
+    await ledger.drillToTransactions({ ...EMPTY_REGISTER_FILTER, dateTo: '2026-11-30' });
+    const query = spyOn(ledger.api, 'queryRegister');
+    const overview = spyOn(ledger.api, 'getOverview');
+    const tree = spyOn(ledger.api, 'getAccountTree');
+    try {
+      await ledger.navigate('dashboard');
+      await ledger.goBack();
+      await tick();
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(overview).not.toHaveBeenCalled();
+      expect(tree).not.toHaveBeenCalled();
+
+      await ledger.setFilter({ payee: 'ChinaAMC' });
+      query.mockClear();
+      overview.mockClear();
+      tree.mockClear();
+      await ledger.goBack();
+      await tick();
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(overview).toHaveBeenCalledTimes(1);
+      expect(tree).toHaveBeenCalledTimes(1);
+    } finally {
+      query.mockRestore();
+      overview.mockRestore();
+      tree.mockRestore();
+      await ledger.resetFilter();
+    }
+  });
+
   test('day-grouped card register groups by day, omits running/final balance clutter, places tags bottom-left & project bottom-right, keeps payee on posting, and renders per-posting owner emojis', async () => {
     await ledger.init();
     await ledger.setRegisterViewPref('days');

@@ -101,6 +101,10 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(target.textContent).toContain('Materials & Furnishings');
     openEnvelope(target, 2026090180000201);
 
+    const tabs = () =>
+      target.querySelectorAll<HTMLButtonElement>('[data-testid="envelope-detail"] .tabs button');
+    tabs()[2]!.click();
+    flushSync();
     // Click Activity link on Materials & Furnishings (id 2026090180000201) to drill into Transactions
     const activityBtn = target.querySelector<HTMLButtonElement>(
       '[data-testid="envelope-activity-2026090180000201"]',
@@ -112,12 +116,100 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(ledger.filter.project).toBe('Home Renovation 2026');
     expect(ledger.filter.accountPrefix).toBe('Expenses:Home:Supplies');
 
+    await ledger.goBack();
+    await flushAsync();
+    expect(tabs()[2]!.getAttribute('aria-pressed')).toBe('true');
+    expect(ledger.selectedBudgetProject).toBe('Home Renovation 2026');
+    backToEnvelopes(target);
+
     // Switch back to General via nav-budgets and scope-general
     target.querySelector<HTMLButtonElement>('[data-testid="nav-budgets"]')!.click();
     await flushAsync();
     target.querySelector<HTMLButtonElement>('[data-testid="scope-general"]')!.click();
     flushSync();
     expect(ledger.selectedBudgetProject).toBeNull();
+  });
+
+  test('same-page Back reopens the envelope after loading, while normal navigation starts at the list', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await flushAsync();
+    await ledger.navigate('budgets');
+    await ledger.setBudgetAsOfDate('2026-11-15');
+    await flushAsync();
+    const id = 2026090180000102;
+    openEnvelope(target, id);
+    await flushAsync();
+    const detail = () => target.querySelector<HTMLElement>('[data-back-scroll="detail"]');
+    detail()!.scrollTop = 420;
+    await ledger.setFilter({ payee: 'ChinaAMC' });
+    backToEnvelopes(target);
+
+    const original = ledger.api.getBudgetAllocations;
+    let release!: () => void;
+    const loading = new Promise<void>((resolve) => (release = resolve));
+    let requests = 0;
+    ledger.api.getBudgetAllocations = async (filter) => {
+      if (filter?.envelopeId === id) {
+        requests++;
+        await loading;
+      }
+      return original.call(ledger.api, filter);
+    };
+    try {
+      await ledger.goBack();
+      expect(ledger.openBudgetEnvelope).toBe(id);
+      expect(requests).toBe(1);
+      // Simulate the browser clamping scrollTop on the shorter loading placeholder.
+      detail()!.scrollTop = 0;
+      release();
+      await flushAsync();
+      expect(detail()!.scrollTop).toBe(420);
+
+      await ledger.navigate('dashboard');
+      await tick();
+      expect(ledger.openBudgetEnvelope).toBeNull();
+      await ledger.navigate('budgets');
+      await flushAsync();
+      expect(detail()).toBeNull();
+      expect(requests).toBe(1);
+    } finally {
+      release();
+      ledger.api.getBudgetAllocations = original;
+    }
+  });
+
+  test('the budget chart only consumes unmodified arrows and lets Cmd+Left go back', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await flushAsync();
+    await ledger.navigate('budgets');
+    await ledger.setBudgetAsOfDate('2026-11-15');
+    await flushAsync();
+    openEnvelope(target, 2026090180000102);
+    await flushAsync();
+    const plot = target.querySelector<HTMLElement>(
+      '[data-testid="envelope-detail"] [role="slider"]',
+    )!;
+    const left = (options: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        bubbles: true,
+        cancelable: true,
+        ...options,
+      });
+      plot.dispatchEvent(event);
+      flushSync();
+      return event.defaultPrevented;
+    };
+    const current = plot.getAttribute('aria-valuetext');
+    expect(left({})).toBe(true);
+    expect(plot.getAttribute('aria-valuetext')).not.toBe(current);
+    expect(left({ altKey: true })).toBe(false);
+    expect(ledger.activePage).toBe('budgets');
+    expect(left({ metaKey: true })).toBe(true);
+    await flushAsync();
+    expect(ledger.activePage).toBe('dashboard');
   });
 
   test('creates a Project with cap, creates an Envelope, allocates funds, and closes Project with balance sweep', async () => {

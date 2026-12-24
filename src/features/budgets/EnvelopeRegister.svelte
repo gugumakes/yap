@@ -1,6 +1,14 @@
-<script lang="ts">
-  import { t } from '../../lib/i18n/index.svelte';
+<script module lang="ts">
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+  let query = $state('');
+  let showArchived = $state(false);
+  const overrides = new SvelteMap<string | null, { section: number; folded: boolean }>();
+  const searchFolded = new SvelteSet<string | null>();
+</script>
+
+<script lang="ts">
+  import { ledger } from '../../state/ledger.svelte';
+  import { t } from '../../lib/i18n/index.svelte';
   import type { Snippet } from 'svelte';
   import type {
     BudgetEnvelopeEvaluationDto,
@@ -47,8 +55,13 @@
     onReopenProject: (project: ProjectBudgetSummaryDto) => void;
   } = $props();
 
-  let query = $state('');
-  let showArchived = $state(false);
+  // Only Back reopens the previous search and folded groups.
+  if (!ledger.restoring) {
+    query = '';
+    showArchived = false;
+    overrides.clear();
+    searchFolded.clear();
+  }
   let book: HTMLElement;
   const sections = $derived([
     t('Current'),
@@ -66,8 +79,6 @@
       return 1;
     return 0;
   }
-  const overrides = new SvelteMap<string | null, { section: number; folded: boolean }>();
-  const searchFolded = new SvelteSet<string | null>();
   const needle = $derived(query.trim().toLowerCase());
 
   const groups = $derived.by(() => {
@@ -199,6 +210,7 @@
 </div>
 
 <section
+  data-back-scroll="envelopes"
   bind:this={book}
   data-testid="envelope-table-section"
   aria-label={t('Budget envelopes')}

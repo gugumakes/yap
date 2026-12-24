@@ -1,3 +1,7 @@
+<script module lang="ts">
+  let showRawSign = $state(false);
+</script>
+
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import type { AccountRootType, AccountTreeNodeDto } from '../../api/types';
@@ -16,18 +20,7 @@
     sliceAccountTreeForOwner,
   } from './ownerTabs';
 
-  let treeSearch = $state('');
-  let lastTreeResetSeq = ledger.accountTreeFilterResetSeq;
-  let showRawSign = $state(false);
   const expandedMap = $derived(ledger.accountTreeExpanded);
-
-  $effect(() => {
-    const seq = ledger.accountTreeFilterResetSeq;
-    if (seq !== lastTreeResetSeq) {
-      lastTreeResetSeq = seq;
-      treeSearch = '';
-    }
-  });
 
   const ownerTabInfo = $derived(
     ledger.ownerMode
@@ -47,7 +40,9 @@
       : ledger.accountTree,
   );
 
-  const visibleRoots = $derived.by(() => filterAccountRootsByQuery(ownerSlicedRoots, treeSearch));
+  const visibleRoots = $derived.by(() =>
+    filterAccountRootsByQuery(ownerSlicedRoots, ledger.accountTreeSearch),
+  );
 
   const rootByType = $derived.by(() => {
     const map = new Map<AccountRootType, AccountTreeNodeDto>();
@@ -138,7 +133,7 @@
           />
           <input
             type="text"
-            bind:value={treeSearch}
+            bind:value={ledger.accountTreeSearch}
             autocapitalize="off"
             autocorrect="off"
             spellcheck="false"
@@ -147,10 +142,10 @@
             aria-label={t('Filter accounts')}
             class="h-[26px] w-full rounded-[1.5px] border border-border bg-slip py-0.5 pl-7 pr-6 text-compact text-ink placeholder:text-ink-muted/75 focus:border-accent focus:outline-none"
           />
-          {#if treeSearch}
+          {#if ledger.accountTreeSearch}
             <button
               type="button"
-              onclick={() => (treeSearch = '')}
+              onclick={() => (ledger.accountTreeSearch = '')}
               aria-label={t('Clear account filter')}
               class="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink"
             >
@@ -264,7 +259,7 @@
       </div>
     {/snippet}
 
-    <div class="min-h-0 flex-1 overflow-y-auto p-3.5">
+    <div data-back-scroll="tree" class="min-h-0 flex-1 overflow-y-auto p-3.5">
       <div
         class="mx-auto grid w-full max-w-[1320px] grid-cols-1 overflow-hidden rounded-[3px] border border-border bg-paper shadow-[0_1px_3px_rgba(28,25,22,0.08)] lg:grid-cols-2"
       >

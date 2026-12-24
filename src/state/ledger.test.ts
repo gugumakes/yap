@@ -27,6 +27,133 @@ function deferred<T>() {
 }
 
 describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1.5, P1.7)', () => {
+  test('one-step navigation shares immutable transaction ID filters', async () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    await store.init();
+    const txIds = Array.from({ length: 10000 }, (_, i) => i);
+    await store.setFilter({ txIds });
+    const before = store.filter;
+    await store.setFilter({ payee: 'ChinaAMC', txIds: null });
+    expect(before.payee).toBeNull();
+    await store.goBack();
+    expect(store.filter).toBe(before);
+    expect(store.filter.txIds).toBe(txIds);
+    store.destroy();
+  });
+
+  test('back restores the last register view even when the payee query finishes late', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    await store.setRegisterViewPref('days');
+    await store.drillToTransactions({
+      ...EMPTY_REGISTER_FILTER,
+      kind: 'standard',
+      tagScope: 'posting',
+    });
+    await store.toggleSortDirection();
+    store.selectedRowIndex = 3;
+    const row = store.getSelectedRow();
+    expect(row).toBeTruthy();
+    const filter = { ...store.filter };
+    const wait = deferred<void>();
+    const original = api.queryRegister.bind(api);
+    api.queryRegister = async (req) => {
+      if (req.filter.payee) await wait.promise;
+      return original(req);
+    };
+    const filtering = store.setFilter({ payee: 'Landlord Chen' });
+    await store.goBack();
+    wait.resolve();
+    await filtering;
+    expect(store.filter).toEqual(filter);
+    expect(store.sortDirection).toBe('asc');
+    expect(store.selectedRowIndex).toBe(3);
+    expect(store.getSelectedRow()).toEqual(row);
+    expect(store.canGoBack).toBe(false);
+    await store.goBack();
+    expect(store.activePage).toBe('transactions');
+    store.destroy();
+  });
+
+  test('back from a statement reloads the previous page only when the page changed', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    await store.setRegisterViewPref('days');
+    const query = api.queryRegister.bind(api);
+    const offsets: number[] = [];
+    api.queryRegister = async (req) => {
+      offsets.push(req.offset);
+      const page = await query({ ...req, offset: 0 });
+      return { ...page, offset: req.offset, totalCount: 1200 };
+    };
+    const accountPrefix = 'Assets:Bank:CMB';
+    await store.drillToTransactions({ ...EMPTY_REGISTER_FILTER, accountPrefix });
+    const selected = store.getSelectedRow();
+    expect(selected).toBeTruthy();
+    await store.openAccountView(accountPrefix);
+    await store.goBack();
+    expect(offsets).toEqual([0]);
+
+    await store.openAccountView(accountPrefix);
+    await store.setRegisterPage(1);
+    expect(store.registerRows.has(0)).toBe(false);
+    await store.goBack();
+    expect(offsets).toEqual([0, 1000, 0]);
+    expect(store.registerPage).toBe(0);
+    expect(store.getSelectedRow()).toEqual(selected);
+    store.destroy();
+  });
+
+  test('back after switching to days does not revive a previously open month', async () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    await store.init();
+    await store.drillToTransactions({ ...EMPTY_REGISTER_FILTER, dateTo: '2026-11-30' });
+    await store.overrideAutoFlattenToBooks();
+    await store.openArchiveMonthBook('2026-11');
+    await store.setFilter({ payee: 'ChinaAMC' });
+    await store.setRegisterViewPref('days');
+    await store.goBack();
+    expect(store.filter.payee).toBeNull();
+    expect(store.effectiveRegisterViewMode).toBe('days');
+    expect(store.openArchiveMonth).toBeNull();
+    expect(store.manualBooksOverride).toBe(false);
+    expect(store.getSelectedRow()).toBeTruthy();
+    store.destroy();
+  });
+
+  test('back restores the open book, selection and the original cutoff before a future drill', async () => {
+    const store = new LedgerStore(new DemoLedgerBackend());
+    await store.init();
+    await store.setRegisterViewPref('books');
+    await store.drillToTransactions({ ...EMPTY_REGISTER_FILTER, dateTo: '2026-11-30' });
+    await store.overrideAutoFlattenToBooks();
+    await store.openArchiveMonthBook('2026-11');
+    store.archiveMonthSelectedIndex = 2;
+    const selected = store.getSelectedRow();
+    expect(selected).toBeTruthy();
+    await store.openAccountView('Assets:Bank:CMB');
+    await store.goBack();
+    expect(store.activePage).toBe('transactions');
+    expect(store.openArchiveMonth).toBe('2026-11');
+    expect(store.manualBooksOverride).toBe(true);
+    expect(store.archiveMonthSelectedIndex).toBe(2);
+    expect(store.getSelectedRow()).toEqual(selected);
+
+    await store.setAsOfDate('2026-10-01');
+    await store.openAnalytics('activity');
+    const filter = { ...store.filter };
+    await store.drillToFutureMonth('2027-01');
+    await store.goBack();
+    expect(store.activePage).toBe('analytics');
+    expect(store.analyticsTab).toBe('activity');
+    expect(store.asOfDate).toBe('2026-10-01');
+    expect(store.filter).toEqual(filter);
+    expect(store.canGoBack).toBe(false);
+    store.destroy();
+  });
+
   test('budget navigation starts the overview before the mount fallback can request it', async () => {
     const api = new DemoLedgerBackend();
     const store = new LedgerStore(api);
@@ -43,6 +170,30 @@ describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1
     expect(store.budgetOverview).not.toBeNull();
     await store.navigate('budgets');
     expect(calls).toBe(1);
+  });
+
+  test('back waits for the missing budget overview after a filter change', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    await store.init();
+    const wait = deferred<void>();
+    const getOverview = api.getBudgetOverview.bind(api);
+    api.getBudgetOverview = async (params) => {
+      await wait.promise;
+      return getOverview(params);
+    };
+    const initial = store.navigate('budgets');
+    api.getBudgetOverview = getOverview;
+    await store.drillToTransactions({ payee: 'ChinaAMC' });
+    expect(store.budgetOverview).toBeNull();
+    const back = store.goBack();
+    expect(store.restoring).toBe(true);
+    await back;
+    expect(store.budgetOverview).not.toBeNull();
+    expect(store.restoring).toBe(false);
+    wait.resolve();
+    await initial;
+    store.destroy();
   });
 
   test('clearing a pending row persists the change and supports undo', async () => {

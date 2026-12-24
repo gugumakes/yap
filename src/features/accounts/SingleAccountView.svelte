@@ -1,3 +1,10 @@
+<script module lang="ts">
+  let showRawSign = $state(false);
+  let showAutoTrading = $state(false);
+  let showChart = $state(true);
+  let flowCumMode = $state<'period' | 'all'>('period');
+</script>
+
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
@@ -42,24 +49,26 @@
   import AccountKpiStrip from './AccountKpiStrip.svelte';
   import BalancedJournalDrawer from './BalancedJournalDrawer.svelte';
 
-  let showRawSign = $state(false);
-  let showAutoTrading = $state(false);
-  let showChart = $state(true);
-  let flowCumMode = $state<'period' | 'all'>('period');
-  let expandedTxIds = $state<Set<number>>(new Set());
   let scrollEl = $state<HTMLDivElement | null>(null);
   let virtualItems = $state.raw<VirtualItem[]>([]);
   let totalSize = $state<number>(0);
+
+  function selectRowIndex(event: MouseEvent, idx: number) {
+    if (event.target instanceof Element && event.target.closest('button, a')) return;
+    ledger.selectedRowIndex = idx;
+  }
 
   const accountName = $derived(ledger.filter.accountPrefix ?? '');
   let lastAccountName = '';
   $effect(() => {
     if (accountName !== lastAccountName) {
       lastAccountName = accountName;
-      expandedTxIds = new Set();
+      if (ledger.restoring) return;
+      ledger.expandedTxIds = new Set();
       scrollEl?.scrollTo({ top: 0 });
     }
   });
+
   const accountNode = $derived<AccountTreeNodeDto | null>(
     accountName ? findAccountTreeNode(ledger.accountTree, accountName) : null,
   );
@@ -138,7 +147,7 @@
     const count = pageItemCount;
     const start = ledger.registerPageStart;
     const el = scrollEl;
-    const expandedCount = expandedTxIds.size;
+    const expandedCount = ledger.expandedTxIds.size;
     const _v = ledger.registerLoadedVersion;
     void _v;
     void expandedCount;
@@ -153,7 +162,7 @@
           if (
             row?.kind === 'transaction' &&
             row.transaction &&
-            expandedTxIds.has(row.transaction.id)
+            ledger.expandedTxIds.has(row.transaction.id)
           ) {
             return 172;
           }
@@ -172,7 +181,7 @@
   });
 
   // Keep selected row scrolled into view on J/K navigation and filter resets
-  let lastScrolledNavSeq = 0;
+  let lastScrolledNavSeq = ledger.selectionNavSeq;
   $effect(() => {
     const navSeq = ledger.selectionNavSeq;
     if (navSeq === lastScrolledNavSeq) return;
@@ -273,10 +282,10 @@
   });
 
   function toggleExpanded(txId: number) {
-    const next = new Set(expandedTxIds);
+    const next = new Set(ledger.expandedTxIds);
     if (next.has(txId)) next.delete(txId);
     else next.add(txId);
-    expandedTxIds = next;
+    ledger.expandedTxIds = next;
   }
 
   function getFlowCounterpartyAccounts(analyzed: AnalyzedAccountTx): string[] {
@@ -467,7 +476,7 @@
   </div>
 
   <!-- Statement Ledger Table -->
-  <div bind:this={scrollEl} class="min-h-0 flex-1 overflow-auto">
+  <div data-back-scroll="statement" bind:this={scrollEl} class="min-h-0 flex-1 overflow-auto">
     {#if ledger.loading}
       <div class="space-y-2 p-4">
         {#each [0, 1, 2, 3, 4] as i (i)}
@@ -555,7 +564,7 @@
               )}
               <tr
                 data-statement-row="balance"
-                onmousedown={() => (ledger.selectedRowIndex = item.rowIndex)}
+                onmousedown={(event) => selectRowIndex(event, item.rowIndex)}
                 class="group {bal.passed
                   ? 'bg-positive-soft/60 hover:bg-positive-soft'
                   : 'bg-negative-soft/65 hover:bg-negative-soft'} {isSelected
@@ -637,7 +646,7 @@
                 analyzed.topology === 'pool-m-n' ||
                 analyzed.topology === 'fx-exchange' ||
                 analyzed.selfPostings.length > 1}
-              {@const isExpanded = expandedTxIds.has(tx.id)}
+              {@const isExpanded = ledger.expandedTxIds.has(tx.id)}
               {@const runningList = computeRowDisplayRunningBalance(
                 item.row.runningBalance,
                 openingMap,
@@ -649,7 +658,7 @@
               <tr
                 data-statement-row="transaction"
                 data-topology={analyzed.topology}
-                onmousedown={() => (ledger.selectedRowIndex = item.rowIndex)}
+                onmousedown={(event) => selectRowIndex(event, item.rowIndex)}
                 onclick={() => {
                   if (isExpandable) toggleExpanded(tx.id);
                 }}

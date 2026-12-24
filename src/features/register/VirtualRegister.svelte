@@ -1,3 +1,7 @@
+<script module lang="ts">
+  let showAutoTrading = $state<boolean>(false);
+</script>
+
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import { createVirtualizer, type VirtualItem } from '@tanstack/svelte-virtual';
@@ -66,12 +70,11 @@
   let columnDensity = $state<DayColumnDensity>(loadInitialDensity());
   let virtualItems = $state.raw<VirtualItem[]>([]);
   let totalSize = $state<number>(0);
-  let showAutoTrading = $state<boolean>(false);
   let stretchColKey = $state<string | null>(null);
   let stretchOffsetPx = $state<number>(0);
   let stretchActive = $state<boolean>(false);
   let stretchReleaseTimer: ReturnType<typeof setTimeout> | null = null;
-  let dayRowLimits = $state<Record<string, number>>({});
+
   const wheelState = createWheelArbitrationState();
 
   function sliceDaySections(
@@ -128,7 +131,7 @@
     hasUnloadedContinuation: boolean,
   ) {
     const nextLimit = currentLimit + DAY_ROWS_STEP;
-    dayRowLimits = { ...dayRowLimits, [limitKey]: nextLimit };
+    ledger.dayRowLimits = { ...ledger.dayRowLimits, [limitKey]: nextLimit };
     if (hasUnloadedContinuation && nextLimit >= totalLoadedInDay) {
       loadChunkAt(dayEndIndex + 1);
     }
@@ -176,7 +179,9 @@
     isBooksMode ? ledger.archiveMonthSelectedIndex : ledger.selectedRowIndex,
   );
 
-  function selectRowIndex(idx: number) {
+  function selectRowIndex(event: MouseEvent, idx: number) {
+    // Nested drill-down buttons must not change the selection before capture.
+    if (event.target instanceof Element && event.target.closest('button, a')) return;
     if (isBooksMode) {
       ledger.archiveMonthSelectedIndex = idx;
     } else {
@@ -484,7 +489,7 @@
   });
 
   // Scroll an opened month book smoothly into view when user clicks its spine
-  let lastOpenedBookSeq = 0;
+  let lastOpenedBookSeq = ledger.archiveMonthOpenSeq;
   $effect(() => {
     const openSeq = ledger.archiveMonthOpenSeq;
     const openYm = ledger.openArchiveMonth;
@@ -580,8 +585,8 @@
     void _books;
     void _sort;
     untrack(() => {
-      if (Object.keys(dayRowLimits).length > 0) {
-        dayRowLimits = {};
+      if (!ledger.restoring && Object.keys(ledger.dayRowLimits).length > 0) {
+        ledger.dayRowLimits = {};
       }
     });
   });
@@ -640,7 +645,7 @@
   });
 
   // Keep selected slip/assertion scrolled into view horizontally AND vertically on keyboard navigation
-  let lastScrolledNavSeq = 0;
+  let lastScrolledNavSeq = ledger.selectionNavSeq;
   $effect(() => {
     const navSeq = ledger.selectionNavSeq;
     if (navSeq === lastScrolledNavSeq) return;
@@ -919,6 +924,7 @@
   >
     <!-- Horizontal Day-Column Folio Canvas on Desk (explicit 12px horizontal gutter independent of 12.5px root rem) -->
     <div
+      data-back-scroll="register"
       bind:this={scrollEl}
       data-testid="register-horizontal-scroller"
       class="relative min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-desk px-[12px] py-2.5"
@@ -952,7 +958,7 @@
         </div>
       {:else}
         <div
-          class="relative h-full"
+          class="relative h-full transition-none"
           style="width: {Math.max(0, totalSize - DAY_COLUMN_GAP_PX)}px;"
           role="listbox"
           aria-label={t('Transaction Register')}
@@ -1256,7 +1262,7 @@
                 {@const hasUnloadedContinuation =
                   item.endIndex + 1 < scopeEnd && !scopeRows.has(item.endIndex + 1)}
                 {@const dayLimitKey = `${isBooksMode ? (ledger.openArchiveMonth ?? 'books') : `days:${ledger.registerPage}`}:${item.date}`}
-                {@const baseDayLimit = dayRowLimits[dayLimitKey] ?? INITIAL_ROWS_PER_DAY}
+                {@const baseDayLimit = ledger.dayRowLimits[dayLimitKey] ?? INITIAL_ROWS_PER_DAY}
                 {@const selectedWithinDay =
                   activeSelectedIndex >= item.startIndex && activeSelectedIndex <= item.endIndex
                     ? activeSelectedIndex - item.startIndex + 1
@@ -1358,7 +1364,7 @@
                                 aria-selected={isSelected}
                                 tabindex="-1"
                                 data-row-index={entry.rowIndex}
-                                onmousedown={() => selectRowIndex(entry.rowIndex)}
+                                onmousedown={(event) => selectRowIndex(event, entry.rowIndex)}
                                 class="group flex flex-col gap-1 rounded-[1.5px] border border-dashed px-2.5 py-1.5 text-note {bal.passed
                                   ? 'border-positive/60 bg-positive-soft text-ink'
                                   : 'border-negative/65 bg-negative-soft text-ink'} {isSelected
@@ -1466,7 +1472,7 @@
                                   data-tx-card={tx.id}
                                   data-detached-slot="true"
                                   data-row-index={entry.rowIndex}
-                                  onmousedown={() => selectRowIndex(entry.rowIndex)}
+                                  onmousedown={(event) => selectRowIndex(event, entry.rowIndex)}
                                   class="flex flex-col gap-1 rounded-[2px] border border-dashed border-accent bg-accent-soft/55 px-2.5 py-3 text-note text-accent select-none"
                                 >
                                   <div class="flex items-center justify-between gap-2">
@@ -1488,7 +1494,7 @@
                                   tabindex="-1"
                                   data-tx-card={tx.id}
                                   data-row-index={entry.rowIndex}
-                                  onmousedown={() => selectRowIndex(entry.rowIndex)}
+                                  onmousedown={(event) => selectRowIndex(event, entry.rowIndex)}
                                   ondblclick={() => ledger.openEditTransaction(tx)}
                                   class="group relative flex min-w-0 flex-col rounded-[2px] border border-t-2 px-2.5 py-2 shadow-[0_1px_2px_rgba(28,25,22,0.06)] {isCardJustPasted
                                     ? 'animate-slip-land'

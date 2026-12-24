@@ -21,6 +21,7 @@
     {
       title: t('Global & Navigation'),
       items: [
+        { keys: [`${mod}←`], label: t('Return to previous view') },
         { keys: ['G', 'D'], label: t('Go to Dashboard') },
         { keys: ['G', 'T'], label: t('Go to Transactions') },
         { keys: ['G', 'B'], label: t('Go to Budgets') },

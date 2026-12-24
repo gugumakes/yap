@@ -1,3 +1,10 @@
+<script module lang="ts">
+  let chartMode = $state<'cashflow' | 'networth'>('cashflow');
+  let breakdownMode = $state<'expenses' | 'assets'>('expenses');
+  let showRateOverlay = $state<boolean>(false);
+  let expandedFxCurrency = $state<string | null>(null);
+</script>
+
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import type {
@@ -33,13 +40,9 @@
     { months: 60, label: 'ALL' },
   ];
 
-  let chartMode = $state<'cashflow' | 'networth'>('cashflow');
-  let breakdownMode = $state<'expenses' | 'assets'>('expenses');
   let hoveredMonthIdx = $state<number | null>(null);
-  let showRateOverlay = $state<boolean>(false);
   let zone2El = $state<HTMLDivElement | null>(null);
   let zone2Width = $state(720);
-  let expandedFxCurrency = $state<string | null>(null);
   let activeFxHistory = $state.raw<FxHistoryDto | null>(null);
   let fxHistoryLoading = $state<boolean>(false);
   let fxHistoryError = $state<string | null>(null);
@@ -338,7 +341,11 @@
   );
 </script>
 
-<section class="min-h-0 flex-1 overflow-y-auto bg-desk" data-testid="dashboard-overview">
+<section
+  class="min-h-0 flex-1 overflow-y-auto bg-desk"
+  data-back-scroll="dashboard"
+  data-testid="dashboard-overview"
+>
   <div class="mx-auto w-full max-w-[1260px] p-4">
     {#if ov}
       <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_300px]">

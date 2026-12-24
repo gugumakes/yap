@@ -30,6 +30,7 @@
   });
 
   function handleTabKeyDown(e: KeyboardEvent, idx: number) {
+    if (e.metaKey || e.ctrlKey) return;
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!step) return;
     e.preventDefault();
@@ -41,7 +42,11 @@
   }
 </script>
 
-<section class="min-h-0 flex-1 overflow-y-auto bg-desk" data-testid="analytics-page">
+<section
+  class="min-h-0 flex-1 overflow-y-auto bg-desk"
+  data-back-scroll="analytics"
+  data-testid="analytics-page"
+>
   <div class="mx-auto w-full max-w-[1260px] p-4">
     <div
       class="ledger-spine rounded-[3px] border border-border bg-paper py-4 pr-5 shadow-[0_1px_3px_rgba(28,25,22,0.08)]"

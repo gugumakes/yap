@@ -1,3 +1,7 @@
+<script module lang="ts">
+  let cashPane = $state(false);
+</script>
+
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -94,14 +98,13 @@
   });
 
   onMount(() => {
-    openId = ledger.budgetEnvelopeToOpen;
-    ledger.budgetEnvelopeToOpen = null;
     if (ledger.budgetOverview === null && !ledger.budgetLoading) {
       void ledger.refreshBudgetOverview();
     }
   });
 
   onDestroy(() => {
+    ledger.openBudgetEnvelope = null;
     ledger.budgetModalOpen = false;
   });
 
@@ -179,9 +182,7 @@
   }
 
   let register: EnvelopeRegister | undefined = $state();
-  let cashPane = $state(false);
-  let openId = $state<EntityId | null>(null);
-  const opened = $derived(envelopes.find((env) => env.id === openId));
+  const opened = $derived(envelopes.find((env) => env.id === ledger.openBudgetEnvelope));
   const orderedIds = $derived(opened && register ? register.visibleIds() : []);
   const position = $derived(orderedIds.indexOf(opened?.id ?? -1));
   let menu = $state<HTMLDetailsElement>();
@@ -191,7 +192,7 @@
 
   function openEnvelope(env: BudgetEnvelopeEvaluationDto) {
     handleSelectScope(env.project);
-    openId = env.id;
+    ledger.openBudgetEnvelope = env.id;
   }
   function step(direction: number) {
     if (position < 0) return;
@@ -200,8 +201,8 @@
     if (next) openEnvelope(next);
   }
   async function back() {
-    const id = openId;
-    openId = null;
+    const id = ledger.openBudgetEnvelope;
+    ledger.openBudgetEnvelope = null;
     await tick();
     if (id !== null) register?.focusCard(id);
   }
