@@ -11,16 +11,8 @@ permissions:
 
 jobs:
   build-macos:
-    name: Build macOS (${{ matrix.label }})
+    name: Build macOS (Apple Silicon)
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            label: arm64
-          - target: x86_64-apple-darwin
-            label: x64
     steps:
       - uses: actions/checkout@v4
 
@@ -45,25 +37,25 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin
 
       - uses: swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: aarch64-apple-darwin
 
       - name: Ensure CMake is available
         run: command -v cmake >/dev/null 2>&1 || brew install cmake
 
       - run: bun install --frozen-lockfile
 
-      - name: Build macOS DMG (${{ matrix.label }})
-        run: bunx @tauri-apps/cli@2 build --bundles dmg --target ${{ matrix.target }} -- --locked
+      - name: Build macOS DMG (arm64)
+        run: bunx @tauri-apps/cli@2 build --bundles dmg --target aarch64-apple-darwin -- --locked
 
-      - name: Upload macOS DMG (${{ matrix.label }})
+      - name: Upload macOS DMG (arm64)
         uses: actions/upload-artifact@v4
         with:
-          name: yap-macos-${{ matrix.label }}
-          path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          name: yap-macos-arm64
+          path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
   release:
@@ -94,10 +86,9 @@ jobs:
         run: |
           set -euo pipefail
           NOTES="$(cat <<'EOF'
-          ### macOS Downloads / macOS 安装包
+          ### macOS Download / macOS 安装包
 
           - **Apple Silicon (M1/M2/M3/M4)**: `*_aarch64.dmg`
-          - **Intel Mac**: `*_x64.dmg`
 
           > **Unsigned build note / 未签名应用提示**
           > This build is not notarized with an Apple Developer ID. After dragging `YAP.app` into **Applications**, if macOS blocks the first launch, run:
