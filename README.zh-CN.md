@@ -63,10 +63,6 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 ![transaction-list](assets/screenshot-create.png)
 ![transaction-dashboard](assets/screenshot-dashboard.png)
 
-## 路线图
-
-- 更多展示收支、账户余额和项目支出的图表
-- 在应用内浏览账本历史版本
 
 ## 许可证
 
