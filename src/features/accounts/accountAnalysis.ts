@@ -126,13 +126,16 @@ function sumByCurrency(items: { currency: string; amount: ExactDecimal }[]): Cur
 
 export function analyzeTransactionForAccount(
   tx: TransactionDto,
-  accountPrefix: string,
+  selection: string | ReadonlySet<number>,
   showAutoTrading = false,
 ): AnalyzedAccountTx {
   const visible = showAutoTrading ? tx.postings : tx.postings.filter((p) => !p.autoTrading);
-  const analyzed: AnalyzedPosting[] = visible.map((posting) => ({
+  const analyzed: AnalyzedPosting[] = visible.map((posting, index) => ({
     posting,
-    isSelf: matchesAccountPrefix(posting.account, accountPrefix),
+    isSelf:
+      typeof selection === 'string'
+        ? matchesAccountPrefix(posting.account, selection)
+        : selection.has(index),
     exactAmount: parsePostingAmount(posting.amount)?.sum ?? ZERO_DECIMAL,
   }));
 

@@ -2358,6 +2358,42 @@ describe('Mounted Svelte 5 UI regression tests (P1.1, P1.2, P1.6, P1.7, P2.5)', 
     }
   });
 
+  test('SingleAccountView keeps Split and one running total above the matching posting rows', async () => {
+    await ledger.init();
+    await ledger.resetFilter();
+    await ledger.openAccountView('Expenses:Tech:Cloud');
+    const target = mountTarget();
+    mountedApps.push(mount(AccountsPage, { target }));
+    flushSync();
+    const table = target.querySelector('table[data-statement-table]')!;
+    const parent = table.querySelector<HTMLTableRowElement>(
+      '[data-transaction-id="2026111061200305"]',
+    )!;
+    expect(table.querySelectorAll('th')[2]!.textContent).toContain('Split');
+    expect(parent.cells[2]!.textContent).toContain('1→2');
+    expect(parent.cells[1]!.textContent).toContain('Cloud servers & domain renewal');
+    expect(parent.cells[4]!.textContent).toContain('68.40');
+    expect(parent.cells[4]!.textContent).toContain('2 postings');
+    expect(parent.cells[5]!.textContent).toContain('68.40');
+    const postings = table.querySelectorAll<HTMLTableRowElement>('[data-account-posting]');
+    expect(postings).toHaveLength(2);
+    expect(postings[0]!.cells[1]!.textContent).toContain('Production compute');
+    expect(postings[0]!.cells[1]!.textContent).toContain('#reimbursable');
+    expect(postings[0]!.cells[4]!.textContent).toContain('48.40');
+    expect(postings[1]!.cells[1]!.textContent).toContain('Domain renewals');
+    expect(postings[1]!.cells[4]!.textContent).toContain('20.00');
+    expect(postings[1]!.cells[4]!.textContent).toContain('USD');
+    postings[0]!.click();
+    flushSync();
+    expect(
+      table.querySelector('[data-testid="balanced-journal-drawer"] td')?.getAttribute('colspan'),
+    ).toBe('7');
+    parent.click();
+    flushSync();
+    expect(table.querySelector('[data-testid="balanced-journal-drawer"]')).toBeNull();
+    expect(table.querySelectorAll('[data-account-posting]')).toHaveLength(2);
+  });
+
   test('SingleAccountView renders Stock (Assets) and Flow (Expenses) modes, expands M:N balanced journal pool, and prefills Record Entry', async () => {
     await ledger.init();
     await ledger.resetFilter();

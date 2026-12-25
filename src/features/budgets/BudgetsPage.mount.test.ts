@@ -12,6 +12,8 @@ import { todayIso } from '../../lib/date';
 import { addWireDecimals, isZeroWire, negWireDecimal, subWireDecimals } from '../../lib/decimal';
 import { LedgerStore, ledger } from '../../state/ledger.svelte';
 import BudgetsPage from './BudgetsPage.svelte';
+import EnvelopeActivity from './EnvelopeActivity.svelte';
+import { groupActivityRows } from './budgetSeries';
 
 const mountedApps: Record<string, unknown>[] = [];
 
@@ -129,6 +131,121 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     target.querySelector<HTMLButtonElement>('[data-testid="scope-general"]')!.click();
     flushSync();
     expect(ledger.selectedBudgetProject).toBeNull();
+  });
+
+  test('Activity shows the journal and matching posting details while retaining the envelope amount', async () => {
+    const target = mountTarget();
+    mountedApps.push(mount(App, { target }));
+    await flushAsync();
+    await ledger.navigate('budgets');
+    await ledger.setBudgetAsOfDate('2026-11-30');
+    await flushAsync();
+    const project = target.querySelector<HTMLButtonElement>(
+      '[data-testid="scope-project-Home Renovation 2026"]',
+    )!;
+    project.click();
+    flushSync();
+    if (project.getAttribute('aria-expanded') === 'false') project.click();
+    flushSync();
+    openEnvelope(target, 2026090180000201);
+    await flushAsync();
+    const records = target.querySelector('[data-testid="envelope-records"]')!;
+    records.querySelectorAll<HTMLButtonElement>('.tabs button')[1]!.click();
+    await flushAsync();
+
+    const row = records.querySelector('[data-transaction-id="2026112266800309"]')!;
+    expect(row.textContent).toContain('@CraftWood Studio');
+    expect(row.textContent).toContain('Custom walnut shelving installation');
+    expect(row.textContent).toContain('Walnut boards');
+    expect(row.textContent).toContain('#materials');
+    expect(row.textContent).toContain('#shared/family');
+    expect(row.textContent).not.toContain('Home Renovation 2026');
+    expect(records.querySelectorAll('thead th')).toHaveLength(6);
+    expect(row.querySelectorAll('td')).toHaveLength(6);
+    expect(records.querySelector('[data-activity-posting]')).toBeNull();
+    expect(row.textContent).toContain('4,650.00');
+    expect(row.textContent).not.toContain('Freight delivery');
+    expect(row.querySelector('[data-paid-from-account="Liabilities:Card:CMB"]')).toBeTruthy();
+    const toggle = row.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    toggle.click();
+    flushSync();
+    expect(records.querySelector('[data-testid="balanced-journal-drawer"]')).toBeTruthy();
+    toggle.click();
+    flushSync();
+    expect(records.querySelector('[data-testid="balanced-journal-drawer"]')).toBeNull();
+    await ledger.setBudgetAsOfDate(todayIso());
+  });
+
+  test('Activity groups matching postings and counts a posting funded in parts only once', async () => {
+    const target = mountTarget();
+    const date = '2026-11-22';
+    const base = {
+      date,
+      transactionId: 2026112266800309,
+      series: 0 as const,
+      paidFrom: 'Liabilities:Card:CMB',
+      name: 'Expenses:Home:Supplies',
+      expenseIndex: 1,
+    };
+    const rows = [
+      { ...base, expenseIndex: 2, name: 'Expenses:Finance:Fees', amount: '200.00' },
+      { ...base, amount: '4500.00' },
+      { ...base, amount: '150.00' },
+    ];
+    const { snapshotVersion } = await ledger.api.getWorkspaceSummary();
+    mountedApps.push(
+      mount(EnvelopeActivity, {
+        target,
+        props: {
+          rows,
+          project: 'Home Renovation 2026',
+          known: true,
+          currency: 'CNY',
+          expectedVersion: snapshotVersion,
+          highlight: null,
+          allowance: () => '12470',
+          dayMap: new Map([[date, { date, values: ['7530', '20000', '0'] }]]),
+        },
+      }),
+    );
+    await flushAsync();
+    const transactions = target.querySelectorAll('[data-statement-row="transaction"]');
+    expect(transactions).toHaveLength(1);
+    const summary = transactions[0]!;
+    expect(summary.textContent).toContain('4,850.00');
+    expect(summary.textContent).toContain('Custom walnut shelving installation');
+    expect(summary.textContent).toContain('#materials');
+    expect(summary.querySelectorAll('[data-paid-from-account]')).toHaveLength(1);
+    const lines = target.querySelectorAll('[data-activity-posting]');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.textContent).toContain('Walnut boards');
+    expect(lines[0]!.textContent).toContain('#shared/family');
+    expect(lines[0]!.textContent).toContain('4,650.00');
+    expect(lines[1]!.textContent).toContain('Freight delivery');
+    expect(lines[1]!.textContent).toContain('200.00');
+    summary.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+    flushSync();
+    expect(
+      target.querySelector('[data-testid="balanced-journal-drawer"] td')?.getAttribute('colspan'),
+    ).toBe('6');
+  });
+
+  test('Activity keeps refunds signed and marks a partially known total pending', () => {
+    const base = {
+      date: '2026-11-22',
+      name: 'Expenses:Home',
+      series: 0 as const,
+      transactionId: 1,
+    };
+    const groups = groupActivityRows([
+      { ...base, expenseIndex: 1, amount: '-45.50' },
+      { ...base, expenseIndex: 2, amount: '-12.80' },
+      { ...base, transactionId: 2, expenseIndex: 1, amount: '20.00' },
+      { ...base, transactionId: 2, expenseIndex: 2, amount: '0', pending: true },
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(isZeroWire(addWireDecimals(groups[0]!.amount, '58.30'))).toBe(true);
+    expect(groups[1]!.pending).toBe(true);
   });
 
   test('same-page Back reopens the envelope after loading, while normal navigation starts at the list', async () => {

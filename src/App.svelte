@@ -26,9 +26,16 @@
   } from './lib/shortcuts';
   import { ledger, type PastedSlipFeedback } from './state/ledger.svelte';
 
-  const demoLanguage =
-    ledger.api.mode === 'demo' ? new URLSearchParams(window.location.search).get('lang') : null;
-  onDestroy(initLanguage(demoLanguage));
+  const demoParams =
+    ledger.api.mode === 'demo' ? new URLSearchParams(window.location.search) : null;
+  onDestroy(initLanguage(demoParams?.get('lang') ?? null));
+
+  if (demoParams?.get('page') === 'transactions') {
+    ledger.activePage = 'transactions';
+  } else if (demoParams?.get('page') === 'accounts') {
+    ledger.activePage = 'accounts';
+    ledger.filter = { ...ledger.filter, accountPrefix: demoParams.get('account') || null };
+  }
 
   const GO_CHORD_WINDOW_MS = 700;
 

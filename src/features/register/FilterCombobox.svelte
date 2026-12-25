@@ -30,6 +30,7 @@
   let input = $state<HTMLInputElement>();
   // Only a picked option changes the filter. A null query means the popup is closed.
   let query = $state<string | null>(null);
+  const applied = $derived(Boolean(allLabel && value));
   const selected = $derived(value ? items.find((item) => item.value === value) : undefined);
   const label = $derived(
     selected?.label ?? selected?.value ?? (value ? t('{0} (no matches)', value) : ''),
@@ -122,19 +123,24 @@
     oninput={(event) => (query = event.currentTarget.value)}
     onblur={() => (query = null)}
     onkeydown={handleKeyDown}
-    class="h-full w-full truncate rounded-[1.5px] border pl-1.5 pr-6 text-note placeholder:text-ink-muted hover:border-border-strong focus:border-accent focus:outline-none {allLabel
+    class="h-full w-full truncate rounded-[1.5px] border pl-1.5 pr-6 text-note focus:border-accent {applied
+      ? 'placeholder:text-accent'
+      : 'placeholder:text-ink-muted hover:border-border-strong'} {allLabel
       ? 'xl:text-compact'
       : 'rounded-l-none font-bold'} {!allLabel
       ? 'border-border bg-surface-subtle text-ink-secondary'
-      : value
-        ? 'border-accent/60 bg-accent-soft text-accent'
+      : applied
+        ? 'border-accent bg-accent-soft font-bold text-accent'
         : 'border-border bg-slip text-ink'}"
   />
-  <Icon
-    name="chevron-down"
-    size={12}
-    class="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 text-ink-muted"
-  />
+  <span
+    class="pointer-events-none absolute inset-y-px right-px flex items-center px-[3px] {applied
+      ? 'bg-accent text-paper'
+      : 'text-ink-muted'}"
+    aria-hidden="true"
+  >
+    <Icon name="chevron-down" size={12} />
+  </span>
 
   {#if query !== null}
     <FloatingListbox
