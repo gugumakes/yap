@@ -8,10 +8,8 @@
     getFlowCounterpartyAccounts,
   } from '../accounts/accountAnalysis';
   import BalancedJournalDrawer from '../accounts/BalancedJournalDrawer.svelte';
-  import StatementCounterpartyCell from '../shared/StatementCounterpartyCell.svelte';
-  import StatementDetailCell from '../shared/StatementDetailCell.svelte';
+  import StatementFlowCells from '../shared/StatementFlowCells.svelte';
   import StatementPostingRow from '../shared/StatementPostingRow.svelte';
-  import StatementTable from '../shared/StatementTable.svelte';
   import {
     fmt,
     groupActivityRows,
@@ -71,16 +69,24 @@
   <p role="alert" class="py-2 text-negative">{error}</p>
 {/if}
 <div class="overflow-auto">
-  <StatementTable label={t('Activity')} class="min-w-[784px] bg-paper">
-    {#snippet header()}
-      <th scope="col" class="w-[106px] whitespace-nowrap py-2 pl-4 pr-2">{t('Date')}</th>
-      <th scope="col" class="px-2.5 py-2">{t('Payee & Detail')}</th>
-      <th scope="col" class="w-[130px] px-2.5 py-2">{t('Paid From')}</th>
-      <th scope="col" class="w-[110px] px-2.5 py-2 text-right">{t('Amount')}</th>
-      <th scope="col" class="w-[126px] px-2.5 py-2 text-right">{t('Spent to date')}</th>
-      <th scope="col" class="w-[116px] py-2 pl-2.5 pr-4 text-right">{t('Available')}</th>
-    {/snippet}
-    {#snippet children()}
+  <table
+    data-statement-table
+    class="w-full min-w-[784px] table-fixed border-collapse bg-paper"
+    aria-label={t('Activity')}
+  >
+    <thead
+      class="sticky top-0 z-10 border-b border-border bg-surface text-left font-mono text-caption font-semibold uppercase tracking-wider text-ink-muted"
+    >
+      <tr>
+        <th scope="col" class="w-[106px] whitespace-nowrap py-2 pl-4 pr-2">{t('Date')}</th>
+        <th scope="col" class="px-2.5 py-2">{t('Payee & Detail')}</th>
+        <th scope="col" class="w-[130px] px-2.5 py-2">{t('Paid From')}</th>
+        <th scope="col" class="w-[110px] px-2.5 py-2 text-right">{t('Amount')}</th>
+        <th scope="col" class="w-[126px] px-2.5 py-2 text-right">{t('Spent to date')}</th>
+        <th scope="col" class="w-[116px] py-2 pl-2.5 pr-4 text-right">{t('Available')}</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-border/70 text-body">
       {#each groups as row (row)}
         {@const point = dayMap.get(row.date)!}
         {@const id = row.transactionId}
@@ -145,33 +151,21 @@
               {/if}
             </div>
           </td>
-          {#if tx && analyzed}
-            <StatementDetailCell
-              {tx}
-              selfPostings={analyzed.selfPostings}
-              accountName={row.name}
-              {grouped}
-              {isExpandable}
-              {isExpanded}
-              hideProject={project}
-              showExpression={false}
-              wrapText
-              detail={grouped ? undefined : singleAccount}
-              onLink={openLink}
-            />
-          {:else}
-            <td class="px-2.5 py-2 align-top">
-              {#if !transactions && !error}
-                <span class="text-note text-ink-muted">{t('Loading activity…')}</span>
-              {:else if grouped}
-                <span class="font-medium text-ink">{t('Journal Entry')}</span>
-              {/if}
-              {#if !grouped}
-                {@render singleAccount()}
-              {/if}
-            </td>
-          {/if}
-          <StatementCounterpartyCell {counterparties} />
+          <StatementFlowCells
+            {tx}
+            selfPostings={analyzed?.selfPostings ?? []}
+            accountName={row.name}
+            {counterparties}
+            {grouped}
+            {isExpandable}
+            {isExpanded}
+            hideProject={project}
+            showExpression={false}
+            wrapText
+            fallback={!tx && !transactions && !error ? t('Loading activity…') : undefined}
+            detail={grouped ? undefined : singleAccount}
+            onLink={openLink}
+          />
           <td
             class="num whitespace-nowrap px-2.5 py-2 text-right align-top {row.pending
               ? 'text-note text-ink-muted'
@@ -233,6 +227,6 @@
           />
         {/if}
       {/each}
-    {/snippet}
-  </StatementTable>
+    </tbody>
+  </table>
 </div>

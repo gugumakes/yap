@@ -99,26 +99,6 @@ export function matchesAccountPrefix(account: string, prefix: string): boolean {
   return account === prefix || account.startsWith(`${prefix}:`);
 }
 
-export function isMatchingAccountPosting(
-  posting: PostingDto,
-  prefix: string,
-  showAutoTrading = false,
-): boolean {
-  return (showAutoTrading || !posting.autoTrading) && matchesAccountPrefix(posting.account, prefix);
-}
-
-export function countMatchingAccountPostings(
-  tx: TransactionDto,
-  prefix: string,
-  showAutoTrading = false,
-): number {
-  let count = 0;
-  for (const posting of tx.postings) {
-    if (isMatchingAccountPosting(posting, prefix, showAutoTrading)) count++;
-  }
-  return count;
-}
-
 export function getFlowCounterpartyAccounts(
   analyzed: AnalyzedAccountTx,
   rootType: AccountRootType = 'expenses',
