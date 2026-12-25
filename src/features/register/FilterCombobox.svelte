@@ -123,7 +123,7 @@
     oninput={(event) => (query = event.currentTarget.value)}
     onblur={() => (query = null)}
     onkeydown={handleKeyDown}
-    class="h-full w-full truncate rounded-[1.5px] border pl-1.5 pr-6 text-note focus:border-accent {applied
+    class="h-full w-full truncate rounded-[1.5px] border pl-1.5 pr-7 text-note focus:border-accent focus:outline-none {applied
       ? 'placeholder:text-accent'
       : 'placeholder:text-ink-muted hover:border-border-strong'} {allLabel
       ? 'xl:text-compact'

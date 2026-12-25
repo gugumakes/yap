@@ -1147,32 +1147,36 @@
   .scroller {
     overflow: auto;
   }
-  :where(.scroller) table {
+  table {
     width: 100%;
     text-align: right;
     font-size: 13px;
   }
-  :where(.scroller) :is(th, td) {
+  th,
+  td {
     padding: 10px 6px;
     border-bottom: 1px dashed var(--border-default);
     white-space: nowrap;
   }
-  :where(.scroller) th {
+  th {
     color: var(--text-muted);
     font-size: 12px;
     border-bottom-style: solid;
   }
-  :where(.scroller) :is(td, th):is(:first-child, :nth-child(2)) {
+  td:first-child,
+  th:first-child,
+  td:nth-child(2),
+  th:nth-child(2) {
     text-align: left;
     padding-left: 0;
   }
-  :where(.scroller) td:nth-child(2) {
+  td:nth-child(2) {
     white-space: normal;
     overflow-wrap: anywhere;
     min-width: 125px;
     max-width: 290px;
   }
-  :where(.scroller) td button {
+  td button {
     font-weight: normal;
     overflow-wrap: anywhere;
   }
@@ -1183,7 +1187,7 @@
   tr.urgent {
     background: var(--semantic-negative-soft);
   }
-  :where(.scroller) tbody tr:hover {
+  tbody tr:hover {
     background: var(--bg-paper);
   }
   .rules .plain {

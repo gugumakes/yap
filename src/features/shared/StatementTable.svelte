@@ -4,7 +4,7 @@
   let {
     label,
     grid = false,
-    class: className = 'min-w-[760px]',
+    class: className = '',
     header,
     children,
   }: {

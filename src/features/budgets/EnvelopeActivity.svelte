@@ -3,9 +3,13 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { isNegativeWire } from '../../lib/decimal';
   import { ledger } from '../../state/ledger.svelte';
-  import { analyzeTransactionForAccount } from '../accounts/accountAnalysis';
+  import {
+    analyzeTransactionForAccount,
+    getFlowCounterpartyAccounts,
+  } from '../accounts/accountAnalysis';
   import BalancedJournalDrawer from '../accounts/BalancedJournalDrawer.svelte';
-  import FlowStatementCells from '../accounts/FlowStatementCells.svelte';
+  import StatementCounterpartyCell from '../shared/StatementCounterpartyCell.svelte';
+  import StatementDetailCell from '../shared/StatementDetailCell.svelte';
   import StatementPostingRow from '../shared/StatementPostingRow.svelte';
   import StatementTable from '../shared/StatementTable.svelte';
   import {
@@ -81,11 +85,17 @@
         {@const point = dayMap.get(row.date)!}
         {@const id = row.transactionId}
         {@const tx = id ? transactions?.get(id) : undefined}
+        {@const grouped = row.lines.length > 1}
         {@const analyzed = tx
           ? analyzeTransactionForAccount(tx, row.indices.size ? row.indices : row.name)
           : null}
-        {@const isExpandable = !!analyzed && analyzed.topology !== 'simple-1-1'}
+        {@const isExpandable = !!analyzed && (analyzed.topology !== 'simple-1-1' || grouped)}
         {@const isExpanded = expanded === row}
+        {@const counterparties = row.paymentAccounts.length
+          ? row.paymentAccounts
+          : analyzed
+            ? getFlowCounterpartyAccounts(analyzed, 'expenses')
+            : []}
         {#snippet viewTransaction(name: string)}
           {#if id}
             <button
@@ -106,12 +116,15 @@
         {/snippet}
         <tr
           data-posting-count={row.lines.length}
-          class:border-none={!!tx && row.lines.length > 1}
+          data-selected-group={grouped && isExpanded ? 'start' : undefined}
+          class:border-none={grouped}
           data-statement-row="transaction"
           data-transaction-id={id}
           data-topology={analyzed?.topology}
           class="group {isExpanded
-            ? 'bg-surface-selected outline outline-1 -outline-offset-1 outline-accent'
+            ? grouped
+              ? 'bg-surface-selected'
+              : 'bg-surface-selected outline outline-1 -outline-offset-1 outline-accent'
             : 'hover:bg-surface-hover/60'}"
           class:cursor-pointer={isExpandable}
           onpointerenter={() => (highlight = row.date)}
@@ -133,29 +146,32 @@
             </div>
           </td>
           {#if tx && analyzed}
-            <FlowStatementCells
+            <StatementDetailCell
               {tx}
-              {analyzed}
+              selfPostings={analyzed.selfPostings}
               accountName={row.name}
-              rootType="expenses"
+              {grouped}
               {isExpandable}
               {isExpanded}
-              activity={{
-                project,
-                paymentAccounts: row.paymentAccounts,
-                postingCount: row.lines.length,
-              }}
-              detail={row.lines.length === 1 ? singleAccount : undefined}
+              hideProject={project}
+              showExpression={false}
+              wrapText
+              detail={grouped ? undefined : singleAccount}
               onLink={openLink}
             />
           {:else}
-            <td colspan="2" class="px-2.5 py-2 align-top">
+            <td class="px-2.5 py-2 align-top">
               {#if !transactions && !error}
                 <span class="text-note text-ink-muted">{t('Loading activity…')}</span>
+              {:else if grouped}
+                <span class="font-medium text-ink">{t('Journal Entry')}</span>
               {/if}
-              {@render singleAccount()}
+              {#if !grouped}
+                {@render singleAccount()}
+              {/if}
             </td>
           {/if}
+          <StatementCounterpartyCell {counterparties} />
           <td
             class="num whitespace-nowrap px-2.5 py-2 text-right align-top {row.pending
               ? 'text-note text-ink-muted'
@@ -164,7 +180,7 @@
                 : 'font-bold text-ink'}"
           >
             {money(row.pending ? null : row.amount)}
-            {#if row.lines.length > 1}
+            {#if grouped}
               <div class="mt-0.5 text-caption font-normal text-ink-muted">
                 {t('{0} postings', row.lines.length)}
               </div>
@@ -181,20 +197,27 @@
             {money(known ? allowance(point) : null)}
           </td>
         </tr>
-        {#if tx && row.lines.length > 1}
-          {@const postings = tx.postings.filter((posting) => !posting.autoTrading)}
+        {#if grouped}
           {#each row.lines as line, index (line)}
             {@const posting =
-              line.expenseIndex === undefined ? undefined : postings[line.expenseIndex]}
+              line.expenseIndex === undefined
+                ? undefined
+                : analyzed?.visiblePostings[line.expenseIndex]}
             <StatementPostingRow
               data-activity-posting={line.expenseIndex}
               {posting}
-              transactionTags={tx.tags}
+              transactionTags={tx?.tags ?? []}
+              selected={isExpanded}
               last={index === row.lines.length - 1}
               amount={money(line.pending ? null : line.amount)}
               tone={!line.pending && isNegativeWire(line.amount) ? 'positive' : undefined}
               onpointerenter={() => (highlight = row.date)}
               onpointerleave={() => (highlight = null)}
+              onclick={isExpandable
+                ? () => {
+                    expanded = isExpanded ? null : row;
+                  }
+                : undefined}
             >
               {@render viewTransaction(line.name)}
             </StatementPostingRow>

@@ -225,9 +225,16 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     expect(lines[1]!.textContent).toContain('200.00');
     summary.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
     flushSync();
+    expect(summary.getAttribute('data-selected-group')).toBe('start');
+    expect(summary.className).not.toContain('outline');
+    expect(lines[0]!.getAttribute('data-selected-group')).toBe('middle');
+    expect(lines[1]!.getAttribute('data-selected-group')).toBe('end');
     expect(
       target.querySelector('[data-testid="balanced-journal-drawer"] td')?.getAttribute('colspan'),
     ).toBe('6');
+    (lines[0] as HTMLElement).click();
+    flushSync();
+    expect(target.querySelector('[data-testid="balanced-journal-drawer"]')).toBeNull();
   });
 
   test('Activity keeps refunds signed and marks a partially known total pending', () => {
@@ -238,12 +245,14 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       transactionId: 1,
     };
     const groups = groupActivityRows([
+      { ...base, expenseIndex: 2, name: 'Expenses:Home:Decor', amount: '-12.80' },
       { ...base, expenseIndex: 1, amount: '-45.50' },
-      { ...base, expenseIndex: 2, amount: '-12.80' },
       { ...base, transactionId: 2, expenseIndex: 1, amount: '20.00' },
       { ...base, transactionId: 2, expenseIndex: 2, amount: '0', pending: true },
     ]);
     expect(groups).toHaveLength(2);
+    expect(groups[0]!.expenseIndex).toBe(1);
+    expect(groups[0]!.name).toBe('Expenses:Home');
     expect(isZeroWire(addWireDecimals(groups[0]!.amount, '58.30'))).toBe(true);
     expect(groups[1]!.pending).toBe(true);
   });

@@ -480,7 +480,7 @@ export function groupActivityRows(rows: readonly Movement[]) {
       (a, b) => (a.expenseIndex ?? Infinity) - (b.expenseIndex ?? Infinity),
     );
     return {
-      ...parts[0]!,
+      ...lines[0]!,
       amount,
       pending: parts.some((part) => part.pending),
       lines,
