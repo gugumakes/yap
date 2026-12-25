@@ -29,6 +29,8 @@ export interface Movement {
   amount: string;
   series: 0 | 1 | 2;
   transactionId?: number;
+  expenseIndex?: number;
+  paidFrom?: string;
   estimate?: number;
   pending?: boolean;
 }
@@ -422,6 +424,8 @@ export async function loadEnvelopeSeries(
           events.push({
             date: item.date,
             transactionId: item.transactionId,
+            expenseIndex: p.expenseIndex ?? undefined,
+            paidFrom: item.payments.find((leg) => leg.index === p.paymentIndex)?.account,
             name: account,
             amount: p.targetAmount
               ? p.kind === 'refund'
@@ -443,4 +447,77 @@ export async function loadEnvelopeSeries(
   if (from <= asOf) await payments(asOf, false);
   if (to > asOf) await payments(to, true);
   return events.sort(byDate);
+}
+
+// Group only the parts attributed to this envelope. A posting can be funded by
+// several payments, and its amount in the envelope currency can differ from the journal.
+export function groupActivityRows(rows: readonly Movement[]) {
+  const groups = new Map<number | Movement, Movement[]>();
+  for (const row of rows) {
+    const key = row.transactionId ?? row;
+    const parts = groups.get(key);
+    if (parts) parts.push(row);
+    else groups.set(key, [row]);
+  }
+
+  return Array.from(groups.values(), (parts) => {
+    const postings = new Map<number | Movement, Movement>();
+    const paidFrom = new Set<string>();
+    const indices = new Set<number>();
+    let amount = '0';
+    for (const part of parts) {
+      if (part.paidFrom) paidFrom.add(part.paidFrom);
+      if (part.expenseIndex !== undefined) indices.add(part.expenseIndex);
+      amount = add(amount, part.amount);
+      const key = part.expenseIndex ?? part;
+      const posting = postings.get(key);
+      if (posting) {
+        posting.amount = add(posting.amount, part.amount);
+        posting.pending ||= part.pending;
+      } else postings.set(key, { ...part });
+    }
+    const lines = [...postings.values()].sort(
+      (a, b) => (a.expenseIndex ?? Infinity) - (b.expenseIndex ?? Infinity),
+    );
+    return {
+      ...lines[0]!,
+      amount,
+      pending: parts.some((part) => part.pending),
+      lines,
+      indices,
+      paymentAccounts: [...paidFrom],
+    };
+  });
+}
+
+export async function loadActivityTransactions(
+  api: LedgerApi,
+  rows: readonly Movement[],
+  expectedVersion: number,
+  signal: AbortSignal,
+) {
+  const txIds = [...new Set(rows.flatMap((row) => (row.transactionId ? [row.transactionId] : [])))];
+  const transactions = new Map<number, TransactionDto>();
+  if (!txIds.length) return transactions;
+
+  // Load the original journals without changing the user's register filters or selection.
+  const filter = { ...EMPTY_REGISTER_FILTER, txIds };
+  let offset = 0;
+  while (offset < txIds.length) {
+    signal.throwIfAborted();
+    const page = await api.queryRegister({ filter, offset, limit: 200, sortDirection: 'desc' });
+    signal.throwIfAborted();
+    if (page.snapshotVersion !== expectedVersion || !page.rows.length) {
+      throw Error(t('Refresh the budget to see the latest payments.'));
+    }
+    for (const { transaction } of page.rows) {
+      if (transaction) transactions.set(transaction.id, transaction);
+    }
+    offset += page.rows.length;
+    if (offset >= page.totalCount) break;
+  }
+  if (txIds.some((id) => !transactions.has(id))) {
+    throw Error(t('Refresh the budget to see the latest payments.'));
+  }
+  return transactions;
 }

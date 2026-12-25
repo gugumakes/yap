@@ -32,6 +32,7 @@
     divRoundHalfToEven,
     defaultDisplayDecimals,
   } from '../../lib/decimal';
+  import EnvelopeActivity from './EnvelopeActivity.svelte';
   import {
     buildSeries,
     byDate,
@@ -369,12 +370,13 @@
     );
   }
   const canChange = $derived(!mutationsLocked && !env.archived);
-  const headings = $derived([
-    [t('Due date'), t('Payment'), t('Amount'), t('Day-end balance'), t('Total to add')],
-    [t('Date'), t('Purchase / refund'), t('Amount'), t('Spent to date'), t('Available')],
-    [t('Date'), t('Allocation'), t('Amount'), t('Assigned to date'), t('Available')],
-    [t('Period'), t('Rule'), t('Target'), t('Assigned'), t('To target')],
-  ]);
+  const headings = $derived(
+    activeTab === 0
+      ? [t('Due date'), t('Payment'), t('Amount'), t('Day-end balance'), t('Total to add')]
+      : activeTab === 2
+        ? [t('Date'), t('Allocation'), t('Amount'), t('Assigned to date'), t('Available')]
+        : [t('Period'), t('Rule'), t('Target'), t('Assigned'), t('To target')],
+  );
 </script>
 
 {#snippet pair(label: string, value: string | null, emphasis = false)}
@@ -608,7 +610,7 @@
             {@render pair(t('Ready to assign · {0}', currency), pool?.readyToAssign ?? null)}
           {/if}
         </section>
-        <section class="records">
+        <section class="records" data-testid="envelope-records">
           <div class="tabs">
             {#each tabs as name, i}<button
                 class="plain"
@@ -704,13 +706,28 @@
                 >
               </div>
             {/if}
+          {:else if activeTab === 1}
+            {#if rows.length}
+              <EnvelopeActivity
+                project={env.project}
+                {rows}
+                {dayMap}
+                {known}
+                {allowance}
+                {currency}
+                expectedVersion={overview.snapshotVersion}
+                bind:highlight
+              />
+            {:else if !busy && !error}
+              <p>{t('No {0} this period.', t('recorded spending'))}</p>
+            {/if}
           {:else}
             <div class="scroller">
               {#if activeTab === 3 || rows.length}
                 <table>
                   <thead
                     ><tr
-                      >{#each headings[activeTab]! as heading}<th>{heading}</th>{/each}</tr
+                      >{#each headings as heading}<th>{heading}</th>{/each}</tr
                     ></thead
                   >
                   <tbody>
@@ -742,22 +759,12 @@
                                 >{t('{0} · Expected', row.name)}
                                 <Icon name="edit" size={12} /></button
                               >
-                            {:else if row.transactionId && activeTab === 1}<button
-                                class="plain"
-                                onclick={() =>
-                                  void ledger.openBudgetTransaction(row.transactionId!)}
-                                >{row.name}</button
-                              >
                             {:else}{row.name}{/if}
                           </td>
                           <td>{money(row.pending ? null : row.amount)}</td>
                           <td
                             >{money(
-                              activeTab === 0
-                                ? known
-                                  ? balance(point)
-                                  : null
-                                : point.values[activeTab === 1 ? 0 : 1],
+                              activeTab === 0 ? (known ? balance(point) : null) : point.values[1],
                             )}</td
                           >
                           <td>
@@ -777,7 +784,7 @@
               {:else if !busy && !error}<p>
                   {t(
                     'No {0} this period.',
-                    [t('upcoming payments'), t('recorded spending'), t('allocations')][activeTab],
+                    activeTab === 0 ? t('upcoming payments') : t('allocations'),
                   )}
                 </p>{/if}
             </div>

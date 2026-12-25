@@ -17,7 +17,6 @@
   } from '../../api/types';
   import Icon from '../../lib/components/Icon.svelte';
   import LinkBadge from '../../lib/components/LinkBadge.svelte';
-  import OwnerBadge from '../../lib/components/OwnerBadge.svelte';
   import PaginationBar from '../../lib/components/PaginationBar.svelte';
   import { nudgeIsoDate } from '../../lib/date';
   import {
@@ -29,8 +28,10 @@
     ZERO_DECIMAL,
   } from '../../lib/decimal';
   import { parsePostingAccountDisplay } from '../../lib/ledger/account';
-  import { formatCompactCurrencyList, formatHeroAmount } from '../../lib/ledger/currency';
+  import { formatCompactCurrencyList } from '../../lib/ledger/currency';
   import { ledger } from '../../state/ledger.svelte';
+  import StatementFlowCells from '../shared/StatementFlowCells.svelte';
+  import StatementPostingRow from '../shared/StatementPostingRow.svelte';
   import TxRowActions from '../shared/TxRowActions.svelte';
   import {
     analyzeTransactionForAccount,
@@ -40,9 +41,10 @@
     computeOpeningBalanceMap,
     computeRowDisplayRunningBalance,
     findAccountTreeNode,
+    getFlowCounterpartyAccounts,
     inferRootTypeFromName,
     isFlowAccount,
-    type AnalyzedAccountTx,
+    matchesAccountPrefix,
   } from './accountAnalysis';
   import AccountChartBand from './AccountChartBand.svelte';
   import AccountHeader, { type RangePreset } from './AccountHeader.svelte';
@@ -54,7 +56,9 @@
   let totalSize = $state<number>(0);
 
   function selectRowIndex(event: MouseEvent, idx: number) {
-    if (event.target instanceof Element && event.target.closest('button, a')) return;
+    if (event.target instanceof Element && event.target.closest('button:not([aria-expanded]), a')) {
+      return;
+    }
     ledger.selectedRowIndex = idx;
   }
 
@@ -147,6 +151,8 @@
     const count = pageItemCount;
     const start = ledger.registerPageStart;
     const el = scrollEl;
+    const prefix = accountName;
+    const includeAuto = showAutoTrading;
     const expandedCount = ledger.expandedTxIds.size;
     const _v = ledger.registerLoadedVersion;
     void _v;
@@ -159,14 +165,14 @@
         getItemKey: (index: number) => start + index,
         estimateSize: (index: number) => {
           const row = ledger.registerRows.get(start + index);
-          if (
-            row?.kind === 'transaction' &&
-            row.transaction &&
-            ledger.expandedTxIds.has(row.transaction.id)
-          ) {
-            return 172;
-          }
-          return 44;
+          if (!row?.transaction) return 44;
+          const matches = row.transaction.postings.filter(
+            (posting) =>
+              (includeAuto || !posting.autoTrading) &&
+              matchesAccountPrefix(posting.account, prefix),
+          ).length;
+          const height = ledger.expandedTxIds.has(row.transaction.id) ? 172 : 44;
+          return matches > 1 ? height + matches * 44 : height;
         },
       });
     }
@@ -286,36 +292,6 @@
     if (next.has(txId)) next.delete(txId);
     else next.add(txId);
     ledger.expandedTxIds = next;
-  }
-
-  function getFlowCounterpartyAccounts(analyzed: AnalyzedAccountTx): string[] {
-    const preferred =
-      rootType === 'expenses'
-        ? analyzed.otherPostings.filter((o) => o.exactAmount.mantissa < 0n)
-        : analyzed.otherPostings.filter((o) => o.exactAmount.mantissa > 0n);
-    const list = preferred.length > 0 ? preferred : analyzed.otherPostings;
-    const seen = new Set<string>();
-    const accounts: string[] = [];
-    for (const item of list) {
-      if (!seen.has(item.posting.account)) {
-        seen.add(item.posting.account);
-        accounts.push(item.posting.account);
-      }
-    }
-    return accounts;
-  }
-
-  function formatSelfPostingPrimary(
-    posting: { account: string; payee: string | null; memo: string | null },
-    txMemo: string,
-  ): string | null {
-    if (posting.payee) return `@${posting.payee}`;
-    if (posting.memo) return posting.memo;
-    if (txMemo) return txMemo;
-    if (posting.account !== accountName && posting.account.startsWith(`${accountName}:`)) {
-      return posting.account.slice(accountName.length + 1);
-    }
-    return null;
   }
 
   function goToPage(nextPage: number) {
@@ -496,8 +472,19 @@
         </p>
       </div>
     {:else}
+      {#snippet expandToggle(expanded: boolean)}
+        <button
+          type="button"
+          class="num shrink-0 text-caption text-accent"
+          aria-expanded={expanded}
+          aria-label={expanded
+            ? t('Collapse {0}', t('Journal Entry'))
+            : t('Expand {0}', t('Journal Entry'))}>[{expanded ? '▴' : '▾'}]</button
+        >
+      {/snippet}
       <table
-        class="w-full min-w-[760px] table-fixed border-collapse"
+        data-statement-table
+        class="w-full min-w-[864px] table-fixed border-collapse"
         role="grid"
         aria-label={t('Account Statement')}
       >
@@ -516,7 +503,9 @@
               <th class="px-2.5 py-2">{t('Counterparty & Memo')}</th>
               <th class="w-[144px] px-2.5 py-2">{t('Meta')}</th>
             {/if}
-            <th class="w-[120px] whitespace-nowrap px-2.5 py-2 text-right">
+            <th
+              class="{isFlow ? 'w-[120px]' : 'w-[152px]'} whitespace-nowrap px-2.5 py-2 text-right"
+            >
               {isFlow ? (rootType === 'expenses' ? t('Expense') : t('Income')) : t('Delta')}
             </th>
             <th
@@ -531,7 +520,7 @@
                   ? t('Period Cumul')
                   : t('Filtered Cumul')}
             </th>
-            <th class="w-[64px] py-2 pl-1 pr-3" aria-label={t('Row actions')}></th>
+            <th class="w-[84px] py-2 pl-1 pr-3" aria-label={t('Row actions')}></th>
           </tr>
         </thead>
 
@@ -641,11 +630,8 @@
             {:else if item.row.kind === 'transaction' && item.row.transaction}
               {@const tx = item.row.transaction}
               {@const analyzed = analyzeTransactionForAccount(tx, accountName, showAutoTrading)}
-              {@const isExpandable =
-                analyzed.topology === 'star-1-n' ||
-                analyzed.topology === 'pool-m-n' ||
-                analyzed.topology === 'fx-exchange' ||
-                analyzed.selfPostings.length > 1}
+              {@const grouped = analyzed.selfPostings.length > 1}
+              {@const isExpandable = analyzed.topology !== 'simple-1-1' || grouped}
               {@const isExpanded = ledger.expandedTxIds.has(tx.id)}
               {@const runningList = computeRowDisplayRunningBalance(
                 item.row.runningBalance,
@@ -657,6 +643,10 @@
 
               <tr
                 data-statement-row="transaction"
+                data-transaction-id={tx.id}
+                data-posting-count={analyzed.selfPostings.length}
+                data-selected-group={grouped && (isSelected || isExpanded) ? 'start' : undefined}
+                class:border-none={grouped}
                 data-topology={analyzed.topology}
                 onmousedown={(event) => selectRowIndex(event, item.rowIndex)}
                 onclick={() => {
@@ -664,7 +654,9 @@
                 }}
                 ondblclick={() => ledger.openEditTransaction(tx)}
                 class="group cursor-pointer {isSelected || isExpanded
-                  ? 'bg-surface-selected outline outline-1 -outline-offset-1 outline-accent'
+                  ? grouped
+                    ? 'bg-surface-selected'
+                    : 'bg-surface-selected outline outline-1 -outline-offset-1 outline-accent'
                   : 'hover:bg-surface-hover/60'}"
               >
                 <td
@@ -682,174 +674,62 @@
                 </td>
 
                 {#if isFlow}
-                  {@const flowCounterparties = getFlowCounterpartyAccounts(analyzed)}
-                  <td class="px-2.5 py-2 align-top">
-                    {#if analyzed.selfPostings.length > 1}
-                      <div class="space-y-0.5">
-                        {#each analyzed.selfPostings as sp, sIdx (sIdx)}
-                          {@const disp = applyAccountSign(sp.exactAmount, rootType, showRawSign)}
-                          {@const primaryLabel = formatSelfPostingPrimary(sp.posting, tx.memo)}
-                          <div class="flex items-baseline justify-between gap-2 text-compact">
-                            {#if primaryLabel}
-                              <span class="truncate font-medium text-ink">
-                                {primaryLabel}
-                                {#if sp.posting.memo && sp.posting.payee}
-                                  <span class="ml-1 font-normal text-ink-muted"
-                                    >· {sp.posting.memo}</span
-                                  >
-                                {/if}
-                              </span>
-                            {:else}
-                              <span class="num text-ink-muted/45">--</span>
-                            {/if}
-                            <span class="num shrink-0 text-note text-ink-secondary">
-                              {formatAmountDisplay(formatExactDecimal(disp), {
-                                minDecimals: defaultDisplayDecimals(sp.posting.currency),
-                              })}
-                            </span>
-                          </div>
-                        {/each}
-                      </div>
-                      {#if tx.tags.length > 0 || tx.project}
-                        <div
-                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-caption text-ink-muted"
-                        >
-                          {#each tx.tags as tag (tag)}
-                            <span
-                              class="num rounded-[2px] border border-border bg-surface px-1 text-stamp text-ink-secondary"
-                              >#{tag}</span
-                            >
-                          {/each}
-                          {#if tx.project}
-                            <span
-                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-caption font-bold text-accent"
-                              >{tx.project}</span
-                            >
-                          {/if}
-                        </div>
-                      {/if}
-                    {:else}
-                      {@const sp = analyzed.selfPostings[0]}
-                      {@const primaryLabel = sp
-                        ? formatSelfPostingPrimary(sp.posting, tx.memo)
-                        : null}
-                      {@const exprHero = sp
-                        ? formatHeroAmount(sp.posting.amount, sp.posting.currency)
-                        : null}
-                      <div class="flex min-w-0 items-center gap-1.5">
-                        {#if primaryLabel}
-                          <span class="truncate font-medium text-ink">{primaryLabel}</span>
-                          {#if tx.memo && sp?.posting.payee}
-                            <span class="truncate text-note text-ink-secondary">· {tx.memo}</span>
-                          {/if}
-                        {:else}
-                          <span class="num text-ink-muted/45">—</span>
-                        {/if}
-                        {#if isExpandable}
-                          <span class="num shrink-0 text-caption text-accent"
-                            >[{isExpanded ? '▴' : '▾'}]</span
+                  <StatementFlowCells
+                    {tx}
+                    selfPostings={analyzed.selfPostings}
+                    {accountName}
+                    counterparties={getFlowCounterpartyAccounts(analyzed, rootType)}
+                    {grouped}
+                    {isExpandable}
+                    {isExpanded}
+                  >
+                    {#snippet split()}
+                      <td class="whitespace-nowrap px-2 py-2 text-center align-top">
+                        {#if analyzed.topology === 'pool-m-n'}
+                          <span
+                            class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
+                            data-testid="mn-pool-badge"
+                            title={t(
+                              'M:N balanced pool ({0} sources → {1} allocations) · click row to inspect',
+                              analyzed.sources.length,
+                              analyzed.allocations.length,
+                            )}
                           >
+                            {analyzed.sources.length}→{analyzed.allocations.length}
+                          </span>
+                        {:else if analyzed.topology === 'fx-exchange'}
+                          <span
+                            class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
+                            title={t('Multi-currency exchange · click row to inspect')}
+                          >
+                            {t('FX')}
+                          </span>
+                        {:else if analyzed.topology === 'star-1-n' || analyzed.topology === 'multi-self-1-other'}
+                          <span
+                            class="num inline-flex items-center rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.2 text-caption font-semibold text-ink-secondary"
+                            title={t(
+                              'Split transaction ({0} → {1}) · click row to inspect',
+                              analyzed.sources.length,
+                              analyzed.allocations.length,
+                            )}
+                          >
+                            {analyzed.sources.length}→{analyzed.allocations.length}
+                          </span>
+                        {:else}
+                          <span class="num text-caption text-ink-muted/40">—</span>
                         {/if}
-                      </div>
-                      {@const txLinks = [...new Set(tx.postings.flatMap((p) => p.links ?? []))]}
-                      {#if (sp?.posting.memo && sp.posting.payee) || exprHero?.exprText || tx.tags.length > 0 || tx.project || txLinks.length > 0}
-                        <div
-                          class="mt-0.5 flex flex-wrap items-center gap-1.5 text-caption text-ink-muted"
-                        >
-                          {#if sp?.posting.memo && sp.posting.payee}
-                            <span class="truncate">{sp.posting.memo}</span>
-                          {/if}
-                          {#if exprHero?.exprText}
-                            <span class="num truncate">({exprHero.exprText})</span>
-                          {/if}
-                          {#each txLinks as link (link)}
-                            <LinkBadge
-                              {link}
-                              size="sm"
-                              onclick={(e) => {
-                                e.stopPropagation();
-                                void ledger.filterByLink(link);
-                              }}
-                            />
-                          {/each}
-                          {#each tx.tags as tag (tag)}
-                            <span
-                              class="num rounded-[2px] border border-border bg-surface px-1 text-stamp text-ink-secondary"
-                              >#{tag}</span
-                            >
-                          {/each}
-                          {#if tx.project}
-                            <span
-                              class="num inline-flex items-center gap-1 rounded-[1.5px] border border-dashed border-accent/45 bg-accent-soft/65 px-1 text-caption font-bold text-accent"
-                              >{tx.project}</span
-                            >
-                          {/if}
-                        </div>
-                      {/if}
-                    {/if}
-                  </td>
-
-                  <td class="whitespace-nowrap px-2 py-2 text-center align-top">
-                    {#if analyzed.topology === 'pool-m-n'}
-                      <span
-                        class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
-                        data-testid="mn-pool-badge"
-                        title={t(
-                          'M:N balanced pool ({0} sources → {1} allocations) · click row to inspect',
-                          analyzed.sources.length,
-                          analyzed.allocations.length,
-                        )}
-                      >
-                        {analyzed.sources.length}→{analyzed.allocations.length}
-                      </span>
-                    {:else if analyzed.topology === 'fx-exchange'}
-                      <span
-                        class="num inline-flex items-center rounded-[2px] border border-exchange/40 bg-exchange-soft px-1.5 py-0.2 text-caption font-bold text-exchange"
-                        title={t('Multi-currency exchange · click row to inspect')}
-                      >
-                        {t('FX')}
-                      </span>
-                    {:else if analyzed.topology === 'star-1-n' || analyzed.topology === 'multi-self-1-other'}
-                      <span
-                        class="num inline-flex items-center rounded-[2px] border border-border bg-surface-subtle px-1.5 py-0.2 text-caption font-semibold text-ink-secondary"
-                        title={t(
-                          'Split transaction ({0} → {1}) · click row to inspect',
-                          analyzed.sources.length,
-                          analyzed.allocations.length,
-                        )}
-                      >
-                        {analyzed.sources.length}→{analyzed.allocations.length}
-                      </span>
-                    {:else}
-                      <span class="num text-caption text-ink-muted/40">—</span>
-                    {/if}
-                  </td>
-
-                  <td class="px-2.5 py-2 align-top">
-                    <div class="flex flex-col gap-0.5">
-                      {#each flowCounterparties as accPath (accPath)}
-                        {@const accInfo = parsePostingAccountDisplay(
-                          accPath,
-                          knownOwners,
-                          ownerEmojis,
-                        )}
-                        <button
-                          type="button"
-                          data-paid-from-account={accPath}
-                          onclick={(e) => {
-                            e.stopPropagation();
-                            void ledger.openAccountView(accPath);
-                          }}
-                          class="flex max-w-full items-center gap-1.5 text-left text-note text-ink-secondary hover:text-accent"
-                          title={t('Open {0}', accPath)}
-                        >
-                          <OwnerBadge info={accInfo} size="sm" emptyPlaceholder="none" />
-                          <span class="truncate">{accInfo.shortName}</span>
-                        </button>
-                      {/each}
-                    </div>
-                  </td>
+                      </td>
+                    {/snippet}
+                  </StatementFlowCells>
                 {:else}
+                  {@const stockTags = grouped
+                    ? tx.tags
+                    : [
+                        ...new Set([
+                          ...tx.tags,
+                          ...analyzed.selfPostings.flatMap((item) => item.posting.tags),
+                        ]),
+                      ]}
                   <td class="px-2.5 py-2 align-top">
                     {#if analyzed.topology === 'pool-m-n'}
                       <div class="flex min-w-0 items-center gap-1.5">
@@ -873,9 +753,7 @@
                               )
                               .join(', ')}${analyzed.otherPostings.length > 2 ? '…' : ''}`}
                         </span>
-                        <span class="num shrink-0 text-caption text-accent"
-                          >[{isExpanded ? '▴' : '▾'}]</span
-                        >
+                        {@render expandToggle(isExpanded)}
                       </div>
                       <div class="mt-0.5 truncate text-caption text-ink-muted">
                         {t(
@@ -894,9 +772,7 @@
                         <span class="truncate font-medium text-ink">
                           {tx.memo || t('Currency Exchange')}
                         </span>
-                        <span class="num shrink-0 text-caption text-accent"
-                          >[{isExpanded ? '▴' : '▾'}]</span
-                        >
+                        {@render expandToggle(isExpanded)}
                       </div>
                       <div class="mt-0.5 truncate text-caption text-ink-muted">
                         {analyzed.otherPostings
@@ -928,9 +804,7 @@
                         >
                           {t('+{0} legs', analyzed.otherPostings.length)}
                         </span>
-                        <span class="num shrink-0 text-caption text-accent"
-                          >[{isExpanded ? '▴' : '▾'}]</span
-                        >
+                        {@render expandToggle(isExpanded)}
                       </div>
                       <div class="mt-0.5 truncate text-caption text-ink-muted">
                         {analyzed.otherPostings
@@ -956,7 +830,8 @@
                           )
                         : null}
                       {@const payee =
-                        other?.posting.payee || analyzed.selfPostings[0]?.posting.payee}
+                        other?.posting.payee ||
+                        (grouped ? null : analyzed.selfPostings[0]?.posting.payee)}
                       <div class="flex min-w-0 items-center gap-1.5">
                         {#if otherInfo?.ownerEmoji}
                           <span class="shrink-0 text-body leading-none">{otherInfo.ownerEmoji}</span
@@ -977,6 +852,9 @@
                         {/if}
                         {#if tx.memo}
                           <span class="truncate text-note text-ink-secondary">· {tx.memo}</span>
+                        {/if}
+                        {#if isExpandable}
+                          {@render expandToggle(isExpanded)}
                         {/if}
                       </div>
                       {#if payee || other?.posting.memo}
@@ -1013,7 +891,7 @@
                           }}
                         />
                       {/each}
-                      {#each tx.tags as tag (tag)}
+                      {#each stockTags as tag (tag)}
                         <button
                           type="button"
                           onclick={(e) => {
@@ -1065,6 +943,11 @@
                       >
                     </div>
                   {/each}
+                  {#if grouped}
+                    <div class="mt-0.5 text-caption font-normal text-ink-muted">
+                      {t('{0} postings', analyzed.selfPostings.length)}
+                    </div>
+                  {/if}
                 </td>
 
                 <td class="num whitespace-nowrap px-2.5 py-2 text-right align-top">
@@ -1093,6 +976,35 @@
                 </td>
               </tr>
 
+              {#if grouped}
+                {#each analyzed.selfPostings as entry, index (entry.posting)}
+                  {@const signed = applyAccountSign(entry.exactAmount, rootType, showRawSign)}
+                  {@const negative = signed.mantissa < 0n}
+                  <StatementPostingRow
+                    data-account-posting={index}
+                    posting={entry.posting}
+                    transactionTags={tx.tags}
+                    hasSplitColumn={isFlow}
+                    selected={isSelected || isExpanded}
+                    last={index === analyzed.selfPostings.length - 1}
+                    amount={formatAmountDisplay(formatExactDecimal(signed), {
+                      showPlus: !isFlow,
+                      minDecimals: defaultDisplayDecimals(entry.posting.currency),
+                    })}
+                    currency={entry.posting.currency}
+                    tone={isFlow
+                      ? negative
+                        ? 'positive'
+                        : undefined
+                      : negative
+                        ? 'negative'
+                        : 'positive'}
+                    onmousedown={(event) => selectRowIndex(event, item.rowIndex)}
+                    onclick={isExpandable ? () => toggleExpanded(tx.id) : undefined}
+                    ondblclick={() => ledger.openEditTransaction(tx)}
+                  />
+                {/each}
+              {/if}
               {#if isExpandable && isExpanded}
                 <BalancedJournalDrawer
                   {tx}

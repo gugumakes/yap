@@ -42,6 +42,7 @@ export interface AnalyzedPosting {
 
 export interface AnalyzedAccountTx {
   topology: AccountTxTopology;
+  visiblePostings: PostingDto[];
   selfPostings: AnalyzedPosting[];
   otherPostings: AnalyzedPosting[];
   sources: AnalyzedPosting[];
@@ -98,6 +99,26 @@ export function matchesAccountPrefix(account: string, prefix: string): boolean {
   return account === prefix || account.startsWith(`${prefix}:`);
 }
 
+export function getFlowCounterpartyAccounts(
+  analyzed: AnalyzedAccountTx,
+  rootType: AccountRootType = 'expenses',
+): string[] {
+  const preferred =
+    rootType === 'expenses'
+      ? analyzed.otherPostings.filter((o) => isNegativeExact(o.exactAmount))
+      : analyzed.otherPostings.filter((o) => isPositiveExact(o.exactAmount));
+  const list = preferred.length > 0 ? preferred : analyzed.otherPostings;
+  const seen = new Set<string>();
+  const accounts: string[] = [];
+  for (const item of list) {
+    if (!seen.has(item.posting.account)) {
+      seen.add(item.posting.account);
+      accounts.push(item.posting.account);
+    }
+  }
+  return accounts;
+}
+
 export function findAccountTreeNode(
   nodes: AccountTreeNodeDto[],
   targetName: string,
@@ -126,13 +147,16 @@ function sumByCurrency(items: { currency: string; amount: ExactDecimal }[]): Cur
 
 export function analyzeTransactionForAccount(
   tx: TransactionDto,
-  accountPrefix: string,
+  selection: string | ReadonlySet<number>,
   showAutoTrading = false,
 ): AnalyzedAccountTx {
-  const visible = showAutoTrading ? tx.postings : tx.postings.filter((p) => !p.autoTrading);
-  const analyzed: AnalyzedPosting[] = visible.map((posting) => ({
+  const visiblePostings = showAutoTrading ? tx.postings : tx.postings.filter((p) => !p.autoTrading);
+  const analyzed: AnalyzedPosting[] = visiblePostings.map((posting, index) => ({
     posting,
-    isSelf: matchesAccountPrefix(posting.account, accountPrefix),
+    isSelf:
+      typeof selection === 'string'
+        ? matchesAccountPrefix(posting.account, selection)
+        : selection.has(index),
     exactAmount: parsePostingAmount(posting.amount)?.sum ?? ZERO_DECIMAL,
   }));
 
@@ -188,6 +212,7 @@ export function analyzeTransactionForAccount(
 
   return {
     topology,
+    visiblePostings,
     selfPostings,
     otherPostings,
     sources,

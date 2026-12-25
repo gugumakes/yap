@@ -633,6 +633,20 @@ textarea:focus-visible {
   background: color-mix(in srgb, var(--text-muted) 50%, transparent);
 }
 
+/* A grouped transaction row and its child postings share one selection outline. */
+table[data-statement-table] tbody tr[data-selected-group] {
+  box-shadow:
+    inset 1px 0 var(--color-accent),
+    inset -1px 0 var(--color-accent),
+    inset 0 var(--edge, 0px) var(--color-accent);
+}
+table[data-statement-table] tbody tr[data-selected-group='start'] {
+  --edge: 1px;
+}
+table[data-statement-table] tbody tr[data-selected-group='end'] {
+  --edge: -1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
