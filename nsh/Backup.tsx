@@ -66,7 +66,7 @@ function Repository(props: Status & { decide: (action: Decision) => void }) {
   );
   return (
     <>
-      <View class="rounded-xl p-4 gap-2 bg-subtle">
+      <View class="rounded-[3px] p-4 gap-2 bg-subtle">
         <Section title={t('Repository')}>
           <Text
             testID="git-phase-pill"

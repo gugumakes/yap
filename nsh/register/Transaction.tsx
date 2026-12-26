@@ -4,20 +4,18 @@ import {
   computed,
   effect,
   keymap,
+  platform,
+  Scroll,
   signal,
   Text,
   untracked,
   View,
   windowSize,
-  type InputRef,
 } from 'nsh';
-import { Input } from 'nsh/base';
+import { Button, Input } from 'nsh/base';
 import type { TxKind, TxStatus, UpsertTransactionInput } from '../../src/api/types';
 import type { ActiveModal } from '../../src/state/ledger.svelte';
-import {
-  buildCatalogFuzzyItems,
-  type CatalogFuzzyItems,
-} from '../../src/features/entry-form/catalogItems';
+import { buildCatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
 import {
   analyzeTransactionDraft,
   buildTransactionPostings,
@@ -25,7 +23,7 @@ import {
   parseCsvTags,
   type DraftPosting,
 } from '../../src/features/entry-form/txFormModel';
-import { isValidIsoDate, todayIso } from '../../src/lib/date';
+import { formatIsoWeekday, isValidIsoDate, todayIso } from '../../src/lib/date';
 import { formatExactDecimal } from '../../src/lib/decimal';
 import {
   buildAutoBalanceRequest,
@@ -34,15 +32,15 @@ import {
   type PostingFieldKey,
 } from '../../src/lib/ledger/autoBalance';
 import { suggestAccountCurrency } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel, getBusinessPostings } from '../../src/lib/ledger/links';
+import { getBusinessPostings } from '../../src/lib/ledger/links';
 import { ledger, t } from '../store';
-import { Button, Field, Modal, Section } from '../ui';
+import { colors, Icon } from '../ui';
+import { Barcode, Receipt, ReceiptHeader } from './Receipt';
+import { ReceiptPosting } from './ReceiptPosting';
 import {
   bindSubmit,
   blocked,
-  Choice,
   DayInput,
-  FormActions,
   saveWithFeedback,
   Suggest,
   type FocusTarget,
@@ -73,193 +71,6 @@ function initialRows(seed: TransactionModal): DraftPosting[] {
   ];
 }
 
-const narrow = () => windowSize().width < 650;
-
-function PostingEditor(props: {
-  item: DraftPosting;
-  number: number;
-  balanceOnTab: boolean;
-  canRemove: boolean;
-  disabled: boolean;
-  catalog: CatalogFuzzyItems;
-  preview?: string;
-  autoFocus?: 'account' | 'amount';
-  change: (patch: Partial<DraftPosting>) => void;
-  onFocus: () => void;
-  onRef: (field: PostingFieldKey, target: FocusTarget) => void;
-  focusAdjacent: (delta: number, field: PostingFieldKey) => void;
-  duplicate: () => void;
-  remove: () => void;
-  balance: () => void;
-}) {
-  const details = signal(
-    Boolean(props.item.memo || props.item.payee || props.item.tagsInput || props.item.links.length),
-  );
-  const editingAmount = signal(false);
-  const id = (field: string) => 'posting-' + props.number + '-' + field;
-  function accountChange(account: string) {
-    const currency =
-      !props.item.currency.trim() &&
-      suggestAccountCurrency(ledger.catalog.accounts, account)?.currency;
-    props.change(currency ? { account, currency, currencyAutoFilled: true } : { account });
-  }
-
-  effect(() => {
-    if (!editingAmount() || blocked() || props.disabled) return;
-    const keys: Record<string, () => void> = {
-      plus: () => props.balance(),
-      up: () => props.focusAdjacent(-1, 'amount'),
-      down: () => props.focusAdjacent(1, 'amount'),
-    };
-    if (props.balanceOnTab) keys.tab = () => props.balance();
-    return keymap.bind(keys, { when: 'always', forFocus: true });
-  });
-
-  return (
-    <View
-      class={`rounded-xl border border-line bg-canvas focus-within:border-accent ${narrow() ? 'gap-1.5 p-2.5' : 'gap-2 p-3'}`}
-      onFocusIn={() => props.onFocus()}
-      testID={'posting-' + props.number}
-    >
-      <View class="flex-row items-center justify-between gap-2">
-        <Text class="text-xs font-semibold text-muted">{t('Posting {0}', props.number)}</Text>
-        <View class="flex-row items-center gap-1">
-          <Button
-            label={t('Details')}
-            tone={details() ? 'selected' : 'ghost'}
-            icon={details() ? 'chevron-up' : 'chevron-down'}
-            small
-            testID={id('details')}
-            onPress={() => details.update((v) => !v)}
-          />
-          <Button
-            label=""
-            icon="copy"
-            small
-            tone="ghost"
-            accessibilityLabel={t('Duplicate row {0}', props.number)}
-            disabled={props.disabled}
-            testID={id('duplicate')}
-            onPress={() => props.duplicate()}
-          />
-          <Button
-            label=""
-            icon="trash-2"
-            small
-            tone="ghost"
-            accessibilityLabel={t('Remove row {0}', props.number)}
-            disabled={props.disabled || !props.canRemove}
-            testID={id('remove')}
-            onPress={() => props.remove()}
-          />
-        </View>
-      </View>
-      <View class={narrow() ? 'gap-1.5' : 'flex-row items-center gap-2'}>
-        <Suggest
-          items={props.catalog.accounts}
-          autoFocus={props.autoFocus === 'account'}
-          class={narrow() ? 'self-stretch' : 'flex-1'}
-          placeholder={t('Account...')}
-          accessibilityLabel={t('Posting {0} account', props.number)}
-          testID={id('account')}
-          disabled={props.disabled}
-          value={props.item.account}
-          onChange={accountChange}
-          onRef={(node) => props.onRef('account', node)}
-        />
-        <View class="flex-row items-center gap-2" style={{ width: narrow() ? '100%' : 284 }}>
-          <Input
-            ref={(node: InputRef) => props.onRef('amount', node)}
-            class="h-9 min-w-0 flex-1 rounded-lg border border-line bg-paper px-2.5 text-right text-sm tabular-nums text-ink placeholder:text-muted focus:border-accent"
-            placeholder="0.00"
-            testID={id('amount')}
-            accessibilityLabel={t('Posting {0} amount', props.number)}
-            autoFocus={props.autoFocus === 'amount'}
-            selectTextOnFocus
-            keyboardType="numbers-and-punctuation"
-            autoCorrect={false}
-            readonly={props.disabled}
-            value={props.item.amount}
-            onChange={({ value }) =>
-              value.endsWith('=') ? props.balance() : props.change({ amount: value })
-            }
-            onFocus={() => editingAmount.set(true)}
-            onBlur={() => editingAmount.set(false)}
-          />
-          <Suggest
-            items={props.catalog.currencies}
-            class="w-24"
-            placeholder={t('Currency')}
-            accessibilityLabel={t('Posting {0} currency', props.number)}
-            testID={id('currency')}
-            value={props.item.currency}
-            disabled={props.disabled}
-            onRef={(node) => props.onRef('currency', node)}
-            onChange={(currency) =>
-              props.change({ currency: currency.toUpperCase(), currencyAutoFilled: false })
-            }
-          />
-          <Button
-            label=""
-            icon="equal"
-            accessibilityLabel={t('Auto-balance this row (=)')}
-            disabled={props.disabled}
-            onPress={() => props.balance()}
-            testID={id('balance')}
-          />
-        </View>
-      </View>
-      <If when={props.preview}>
-        <Text class="text-right text-xs tabular-nums text-accent">
-          = {props.preview} {props.item.currency}
-        </Text>
-      </If>
-      <If when={details()}>
-        <View class={narrow() ? 'gap-1.5' : 'flex-row items-center gap-2'}>
-          <View class={narrow() ? 'flex-row gap-2' : 'flex-1 flex-row gap-2'}>
-            <Suggest
-              items={props.catalog.payees}
-              value={props.item.payee}
-              placeholder={t('Payee')}
-              accessibilityLabel={t('Posting {0} payee', props.number)}
-              testID={id('payee')}
-              disabled={props.disabled}
-              onRef={(node) => props.onRef('payee', node)}
-              onChange={(payee) => props.change({ payee })}
-            />
-            <Suggest
-              tags
-              items={props.catalog.tags}
-              value={props.item.tagsInput}
-              placeholder={t('Tags')}
-              accessibilityLabel={t('Posting {0} tags', props.number)}
-              testID={id('tags')}
-              disabled={props.disabled}
-              onRef={(node) => props.onRef('tagsInput', node)}
-              onChange={(tagsInput) => props.change({ tagsInput })}
-            />
-          </View>
-          <Input
-            ref={(node: InputRef) => props.onRef('memo', node)}
-            class={`h-9 rounded-lg border border-line bg-paper px-2.5 text-sm text-ink focus:border-accent placeholder:text-muted ${narrow() ? 'self-stretch' : 'w-52'}`}
-            value={props.item.memo}
-            placeholder={t('Posting memo...')}
-            accessibilityLabel={t('Posting {0} memo', props.number)}
-            testID={id('memo')}
-            readonly={props.disabled}
-            onChange={({ value }) => props.change({ memo: value })}
-          />
-        </View>
-        <If when={props.item.links.length}>
-          <Text class="text-xs text-accent">
-            {props.item.links.map(formatPostingLinkLabel).join(' · ')}
-          </Text>
-        </If>
-      </If>
-    </View>
-  );
-}
-
 export function Transaction(props: { modal: TransactionModal }) {
   const seed = props.modal;
   const mode = signal(seed.mode);
@@ -272,6 +83,8 @@ export function Transaction(props: { modal: TransactionModal }) {
   const tags = signal(seed.initial?.tags.join(', ') ?? '');
   const memo = signal(seed.initial?.memo ?? '');
   const rows = signal(initialRows(seed));
+  const current = signal(0);
+  const feed = signal(0);
   const formError = signal('');
   const saving = signal(false);
   const catalog = computed(() => buildCatalogFuzzyItems(ledger.catalog));
@@ -318,9 +131,11 @@ export function Transaction(props: { modal: TransactionModal }) {
     ]);
   const baseline = signal(signature());
   const targets = new Map<number, Partial<Record<PostingFieldKey, FocusTarget>>>();
+  const focusArea = signal<'date' | 'memo' | null>(null);
   let day: FocusTarget | undefined;
+  let memoInput: FocusTarget | undefined;
+  let tagInput: FocusTarget | undefined;
   let uid = rows().length,
-    current = 0,
     balanceGeneration = 0;
 
   effect(() => {
@@ -336,21 +151,37 @@ export function Transaction(props: { modal: TransactionModal }) {
     void ledger.filter;
     void ledger.registerRows;
     void ledger.archiveIndex;
+    void ledger.openArchiveMonth;
+    void ledger.effectiveRegisterViewMode;
     untracked(() => {
       if (!ownsModal()) return;
-      // Changing the date in a dialog must not fold the reader or move its
-      // cursor. Navigate to a different month only once the save succeeds.
-      const staysInBook = !ledger.isBookshelfActive || ledger.openArchiveMonth === day.slice(0, 7);
+      // A closed shelf can show a temporary volume. Keep an open book's
+      // cursor in place until the user commits a cross-month change.
+      const staysInBook =
+        !ledger.needsOpenArchiveMonth || ledger.openArchiveMonth === day.slice(0, 7);
       ledger.setDraftSync(staysInBook && isValidIsoDate(day) ? day : null, id, seed.seq);
     });
   });
   cleanup(() => ledger.clearDraftSync(seed.seq));
 
   function focus(index: number, field: PostingFieldKey) {
+    if (index < 0) {
+      if (field === 'account') day?.focus();
+      else tagInput?.focus();
+      return;
+    }
     const row = rows()[index];
     if (!row) return;
-    const refs = targets.get(row.uid);
-    (refs?.[field] ?? refs?.account)?.focus();
+    const select = () => {
+      if (!ownsModal() || current() !== index || row.uid !== rows()[index]?.uid) return;
+      const refs = targets.get(row.uid);
+      (refs?.[field] ?? refs?.account)?.focus();
+    };
+    const opening =
+      current() !== index && (field === 'payee' || field === 'tagsInput' || field === 'memo');
+    current.set(index);
+    if (opening) setTimeout(select, 0);
+    else select();
   }
 
   function update(index: number, patch: Partial<DraftPosting>) {
@@ -372,11 +203,14 @@ export function Transaction(props: { modal: TransactionModal }) {
         : {},
     );
     const list = [...rows()];
-    current = copy == null ? list.length : copy + 1;
-    list.splice(current, 0, newRow);
-    rows.set(list);
+    const index = copy == null ? list.length : copy + 1;
+    list.splice(index, 0, newRow);
+    batch(() => {
+      rows.set(list);
+      current.set(index);
+    });
     setTimeout(() => {
-      if (ownsModal()) focus(current, 'account');
+      if (ownsModal() && rows()[index]?.uid === newRow.uid) focus(index, 'account');
     }, 0);
   }
   function remove(index: number, onlyEmpty = false) {
@@ -391,8 +225,7 @@ export function Transaction(props: { modal: TransactionModal }) {
     }
     targets.delete(rows()[index].uid);
     rows.update((list) => list.filter((_, i) => i !== index));
-    current = Math.max(index - 1, 0);
-    focus(current, 'account');
+    focus(Math.max(index - 1, 0), 'account');
   }
   async function balance(index: number) {
     const snapshot = rows(),
@@ -431,7 +264,8 @@ export function Transaction(props: { modal: TransactionModal }) {
       tags.set('');
       memo.set('');
       targets.clear();
-      current = 0;
+      current.set(0);
+      feed.update((value) => value + 1);
       rows.set([createEmptyDraftPosting(uid++), createEmptyDraftPosting(uid++)]);
       baseline.set(signature());
       ledger.setDraftDirty(false, seed.seq);
@@ -512,14 +346,39 @@ export function Transaction(props: { modal: TransactionModal }) {
       'Δ  ' + info.nonZero.map(([ccy, value]) => formatExactDecimal(value) + ' ' + ccy).join(' · ')
     );
   }
+  const toggleStatus = () => status.update((s) => (s === 'cleared' ? 'pending' : 'cleared'));
+  const memoPlaceholder = () =>
+    t(
+      mode() === 'edit'
+        ? 'Edit Transaction — add memo...'
+        : mode() === 'duplicate'
+          ? 'Duplicate Transaction — add memo...'
+          : mode() === 'refund'
+            ? 'Refund — add memo...'
+            : 'New Transaction — add memo...',
+    );
+  const warning = () =>
+    missingCurrency() >= 0 ||
+    analysis().entries.length > 0 ||
+    analysis().invalidRows.length > 0 ||
+    kind() === 'exchange';
   bindSubmit(submit);
+  effect(() => {
+    const area = focusArea();
+    if (!area || blocked() || disabled()) return;
+    const keys: Record<string, () => void> =
+      area === 'memo'
+        ? { down: () => day?.focus() }
+        : { up: () => memoInput?.focus(), down: () => focus(0, 'account') };
+    return keymap.bind(keys, { when: 'always', forFocus: true });
+  });
   effect(() => {
     if (blocked() || disabled()) return;
     const direct = keymap.bind(
       {
-        'mod+.': () => status.update((s) => (s === 'cleared' ? 'pending' : 'cleared')),
-        'mod+d': () => insert(current),
-        'mod+backspace': () => remove(current, true),
+        'mod+.': toggleStatus,
+        'mod+d': () => insert(current()),
+        'mod+backspace': () => remove(current(), true),
       },
       { when: 'always' },
     );
@@ -540,143 +399,182 @@ export function Transaction(props: { modal: TransactionModal }) {
     };
   });
 
-  return (
-    <Modal
-      title={title()}
-      width={720}
-      onClose={close}
-      footer={
-        <FormActions
-          error={formError()}
-          submitting={saving()}
-          submit={submit}
-          close={close}
-          continuous={mode() !== 'refund'}
-          action={
-            narrow() && mode() !== 'refund'
-              ? t('Save')
-              : t(
-                  mode() === 'refund'
-                    ? 'Save Refund'
-                    : mode() === 'edit'
-                      ? 'Save Changes'
-                      : 'Save Transaction',
-                )
-          }
-        />
-      }
-    >
-      <View class={narrow() ? 'gap-2' : 'gap-3'} testID="transaction-form">
-        <View class={narrow() ? 'gap-2' : 'flex-row items-end gap-3'}>
-          <DayInput
-            value={date()}
-            label={t('Date')}
-            accessibilityLabel={t('Transaction date')}
-            class={narrow() ? 'self-stretch' : 'w-40'}
-            testID="transaction-date"
-            disabled={disabled()}
-            autoFocus={mode() === 'edit' || mode() === 'duplicate'}
-            onRef={(target) => {
-              day = target;
-            }}
-            onChange={date.set}
-          />
-          <View class={narrow() ? 'flex-row gap-3' : 'flex-1 flex-row gap-3'}>
-            <Choice
-              label={t('Kind')}
-              accessibilityLabel={t('Kind')}
-              testID="transaction-kind"
-              value={kind()}
-              items={[
-                { value: 'standard', title: t('Standard') },
-                { value: 'exchange', title: t('Exchange') },
-              ]}
-              disabled={disabled()}
-              onChange={(v) => kind.set(v === 'exchange' ? 'exchange' : 'standard')}
-            />
-            <Choice
-              label={t('Status')}
-              accessibilityLabel={t('Status')}
-              testID="transaction-status"
-              value={status()}
-              items={[
-                { value: 'cleared', title: t('Cleared') },
-                { value: 'pending', title: t('Pending') },
-              ]}
-              disabled={disabled()}
-              onChange={(v) => status.set(v === 'pending' ? 'pending' : 'cleared')}
-            />
+  function BalanceStamp() {
+    return (
+      <View>
+        <If when={formError()}>
+          <Text
+            class="px-[9px] py-1 text-[13px] text-negative bg-negative-soft"
+            accessibilityLiveRegion="polite"
+          >
+            {formError()}
+          </Text>
+        </If>
+        <View testID="tx-balance-status" class="mt-px border-t border-line bg-paper">
+          <If when={kind() === 'exchange' && analysis().tradingLegs.length > 0}>
+            <Scroll class="max-h-[50px]" keyboardShouldPersistTaps="handled">
+              <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
+                {(leg) => (
+                  <Text class="text-xs tabular-nums text-muted px-[9px] pt-1">
+                    {leg().account} {leg().amount} {leg().currency}
+                  </Text>
+                )}
+              </Each>
+            </Scroll>
+          </If>
+          <View class="min-h-[33px] flex-row items-center justify-between gap-[6px] px-[9px] py-[5px]">
+            <View
+              class={`min-h-[22px] min-w-0 shrink flex-row items-center gap-[4px] rounded-[2px] border border-dashed px-[6px] ${valid() ? (kind() === 'exchange' ? 'border-accent/55 bg-selected' : 'border-positive/55 bg-positive-soft') : warning() ? 'border-warning/60 bg-warning-soft' : 'border-strong bg-slip'}`}
+            >
+              <If when={valid()}>
+                <Icon
+                  name={kind() === 'exchange' ? 'arrow-left-right' : 'circle-check'}
+                  size={12}
+                  color={kind() === 'exchange' ? colors().accent : colors().positive}
+                />
+              </If>
+              <Text
+                class={`min-w-0 shrink ${valid() ? (kind() === 'exchange' ? 'text-[13px] font-bold text-accent' : 'text-[13px] font-bold text-positive') : warning() ? 'text-[13px] font-bold text-warning' : 'text-[12px] text-muted'}`}
+              >
+                {balanceText()}
+              </Text>
+            </View>
+            <If when={editingId() && windowSize().width >= 390}>
+              <Text class="ml-auto text-xs text-muted">{t('id {0}', editingId())}</Text>
+            </If>
+            <Barcode seed={String(editingId() ?? date())} />
           </View>
         </View>
-        <Field
+      </View>
+    );
+  }
+  return (
+    <Receipt
+      title={title()}
+      mode={mode()}
+      footer={<BalanceStamp />}
+      feed={feed()}
+      saving={saving()}
+      submit={submit}
+      close={close}
+    >
+      <ReceiptHeader
+        mode={mode()}
+        link={seed.refundLink}
+        kind={kind()}
+        status={status()}
+        setKind={kind.set}
+        toggleStatus={toggleStatus}
+        disabled={disabled()}
+      />
+      <If when={ledger.activePage !== 'transactions'}>
+        <View class="flex-row items-center gap-[5px] border-b border-dashed border-line bg-selected/45 px-[9px] py-[3px]">
+          <Text testID="drawer-date-summary" class="min-w-0 flex-1 text-[13px] text-secondary">
+            {t('Folio')} {date()}{' '}
+            {ledger.draftDatePreview?.error
+              ? t('Preview unavailable: {0}', ledger.draftDatePreview.error)
+              : !ledger.draftDatePreview || ledger.draftDatePreview.loading
+                ? ''
+                : t(
+                    '· {0} {1} on date',
+                    ledger.draftDatePreview.totalCount,
+                    ledger.draftDatePreview.totalCount === 1 ? t('entry') : t('entries'),
+                  )}
+          </Text>
+          <Button
+            testID="open-in-journal"
+            class="rounded-[2px] border border-accent/55 bg-slip px-[5px] py-[2px] hover:border-accent focus-visible:ring-1 focus-visible:ring-accent"
+            onPress={() => void ledger.navigate('transactions')}
+          >
+            <Text class="text-[12px] font-bold text-accent">{t('Open in Journal →')}</Text>
+          </Button>
+        </View>
+      </If>
+      <View class="h-[38px] justify-center border-b border-dashed border-line px-[9px]">
+        <Input
+          class="h-[28px] rounded-[2px] border border-transparent px-[3px] font-display text-[17px] text-ink hover:border-line focus:border-accent focus:bg-paper/45 placeholder:text-muted/60"
+          ref={(target) => {
+            memoInput = target;
+          }}
           value={memo()}
-          label={t('Transaction memo')}
-          placeholder={t('Memo')}
+          onFocus={() => focusArea.set('memo')}
+          onBlur={() => focusArea.set(null)}
+          accessibilityLabel={t('Transaction memo')}
+          placeholder={memoPlaceholder()}
           testID="transaction-memo"
-          disabled={disabled()}
-          onChange={memo.set}
+          readonly={disabled()}
+          onChange={({ value }) => memo.set(value)}
         />
-        <View class="flex-row gap-3">
+      </View>
+      <View
+        onFocusIn={() => focusArea.set('date')}
+        onFocusOut={() => focusArea.set(null)}
+        class="h-[32px] flex-row items-center gap-[5px] border-b border-dashed border-line bg-paper/65 pr-[9px]"
+      >
+        <DayInput
+          value={date()}
+          accessibilityLabel={t('Transaction date')}
+          class="flex-1"
+          boxClass="h-[28px] flex-row-reverse items-center rounded-[2px] border border-transparent pl-[4px] gap-[5px] focus-within:bg-slip focus-within:border-accent"
+          inputClass="min-w-0 flex-1 text-[15px] tracking-[2px] text-ink placeholder:text-muted"
+          testID="transaction-date"
+          disabled={disabled()}
+          autoFocus={mode() === 'edit' || mode() === 'duplicate'}
+          onRef={(target) => {
+            day = target;
+          }}
+          onChange={date.set}
+        />
+        <If when={isValidIsoDate(date())}>
+          <View class="h-[22px] justify-center rounded-[1px] border border-line bg-subtle px-[5px]">
+            <Text class="text-[12px] font-bold text-muted">
+              {formatIsoWeekday(date()).toUpperCase()}
+            </Text>
+          </View>
+        </If>
+      </View>
+      <View class="h-[31px] flex-row border-b border-dashed border-line bg-paper/65">
+        <View class="min-w-0 flex-1 flex-row items-center gap-[5px] border-r border-dashed border-line px-[9px] focus-within:bg-slip">
+          <Icon name="folder" size={11} color={colors().muted} />
           <Suggest
             items={catalog().projects}
             value={project()}
-            label={t('Project')}
+            hideChevron
+            boxClass="h-[28px] flex-row items-center"
+            inputClass="min-w-0 flex-1 text-[14px] text-ink placeholder:text-muted/65"
             accessibilityLabel={t('Transaction project')}
-            placeholder={t('Optional')}
+            placeholder={t('Optional project name...')}
             testID="transaction-project"
             disabled={disabled()}
             onChange={project.set}
           />
+        </View>
+        <View class="min-w-0 flex-1 flex-row items-center gap-[5px] px-[9px] focus-within:bg-slip">
+          <Icon name="tag" size={11} color={colors().muted} />
           <Suggest
             items={catalog().tags}
             value={tags()}
             tags
-            label={t('Tags')}
+            hideChevron
+            boxClass="h-[28px] flex-row items-center"
+            inputClass="min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted/65"
             accessibilityLabel={t('Transaction tags')}
-            placeholder={narrow() ? t('Optional') : t('#tags (comma sep)')}
+            placeholder={t('+ add tx tag...')}
+            onRef={(target) => {
+              tagInput = target;
+            }}
             testID="transaction-tags"
             disabled={disabled()}
             onChange={tags.set}
           />
         </View>
-        <If when={ledger.activePage !== 'transactions' || ledger.draftDatePreview}>
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Text class="grow text-xs text-muted">
-              {ledger.draftDatePreview?.error
-                ? t('Preview unavailable: {0}', ledger.draftDatePreview.error)
-                : !ledger.draftDatePreview || ledger.draftDatePreview.loading
-                  ? date()
-                  : ledger.draftDatePreview.totalCount === 1
-                    ? date() + '  ·  ' + t('1 entry')
-                    : t('{0} entries on {1}', ledger.draftDatePreview.totalCount, date())}
-            </Text>
-            <If when={ledger.activePage !== 'transactions'}>
-              <Button
-                label={t('Open in Journal →')}
-                small
-                testID="open-in-journal"
-                tone="selected"
-                onPress={() => void ledger.navigate('transactions')}
-              />
-            </If>
-          </View>
-        </If>
       </View>
-      <Section title={t('Postings')}>
-        <Button
-          label={t('Add Row')}
-          icon="plus"
-          testID="add-posting"
-          small
-          onPress={() => insert()}
-          disabled={disabled()}
-        />
-      </Section>
       <Each of={rows()} key={(row) => row.uid}>
         {(row, index) => (
-          <PostingEditor
+          <ReceiptPosting
             item={row()}
             number={index() + 1}
+            active={current() === index()}
             canRemove={rows().length > 2}
             balanceOnTab={
               index() === rows().length - 1 &&
@@ -687,16 +585,14 @@ export function Transaction(props: { modal: TransactionModal }) {
             catalog={catalog()}
             preview={analysis().expressionPreviews.get(row().uid)}
             autoFocus={
-              index() === 0 && mode() === 'create'
+              platform.desktop && index() === 0 && mode() === 'create'
                 ? 'account'
                 : index() === 0 && mode() === 'refund'
                   ? 'amount'
                   : undefined
             }
             change={(patch) => update(index(), patch)}
-            onFocus={() => {
-              current = index();
-            }}
+            onFocus={() => current.set(index())}
             onRef={(field, target) => {
               const id = row().uid;
               const fields = targets.get(id) ?? {};
@@ -710,28 +606,15 @@ export function Transaction(props: { modal: TransactionModal }) {
           />
         )}
       </Each>
-      <View class="gap-2" testID="tx-balance-status">
-        <Text
-          class={
-            valid()
-              ? 'text-sm font-semibold text-positive'
-              : missingCurrency() >= 0 || analysis().entries.length || analysis().invalidRows.length
-                ? 'text-sm font-medium text-warning'
-                : 'text-sm text-muted'
-          }
-        >
-          {balanceText()}
-        </Text>
-        <If when={kind() === 'exchange'}>
-          <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
-            {(leg) => (
-              <Text class="text-xs tabular-nums text-muted">
-                {leg().account} {leg().amount} {leg().currency}
-              </Text>
-            )}
-          </Each>
-        </If>
-      </View>
-    </Modal>
+      <Button
+        class="h-[29px] flex-row items-center justify-center gap-[3px] border-b border-dashed border-line bg-paper/45 hover:bg-subtle focus-visible:bg-selected disabled:opacity-50"
+        testID="add-posting"
+        onPress={() => insert()}
+        disabled={disabled()}
+      >
+        <Icon name="plus" color={colors().muted} size={11} />
+        <Text class="text-[13px] font-bold text-muted">{t('Add Row')}</Text>
+      </Button>
+    </Receipt>
   );
 }

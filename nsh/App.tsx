@@ -10,6 +10,9 @@ import {
   untracked,
   View,
 } from 'nsh';
+import '../public/fonts/courier-prime-latin-400.woff2';
+import '../public/fonts/courier-prime-latin-700.woff2';
+import '../public/fonts/special-elite-latin-400.woff2';
 import { Window } from 'nsh/desktop';
 import { appWindow } from './runtime';
 import { initLanguage } from '../src/lib/i18n/index.svelte';
@@ -19,12 +22,12 @@ import { Dashboard } from './dashboard/Dashboard';
 import { Register, EntryDialogs } from './register';
 import { Analytics, Accounts } from './reports';
 import { Budgets, BudgetImpact } from './budgets';
-import { BottomNav, Header, overlay, Sidebar } from './Navigation';
+import { Header, overlay } from './Navigation';
 import { ledger, t } from './store';
 import { Backup } from './Backup';
 import { bindCommands, Palette, Shortcuts } from './Commands';
 import { WorkspaceDialogs, ToastStack } from './Workspace';
-import { Button, sidebarWidth } from './ui';
+import { Button } from './ui';
 
 function Root() {
   const host = appWindow();
@@ -62,10 +65,7 @@ function App(props: { language: string | null }) {
   cleanup(() => ledger.destroy());
 
   return (
-    <View class="flex-1 bg-canvas flex-row pt-[env(safe-area-inset-top)]">
-      <If when={sidebarWidth()}>
-        <Sidebar />
-      </If>
+    <View class="flex-1 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <View class="flex-1 min-w-0">
         <Header />
         <If
@@ -86,7 +86,7 @@ function App(props: { language: string | null }) {
           </View>
         </If>
         <If when={ledger.activePage === 'dashboard'}>
-          <Dashboard showRates={() => overlay.set('rates')} />
+          <Dashboard showDate={() => overlay.set('date')} showRates={() => overlay.set('rates')} />
         </If>
         <If when={ledger.activePage === 'transactions'}>
           <Register />
@@ -99,9 +99,6 @@ function App(props: { language: string | null }) {
         </If>
         <If when={ledger.activePage === 'analytics'}>
           <Analytics />
-        </If>
-        <If when={!sidebarWidth()}>
-          <BottomNav />
         </If>
       </View>
       <EntryDialogs />

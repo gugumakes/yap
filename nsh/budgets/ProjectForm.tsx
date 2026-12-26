@@ -237,7 +237,7 @@ export function CloseProject(props: { project: Project }) {
       >
         <Data value={preview}>
           {(value) => (
-            <View class="gap-2 rounded-xl bg-subtle p-3">
+            <View class="gap-2 rounded-[3px] bg-subtle p-3">
               <Text class="text-xs text-muted">
                 {t('Remaining Positive Balances to Return (as of {0})', date())}
               </Text>

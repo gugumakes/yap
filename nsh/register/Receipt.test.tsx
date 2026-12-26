@@ -1,0 +1,100 @@
+import { expect, open, test } from 'nsh/test';
+
+async function printer(width = 1360, height = 860) {
+  const app = await open('../App.tsx', {
+    width,
+    height,
+    platform: 'web',
+    reducedMotion: true,
+    clock: { time: new Date('2026-12-20T12:00:00Z') },
+  });
+  await app.waitFor('id:nav-transactions');
+  await app.press('id:nav-transactions');
+  await app.waitFor('id:month-2026-11');
+  await app.press('id:new-transaction');
+  await app.waitFor('id:transaction-form');
+  return app;
+}
+
+test('the active receipt row expands and other rows keep their details in a summary', async () => {
+  const app = await printer();
+  const base = app.layout('id:pos-printer-base')!;
+  expect(base.width).toBe(424);
+  expect(base.y + base.height).toBe(860);
+  expect(app.layout('id:pos-rising-receipt')!.width).toBe(408);
+  expect(app.shows('id:posting-2-memo')).toBe(false);
+  await app.type('id:posting-1-memo', 'Team dinner');
+  await app.keyboard.press('down');
+  await app.waitFor('id:posting-2-memo');
+  expect(app.texts('id:posting-collapsed-summary-1')).toContain('Team dinner');
+  await app.press('id:posting-collapsed-summary-1');
+  expect(app.value('id:posting-1-memo')).toBe('Team dinner');
+  await app.press('id:transaction-status');
+  expect(app.texts('id:transaction-status')).toContain('PENDING');
+  await app.press('Exchange');
+  expect(app.texts('id:transaction-kind')).toContain('Exchange');
+});
+
+test('Escape leaves the field and a second Escape requests guarded dismissal', async () => {
+  const app = await printer();
+  await app.type('id:transaction-memo', 'Trip');
+  await app.keyboard.press('down');
+  await app.keyboard.press('w');
+  expect(app.value('id:transaction-date')).toBe('2026-12-27');
+  await app.keyboard.press('escape');
+  expect(app.shows('Discard changes?')).toBe(false);
+  await app.wait(500);
+  await app.keyboard.press('escape');
+  expect(app.shows('Discard changes?')).toBe(false);
+  await app.keyboard.press('escape');
+  await app.waitFor('Discard changes?');
+  await app.press('Keep editing');
+  expect(app.value('id:transaction-memo')).toBe('Trip');
+  await app.press('Cancel');
+  await app.press('Discard');
+  await app.waitFor('id:transaction-form', { state: 'gone' });
+});
+
+test('the printer keys and validation stay in view on a long narrow receipt', async () => {
+  const app = await printer(390, 560);
+  for (let i = 0; i < 8; i++) {
+    await app.keyboard.press('ctrl+d');
+    await app.wait(5);
+  }
+  await app.waitFor('id:posting-9-account');
+  await app.keyboard.press('ctrl+enter');
+  await app.waitFor('At least 2 postings are required.');
+  expect(app.layout('id:tx-balance-status')?.clipped).toBe(false);
+  expect(app.layout('id:entry-submit')?.clipped).toBe(false);
+  expect(app.layout('id:pos-printer-base')?.width).toBe(374);
+});
+
+test('a closed shelf previews the new month until the ticket is cancelled', async () => {
+  const app = await printer();
+  await app.waitFor('id:month-2026-12');
+  expect(app.texts('id:month-2026-12').join('')).toContain('NEW VOL');
+  await app.press('Cancel');
+  await app.waitFor('id:month-2026-12', { state: 'gone' });
+  expect(app.shows('21 entries')).toBe(true);
+});
+
+test('a ticket dated outside the open month switches books after it is saved', async () => {
+  const app = await printer();
+  await app.press('Cancel');
+  await app.press('id:month-2026-11');
+  await app.waitFor('id:register-row-3');
+  await app.press('id:new-transaction');
+  await app.clear('id:transaction-date');
+  await app.type('id:transaction-date', '2026-12-18');
+  expect(app.shows('id:register-row-3')).toBe(true);
+  await app.type('id:transaction-memo', 'December lunch');
+  await app.type('id:posting-1-account', 'Bank:USD');
+  await app.keyboard.press('enter');
+  await app.type('id:posting-1-amount', '-25');
+  await app.type('id:posting-2-account', 'Dining');
+  await app.keyboard.press('enter');
+  await app.keyboard.press('ctrl+enter');
+  await app.waitFor('id:transaction-form', { state: 'gone' });
+  await app.waitFor('22 entries');
+  await app.waitFor('December lunch');
+});

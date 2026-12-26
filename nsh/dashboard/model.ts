@@ -1,15 +1,18 @@
-import type { RegisterPageResponse, TransactionDto } from '../../src/api/types';
-import { accountRootType } from '../../src/lib/ledger/account';
-import { addBalanceMap, formatCurrencyMap } from '../../src/lib/ledger/currency';
-import { getBusinessPostings } from '../../src/lib/ledger/links';
+import type {
+  DashboardCategoryItemDto,
+  DashboardMonthPointDto,
+  ValuedTotalDto,
+} from '../../src/api/types';
+import { niceCeiling } from '../../src/lib/chart';
 import {
-  parsePostingAmount,
   parseExactDecimal,
   pow10,
   divRoundHalfToEven,
   formatExactDecimal,
-  type ExactDecimal,
 } from '../../src/lib/decimal';
+
+export type ChartMode = 'cashflow' | 'networth';
+export type BreakdownMode = 'expenses' | 'assets';
 
 export function savingsRate(net: string | null, income: string | null) {
   const value = net !== null ? parseExactDecimal(net) : null;
@@ -23,51 +26,97 @@ export function savingsRate(net: string | null, income: string | null) {
   return formatExactDecimal({ mantissa, scale: 1 }) + '%';
 }
 
-// Register pages also contain balance assertions. A month-end reconciliation
-// may put an entire page of them before the first actual transaction.
-export async function recentTransactions(
-  load: (offset: number) => Promise<RegisterPageResponse>,
-  version: number,
-  matched: number,
-  current: () => boolean,
-) {
-  const result: TransactionDto[] = [];
-  let offset = 0;
-  const count = Math.min(5, matched);
-  while (result.length < count && current()) {
-    const page = await load(offset);
-    if (page.snapshotVersion !== version || !current()) return [];
-    for (const row of page.rows) {
-      if (row.transaction) result.push(row.transaction);
-      if (result.length === count) return result;
-    }
-    offset += page.rows.length;
-    if (!page.rows.length || offset >= page.totalCount) break;
-  }
-  return result;
+// Only geometry uses floating point. Labels always use the original decimal.
+function coordinate(total: ValuedTotalDto): number | null {
+  if (total.amount === null || total.status === 'unvalued') return null;
+  const n = Number(total.amount);
+  return Number.isFinite(n) ? n : null;
 }
 
-export function recentAmounts(transaction: TransactionDto) {
-  const postings = getBusinessPostings(transaction);
-  const flows = postings.filter(({ account }) => {
-    const root = accountRootType(account);
-    return root === 'income' || root === 'expenses';
+export function breakdownRows(items: DashboardCategoryItemDto[]) {
+  const weights = items.map((item) => Math.max(0, coordinate(item.total) ?? 0));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  return items.map((item, i) => {
+    const pct =
+      sum && coordinate(item.total) !== null ? Math.round((100 * weights[i]!) / sum) : null;
+    const filled = pct ? Math.max(1, Math.round(pct / 5)) : 0;
+    return { ...item, pct, filled };
   });
-  const first = flows[0] ?? postings[0];
-  if (!flows.length) {
-    // A transfer has no net spending. Show its first leg in the original currency.
-    return { first, transfer: true, amounts: first ? [first] : [] };
-  }
-  // The cash movement is the inverse of the income and expense postings.
-  // Add split receipts exactly and keep different currencies separate.
-  const totals = new Map<string, ExactDecimal>();
-  for (const row of flows) {
-    const parsed = parsePostingAmount(row.amount);
-    if (parsed) addBalanceMap(totals, row.currency, parsed.sum);
-  }
-  return {
-    first,
-    transfer: false,
-    amounts: formatCurrencyMap(totals, { negateForDisplay: true, padDisplayDecimals: true }),
+}
+
+export function chartLayout(
+  points: DashboardMonthPointDto[],
+  mode: ChartMode,
+  width: number,
+  showRate: boolean,
+) {
+  const worth = mode === 'networth';
+  const left = width < 400 ? 40 : 52;
+  const right = worth ? 16 : showRate ? 44 : 14;
+  const top = 14;
+  const bottom = worth ? 142 : 140;
+  const span = Math.max(1, width - left - right);
+  const amount = points
+    .flatMap((p) =>
+      worth ? [coordinate(p.netWorth)] : [coordinate(p.income), coordinate(p.expenses)],
+    )
+    .filter((v): v is number => v !== null);
+  const min = amount.length ? Math.min(...amount) : 0;
+  const max = amount.length ? Math.max(...amount) : 0;
+  const margin = Math.max(max - min, Math.abs(max) * 0.1, 100);
+  const lo = worth ? min - margin * 0.18 : min < 0 ? -niceCeiling(-min) : 0;
+  const hi = worth ? max + margin * 0.14 : niceCeiling(Math.max(max, 10));
+  const y = (n: number) => top + ((hi - n) / (hi - lo)) * (bottom - top);
+  const ticks = [lo, lo < 0 && !worth ? 0 : (hi + lo) / 2, hi].map((value) => ({
+    value,
+    y: y(value),
+  }));
+  const rates = points.map((p) => {
+    if (!showRate || worth) return null;
+    const rounded = savingsRate(p.netSavings.amount, p.income.amount);
+    return rounded ? Number.parseFloat(rounded) : null;
+  });
+  const known = rates.filter((v): v is number => v !== null);
+  const lower = Math.min(0, Math.floor(Math.min(...known, 0) / 20) * 20);
+  const upper = known.length ? Math.max(80, Math.ceil(Math.max(...known) / 20) * 20) : 100;
+  const rateY = (n: number) => top + ((upper - n) / (upper - lower)) * (bottom - top);
+  const rateTicks =
+    showRate && !worth
+      ? [lower, (lower + upper) / 2, upper].map((value) => ({ value, y: rateY(value) }))
+      : [];
+  const count = points.length;
+  const step = span / Math.max(1, worth ? count - 1 : count);
+  const stride = Math.max(1, Math.ceil(36 / step));
+  const band = step * 0.72;
+  const gap = Math.min(1.5, band / 8);
+  const barWidth = Math.min(24, Math.max(0.5, (band - 2 * gap) / 2));
+  const zero = y(0);
+  const bar = (total: ValuedTotalDto) => {
+    const n = coordinate(total);
+    return n === null
+      ? { top: zero - 12, height: 12, missing: true, stale: false }
+      : {
+          top: Math.min(y(n), zero),
+          height: Math.abs(zero - y(n)),
+          missing: false,
+          stale: total.status === 'stale',
+        };
   };
+  const columns = points.map((point, i) => {
+    const x = left + (count === 1 ? span / 2 : step * (worth ? i : i + 0.5));
+    const value = coordinate(point.netWorth);
+    const rate = rates[i];
+    return {
+      point,
+      x,
+      left: Math.max(left, x - step / 2),
+      right: Math.min(width - right, x + step / 2),
+      label: i === 0 || i === count - 1 || (i % stride === 0 && count - 1 - i >= stride),
+      income: bar(point.income),
+      expenses: bar(point.expenses),
+      worthY: value === null ? null : y(value),
+      rateY: rate == null ? null : rateY(rate),
+    };
+  });
+  return { width, left, right, barWidth, gap, ticks, rateTicks, columns, worth };
 }

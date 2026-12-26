@@ -333,7 +333,7 @@ export function Palette() {
               <Pressable
                 onPress={() => execute(item())}
                 accessibilityLabel={item().value}
-                class="flex-row h-10 gap-3 items-center px-3 rounded-lg"
+                class="flex-row h-10 gap-3 items-center px-3 rounded-[3px]"
                 classList={{ 'bg-selected': active(), 'hover:bg-subtle': !active() }}
               >
                 <Icon

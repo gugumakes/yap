@@ -265,6 +265,7 @@ test('an unfunded envelope can be archived, restored and deleted only after conf
 test('linking a register refund confirms its original and protects both during a boundary edit', async () => {
   const app = await budgets();
   await app.press('id:nav-transactions');
+  await app.press('id:month-2026-11');
   await app.waitFor('id:register-row-3');
   await app.press('id:register-row-3');
   await app.press('id:posting-actions');

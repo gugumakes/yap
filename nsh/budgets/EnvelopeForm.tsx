@@ -127,7 +127,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
       <If
         when={draft().kind === 'total'}
         else={
-          <View class="gap-2 rounded-xl bg-subtle p-3">
+          <View class="gap-2 rounded-[3px] bg-subtle p-3">
             <View class="flex-row flex-wrap gap-3">
               <Field
                 label={t('Every')}

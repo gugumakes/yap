@@ -34,7 +34,7 @@ export function Choices<K extends string | number>(props: {
           ? contentWidth() < 350
             ? 'flex-row flex-wrap gap-1 border-b border-line'
             : 'flex-row flex-wrap gap-3 border-b border-line'
-          : 'flex-row flex-wrap items-center bg-subtle rounded-lg p-[3px] gap-px'
+          : 'flex-row flex-wrap items-center bg-subtle rounded-[3px] p-[3px] gap-px'
       }
     >
       <Each of={props.options} key={(option) => option[0]}>
@@ -90,7 +90,7 @@ export function Arrow(props: {
       accessibilityLabel={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
-      class="size-7 rounded-lg items-center justify-center hover:bg-subtle disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-accent"
+      class="size-7 rounded-[3px] items-center justify-center hover:bg-subtle disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-accent"
       testID={props.testID}
     >
       <Icon name={props.prev ? 'chevron-left' : 'chevron-right'} size={15} color={colors().muted} />
@@ -102,7 +102,7 @@ export function Metrics(props: {
   items: { label: string; value: string; color?: string; note?: string }[];
 }) {
   return (
-    <View class="flex-row flex-wrap bg-paper border border-line rounded-[14px] py-1">
+    <View class="flex-row flex-wrap bg-paper border border-line rounded-[3px] py-1">
       <Each of={props.items} key="index">
         {(item, index) => (
           <View

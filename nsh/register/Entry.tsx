@@ -33,7 +33,7 @@ function accountName(posting: PostingDto) {
   return [info.ownerEmoji ?? info.ownerFallback, info.shortName].filter(Boolean).join(' ');
 }
 
-function entryTitle(row: RegisterRowDto) {
+export function entryTitle(row: RegisterRowDto) {
   const tx = row.transaction;
   if (!tx) return row.balanceAssertion?.account ?? t('End-of-Day Balance Assertion');
   return tx.memo || tx.postings.find((p) => p.payee)?.payee || t('Journal Entry');
@@ -352,14 +352,14 @@ function AssertionDetail(props: { item: BalanceAssertionStatusDto; activeAccount
   );
 }
 
-function writeLocked() {
+export function writeLocked() {
   const version = ledger.isBookshelfActive
     ? ledger.archiveMonthLoadedVersion
     : ledger.registerLoadedVersion;
   return ledger.isMutationsLocked || ledger.busy || version !== ledger.summary?.snapshotVersion;
 }
 
-async function remove(row: RegisterRowDto) {
+export async function remove(row: RegisterRowDto) {
   if (writeLocked()) return;
   const version = ledger.summary?.snapshotVersion;
   const { action } = await AlertDialog.show({

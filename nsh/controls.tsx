@@ -23,6 +23,8 @@ interface InputOptions {
   onChange: (value: string) => void;
   placeholder?: string;
   class?: string;
+  boxClass?: string;
+  inputClass?: string;
   testID?: string;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -43,6 +45,7 @@ export function Suggest(
   props: InputOptions & {
     items: readonly FuzzyItem[];
     filter?: boolean;
+    hideChevron?: boolean;
     tags?: boolean;
     onFocus?: () => void;
     onPick?: (value: string) => void;
@@ -73,8 +76,11 @@ export function Suggest(
     <View class={`min-w-0 gap-1.5 ${props.class ?? 'flex-1'}`}>
       <Label value={props.label} />
       <Combobox
-        class={`${props.label ? 'h-10' : 'h-9'} flex-row items-center rounded-lg border bg-paper px-2.5 focus-within:border-accent disabled:opacity-50 ${props.filter && props.value ? 'border-accent' : 'border-line'}`}
-        inputClass="min-w-0 flex-1 text-sm text-ink placeholder:text-muted"
+        class={
+          props.boxClass ??
+          `${props.label ? 'h-9' : 'h-8'} flex-row items-center rounded-[2px] border bg-slip px-2.5 focus-within:border-accent disabled:opacity-50 ${props.filter && props.value ? 'border-accent' : 'border-line'}`
+        }
+        inputClass={props.inputClass ?? 'min-w-0 flex-1 text-sm text-ink placeholder:text-muted'}
         inputTestID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
         placeholder={props.placeholder ?? props.label}
@@ -90,12 +96,16 @@ export function Suggest(
         clearButtonAccessibilityLabel={t('Clear filter')}
         clearButton={<Icon name="x" size={14} color={colors().muted} />}
         clearButtonClass="p-1"
-        triggerButton={<Icon name="chevron-down" size={14} color={colors().muted} />}
-        popupClass="rounded-xl border border-line bg-paper p-1 shadow-md transition-opacity duration-150"
+        triggerButton={
+          props.hideChevron ? undefined : (
+            <Icon name="chevron-down" size={14} color={colors().muted} />
+          )
+        }
+        popupClass="min-w-[110px] rounded-[3px] border border-line bg-paper p-1 shadow-md transition-opacity duration-150"
         popupStartingClass="opacity-0"
         popupEndingClass="opacity-0"
         listClass="max-h-72"
-        itemClass="rounded-lg px-3 py-2 text-sm text-ink focus:bg-selected selected:text-accent"
+        itemClass="rounded-[2px] px-2 py-1 text-sm text-ink focus:bg-selected selected:text-accent"
         backdropClass="bg-black/30"
         empty={<Text class="p-3 text-sm text-muted">{t('{0} (no matches)', query())}</Text>}
         ref={(node) => props.onRef?.(node)}
@@ -131,16 +141,19 @@ export function Choice(props: InputOptions & { items: { value: string; title: st
         value={props.value}
         items={props.items}
         onChange={({ value }) => props.onChange(value ?? '')}
-        popupClass="rounded-xl border border-line bg-paper p-1 shadow-md transition-opacity duration-150"
+        popupClass="min-w-[110px] rounded-[3px] border border-line bg-paper p-1 shadow-md transition-opacity duration-150"
         popupStartingClass="opacity-0"
         popupEndingClass="opacity-0"
         backdropClass="bg-black/30"
-        itemClass="rounded-lg px-3 py-2 text-sm text-ink focus:bg-selected selected:text-accent"
+        itemClass="rounded-[2px] px-2 py-1 text-sm text-ink focus:bg-selected selected:text-accent"
         trigger={
           <View
-            class={`${props.label ? 'h-10' : 'h-9'} flex-row items-center gap-1.5 rounded-lg border border-line bg-paper px-2.5 hover:bg-subtle focus-visible:border-accent`}
+            class={
+              props.boxClass ??
+              `${props.label ? 'h-9' : 'h-8'} flex-row items-center gap-1.5 rounded-[2px] border border-line bg-slip px-2.5 hover:bg-subtle focus-visible:border-accent`
+            }
           >
-            <Text class="min-w-0 flex-1 truncate text-sm text-ink">
+            <Text class={props.inputClass ?? 'min-w-0 flex-1 truncate text-sm text-ink'}>
               {props.items.find((item) => item.value === props.value)?.title ?? props.placeholder}
             </Text>
             <Icon name="chevron-down" size={14} color={colors().muted} />
@@ -221,12 +234,18 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
     <View class={`min-w-0 gap-1.5 ${props.class ?? 'flex-1'}`}>
       <Label value={props.label} />
       <View
-        class={`${props.label ? 'h-10' : 'h-9'} flex-row items-center gap-1 rounded-lg border border-line bg-paper pl-2.5 pr-1 focus-within:border-accent`}
+        class={
+          props.boxClass ??
+          `${props.label ? 'h-9' : 'h-8'} flex-row items-center gap-1 rounded-[2px] border border-line bg-paper pl-2.5 pr-1 focus-within:border-accent`
+        }
       >
         <Input
           ref={(node: InputRef) => props.onRef?.(node)}
           testID={props.testID}
-          class="min-w-0 flex-1 text-[13px] tabular-nums text-ink placeholder:text-muted"
+          class={
+            props.inputClass ??
+            'min-w-0 flex-1 text-[13px] tabular-nums text-ink placeholder:text-muted'
+          }
           accessibilityLabel={props.accessibilityLabel}
           value={text()}
           placeholder={props.placeholder ?? 'YYYY-MM-DD'}
@@ -254,17 +273,17 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
           accessibilityLabel={props.accessibilityLabel}
           offset={4}
           margin={8}
-          popupClass="rounded-xl border border-line bg-paper p-3 text-ink shadow-md"
+          popupClass="min-w-[110px] rounded-[3px] border border-line bg-paper p-3 text-ink shadow-md"
           backdropClass="bg-black/30"
           headerClass="flex-row items-center justify-between text-ink"
           rowClass="flex-row justify-between"
-          itemClass="h-9 min-w-9 items-center justify-center rounded-lg text-sm text-ink hover:bg-subtle focus-visible:border-accent selected:bg-accent selected:text-paper disabled:opacity-40"
+          itemClass="h-9 min-w-9 items-center justify-center rounded-[2px] text-sm text-ink hover:bg-subtle focus-visible:border-accent selected:bg-accent selected:text-paper disabled:opacity-40"
           onChange={({ value }) => {
             if (typeof value === 'string') edit(value);
           }}
           trigger={
-            <View class="size-7 items-center justify-center rounded-md hover:bg-subtle focus-visible:bg-selected">
-              <Icon name="calendar" size={15} color={colors().muted} />
+            <View class="size-5 items-center justify-center rounded-md hover:bg-subtle focus-visible:bg-selected">
+              <Icon name="calendar" size={12} color={colors().muted} />
             </View>
           }
         />

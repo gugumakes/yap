@@ -1,4 +1,4 @@
-import { trackScroll } from '../runtime';
+import { trackScroll, writePreference } from '../runtime';
 import {
   computed,
   effect,
@@ -6,6 +6,7 @@ import {
   List,
   Scroll,
   signal,
+  Storage,
   Text,
   untracked,
   View,
@@ -14,129 +15,24 @@ import {
   type ReadonlyListSource,
 } from 'nsh';
 import type { RegisterRowDto } from '../../src/api/types';
-import { formatIsoWeekday, monthName } from '../../src/lib/date';
+import { formatIsoWeekday } from '../../src/lib/date';
 import { getRowDate } from '../../src/lib/ledger/account';
 import { ledger, t } from '../store';
-import { Button, compact, contentWidth, Empty, Heading } from '../ui';
-import { blocked, Choice } from '../controls';
+import { Button, colors, compact, contentWidth, Empty, Icon } from '../ui';
+import { blocked } from '../controls';
 import { EntryDetail, EntryRow, type StatementAccount } from './Entry';
+
+import { Button as Pressable } from 'nsh/base';
+import { readPreference } from '../../src/lib/preferences';
+import type { DayColumnDensity } from '../../src/features/register/registerLayout';
+import { Shelf } from './Shelf';
+import { afterLast, ensureRows, first, selectedIndex } from './shelfLayout';
 
 interface IndexedRow {
   index: number;
   row?: RegisterRowDto;
   date: string;
   firstOfDay: boolean;
-}
-
-const selectedIndex = () =>
-  ledger.isBookshelfActive ? ledger.archiveMonthSelectedIndex : ledger.selectedRowIndex;
-const total = () =>
-  ledger.isBookshelfActive ? ledger.archiveMonthTotalCount : ledger.registerTotalCount;
-const first = () => (ledger.isBookshelfActive ? 0 : ledger.registerPageStart);
-const afterLast = () =>
-  ledger.isBookshelfActive ? ledger.archiveMonthTotalCount : ledger.registerPageEnd;
-
-function entryCount(n: number) {
-  return n === 1 ? t('1 entry') : t('{0} entries', n);
-}
-
-function ensureRows(from: number, to: number) {
-  if (ledger.isBookshelfActive) void ledger.ensureArchiveMonthRangeLoaded(from, to);
-  else void ledger.ensureRangeLoaded(from, to);
-}
-
-function ArchiveBar() {
-  const folded = signal(false);
-  // Use the first month in the user's sort order when entering a year. A
-  // manual fold stays closed until a different month or year is selected.
-  effect(() => {
-    const month = ledger.activeArchiveYearMonths[0]?.yearMonth;
-    if (month && !folded() && !ledger.openArchiveMonth && !ledger.activeDraftDate) {
-      untracked(() => void ledger.openArchiveMonthBook(month));
-    }
-  });
-  return (
-    <View
-      class={
-        compact()
-          ? 'w-full flex-row items-center gap-3'
-          : 'min-w-0 flex-1 flex-row items-center gap-3'
-      }
-    >
-      <Choice
-        class="w-24"
-        accessibilityLabel={t('Archive year')}
-        testID="archive-year"
-        value={String(ledger.activeArchiveYear ?? '')}
-        items={ledger.archiveYearsForPager.map((year) => ({
-          value: String(year),
-          title: String(year),
-        }))}
-        onChange={(year) => {
-          folded.set(false);
-          ledger.setArchiveYear(Number(year));
-        }}
-      />
-      <Scroll
-        horizontal
-        class="h-10 flex-1"
-        contentClass="flex-row items-center gap-1.5"
-        scrollbar={false}
-      >
-        <Each of={ledger.activeArchiveYearMonths} key={(item) => item.yearMonth}>
-          {(item) => (
-            <Button
-              small
-              label={monthName(item().month)}
-              testID={'month-' + item().yearMonth}
-              accessibilityLabel={t(
-                'Open {0} {1} ledger ({2} {3}, {4} {5})',
-                monthName(item().month, true),
-                item().year,
-                item().txCount,
-                t('Transactions'),
-                item().dayCount,
-                t('Days'),
-              )}
-              tone={ledger.openArchiveMonth === item().yearMonth ? 'selected' : 'default'}
-              onPress={() => {
-                folded.set(ledger.openArchiveMonth === item().yearMonth);
-                void ledger.toggleArchiveMonth(item().yearMonth);
-              }}
-            />
-          )}
-        </Each>
-      </Scroll>
-    </View>
-  );
-}
-
-function ArchiveOverview() {
-  return (
-    <Scroll class="flex-1" contentClass="gap-2">
-      <Each of={ledger.activeArchiveYearMonths} key={(item) => item.yearMonth}>
-        {(month) => (
-          <View class="flex-row flex-wrap items-center gap-3 rounded-xl border border-line bg-paper p-3">
-            <Button
-              label={monthName(month().month, true)}
-              icon="book-open"
-              tone="ghost"
-              onPress={() => void ledger.openArchiveMonthBook(month().yearMonth)}
-            />
-            <Text class="text-sm text-muted">{t('{0} transactions', month().txCount)}</Text>
-            <If when={month().pendingCount}>
-              <Text class="text-sm text-warning">{t('{0} pending', month().pendingCount)}</Text>
-            </If>
-            <If when={month().failedAssertionCount}>
-              <Text class="text-sm text-negative">
-                {t('{0} EOD balance mismatch', month().failedAssertionCount)}
-              </Text>
-            </If>
-          </View>
-        )}
-      </Each>
-    </Scroll>
-  );
 }
 
 function Pager() {
@@ -165,7 +61,7 @@ function Pager() {
   );
 }
 
-function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
+function RowList(props: { account: StatementAccount; showAuto: boolean }) {
   const position = trackScroll('register');
   let list: ListRef | undefined;
   let detail: ScrollRef | undefined;
@@ -174,7 +70,7 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
   const expanded = signal(false);
   const rows = computed<ReadonlyListSource<IndexedRow>>(() => {
     const start = first();
-    const items = ledger.isBookshelfActive ? ledger.archiveMonthRows : ledger.registerRows;
+    const items = ledger.registerRows;
     return {
       length: Math.max(0, afterLast() - start),
       at(local: number) {
@@ -193,8 +89,7 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
   });
   function pick(index: number) {
     const wasSelected = index === selectedIndex();
-    if (ledger.isBookshelfActive) ledger.archiveMonthSelectedIndex = index;
-    else ledger.selectedRowIndex = index;
+    ledger.selectedRowIndex = index;
     expanded.set(!wasSelected || !expanded());
     if (narrow() && expanded()) {
       list?.scrollToIndex({ index: index - first(), animated: false, viewPosition: 0 });
@@ -204,21 +99,11 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
     void selectedIndex();
     detail?.scrollTo({ y: 0, animated: false });
   });
-  effect(() => {
-    if (blocked() || ledger.activeModal.kind !== 'none' || ledger.switchingWorkspace) return;
-    return keymap.bind(
-      {
-        home: () => ledger.moveSelection(first() - selectedIndex()),
-        end: () => ledger.moveSelection(afterLast() - 1 - selectedIndex()),
-      },
-      { when: 'notEditing' },
-    );
-  });
   let firstVisible = first(),
     lastVisible = first();
   effect(() => {
     void ledger.selectionNavSeq;
-    void ledger.archiveMonthOpenSeq;
+
     void ledger.sortDirection;
     untracked(() => {
       const i = selectedIndex();
@@ -235,7 +120,7 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
   });
   return (
     <View class="min-h-0 flex-1 flex-row gap-4">
-      <View class="min-w-0 flex-1 overflow-hidden rounded-[14px] border border-line bg-paper">
+      <View class="min-w-0 flex-1 overflow-hidden rounded-[3px] border border-line bg-paper">
         <List
           ref={(node: ListRef) => {
             list = node;
@@ -245,7 +130,7 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
           onScroll={position.onScroll}
           class="flex-1"
           each={rows()}
-          estimatedItemSize={props.account ? 62 : 112}
+          estimatedItemSize={62}
           keyExtractor={(item) => String(item.index)}
           onViewableItemsChange={({ viewableItems }) => {
             if (viewableItems.length === 0) return;
@@ -257,7 +142,7 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
         >
           {(item) => (
             <View>
-              <If when={item().firstOfDay && (!props.account || narrow()) && item().date}>
+              <If when={item().firstOfDay && narrow() && item().date}>
                 <View class="flex-row items-center justify-between border-b border-line bg-subtle px-4 py-2">
                   <Text class="text-xs font-semibold tabular-nums text-muted">
                     {item().date} {formatIsoWeekday(item().date)}
@@ -323,7 +208,7 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
       </View>
       <If when={!narrow()}>
         <View
-          class="overflow-hidden rounded-[14px] border border-line bg-paper"
+          class="overflow-hidden rounded-[3px] border border-line bg-paper"
           style={{ width: Math.min(440, Math.round(contentWidth() * 0.37)) }}
         >
           <Scroll
@@ -345,128 +230,279 @@ function RowList(props: { account?: StatementAccount; showAuto: boolean }) {
   );
 }
 
-export function Register(props: { account?: StatementAccount }) {
-  const showAuto = signal(false);
+const densityKey = 'ledger-register-col-density';
+const densities = ['compact', 'standard', 'wide'] as const;
+function savedDensity(value: string | null): DayColumnDensity {
+  return value === 'compact' || value === 'wide' ? value : 'standard';
+}
+
+function SwitchButton(props: {
+  testID: string;
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      class="h-[22px] justify-center focus-visible:ring-2 focus-visible:ring-accent"
+      style={{ paddingHorizontal: compact() ? 4 : 6 }}
+      classList={{ 'bg-ink': props.selected, 'bg-slip hover:bg-hover': !props.selected }}
+      testID={props.testID}
+      accessibilityState={{ selected: props.selected }}
+      onPress={() => props.onPress()}
+    >
+      <Text
+        style={{ fontSize: compact() ? 12 : 13 }}
+        classList={{ 'font-bold text-slip': props.selected, 'text-secondary': !props.selected }}
+      >
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function TradingToggle(props: { account: boolean; showAuto: boolean; toggleAuto: () => void }) {
+  const trading = () => [t('Show auto'), 'Equity:Trading:*', t('legs')].join(' ');
+  return (
+    <Pressable
+      testID="show-trading"
+      role="checkbox"
+      accessibilityState={{ checked: props.showAuto }}
+      accessibilityLabel={trading()}
+      class="h-[22px] flex-row items-center gap-1 hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent"
+      onPress={() => props.toggleAuto()}
+    >
+      <View
+        class="size-[11px] rounded-[1px] border border-strong items-center justify-center"
+        classList={{ 'bg-accent': props.showAuto, 'bg-slip': !props.showAuto }}
+      >
+        <If when={props.showAuto}>
+          <Icon name="check" size={10} color={colors().slip} />
+        </If>
+      </View>
+      <Text class="text-[13px] text-muted">
+        {compact() || props.account ? t('Auto trading') : trading()}
+      </Text>
+    </Pressable>
+  );
+}
+
+function RegisterInfo(props: {
+  account: boolean;
+  showAuto: boolean;
+  toggleAuto: () => void;
+  density: DayColumnDensity;
+  setDensity: (value: DayColumnDensity) => void;
+}) {
   const books = () => ledger.isBookshelfActive;
   const count = () =>
     books() ? (ledger.archiveIndex?.totalCount ?? 0) : ledger.registerTotalCount;
-  const sorting = () => (
-    <Button
-      label={t(ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest')}
-      icon={ledger.sortDirection === 'desc' ? 'arrow-down' : 'arrow-up'}
-      small
-      testID="register-sort"
-      accessibilityLabel={t('Toggle chronological sort order')}
-      onPress={() => void ledger.toggleSortDirection()}
-    />
-  );
+  const months = () => ledger.activeArchiveYearMonths.length;
+
   return (
     <View
-      class="min-h-0 flex-1 gap-3"
-      testID="transaction-register"
-      style={{
-        paddingHorizontal: props.account ? 0 : compact() ? 14 : 24,
-        paddingVertical: props.account ? 0 : 18,
-      }}
+      class="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1"
+      classList={{ 'px-3 py-[5px] bg-paper border-b border-line': !props.account }}
     >
-      <If when={!props.account}>
-        <Heading title={t('Transactions')} subtitle={entryCount(count())}>
-          <If when={ledger.filter.accountPrefix}>
-            {(prefix) => (
-              <Button
-                label={t('Statement view')}
-                small
-                onPress={() => void ledger.openAccountView(prefix())}
-              />
-            )}
-          </If>
-          <Button
-            label={compact() ? '' : t('Check balance')}
-            accessibilityLabel={t('End-of-Day Balance Assertion')}
-            icon="scale"
-            testID="new-assertion"
-            small
-            disabled={ledger.isMutationsLocked || ledger.busy}
-            onPress={() => ledger.openNewBalanceAssertion()}
-          />
-          <Button
-            label={t('Books')}
-            icon="book-open"
-            tone={books() ? 'selected' : 'default'}
-            small
-            testID="view-books"
-            onPress={() => void ledger.setRegisterViewPref('books')}
-          />
-          <Button
-            label={t('Days')}
-            icon="list"
-            tone={books() ? 'default' : 'selected'}
-            small
-            testID="view-days"
-            onPress={() => void ledger.setRegisterViewPref('days')}
-          />
-          {sorting()}
-        </Heading>
-      </If>
-      <View class="flex-row flex-wrap items-center gap-2">
-        <If when={props.account}>{sorting()}</If>
-        <If when={books() && ledger.archiveYearsForPager.length > 0}>
-          <ArchiveBar />
-        </If>
-        <Text
-          class="text-xs font-medium tabular-nums text-muted"
-          classList={{ grow: !books() || compact() }}
-        >
-          {books() && ledger.openArchiveMonth
-            ? ledger.openArchiveMonth + '   ·   ' + entryCount(total())
-            : props.account
-              ? entryCount(count())
-              : ledger.isArchiveAutoFlattened
-                ? t('Auto-expanded')
-                : ''}
+      <View class="max-w-full flex-row items-center flex-wrap gap-x-2 gap-y-1">
+        <Text class="text-[13px] font-bold text-ink">
+          {count() === 1 ? t('1 entry') : t('{0} entries', count())}
         </Text>
-        <Button
-          label={t('Auto trading')}
-          icon={showAuto() ? 'check' : 'arrow-left-right'}
-          small
-          tone={showAuto() ? 'selected' : 'ghost'}
-          testID="show-trading"
-          onPress={() => showAuto.update((v) => !v)}
-        />
+        <If when={books() && months() > 0 && contentWidth() >= 420}>
+          <Text class="text-[12px] uppercase text-muted">
+            {'· ' + months() + ' ' + t(months() === 1 ? 'book' : 'books')}
+          </Text>
+        </If>
+        <If when={!props.account && ledger.filter.accountPrefix}>
+          <Button
+            small
+            label={t('Statement view')}
+            onPress={() => void ledger.openAccountView(ledger.filter.accountPrefix!)}
+          />
+        </If>
+        <If when={books() && ledger.archiveYearsForPager.length}>
+          <View
+            testID="archive-year"
+            class="max-w-full flex-row flex-wrap items-center rounded-[1.5px] border border-line bg-subtle"
+            accessibilityLabel={t('Archive year')}
+          >
+            <Text class="px-[5px] text-[12px] uppercase font-bold text-muted">{t('Year')}</Text>
+            <Each of={ledger.archiveYearsForPager}>
+              {(year) => (
+                <SwitchButton
+                  label={String(year())}
+                  testID={'archive-year-' + year()}
+                  selected={year() === ledger.activeArchiveYear}
+                  onPress={() => ledger.setArchiveYear(year())}
+                />
+              )}
+            </Each>
+          </View>
+        </If>
         <If when={!books() && ledger.registerTotalPages > 1}>
           <Pager />
         </If>
+        <If when={!props.account && ledger.isArchiveAutoFlattened}>
+          <Pressable
+            testID="auto-flatten-pill"
+            class="h-[23px] justify-center rounded-[1.5px] border border-accent bg-selected px-2"
+            style={{ borderStyle: 'dashed' }}
+            onPress={() => void ledger.overrideAutoFlattenToBooks()}
+          >
+            <Text class="text-[12px] font-bold text-accent">
+              {t('Auto-expanded') + ' · ' + t('View books')}
+            </Text>
+          </Pressable>
+        </If>
+        <If when={compact() && !props.account}>
+          <TradingToggle account={false} showAuto={props.showAuto} toggleAuto={props.toggleAuto} />
+        </If>
+        <If when={!props.account && contentWidth() > 1200}>
+          <Each of={Object.entries(ledger.ownerEmojis)} key={(owner) => owner[0]}>
+            {(owner) => (
+              <Text class="text-[13px] text-secondary">{owner()[1] + ' ' + owner()[0]}</Text>
+            )}
+          </Each>
+        </If>
       </View>
-      <If when={books() && ledger.archiveMonthError}>
-        {(message) => (
-          <View class="items-center gap-2">
-            <Text class="text-sm text-negative">{message()}</Text>
-            <Button label={t('Retry')} onPress={() => void ledger.reloadOpenArchiveMonth()} />
-          </View>
-        )}
-      </If>
-      <If when={ledger.loading || (books() && ledger.archiveMonthLoading)}>
-        <Empty text={t('Loading...')} />
-      </If>
-      <If
-        when={
-          !ledger.loading && !(books() && (ledger.archiveMonthLoading || ledger.archiveMonthError))
-        }
+      <View
+        class="max-w-full flex-row flex-wrap items-center gap-y-1"
+        style={{ columnGap: compact() ? 5 : 8 }}
       >
-        <If when={count() === 0}>
-          <View class="items-center">
-            <Empty text={t('No matching register entries')} />
-            <If when={ledger.hasActiveFilter}>
-              <Button label={t('Clear all filters')} onPress={() => void ledger.resetFilter()} />
-            </If>
+        <If when={!props.account}>
+          <View
+            class="flex-row items-center rounded-[1.5px] border border-line"
+            accessibilityLabel={t('Register view mode')}
+          >
+            <SwitchButton
+              label={t('Books')}
+              testID="view-books"
+              selected={books()}
+              onPress={() => void ledger.setRegisterViewPref('books')}
+            />
+            <SwitchButton
+              label={t('Days')}
+              testID="view-days"
+              selected={!books()}
+              onPress={() => void ledger.setRegisterViewPref('days')}
+            />
           </View>
         </If>
-        <If when={books() && !ledger.openArchiveMonth && count() > 0}>
-          <ArchiveOverview />
+        <Pressable
+          class="h-[24px] flex-row items-center gap-1 rounded-[1.5px] border border-line bg-slip px-[6px] hover:border-strong focus-visible:ring-2 focus-visible:ring-accent"
+          testID="register-sort"
+          accessibilityLabel={t('Toggle chronological sort order')}
+          onPress={() => void ledger.toggleSortDirection()}
+        >
+          <Icon
+            name={ledger.sortDirection === 'desc' ? 'arrow-down' : 'arrow-up'}
+            size={12}
+            color={colors().secondary}
+          />
+          <Text class="text-[13px] font-bold text-secondary">
+            {t(ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest')}
+          </Text>
+        </Pressable>
+        <If when={!props.account}>
+          <View
+            class="flex-row items-center rounded-[1.5px] border border-line bg-subtle"
+            accessibilityLabel={t('Day column width')}
+          >
+            <If when={!compact()}>
+              <Text class="px-[5px] text-[12px] uppercase font-bold text-muted">{t('Folio')}</Text>
+            </If>
+            <Each of={densities}>
+              {(density) => (
+                <SwitchButton
+                  label={t(
+                    density() === 'compact'
+                      ? 'Compact'
+                      : density() === 'wide'
+                        ? 'Wide'
+                        : 'Standard',
+                  )}
+                  testID={'folio-' + density()}
+                  selected={props.density === density()}
+                  onPress={() => props.setDensity(density())}
+                />
+              )}
+            </Each>
+          </View>
         </If>
-        <If when={total() > 0}>
-          <RowList account={props.account} showAuto={showAuto()} />
+        <If when={!compact() || props.account}>
+          <TradingToggle
+            account={props.account}
+            showAuto={props.showAuto}
+            toggleAuto={props.toggleAuto}
+          />
         </If>
+      </View>
+    </View>
+  );
+}
+
+export function Register(props: { account?: StatementAccount }) {
+  const showAuto = signal(false);
+  const initial = readPreference(densityKey);
+  const density = signal<DayColumnDensity>(savedDensity(initial));
+  let changed = false;
+  if (!props.account && !initial)
+    void Storage.getItem(densityKey)
+      .then((value) => {
+        if (!changed) density.set(savedDensity(value));
+      })
+      .catch(() => {});
+  function setDensity(value: DayColumnDensity) {
+    changed = true;
+    density.set(value);
+    writePreference(densityKey, value);
+  }
+  effect(() => {
+    if (blocked() || ledger.activeModal.kind !== 'none' || ledger.switchingWorkspace) return;
+    return keymap.bind(
+      {
+        home: () => ledger.moveSelection(first() - selectedIndex()),
+        end: () => ledger.moveSelection(afterLast() - 1 - selectedIndex()),
+      },
+      { when: 'notEditing' },
+    );
+  });
+
+  return (
+    <View
+      class="min-h-0 flex-1"
+      classList={{ 'gap-2': !!props.account, 'bg-canvas': !props.account }}
+      testID="transaction-register"
+    >
+      <RegisterInfo
+        account={!!props.account}
+        showAuto={showAuto()}
+        toggleAuto={() => showAuto.update((v) => !v)}
+        density={density()}
+        setDensity={setDensity}
+      />
+      <If when={props.account} else={<Shelf density={density()} showAuto={showAuto()} />}>
+        {(account) => (
+          <>
+            <If when={ledger.loading}>
+              <Empty text={t('Loading...')} />
+            </If>
+            <If when={!ledger.loading && ledger.registerTotalCount === 0}>
+              <View class="items-center">
+                <Empty text={t('No matching register entries')} />
+                <If when={ledger.hasActiveFilter}>
+                  <Button
+                    label={t('Clear all filters')}
+                    onPress={() => void ledger.resetFilter()}
+                  />
+                </If>
+              </View>
+            </If>
+            <If when={!ledger.loading && ledger.registerTotalCount > 0}>
+              <RowList account={account()} showAuto={showAuto()} />
+            </If>
+          </>
+        )}
       </If>
     </View>
   );

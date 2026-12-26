@@ -10,7 +10,13 @@ export function focusSearch() {
   focus?.();
 }
 
-export function RegisterSearch(props: { class?: string }) {
+const barPadding = 11;
+const dateWidth = 265;
+const gap = 5;
+const singleLine = () => contentWidth() > 1150;
+const barWidth = () => contentWidth() - 2 * barPadding;
+
+function RegisterSearch() {
   let input: InputRef | undefined;
   let committed = ledger.filter.search ?? '';
   let reset = ledger.filterResetSeq;
@@ -51,9 +57,11 @@ export function RegisterSearch(props: { class?: string }) {
 
   return (
     <View
-      class={`h-9 min-w-0 flex-row items-center gap-2 rounded-lg border border-line bg-canvas px-3 focus-within:border-accent ${props.class ?? 'flex-1'}`}
+      class="h-[26px] min-w-0 flex-row items-center gap-1 rounded-[2px] border border-line bg-slip px-[5px] focus-within:border-accent"
+      classList={{ 'w-full': compact(), 'flex-1 min-w-[116px]': singleLine() }}
+      style={{ width: !compact() && !singleLine() ? barWidth() - dateWidth - gap : undefined }}
     >
-      <Icon name="search" color={colors().muted} size={16} />
+      <Icon name="search" color={colors().muted} size={12} />
       <Input
         ref={(node: InputRef) => {
           input = node;
@@ -61,7 +69,7 @@ export function RegisterSearch(props: { class?: string }) {
         testID="global-filter-search"
         class="min-w-0 flex-1 text-sm text-ink placeholder:text-muted"
         accessibilityLabel={t('Search memo, account, payee, tag, amount...')}
-        placeholder={compact() ? t('Search') : t('Search transactions')}
+        placeholder={compact() ? t('Search') : t('Search memo, account, payee, tag, amount...')}
         value={text()}
         autoCorrect={false}
         autoCapitalize="none"
@@ -74,7 +82,7 @@ export function RegisterSearch(props: { class?: string }) {
           else commit('');
         }}
       />
-      <If when={text()} else={<Text class="text-xs text-muted">/</Text>}>
+      <If when={text()}>
         <Button
           label=""
           icon="x"
@@ -96,53 +104,75 @@ function choices(
   return list.map((item) => ({ ...item, value: item.name, label: prefix + item.name }));
 }
 
-export function FilterBar(props: { includeSearch?: boolean }) {
+const filterBox =
+  'h-[26px] flex-row items-center rounded-[2px] border border-line bg-slip px-1 focus-within:border-accent';
+const filterInput = 'flex-1 min-w-0 text-[14px] text-secondary placeholder:text-secondary truncate';
+const dateBox = 'flex-row items-center';
+const dateInput = 'min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted';
+
+export function FilterBar() {
   const accounts = computed(() => choices(ledger.filterCatalog.accounts));
   const projects = computed(() => choices(ledger.filterCatalog.projects));
   const payees = computed(() => choices(ledger.filterCatalog.payees, '@'));
   const tags = computed(() => choices(ledger.filterCatalog.tags, '#'));
-  const width = () => contentWidth() - (compact() ? 28 : 48);
-  const columns = () => (width() < 424 ? 2 : width() < 570 ? 3 : width() < 1096 ? 4 : 8);
-  const cell = () => Math.floor((width() + 8) / columns()) - 8;
+  const cell = (wide: number, narrow: number) => {
+    if (singleLine()) return contentWidth() >= 1280 ? wide : narrow;
+    const columns = barWidth() >= 800 ? 6 : barWidth() >= 420 ? 3 : 2;
+    return Math.floor((barWidth() + gap) / columns) - gap;
+  };
   return (
     <View
       testID="register-filter-bar"
       accessibilityLabel={t('Global filter bar')}
-      class="gap-2 border-b border-line bg-paper pb-3 pt-1"
-      style={{ paddingHorizontal: compact() ? 14 : 24 }}
+      class="border-b border-line bg-paper py-[5px]"
+      style={{ paddingHorizontal: barPadding }}
     >
-      <If when={props.includeSearch}>
-        <RegisterSearch class="self-stretch" />
-      </If>
-      <View class="flex-row flex-wrap items-center gap-2">
-        <View style={{ width: cell() }}>
+      <View class="flex-row flex-wrap items-center" style={{ gap }}>
+        <RegisterSearch />
+        <View
+          class="h-[26px] flex-row items-center px-[4px] rounded-[2px] border border-line bg-slip focus-within:border-accent"
+          style={{ width: compact() ? barWidth() : dateWidth }}
+        >
           <DayInput
             filter
-            class="self-stretch"
+            boxClass={dateBox}
+            inputClass={dateInput}
             accessibilityLabel={t('Date from')}
             testID="filter-from"
             value={ledger.filter.dateFrom ?? ''}
             max={ledger.registerCutoff}
-            placeholder={t('Date from')}
+            placeholder="YYYY-MM-DD"
             onChange={(v) => void ledger.setFilter({ dateFrom: v || null })}
           />
-        </View>
-        <View style={{ width: cell() }}>
+          <Text class="text-muted text-xs mx-1">→</Text>
           <DayInput
             filter
-            class="self-stretch"
+            boxClass={dateBox}
+            inputClass={dateInput}
             accessibilityLabel={t('Date to')}
             testID="filter-to"
             value={ledger.filter.dateTo ?? ''}
             max={ledger.registerCutoff}
-            placeholder={t('Date to')}
+            placeholder={ledger.registerCutoff ?? 'YYYY-MM-DD'}
             onChange={(v) => void ledger.setFilter({ dateTo: v || null })}
           />
+          <If when={ledger.filter.dateTo}>
+            <Button
+              small
+              tone="ghost"
+              label=""
+              icon="x"
+              accessibilityLabel={t('Clear {0}', t('Date to'))}
+              onPress={() => void ledger.setFilter({ dateTo: null })}
+            />
+          </If>
         </View>
-        <View style={{ width: cell() }}>
+        <View style={{ width: cell(144, 128) }}>
           <Suggest
             filter
             class="self-stretch"
+            boxClass={filterBox}
+            inputClass={filterInput}
             testID="filter-account"
             items={accounts()}
             placeholder={t('All Accounts')}
@@ -151,10 +181,12 @@ export function FilterBar(props: { includeSearch?: boolean }) {
             onChange={(v) => void ledger.setFilter({ accountPrefix: v || null })}
           />
         </View>
-        <View style={{ width: cell() }}>
+        <View style={{ width: cell(144, 120) }}>
           <Suggest
             filter
             class="self-stretch"
+            boxClass={filterBox}
+            inputClass={filterInput}
             testID="filter-project"
             items={projects()}
             placeholder={t('All Projects')}
@@ -163,10 +195,12 @@ export function FilterBar(props: { includeSearch?: boolean }) {
             onChange={(v) => void ledger.setFilter({ project: v || null })}
           />
         </View>
-        <View style={{ width: cell() }}>
+        <View style={{ width: cell(112, 100) }}>
           <Suggest
             filter
             class="self-stretch"
+            boxClass={filterBox}
+            inputClass={filterInput}
             testID="filter-tag"
             items={tags()}
             placeholder={t('All Tags')}
@@ -180,10 +214,12 @@ export function FilterBar(props: { includeSearch?: boolean }) {
             }
           />
         </View>
-        <View style={{ width: cell() }}>
+        <View style={{ width: cell(124, 112) }}>
           <Suggest
             filter
             class="self-stretch"
+            boxClass={filterBox}
+            inputClass={filterInput}
             testID="filter-payee"
             items={payees()}
             placeholder={t('All Payees')}
@@ -192,9 +228,11 @@ export function FilterBar(props: { includeSearch?: boolean }) {
             onChange={(v) => void ledger.setFilter({ payee: v || null })}
           />
         </View>
-        <View style={{ width: cell() }}>
+        <View style={{ width: cell(112, 104) }}>
           <Choice
             class="self-stretch"
+            boxClass={filterBox}
+            inputClass={filterInput}
             accessibilityLabel={t('Filter by Status')}
             testID="filter-status"
             value={ledger.filter.status ?? 'all'}
@@ -208,9 +246,11 @@ export function FilterBar(props: { includeSearch?: boolean }) {
             }
           />
         </View>
-        <View style={{ width: cell() }}>
+        <View style={{ width: cell(108, 100) }}>
           <Choice
             class="self-stretch"
+            boxClass={filterBox}
+            inputClass={filterInput}
             accessibilityLabel={t('Filter by Kind')}
             testID="filter-kind"
             value={ledger.filter.kind ?? 'all'}

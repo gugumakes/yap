@@ -23,20 +23,18 @@ YAP 是一款本地多币种复式记账桌面应用。账本以 TOML 纯文本�
 
 <a id="quick-start"></a>
 
-**浏览器演示。** 前端使用 [Native Shell（NSH）](https://nsh.dev/)。安装 Bun，确认 `tar` 命令可用后，在仓库根目录运行以下命令，然后打开 `http://localhost:1420` 试用示例账本。演示中的修改仅保存在内存里。
+**浏览器演示。** 安装 Bun 后，在仓库根目录运行以下命令，然后打开 `http://localhost:1420` 试用示例账本。演示中的修改仅保存在内存里。
 
 ```sh
 bun install --frozen-lockfile
 bun run dev
 ```
 
-首次运行时，启动脚本会查找 NSH 0.11.1。若本机没有该版本，脚本将从官方 GitHub 发布页下载命令行工具和 Web 渲染器，校验 SHA-256 后安装到 `.nsh/tools`。运行 `bun run verify:nsh` 可执行类型检查、测试和打包，再用 `bun run preview` 预览 `dist/YAP` 中的构建结果。
-
-安装 [NSH 平台依赖](https://nsh.dev/docs/installation) 后，运行 `bun run dev:native` 可用原生桌面控件预览同一套界面。独立预览也使用示例账本。使用 `bun run dev:classic` 或 `bun run build:classic` 可启动或构建原有的 Svelte 界面。
+**试用 NSH 版本。** 默认界面沿用 Svelte。运行 `bun run dev:nsh` 可用相同的示例账本试用 [Native Shell](https://nsh.dev/) 版本。首次运行需要 `tar`。详见[开发指南](docs/zh/development.md)，其中包含两个前端的性能对比方法。
 
 <a id="desktop"></a>
 
-**桌面应用。** 需要保存真实账本时，使用 Tauri 桌面应用。它通过 NSH Web 渲染器显示界面，并连接 Rust 工作区服务。安装 Bun、Rust 和平台所需的 WebView 开发依赖，然后在仓库根目录安装 Tauri CLI 和前端依赖。
+**桌面应用。** 安装 Bun、Rust 和平台所需的 WebView 开发依赖，然后在仓库根目录安装 Tauri CLI 和前端依赖。
 
 ```sh
 cargo install tauri-cli --version '^2' --locked
@@ -44,15 +42,15 @@ cargo tauri --version
 bun install --frozen-lockfile
 ```
 
-如果已按上面的步骤运行浏览器演示，保留占用 1420 端口的 NSH 服务，在另一个终端执行以下命令。这里的覆盖配置会跳过重复启动 NSH 服务。
+如果已按上面的步骤运行浏览器演示，保留占用 1420 端口的 Vite，在另一个终端执行以下命令。这里的覆盖配置会跳过第二次启动 Vite。
 
 ```sh
 cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 ```
 
-如果 1420 端口空闲，直接用 `cargo tauri dev` 同时启动 NSH 和桌面应用。
+如果 1420 端口空闲，直接用 `cargo tauri dev` 同时启动 Vite 和桌面应用。
 
-打开「设置」，选择「切换工作区」。选中含有 `workspace.toml` 的目录即可打开已有账本，选中空目录则会新建账本。下次打开应用时，YAP 会记住并打开上次选择的目录。
+点击左上角的工作区名称，选择 **切换工作区…**（Switch workspace…）。选中含有 `workspace.toml` 的目录即可打开已有账本，选中空目录则会新建账本。下次打开应用时，YAP 会记住并打开上次选择的目录。
 
 启动时显式设置 `YAP_WORKSPACE` 可以覆盖这次启动的目录。首次使用时，账本默认保存在应用数据目录的 `workspace` 下。升级后若新默认目录尚无账本，应用会继续在原目录打开已有账本。
 
@@ -60,7 +58,7 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 
 ## 屏幕截图
 
-![概览中的净资产、资产分布和现金流](assets/screenshot-dashboard-zh-CN.png)
+![概览中的净资产、现金流和汇率](assets/screenshot-dashboard-zh-CN.png)
 ![已平衡的 35 元午餐交易](assets/screenshot-create-zh-CN.png)
 
 ## 许可证

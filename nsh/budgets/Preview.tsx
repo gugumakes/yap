@@ -34,7 +34,7 @@ export function Changes(props: { preview: BudgetPreview }) {
     return rows;
   });
   return (
-    <View testID="budget-preview" class="gap-2 rounded-xl bg-subtle p-3">
+    <View testID="budget-preview" class="gap-2 rounded-[3px] bg-subtle p-3">
       <Text class="text-xs font-semibold text-muted">
         {t('Balances on {0}', props.preview.asOfDate)}
       </Text>

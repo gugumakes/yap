@@ -1,73 +1,83 @@
 import { expect, test } from 'nsh/test';
-import type { PostingDto, RegisterPageResponse, TransactionDto } from '../../src/api/types';
-import { recentAmounts, recentTransactions, savingsRate } from './model';
+import type { DashboardMonthPointDto, ValuedTotalDto } from '../../src/api/types';
+import { breakdownRows, chartLayout, savingsRate } from './model';
 
-const receipt: TransactionDto = {
-  id: 1,
-  date: '2026-11-28',
-  kind: 'standard',
-  status: 'cleared',
-  tags: [],
-  memo: 'Split lunch',
-  project: null,
-  postings: [
-    ['Assets:Bank', '-35', 'CNY'],
-    ['Expenses:Meal', '29.9', 'CNY'],
-    ['Expenses:Market', '5.1', 'CNY'],
-    ['Assets:Cash', '2.15', 'USD'],
-    ['Expenses:Tips', '-2.15', 'USD'],
-  ].map(([account, amount, currency]): PostingDto => ({
-    account,
+function total(amount: string | null): ValuedTotalDto {
+  return {
+    displayCurrency: 'CNY',
     amount,
-    currency,
-    payee: null,
-    tags: [],
-    memo: null,
-    autoTrading: false,
-  })),
+    status: amount === null ? 'unvalued' : 'complete',
+    nativeBreakdown: [],
+    oldestQuoteDate: null,
+    staleCurrencies: [],
+    missingCurrencies: [],
+  };
+}
+
+const month: DashboardMonthPointDto = {
+  month: '2026-10',
+  income: total('100'),
+  expenses: total('35'),
+  netSavings: total('65'),
+  netWorth: total('140'),
 };
 
-test('recent amounts sum all split postings per currency and keep the sign of a refund', () => {
-  expect(recentAmounts(receipt).amounts).toEqual([
-    { currency: 'CNY', amount: '-35.00' },
-    { currency: 'USD', amount: '2.15' },
+test('thermal bars use the displayed total and distinguish an unvalued category from zero', () => {
+  const rows = breakdownRows(
+    ['70', '28.7', '1.3', '0', null].map((value, i) => ({
+      label: String(i),
+      account: 'Assets:' + i,
+      total: total(value),
+    })),
+  );
+  expect(rows.map(({ pct, filled }) => [pct, filled])).toEqual([
+    [70, 14],
+    [29, 6],
+    [1, 1],
+    [0, 0],
+    [null, 0],
   ]);
-  const transfer = recentAmounts({
-    ...receipt,
-    postings: receipt.postings.filter((posting) => posting.account.startsWith('Assets:')),
-  });
-  expect(transfer.transfer).toBe(true);
-  expect(transfer.first?.account).toBe('Assets:Bank');
 });
 
-test('the dashboard can page past statement checks and rejects mixed snapshot versions', async () => {
-  function page(offset: number): RegisterPageResponse {
-    return {
-      offset,
-      snapshotVersion: 5,
-      totalCount: 2,
-      rows:
-        offset === 0
-          ? [{ kind: 'balance', balanceAssertion: null, transaction: null }]
-          : [{ kind: 'transaction', balanceAssertion: null, transaction: receipt }],
-    };
-  }
-  expect(
-    await recentTransactions(
-      async (offset) => page(offset),
-      5,
-      1,
-      () => true,
-    ),
-  ).toEqual([receipt]);
-  expect(
-    await recentTransactions(
-      async (offset) => ({ ...page(offset), snapshotVersion: 5 + offset }),
-      5,
-      1,
-      () => true,
-    ),
-  ).toEqual([]);
+test('cashflow lays refunds below zero and marks missing or stale quotes without filling gaps', () => {
+  const chart = chartLayout(
+    [
+      month,
+      { ...month, month: '2026-11', income: total(null), expenses: total('-15') },
+      {
+        ...month,
+        month: '2026-12',
+        income: { ...month.income, status: 'stale' },
+        netSavings: total('-28'),
+      },
+    ],
+    'cashflow',
+    720,
+    true,
+  );
+  const zero = chart.ticks.find((tick) => tick.value === 0)!.y;
+  const [oct, nov, dec] = chart.columns;
+  expect(oct!.income.top + oct!.income.height).toBe(zero);
+  expect(nov!.expenses.top).toBe(zero);
+  expect(nov!.expenses.height > 0).toBe(true);
+  expect(nov!.income.missing).toBe(true);
+  expect(nov!.rateY).toBe(null);
+  expect(dec!.income.stale).toBe(true);
+  expect(chart.rateTicks.map((tick) => tick.value)).toEqual([-40, 20, 80]);
+});
+
+test('net worth leaves an unpriced month blank and puts a single observation at the midpoint', () => {
+  const chart = chartLayout(
+    [month, { ...month, month: '2026-11', netWorth: total(null) }],
+    'networth',
+    720,
+    true,
+  );
+  expect(chart.columns[1]!.worthY).toBe(null);
+  expect(chart.rateTicks).toEqual([]);
+  const only = chartLayout([month], 'networth', 720, false);
+  expect(only.columns[0]!.x).toBe((only.width - only.right + only.left) / 2);
+  expect(Number.isFinite(only.columns[0]!.worthY)).toBe(true);
 });
 
 test('savings rate rounds once and suppresses an unvalued or nonpositive base', () => {

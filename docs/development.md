@@ -4,7 +4,7 @@ Start with the [setup instructions](./start). Run application commands from the 
 
 ## Start the desktop app
 
-Tauri starts the [Native Shell](https://nsh.dev/) development server on port 1420 and opens its web renderer with access to the Rust workspace service.
+Tauri starts Vite for you when you run this command.
 
 ```sh
 cargo tauri dev
@@ -12,7 +12,7 @@ cargo tauri dev
 
 If the local demo is using port 1420, stop it with `Ctrl+C` first.
 
-::: details Keep an existing NSH server running
+::: details Keep an existing Vite server running
 Run this command in a second terminal. It clears `beforeDevCommand` for this launch so Tauri reuses the server on port 1420.
 
 ```sh
@@ -20,13 +20,15 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 ```
 :::
 
-## Work on the frontend
+## Compare frontends
 
-Run `bun run dev` for the browser demo. The first run uses NSH 0.11.1 from your PATH or downloads the official CLI and web renderer to `.nsh/tools` after verifying their checksums. The launcher needs `tar`. Use `bun run verify:nsh` to type-check, test and build. Run `bun run test:nsh:web` to exercise the same scenarios in a headless Chromium browser. Run `bun run preview` to inspect the packaged files in `dist/YAP`.
+The browser demo, documentation site and Tauri app use Svelte by default. Stop Vite on port 1420 before starting the [Native Shell](https://nsh.dev/) port with `bun run dev:nsh`. The launcher finds NSH 0.11.1 or downloads the official CLI and web renderer, checks their digests and extracts them under `.nsh/tools` with `tar`.
 
-Run `bun run dev:native` to preview the same TSX with native desktop controls. On Linux this requires GTK 4.14+ and glibc 2.39+. Run `bun run nsh test nsh --target linux --headless` to exercise GTK. Both standalone previews use in-memory data. Use Tauri for a persistent ledger.
+Run `bun run verify:nsh` to check, test and package NSH. Run `bun run preview:nsh` to serve `dist/YAP`. Svelte builds into `dist/svelte`. Use a local server for packaged builds because browsers block manifest and module requests from `file://`.
 
-The previous Svelte frontend is available with `bun run dev:classic` and `bun run build:classic`. Its output goes to `dist/svelte`.
+For the NSH web renderer in Tauri, add `--config src-tauri/tauri.nsh.conf.json` to `cargo tauri dev` or `cargo tauri build`. For a sample ledger with native desktop controls, install the [platform dependencies](https://nsh.dev/docs/installation) and run `bun run dev:native`.
+
+With Node.js 22.14+ and Bun installed, set `CHROME_BIN` to your Chrome or Chromium executable and run `bun run bench:frontend`. This builds both production sites and alternates them for 30 pairs using the same sample ledger, date and viewport. The raw samples and summary are saved to `dist/frontend-benchmark.json`.
 
 ## Build for macOS
 
@@ -36,10 +38,10 @@ On macOS use `cargo tauri build --bundles app` for just the application. Open `t
 
 | Directory | Responsibility |
 | --- | --- |
-| `nsh` | NSH screens, reusable controls, charts and interaction tests |
-| `src/state` | Ledger store shared by both interfaces via `#yap-runtime` |
-| `src/features` | Shared form logic and classic Svelte screens |
-| `src/lib/i18n` | Shared translations, supplemented by `nsh/zh-CN.json` |
+| `nsh` | Native Shell views, controls and interaction tests |
+| `src/state` | Ledger store shared by both renderers |
+| `src/features` | Svelte screens and forms |
+| `src/lib/i18n` | Interface translations |
 | `src/api/mockBackend.ts` | In-memory demo |
 | `src-tauri` | Desktop commands, Git and exchange rates |
 | `crates/ledger-core` | Accounting rules and queries |

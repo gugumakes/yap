@@ -207,7 +207,7 @@ function StaleBudget() {
   const wrongDate = () => loaded() && loaded() !== ledger.budgetAsOfDate;
   return (
     <View
-      class="flex-row flex-wrap items-center gap-2 rounded-xl bg-paper p-3"
+      class="flex-row flex-wrap items-center gap-2 rounded-[3px] bg-paper p-3"
       testID="budget-stale"
     >
       <View class="min-w-[162px] flex-1 gap-1">

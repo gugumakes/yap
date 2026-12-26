@@ -11,6 +11,9 @@ async function register(width = 1360, today = '2026-12-26') {
     reducedMotion: true,
   });
   await app.press('id:nav-transactions');
+  await app.waitFor('id:month-2026-11');
+  expect(app.shows('id:register-row-3')).toBe(false);
+  await app.press('id:month-2026-11');
   await app.waitFor('id:register-row-3');
   return app;
 }
@@ -32,9 +35,10 @@ async function sourcePosting(action: 'refund' | 'installment' | 'repeat') {
 test('the register switches between month books, a flat journal and filtered results', async () => {
   const app = await register();
   await app.press('id:month-2026-11');
-  await app.waitFor('November');
+  await app.waitFor('id:register-row-3', { state: 'gone' });
+  await app.waitFor('NOVEMBER FOLIO');
   await app.press('id:month-2026-10');
-  await app.waitFor('2026-10   ·   3 entries');
+  await app.waitFor('id:day-2026-10-25');
   await app.press('id:view-days');
   await app.waitFor('id:month-2026-10', { state: 'gone' });
   await app.press('id:register-sort');
@@ -44,7 +48,6 @@ test('the register switches between month books, a flat journal and filtered res
   await app.waitFor('1 entry');
   await app.press('id:clear-search');
   await app.waitFor('21 entries');
-  await app.press('id:filter-toggle');
   await app.type('id:filter-from', '20261125');
   expect(app.value('id:filter-from')).toBe('2026-11-25');
   await app.waitFor('7 entries');
@@ -55,6 +58,50 @@ test('the register switches between month books, a flat journal and filtered res
   await app.waitFor('21 entries');
   expect(app.value('id:filter-from')).toBe('');
   expect(app.value('id:filter-payee')).toBe('');
+});
+
+test('folio widths, the pinned cover and day navigation follow horizontal scrolling', async () => {
+  const app = await register(960);
+  const firstDay = 'id:day-2026-11-28';
+  const spine = 'id:month-2026-11';
+  const origin = app.layout(spine)?.x;
+  expect(app.layout(firstDay)?.width).toBe(324);
+  expect(app.texts(firstDay).join('')).toContain('2 TXS · 2 BALS');
+  await app.press('id:folio-wide');
+  expect(app.layout(firstDay)?.width).toBe(368);
+  await app.press('id:folio-compact');
+  expect(app.layout(firstDay)?.width).toBe(292);
+  await app.scroll('id:register-list', 620);
+  expect(app.layout(spine)?.x).toBe(origin);
+  expect(app.layout('id:day-2026-11-26')?.clipped).toBe(false);
+  await app.keyboard.press('end');
+  await app.waitFor('id:register-row-15');
+  expect(app.layout('id:register-row-15')?.clipped).toBe(false);
+  await app.keyboard.press('home');
+  await app.waitFor(firstDay);
+  await app.keyboard.press('right');
+  expect(app.texts('id:entry-detail').join('')).toContain('2026-11-27');
+  await app.keyboard.press('left');
+  expect(app.texts('id:entry-detail').join('')).toContain('2026-11-28');
+  await app.press('id:day-header-2026-11-28');
+  await app.waitFor('id:pending-paste-slot');
+  expect(app.value('id:transaction-date')).toBe('2026-11-28');
+  expect(app.layout('id:pending-paste-slot')!.y > app.layout('id:register-row-3')!.y).toBe(true);
+  await app.press('Cancel');
+  await app.waitFor('id:pending-paste-slot', { state: 'gone' });
+});
+
+test('an account link opens its statement and back preserves the book selection', async () => {
+  const app = await register();
+  await app.press('id:register-row-3');
+  await app.press('id:register-row-2 >> Bank:USD');
+  await app.waitFor('id:account-statement');
+  await app.waitFor('id:entry-detail');
+  expect(app.texts('id:entry-detail').join('')).toContain('Assets:Bank:USD');
+  expect(app.texts('id:register-row-0').join('')).toContain('15,942.18 USD');
+  await app.keyboard.press('ctrl+left');
+  await app.waitFor('id:day-2026-11-28');
+  expect(app.accessibility('id:register-row-3')?.selected).toBe(true);
 });
 
 test('a new transaction uses exact auto-balance, edits optional posting details and can be saved continuously', async () => {
@@ -82,8 +129,10 @@ test('a new transaction uses exact auto-balance, edits optional posting details 
   await app.waitFor('Shared with colleagues');
 });
 
-test('compact register expands the selected entry and edits its memo', async () => {
+test('compact register reveals the selected entry and edits its memo', async () => {
   const app = await register(390);
+  expect(app.layout('id:folio-wide')?.clipped).toBe(false);
+  expect(app.layout('id:show-trading')?.clipped).toBe(false);
   await app.press('id:register-row-3');
   await app.waitFor('id:entry-detail');
   expect(app.layout('id:register-row-3')?.clipped).toBe(false);
@@ -138,7 +187,7 @@ test('repeat handles invalid counts, schedules dates and saves the linked batch'
 
 test('an assertion validates the signed amount and requires confirmation to delete', async () => {
   const app = await register();
-  await app.press('id:new-assertion');
+  await app.keyboard.press('ctrl+b');
   await pick(app, 'assertion-account', 'Bank:USD');
   expect(app.value('id:assertion-currency')).toBe('USD');
   await app.type('id:assertion-amount', '12x');
@@ -165,15 +214,15 @@ test('a draft survives a cancelled discard and keyboard dates advance by calenda
   await app.keyboard.press('w');
   expect(app.value('id:transaction-date')).toBe('2027-01-02');
   await app.keyboard.press('ctrl+.');
-  expect(app.texts('id:transaction-status')).toContain('Cleared');
+  expect(app.texts('id:transaction-status')).toContain('CLEARED');
   await app.press('Cancel');
   await app.waitFor('Discard changes?');
   await app.press('Keep editing');
   expect(app.value('id:transaction-date')).toBe('2027-01-02');
   await app.press('id:transaction-date-picker');
   await app.waitFor('January');
-  await app.press('16');
-  expect(app.value('id:transaction-date')).toBe('2027-01-16');
+  await app.press('17');
+  expect(app.value('id:transaction-date')).toBe('2027-01-17');
   await app.press('Cancel');
   await app.press('Discard');
   await app.waitFor('id:transaction-form', { state: 'gone' });

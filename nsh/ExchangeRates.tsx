@@ -24,7 +24,7 @@ function HistoryPlot(props: { history: FxHistoryDto }) {
     })),
   );
   return (
-    <View class="gap-2 p-4 rounded-lg bg-subtle">
+    <View class="gap-2 p-4 rounded-[3px] bg-subtle">
       <View class="flex-row flex-wrap items-center gap-2">
         <Text class="text-muted text-xs grow">{t('12-month history')}</Text>
         <If when={props.history.changePct !== null}>
@@ -145,7 +145,7 @@ export function ExchangeRates(props: { onClose: () => void }) {
               <Pressable
                 accessibilityLabel={t('Toggle {0} FX quote history', quote().currency)}
                 accessibilityState={{ expanded: open() }}
-                class="flex-row items-center gap-3 p-2 rounded-lg hover:bg-subtle"
+                class="flex-row items-center gap-3 p-2 rounded-[3px] hover:bg-subtle"
                 onPress={() => selected.set(open() ? null : quote().currency)}
               >
                 <View class="flex-1 gap-1">

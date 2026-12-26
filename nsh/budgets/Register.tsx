@@ -68,7 +68,7 @@ function EnvelopeRow(props: { env: Envelope }) {
   return (
     <View class="flex-row items-center gap-2 border-t border-line py-1">
       <Pressable
-        class="flex-1 rounded-lg py-2 hover:bg-subtle focus-visible:bg-selected"
+        class="flex-1 rounded-[3px] py-2 hover:bg-subtle focus-visible:bg-selected"
         ref={(node) => session.registerRow(id, node)}
         onFocusIn={() => session.focused.set(id)}
         onFocusOut={() => session.focused.set(null)}
@@ -149,7 +149,7 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
     <Panel>
       <View class="flex-row items-center flex-wrap gap-1.5">
         <Pressable
-          class="flex-row items-center gap-2 grow max-w-full rounded-lg hover:bg-subtle focus-visible:bg-selected"
+          class="flex-row items-center gap-2 grow max-w-full rounded-[3px] hover:bg-subtle focus-visible:bg-selected"
           onPress={props.toggle}
           testID={'scope-' + (props.group.name ?? 'general')}
           accessibilityState={{ expanded: !props.collapsed }}
@@ -364,7 +364,7 @@ export function Pools(props: { snapshot: Snapshot }) {
               />
             }
             accessibilityState={{ selected: ledger.selectedBudgetCurrency === pool().currency }}
-            class="min-w-[130px] flex-1 rounded-[14px] border gap-2 hover:bg-subtle focus-visible:border-accent"
+            class="min-w-[130px] flex-1 rounded-[3px] border gap-2 hover:bg-subtle focus-visible:border-accent"
             classList={{ 'min-w-[220px] p-4': !compact(), 'p-3': compact() }}
             style={{
               backgroundColor:

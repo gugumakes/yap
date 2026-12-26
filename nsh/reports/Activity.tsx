@@ -244,7 +244,7 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
   const hover = signal<number | null>(null);
   const point = () => points()[hover() ?? -1] ?? points().at(-1);
   return (
-    <View class="p-4 bg-subtle rounded-xl gap-3" testID="activity-project-detail">
+    <View class="p-4 bg-subtle rounded-[3px] gap-3" testID="activity-project-detail">
       <View class="flex-row items-center flex-wrap gap-2">
         <Text class="text-ink text-sm font-semibold grow">{detail().project}</Text>
         <Text class="text-muted text-[13px]">
@@ -367,7 +367,7 @@ function Dimensions(props: Report) {
             <>
               <View
                 role="button"
-                class="gap-2 rounded-lg hover:bg-subtle px-2 py-2.5 focus-visible:outline-2 focus-visible:outline-accent"
+                class="gap-2 rounded-[3px] hover:bg-subtle px-2 py-2.5 focus-visible:outline-2 focus-visible:outline-accent"
                 testID={'dimension-row-' + item().key}
                 accessibilityLabel={label(item())}
                 accessibilityState={project() ? { expanded: expanded(item()) } : undefined}

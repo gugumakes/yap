@@ -2,6 +2,9 @@ import { Canvas, Path2D, token } from 'nsh';
 
 // All paths share a 24 point view box. The stroke follows the surrounding control.
 const paths: Record<string, string> = {
+  tag: 'M3 3h9l10 10-9 9L3 12ZM8 8h.01',
+  scissors:
+    'M9 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 8l13 13M8 16 21 3',
   plus: 'M12 5v14M5 12h14',
   x: 'M6 6l12 12M6 18 18 6',
   check: 'M4 12l5 5L20 6',

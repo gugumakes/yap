@@ -12,7 +12,7 @@ Filters can carry across views. If a report looks empty, clear the account, tag,
 
 ## Read the dashboard
 
-![Net worth, asset allocation and cash flow in the sample ledger](../assets/screenshot-dashboard.png)
+![Example of net worth, monthly cash flow and exchange rates](../assets/screenshot-dashboard.png)
 
 The dashboard shows balances at a point in time alongside flows for a period. A transfer between your own cash accounts changes where the money sits. A restaurant bill changes what you spent.
 

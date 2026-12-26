@@ -173,7 +173,7 @@ export function Accounts() {
                     <View class={wide() ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
                       <Each of={column()} key={(root) => root.name}>
                         {(root) => (
-                          <View class="rounded-[14px] bg-paper border border-line px-2 py-1.5">
+                          <View class="rounded-[3px] bg-paper border border-line px-2 py-1.5">
                             <Branch
                               node={root()}
                               depth={0}
@@ -214,7 +214,7 @@ function Branch(props: {
   return (
     <>
       <View
-        class="flex-row gap-1 items-center rounded-lg hover:bg-subtle pr-1"
+        class="flex-row gap-1 items-center rounded-[3px] hover:bg-subtle pr-1"
         classList={{ 'py-1.5': root() }}
         style={{ paddingLeft: Math.min(props.depth, 5) * (compact() ? 10 : 14) }}
       >

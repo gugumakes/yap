@@ -1,329 +1,433 @@
-import { computed, signal, Text, View } from 'nsh';
+import {
+  Canvas,
+  computed,
+  linkedSignal,
+  signal,
+  Text,
+  View,
+  type CanvasRenderingContext2D,
+} from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import { Area, Bar, Grid, Line, Pie, Plot, PlotAxis } from 'nsh/base/plot';
-import type { OverviewDto, ValuedTotalDto } from '../../src/api/types';
-import { amountTick, monthTicks } from '../axes';
-import { formatShortMonth } from '../../src/lib/date';
-import { currencySymbol, defaultDisplayDecimals, formatAmountDisplay } from '../../src/lib/decimal';
-import { plotValue, ticks } from '../reports/model';
-import { Choices, gold, Key, toggleMonth } from '../reports/parts';
+import type { DashboardMonthPointDto, OverviewDto } from '../../src/api/types';
+import { formatAxisTick, formatValuedFull as money } from '../../src/lib/charts/format';
+import { formatShortMonthTick } from '../../src/lib/date';
+import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import { toggleMonth } from '../reports/parts';
 import { ledger, t } from '../store';
-import { colors, compact, contentWidth, Empty, Hint, Icon, Panel } from '../ui';
+import { colors, contentWidth, Hint } from '../ui';
+import {
+  breakdownRows,
+  chartLayout,
+  savingsRate,
+  type BreakdownMode,
+  type ChartMode,
+} from './model';
+import { Link, Tabs } from './Paper';
 
-export function valueLabel(total: ValuedTotalDto) {
-  if (total.amount === null || total.status === 'unvalued') return t('Unvalued');
-  const amount = formatAmountDisplay(total.amount, {
-    minDecimals: defaultDisplayDecimals(total.displayCurrency),
-  });
-  return (
-    (amount.startsWith('-') ? '-' : '') +
-    currencySymbol(total.displayCurrency) +
-    amount.replace(/^-/, '')
-  );
+// Keep the report tabs when the user drills down and returns to the ledger.
+const chartMode = signal<ChartMode>('cashflow');
+const showRate = signal(false);
+const breakdownMode = signal<BreakdownMode>('expenses');
+type Geometry = ReturnType<typeof chartLayout>;
+type Context = CanvasRenderingContext2D;
+
+function hatch(cx: Context, x: number, y: number, w: number, h: number) {
+  cx.save();
+  cx.beginPath();
+  cx.rect(x, y, w, h);
+  cx.clip();
+  cx.strokeStyle = colors().ink;
+  cx.lineWidth = 1.2;
+  cx.beginPath();
+  // Five points perpendicular to a 45-degree line.
+  for (let offset = 0; offset < w + h; offset += 5 * Math.SQRT2) {
+    cx.moveTo(x + offset, y);
+    cx.lineTo(x + offset - h, y + h);
+  }
+  cx.stroke();
+  cx.restore();
 }
 
-export const stacked = () => contentWidth() < 920;
+function bar(
+  cx: Context,
+  x: number,
+  width: number,
+  bar: Geometry['columns'][number]['income'],
+  expense: boolean,
+  dim: boolean,
+) {
+  if (!bar.height) return;
+  const color = colors();
+  cx.save();
+  cx.globalAlpha = dim ? 0.35 : expense ? 1 : 0.92;
+  const { top, height, missing, stale } = bar;
+  if (!missing) {
+    if (expense) hatch(cx, x, top, width, height);
+    else {
+      cx.fillStyle = color.positive;
+      cx.fillRect(x, top, width, height);
+    }
+  }
+  if (missing || stale || expense) {
+    cx.strokeStyle = missing ? color.negative : expense ? color.ink : color.warning;
+    cx.setLineDash(missing ? [2, 2] : stale ? [3, 2] : []);
+    cx.strokeRect(x, top, width, height);
+  }
+  cx.restore();
+}
+
+function draw(cx: Context, geo: Geometry, active: number | null) {
+  const c = colors();
+  const { width, left, right, ticks, rateTicks, columns, worth, gap, barWidth } = geo;
+  cx.font = '12px "Courier Prime"';
+  cx.textBaseline = 'middle';
+  cx.textAlign = 'right';
+  for (const tick of ticks) {
+    const baseline = !worth && tick.value === 0;
+    cx.strokeStyle = baseline ? c.strong : c.line;
+    cx.setLineDash(baseline ? [] : [2, 3]);
+    cx.beginPath();
+    cx.moveTo(left, tick.y);
+    cx.lineTo(width - right, tick.y);
+    cx.stroke();
+    cx.fillStyle = c.muted;
+    cx.fillText(formatAxisTick(tick.value), left - 8, tick.y, left - 9);
+  }
+  cx.setLineDash([]);
+  cx.textAlign = 'left';
+  cx.fillStyle = c.accent;
+  for (const tick of rateTicks)
+    cx.fillText(Math.round(tick.value) + '%', width - right + 6, tick.y, right - 6);
+  cx.textAlign = 'center';
+  columns.forEach((col, i) => {
+    if (!worth) {
+      if (i === active) {
+        cx.fillStyle = c.hover;
+        cx.globalAlpha = 0.45;
+        cx.fillRect(col.left, 14, col.right - col.left, 152);
+        cx.globalAlpha = 1;
+      }
+      const dim = active !== null && i !== active;
+      bar(cx, col.x - barWidth - gap, barWidth, col.income, false, dim);
+      bar(cx, col.x + gap, barWidth, col.expenses, true, dim);
+    }
+    if (col.label) {
+      cx.fillStyle = i === active ? c.ink : c.muted;
+      cx.fillText(formatShortMonthTick(col.point.month), col.x, 155);
+    }
+    if (worth && col.worthY === null) {
+      cx.fillStyle = c.negative;
+      cx.fillText('?', col.x, 83);
+    }
+  });
+  if (!worth && !rateTicks.length) return;
+  const line = worth ? c.ink : c.accent;
+  cx.strokeStyle = line;
+  cx.lineWidth = 1.75;
+  cx.setLineDash(worth ? [] : [4, 2]);
+  cx.beginPath();
+  let continuous = false;
+  for (const col of columns) {
+    const y = worth ? col.worthY : col.rateY;
+    if (y !== null) {
+      if (continuous) cx.lineTo(col.x, y);
+      else cx.moveTo(col.x, y);
+    }
+    continuous = y !== null;
+  }
+  cx.stroke();
+  cx.setLineDash([]);
+  cx.lineWidth = 1.5;
+  columns.forEach((col, i) => {
+    const y = worth ? col.worthY : col.rateY;
+    if (y === null) return;
+    cx.fillStyle = i === active ? line : c.paper;
+    cx.fillRect(col.x - 3, y - 3, 6, 6);
+    cx.strokeRect(col.x - 3, y - 3, 6, 6);
+  });
+}
+
+function legendText(point: DashboardMonthPointDto, worth: boolean) {
+  if (worth) return point.month + ' · ' + money(point.netWorth);
+  const rate = savingsRate(point.netSavings.amount, point.income.amount);
+  return [
+    point.month,
+    t('Income') + ' ' + money(point.income, { showPlus: true }),
+    t('Expenses') + ' ' + money(point.expenses),
+    t('Net Savings') + ' ' + money(point.netSavings, { showPlus: true }),
+    rate && t('Savings Rate') + ' ' + rate,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 export function Trends(props: { data: OverviewDto }) {
-  const mode = signal<'networth' | 'cashflow'>('networth');
-  const worth = () => !props.data.isFiltered && mode() === 'networth';
-  const series = () => props.data.monthlySeries;
-  const points = computed(() =>
-    series().map((p) => ({
-      worth: plotValue(p.netWorth),
-      income: plotValue(p.income),
-      expenses: plotValue(p.expenses),
-      savings: plotValue(p.netSavings),
-    })),
-  );
-  const tickLabel = computed(() => monthTicks(series()));
+  const mode = () => (props.data.isFiltered ? 'cashflow' : chartMode());
+  const cash = () => mode() === 'cashflow';
   const width = signal(0);
-  const hovered = signal<number | null>(null);
-  const current = () => series()[hovered() ?? -1];
-  const detail = () => {
-    const point = current();
-    if (!point) return '';
-    return (
-      formatShortMonth(point.month) +
-      '  ·  ' +
-      (worth()
-        ? valueLabel(point.netWorth)
-        : [point.income, point.expenses, point.netSavings].map(valueLabel).join(' / '))
-    );
-  };
-  const title = () => (worth() ? t('Net worth') : t('Cash flow'));
-  const pick = (x: number) => {
-    const at = width() > 0 ? x / width() : 0;
-    const n = series().length;
-    const index = worth() ? Math.round(at * (n - 1)) : Math.min(n - 1, Math.floor(at * n));
-    const point = series()[index];
-    if (point) toggleMonth(point.month);
-  };
-  // Mount each group of marks with its own scale. Changing the scale on the
-  // old plot would briefly put the outgoing bars on a point axis.
-  function TrendPlot(chart: { netWorth: boolean }) {
-    return (
-      <Plot
-        class="h-[166px]"
-        data={points()}
-        accessibilityLabel={title()}
-        xScale={
-          chart.netWorth
-            ? { type: 'point' }
-            : {
-                type: 'band',
-                paddingInner: 0.24,
-                paddingOuter: 0.12,
-                groupPadding: 0.1,
-                maxBandWidth: 54,
-              }
-        }
-        accessibilityValue={{ text: detail() }}
-        onHoverChange={({ index }) => hovered.set(index)}
-        crossLineClass="bg-muted/30 w-px h-full"
-        dotClass="size-3 bg-accent border-2 border-paper rounded-full"
-      >
-        <Grid ticks={4} class="stroke-line" style={{ strokeDasharray: '4 4' }} />
-        <If
-          when={chart.netWorth}
-          else={
-            <>
-              <Bar value="income" class="fill-accent" cornerRadii={4} />
-              <Bar value="expenses" style={{ fill: gold }} cornerRadii={4} />
-              <Line y="savings" class="stroke-ink stroke-2" curve="linear" />
-            </>
-          }
-        >
-          <Area
-            y1="worth"
-            backgroundClass="bg-linear-to-b from-accent/25 to-accent/0"
-            class="fill-transparent"
-            curve="linear"
-          />
-          <Line
-            y="worth"
-            curve="linear"
-            style={{ stroke: colors().accent, strokeWidth: 2.6 }}
-            dot={points().length <= 12}
-            dotClass="size-2 rounded-full bg-paper border-2 border-accent"
-          />
-        </If>
-        <PlotAxis
-          placement="left"
-          ticks={4}
-          format={amountTick()}
-          labelClass="text-xs text-muted w-11 pr-2 text-right tabular-nums"
-        />
-        <PlotAxis
-          tickValues={ticks(series().length, width())}
-          format={tickLabel()}
-          labelClass="text-xs text-muted pt-2"
-        />
-      </Plot>
-    );
-  }
+  const active = linkedSignal<number | null>(() => {
+    void props.data.monthlySeries;
+    return null;
+  });
+  const hovered = () => props.data.monthlySeries[active() ?? -1];
+  const graph = computed(() => chartLayout(props.data.monthlySeries, mode(), width(), showRate()));
   return (
-    <Panel class={stacked() ? '' : 'flex-1 min-w-0'}>
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="flex-row items-center gap-4">
-          <If when={!props.data.isFiltered}>
+    <View class="border-b border-dashed border-line py-[12.5px] gap-[8px]">
+      <View class="flex-row flex-wrap justify-between items-center gap-[8px]">
+        <View class="flex-row flex-wrap gap-[6px] items-center max-w-full">
+          <Tabs
+            id="dashboard-mode"
+            label={t('Dashboard')}
+            current={mode()}
+            change={chartMode.set}
+            options={
+              props.data.isFiltered
+                ? [['cashflow', t('Monthly Cashflow')]]
+                : [
+                    ['cashflow', t('Monthly Cashflow')],
+                    ['networth', t('Net Worth')],
+                  ]
+            }
+          />
+          <If when={!ledger.filter.dateFrom}>
+            <Tabs
+              id="dashboard-range"
+              label={t('Dashboard chart range')}
+              current={ledger.dashboardRangeMonths}
+              change={(m) => void ledger.setDashboardRangeMonths(m)}
+              dense
+              options={
+                [
+                  [6, t('6M')],
+                  [12, t('1Y')],
+                  [60, t('ALL')],
+                ] as const
+              }
+            />
+          </If>
+          <If when={cash()}>
             <Pressable
-              accessibilityState={{ pressed: worth() }}
-              onPress={() => mode.set('networth')}
+              class="border rounded-[1.5px] px-[6px] h-[22px] justify-center focus-visible:ring-1 focus-visible:ring-accent"
+              classList={{
+                'border-accent bg-selected': showRate(),
+                'bg-slip border-line hover:bg-hover': !showRate(),
+              }}
+              testID="dashboard-rate-toggle"
+              accessibilityState={{ pressed: showRate() }}
+              onPress={() => showRate.update((v) => !v)}
             >
-              <Text class={worth() ? 'font-semibold text-[17px] text-ink' : 'text-sm text-muted'}>
-                {t('Net worth')}
+              <Text
+                class={
+                  showRate() ? 'text-[12px] font-bold text-accent' : 'text-[12px] text-secondary'
+                }
+              >
+                {t('+ Rate')}
               </Text>
             </Pressable>
           </If>
-          <Pressable
-            accessibilityState={{ pressed: !worth() }}
-            onPress={() => mode.set('cashflow')}
-          >
-            <Text class={worth() ? 'text-sm text-muted' : 'font-semibold text-[17px] text-ink'}>
-              {t('Cash flow')}
-            </Text>
-          </Pressable>
         </View>
-        <If when={!ledger.filter.dateFrom}>
-          <Choices
-            id="dashboard-range"
-            label={t('Dashboard chart range')}
-            value={ledger.dashboardRangeMonths}
-            options={
-              [
-                [6, t('6M')],
-                [12, t('1Y')],
-                [60, t('ALL')],
-              ] as const
-            }
-            onChange={(range) => ledger.setDashboardRangeMonths(range)}
-          />
-        </If>
-      </View>
-      <If when={points().length} else={<Empty text={t('No transactions')} />}>
-        <View class="flex-row items-center gap-3 h-5">
+        <View class="flex-row items-center flex-wrap gap-[9px] max-w-full">
           <If
-            when={worth() || current()}
+            when={cash()}
             else={
-              <>
-                <Key color={colors().accent} label={t('Income')} />
-                <Key color={gold} label={t('Expenses')} />
-                <Key line color={colors().ink} label={t('Savings')} />
-              </>
+              <Text class="text-[12px] text-muted uppercase">
+                {hovered()
+                  ? legendText(hovered()!, true)
+                  : t('Month-end ({0})', props.data.displayCurrency)}
+              </Text>
             }
           >
-            <Text class="text-xs text-muted tabular-nums">
-              {detail() || t('Monthly balance in {0}', props.data.displayCurrency)}
-            </Text>
+            <View class="flex-row items-center gap-[5px]">
+              <View class="size-2 bg-positive" />
+              <Text class="text-[12px] text-muted">{t('Income')}</Text>
+            </View>
+            <View class="flex-row items-center gap-[5px]">
+              <Canvas
+                class="size-[10px]"
+                draw={(cx) => {
+                  hatch(cx, 0, 0, 10, 10);
+                  cx.strokeStyle = colors().ink;
+                  cx.strokeRect(0.5, 0.5, 9, 9);
+                }}
+              />
+              <Text class="text-[12px] text-muted">{t('Expenses (45° hatch)')}</Text>
+            </View>
+            <If when={showRate()}>
+              <View class="flex-row items-center gap-1">
+                <View class="size-[5px] border border-accent" />
+                <Text class="text-[12px] text-accent">{t('Save %')}</Text>
+              </View>
+            </If>
           </If>
+          <Link
+            label={t('Analytics →')}
+            testID="dashboard-analytics-link"
+            onPress={() => void ledger.openAnalytics(mode())}
+          />
         </View>
-        <View
-          class="ml-11 mr-1 mt-2 mb-6"
-          onLayout={({ bounds }) => width.set(bounds.size.width)}
-          testID="dashboard-trend"
-          onPress={({ position }) => pick(position.x)}
-        >
-          <If when={worth()} else={<TrendPlot netWorth={false} />}>
-            <TrendPlot netWorth />
-          </If>
-        </View>
-      </If>
-    </Panel>
+      </View>
+      <View
+        class="h-[166px]"
+        testID="dashboard-trend"
+        role="group"
+        onLayout={({ bounds }) => width.set(bounds.size.width)}
+        accessibilityLabel={
+          cash() ? t('Monthly cashflow and savings rate combo chart') : t('Net worth trajectory')
+        }
+      >
+        <Canvas
+          class="absolute inset-0 pointer-events-none"
+          accessibilityElementsHidden
+          draw={(cx) => draw(cx, graph(), active())}
+        />
+        <Each of={graph().columns} key={(item) => item.point.month}>
+          {(col, i) => (
+            <Pressable
+              testID={'dashboard-month-' + col().point.month}
+              class="absolute top-0 bottom-0 focus-visible:outline-1 focus-visible:outline-accent"
+              style={{ left: col().left, width: Math.max(0, col().right - col().left) }}
+              tooltip={<Hint text={legendText(col().point, !cash())} />}
+              accessibilityLabel={
+                cash()
+                  ? t('Filter cashflow month {0}', col().point.month)
+                  : t('Net worth for {0}', col().point.month)
+              }
+              accessibilityValue={{ text: legendText(col().point, !cash()) }}
+              onMouseEnter={() => active.set(i())}
+              onMouseLeave={() => active.set(null)}
+              onFocusIn={() => active.set(i())}
+              onFocusOut={() => active.set(null)}
+              onPress={() => {
+                active.set(null);
+                toggleMonth(col().point.month);
+              }}
+            />
+          )}
+        </Each>
+      </View>
+    </View>
   );
 }
 
-const palette = [
-  '#127963',
-  '#66af91',
-  '#efb459',
-  '#da7755',
-  '#6486a8',
-  '#9794bf',
-  '#91b253',
-  '#c0ac8c',
-];
-
-export function Breakdown(props: { data: OverviewDto }) {
-  const selection = signal<'assets' | 'expenses'>('assets');
-  const assets = () =>
-    selection() === 'assets' && (!props.data.isFiltered || !!props.data.assetAllocation.length);
-  const items = () => (assets() ? props.data.assetAllocation : props.data.topExpenses);
+const cells = Array.from({ length: 20 }, (_, i) => i);
+export function Breakdown(props: { data: OverviewDto; title: string }) {
+  const assets = () => !props.data.isFiltered || !!props.data.assetAllocation.length;
+  const mode = () => (assets() ? breakdownMode() : 'expenses');
+  const expenses = () => mode() === 'expenses';
   const rows = computed(() =>
-    items().map((item, i) => ({
-      ...item,
-      value: Math.max(0, plotValue(item.total) ?? 0),
-      color: palette[i % palette.length],
-    })),
+    breakdownRows(expenses() ? props.data.topExpenses : props.data.assetAllocation),
   );
-  const sum = () => rows().reduce((acc, row) => acc + row.value, 0);
-  const hovered = signal<number | null>(null);
-  const focused = () => rows()[hovered() ?? -1];
-  const narrow = () => contentWidth() < 480;
-  const title = () => (assets() ? t('Asset allocation') : t('Top expenses'));
+  const small = () => contentWidth() < 620;
   return (
-    <Panel class={stacked() ? '' : 'w-[42%]'}>
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <Text class="text-[17px] font-semibold text-ink" role="header">
-          {title()}
-        </Text>
-        <If when={!props.data.isFiltered || props.data.assetAllocation.length}>
-          <Choices
-            id="allocation"
-            label={t('Breakdown')}
-            value={selection()}
-            options={
-              [
-                ['assets', t('Assets')],
-                ['expenses', t('Expenses')],
-              ] as const
-            }
-            onChange={selection.set}
-          />
-        </If>
-      </View>
-      <If when={items().length} else={<Empty text={t('No activity for this period')} />}>
-        <View class={narrow() ? 'items-center gap-4' : 'grow flex-row items-center gap-4'}>
-          <If when={sum() > 0}>
-            <View
-              class="items-center justify-center"
-              style={{ width: narrow() ? 156 : '40%', height: compact() ? 154 : 176 }}
-            >
-              <Plot
-                class="absolute inset-0"
-                data={rows()}
-                onHoverChange={({ index }) => hovered.set(index)}
-                accessibilityLabel={title()}
-                accessibilityValue={{ text: focused()?.label }}
-                colorScale={{
-                  type: 'ordinal',
-                  domain: rows().map((r) => r.account),
-                  range: palette,
-                }}
-              >
-                <Pie
-                  value="value"
-                  color="account"
-                  innerRadius="73%"
-                  outerRadius="95%"
-                  padAngle={0.009}
-                  hoverLift={3}
-                  hoverDim={0.2}
-                />
-              </Plot>
-              <View class="pointer-events-none items-center justify-center gap-0.5 w-[62%]">
-                <Text class="text-xl font-semibold text-ink tabular-nums">
-                  {focused() ? ((100 * focused()!.value) / sum()).toFixed(1) + '%' : rows().length}
-                </Text>
-                <Text class="text-[11px] text-muted truncate">
-                  {focused()?.label ?? (assets() ? t('Accounts') : t('Categories'))}
-                </Text>
-              </View>
-            </View>
-          </If>
-          <View class={narrow() ? 'self-stretch' : 'flex-1 min-w-0'}>
-            <Each of={rows()} key={(item) => item.account}>
-              {(row, index) => (
-                <Pressable
-                  class="flex-row items-center rounded-md gap-2 py-2 px-1 hover:bg-subtle"
-                  classList={{ 'bg-subtle': hovered() === index() }}
-                  accessibilityLabel={row().account + ' ' + valueLabel(row().total)}
-                  tooltip={<Hint text={row().account} />}
-                  onPress={() =>
-                    assets()
-                      ? ledger.openAccountView(row().account)
-                      : ledger.drillToTransactions({
-                          accountPrefix: row().account,
-                          dateFrom: props.data.periodFrom,
-                          dateTo: props.data.periodTo,
-                        })
-                  }
-                >
-                  <View class="size-2.5 rounded-full" style={{ backgroundColor: row().color }} />
-                  <Text class="flex-1 truncate text-[13px] text-muted">
-                    {row().label.replaceAll(':', ' · ')}
-                  </Text>
-                  <Text class="font-medium text-ink text-[13px] tabular-nums">
-                    {valueLabel(row().total)}
-                  </Text>
-                </Pressable>
-              )}
-            </Each>
-          </View>
-        </View>
-      </If>
-      <If
-        when={items().some(
-          (entry) => entry.total.amount === null || Number(entry.total.amount) < 0,
-        )}
-      >
-        <View class="flex-row items-center gap-1">
-          <Icon name="circle-alert" color={colors().warning} size={14} />
-          <Text class="text-xs text-warning">
-            {t('Chart includes positive valued amounts only.')}
+    <View class="pt-[12px] gap-[9px]">
+      <View class="flex-row flex-wrap items-center justify-between gap-[6px]">
+        <Tabs
+          id="dashboard-breakdown"
+          label={t('Breakdown')}
+          current={mode()}
+          change={breakdownMode.set}
+          options={
+            assets()
+              ? [
+                  ['expenses', t('Top Expenses')],
+                  ['assets', t('Assets')],
+                ]
+              : [['expenses', t('Top Expenses')]]
+          }
+        />
+        <View class="flex-row items-center flex-wrap gap-[9px]">
+          <Text class="text-[12px] uppercase text-muted shrink">
+            {expenses() ? props.title : t('as of {0}', props.data.asOfDate)}
           </Text>
+          <Link
+            label={t('Treemap →')}
+            testID="dashboard-treemap-link"
+            onPress={() => {
+              void ledger.setAnalyticsBreakdownRoot(mode());
+              void ledger.openAnalytics('breakdown');
+            }}
+          />
+        </View>
+      </View>
+      <If
+        when={rows().length}
+        else={
+          <Text class="text-[15px] text-muted py-[18.75px]" style={{ lineHeight: 22 }}>
+            {expenses()
+              ? t('No expenses in this period.')
+              : t('No positive asset balances in this scope.')}
+          </Text>
+        }
+      >
+        <View class="gap-[5px]">
+          <Each of={rows()} key={(item) => item.account}>
+            {(row) => (
+              <Pressable
+                class="group flex-row items-center gap-[9px] rounded-[1.5px] pt-[3px] hover:bg-hover/50 focus-visible:ring-1 focus-visible:ring-accent"
+                classList={{ 'pb-[18px]': small(), 'pb-[3px]': !small() }}
+                testID={'dashboard-category-' + row().account}
+                tooltip={
+                  <Hint
+                    text={
+                      row().account + ' · ' + formatCompactCurrencyList(row().total.nativeBreakdown)
+                    }
+                  />
+                }
+                onPress={() =>
+                  expenses()
+                    ? void ledger.drillToTransactions({ accountPrefix: row().account })
+                    : void ledger.openAccountView(row().account)
+                }
+              >
+                <Text
+                  class="text-[15px] text-ink"
+                  classList={{ 'flex-1': small() }}
+                  style={{
+                    minWidth: small() ? undefined : 140,
+                    maxWidth: small() ? undefined : '38%',
+                    lineHeight: 22,
+                    numberOfLines: 2,
+                  }}
+                >
+                  {row().label}
+                </Text>
+                <View
+                  class="flex-row gap-[2px]"
+                  classList={{
+                    'absolute bottom-[3px] left-0 right-0': small(),
+                    'flex-1': !small(),
+                  }}
+                >
+                  <Each of={cells}>
+                    {(cell) => (
+                      <View
+                        class="flex-1 h-[9px]"
+                        classList={{
+                          'bg-ink group-hover:bg-warning': cell() < row().filled,
+                          'border border-line/80 bg-slip': cell() >= row().filled,
+                        }}
+                      />
+                    )}
+                  </Each>
+                </View>
+                <Text
+                  class="text-[15px] font-bold text-ink text-right shrink max-w-[42%]"
+                  adjustsFontSizeToFit
+                  style={{ numberOfLines: 1 }}
+                >
+                  {money(row().total)}
+                </Text>
+                <Text
+                  class="text-[13px] text-muted text-right"
+                  style={{ width: small() ? 30 : 40 }}
+                >
+                  {row().pct === null ? '--' : row().pct + '%'}
+                </Text>
+              </Pressable>
+            )}
+          </Each>
         </View>
       </If>
-    </Panel>
+    </View>
   );
 }

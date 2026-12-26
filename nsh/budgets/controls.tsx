@@ -62,13 +62,13 @@ export function Choice(props: {
         accessibilityLabel={props.label}
         searchable={props.options.length > 8}
         searchPlaceholder={t('Search')}
-        searchClass="rounded-lg bg-subtle p-2 text-sm text-ink"
+        searchClass="rounded-[3px] bg-subtle p-2 text-sm text-ink"
         offset={4}
-        popupClass="max-w-[380px] rounded-xl border border-line bg-paper p-1.5 text-ink shadow-md"
+        popupClass="max-w-[380px] rounded-[3px] border border-line bg-paper p-1.5 text-ink shadow-md"
         backdropClass="bg-black/30"
-        itemClass="rounded-lg px-3 py-2 text-sm text-ink focus:bg-selected disabled:opacity-40"
+        itemClass="rounded-[3px] px-3 py-2 text-sm text-ink focus:bg-selected disabled:opacity-40"
         trigger={
-          <View class="h-10 flex-row items-center gap-1 rounded-lg border border-line bg-paper px-3 hover:bg-subtle focus-visible:border-accent">
+          <View class="h-10 flex-row items-center gap-1 rounded-[3px] border border-line bg-paper px-3 hover:bg-subtle focus-visible:border-accent">
             <Text class="flex-1 text-sm text-ink" style={{ numberOfLines: 1 }}>
               {props.options.find((o) => o.value === props.value)?.title ??
                 props.placeholder ??
@@ -95,7 +95,7 @@ export function Tick(props: {
       testID={props.testID}
       onChange={({ checked }) => props.onChange(checked)}
       accessibilityLabel={props.label}
-      class="min-h-8 flex-row items-center gap-2 rounded-lg py-1.5 hover:bg-subtle focus-visible:bg-selected"
+      class="min-h-8 flex-row items-center gap-2 rounded-[3px] py-1.5 hover:bg-subtle focus-visible:bg-selected"
       indicatorClass="size-[18px] items-center justify-center rounded-[5px] border border-line bg-paper checked:border-accent checked:bg-accent"
       indicator={
         <If when={props.checked}>

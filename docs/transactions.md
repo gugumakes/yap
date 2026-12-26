@@ -4,7 +4,7 @@ Try this in the [sample ledger](./start) or a new workspace. If you are using re
 
 ## Lunch for 35 CNY
 
-1. Open **Transactions** and click **New transaction**. Enter the date and type “Lunch” in the memo.
+1. Open **Transactions** and click **+ New**. Enter the date and type “Lunch” in the memo.
 2. Enter the two postings below. Type negative amounts with a minus sign. Set both currency fields to `CNY`.
 3. Check for **Balanced** and click **Save Transaction**. Search for “Lunch” with `/` and check that the transaction appears once.
 
@@ -14,7 +14,7 @@ Try this in the [sample ledger](./start) or a new workspace. If you are using re
 | `Assets:Cash` | -35.00 | CNY |
 | **Total** | **0.00** | |
 
-![A balanced 35 CNY payment in the transaction form](../assets/screenshot-create.png)
+![A balanced 35 CNY lunch in the receipt editor](../assets/screenshot-create.png)
 
 ## Split one receipt
 

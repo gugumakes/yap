@@ -5,13 +5,8 @@ import { t } from './store';
 
 export { Icon };
 
-export function sidebarWidth() {
-  const w = windowSize().width;
-  return w >= 1100 ? 212 : w >= 760 ? 68 : 0;
-}
-
 export function contentWidth() {
-  return windowSize().width - sidebarWidth();
+  return windowSize().width;
 }
 
 export function compact() {
@@ -20,7 +15,22 @@ export function compact() {
 
 export function colors() {
   return {
+    slip: token('slip'),
+    hover: token('hover'),
+    bezel: token('bezel'),
+    bezelLine: token('bezel-line'),
+    bookCloth: token('book-cloth'),
+    bookClothHover: token('book-cloth-hover'),
+    bookOpenCover: token('book-open-cover'),
+    bookOpenInk: token('book-open-ink'),
+    strong: token('strong'),
+    ruled: token('ruled'),
+    margin: token('margin'),
     ink: token('ink'),
+    secondary: token('secondary'),
+    positiveSoft: token('positive-soft'),
+    negativeSoft: token('negative-soft'),
+    warningSoft: token('warning-soft'),
     muted: token('muted'),
     canvas: token('canvas'),
     paper: token('paper'),
@@ -43,10 +53,10 @@ export function Hint(props: { text: string }) {
 }
 
 const buttonClasses = {
-  default: 'border border-line bg-paper hover:bg-subtle',
-  primary: 'bg-[#116b54] hover:bg-[#0d5946]',
+  default: 'border border-line bg-slip hover:bg-hover',
+  primary: 'bg-ink hover:opacity-90',
   ghost: 'hover:bg-subtle',
-  danger: 'bg-[#b53d27] hover:bg-[#932f20]',
+  danger: 'bg-negative hover:opacity-90',
   selected: 'bg-selected',
 };
 
@@ -63,7 +73,7 @@ export function Button(props: {
 }) {
   const foreground = () =>
     props.tone === 'danger' || props.tone === 'primary'
-      ? '#ffffff'
+      ? token('slip')
       : props.tone === 'selected'
         ? token('accent')
         : token('ink');
@@ -78,7 +88,7 @@ export function Button(props: {
       }
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`flex-row items-center justify-center gap-2 rounded-lg active:opacity-70 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent ${buttonClasses[props.tone ?? 'default']} ${props.small ? 'h-7 px-2' : 'h-9 px-3.5'} ${props.label ? '' : props.small ? 'w-7 px-0' : 'w-9 px-0'} ${props.class ?? ''}`}
+      class={`flex-row items-center justify-center gap-2 rounded-[3px] active:opacity-70 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent ${buttonClasses[props.tone ?? 'default']} ${props.small ? 'h-6 px-2' : 'h-8 px-3'} ${props.label ? '' : props.small ? 'w-6 px-0' : 'w-8 px-0'} ${props.class ?? ''}`}
     >
       <If when={props.icon}>
         {(name) => <Icon name={name()} size={props.small ? 15 : 17} color={foreground()} />}
@@ -114,7 +124,7 @@ export function Field(props: {
       </If>
       <Input
         testID={props.testID}
-        class="h-10 rounded-lg border border-line bg-paper px-3 text-sm text-ink placeholder:text-muted focus:border-accent"
+        class="h-8 rounded-[2px] border border-line bg-slip px-3 text-sm text-ink placeholder:text-muted focus:border-accent"
         accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
         autoFocus={props.autoFocus}
         value={props.value}
@@ -131,7 +141,9 @@ export function Field(props: {
 
 export function Panel(props: { class?: string; children?: JSX.Element }) {
   return (
-    <View class={`rounded-[14px] bg-paper border border-line p-5 gap-3 ${props.class ?? ''}`}>
+    <View
+      class={`rounded-[3px] bg-paper border border-line p-4 gap-3 shadow-sm ${props.class ?? ''}`}
+    >
       {props.children}
     </View>
   );
@@ -143,7 +155,7 @@ export function Heading(props: Title & { subtitle?: string }) {
   return (
     <View class={compact() ? 'gap-3' : 'flex-row items-center gap-4'}>
       <View class={compact() ? 'gap-1' : 'flex-1 gap-1'}>
-        <Text class="text-[26px] font-semibold text-ink" role="header">
+        <Text class="text-[23px] font-display text-ink" role="header">
           {props.title}
         </Text>
         <If when={props.subtitle}>
@@ -160,7 +172,7 @@ export function Heading(props: Title & { subtitle?: string }) {
 export function Section(props: Title) {
   return (
     <View class="flex-row items-center gap-2 flex-wrap">
-      <Text class="grow text-[17px] text-ink font-semibold" role="header">
+      <Text class="grow text-[16px] text-ink font-bold" role="header">
         {props.title}
       </Text>
       {props.children}
@@ -180,7 +192,7 @@ export function Modal(
       accessibilityLabel={props.title}
       animation="fade"
       backdropClass="bg-black/40"
-      class="m-auto bg-paper rounded-2xl shadow-xl"
+      class="m-auto bg-paper rounded-[3px] border border-strong border-t-2 border-t-ink shadow-xl"
       style={{
         width: Math.min(props.width ?? 520, windowSize().width - 24),
         maxHeight: windowSize().height - 40,
@@ -191,7 +203,7 @@ export function Modal(
       onCancel={() => props.onClose()}
     >
       <View class="flex-row items-center pl-5 pr-3 py-3 border-b border-line shrink-0">
-        <Text role="header" class="flex-1 text-lg font-semibold text-ink">
+        <Text role="header" class="flex-1 text-lg font-display text-ink">
           {props.title}
         </Text>
         <Button

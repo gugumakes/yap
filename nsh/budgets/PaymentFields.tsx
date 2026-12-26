@@ -387,7 +387,7 @@ export function PaymentFields(props: Fields) {
         </If>
       </View>
       <If when={advanced() || receipt}>
-        <View class="gap-2 rounded-xl bg-subtle p-3">
+        <View class="gap-2 rounded-[3px] bg-subtle p-3">
           <Each of={[...item.payments, ...item.expenses]}>
             {(leg) => {
               const pay = item.payments.includes(leg());

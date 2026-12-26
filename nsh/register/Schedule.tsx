@@ -242,7 +242,7 @@ export function Schedule(props: { modal: Plan }) {
         />
       }
     >
-      <View class="gap-1 rounded-xl bg-subtle p-3" testID={kind + '-modal'}>
+      <View class="gap-1 rounded-[3px] bg-subtle p-3" testID={kind + '-modal'}>
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <Text class="min-w-0 flex-1 text-sm font-semibold text-ink">
             {source.memo || target.account}
@@ -438,7 +438,7 @@ export function Schedule(props: { modal: Plan }) {
               return value.ok ? value : null;
             };
             return (
-              <View class="gap-1 rounded-xl bg-subtle p-3">
+              <View class="gap-1 rounded-[3px] bg-subtle p-3">
                 <If when={current()}>
                   {(values) => (
                     <>

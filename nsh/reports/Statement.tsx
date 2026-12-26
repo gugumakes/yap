@@ -275,7 +275,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
       >
         <View
           testID="statement-chart"
-          class="flex-row gap-4 items-center rounded-[14px] border border-line bg-paper py-4 px-5"
+          class="flex-row gap-4 items-center rounded-[3px] border border-line bg-paper py-4 px-5"
         >
           <View class="flex-1 gap-1.5">
             <Text class="text-xs text-muted font-medium">{label()}</Text>

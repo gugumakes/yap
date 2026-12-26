@@ -173,7 +173,7 @@ function Balance(props: { env: Envelope; snapshot: Snapshot; item: ResolutionIte
     paymentBalance(ledger.api, props.snapshot, props.env, props.item, signal),
   );
   return (
-    <View class="flex-row flex-wrap justify-between gap-2 rounded-xl bg-subtle p-3">
+    <View class="flex-row flex-wrap justify-between gap-2 rounded-[3px] bg-subtle p-3">
       <Text class="text-sm text-muted">{t('Envelope balance')}</Text>
       <Text class="text-sm text-ink font-semibold tabular-nums">
         {amount()

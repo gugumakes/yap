@@ -1,11 +1,11 @@
 import { signal, Text, View, windowSize } from 'nsh';
 import { languagePreference, languages, setLanguage } from '../src/lib/i18n/index.svelte';
-import { parseCompleteNativeDate, todayIso } from '../src/lib/date';
+import { formatCalendarDate, parseCompleteNativeDate, todayIso } from '../src/lib/date';
 import { overlay, workspaceName } from './Navigation';
 import { DayInput } from './controls';
 import { Choices } from './reports/parts';
 import { ledger, t } from './store';
-import { Button, colors, Icon, Modal, Section, sidebarWidth } from './ui';
+import { Button, colors, Icon, Modal, Section, compact } from './ui';
 import { ExchangeRates } from './ExchangeRates';
 
 const close = () => overlay.set(null);
@@ -36,7 +36,7 @@ function Settings() {
   return (
     <Modal title={t('Settings')} onClose={close} width={560}>
       <View class="flex-row gap-3 items-center">
-        <View class="size-11 items-center justify-center rounded-xl bg-selected">
+        <View class="size-11 items-center justify-center rounded-[3px] bg-selected">
           <Icon name="book-open" color={colors().accent} size={22} />
         </View>
         <View class="flex-1 gap-1">
@@ -105,9 +105,20 @@ function Settings() {
           disabled={locked()}
           onPress={() => launch(() => ledger.openNewBalanceAssertion(ledger.filter.accountPrefix))}
         />
+        <Button
+          icon="calendar"
+          label={
+            t('As of') +
+            ' ' +
+            formatCalendarDate(new Date(ledger.asOfDate + 'T00:00:00Z'), 'fullDate')
+          }
+          testID="workspace-as-of"
+          onPress={() => overlay.set('date')}
+        />
         <Button icon="globe" label={t('Exchange rates')} onPress={() => overlay.set('rates')} />
         <Button
           icon="git-branch"
+          testID="workspace-menu-git-backup"
           label={t('Git backup')}
           onPress={() => launch(() => ledger.openGitBackupModal())}
         />
@@ -181,7 +192,7 @@ function Diagnostics() {
         </Text>
         <Button label={t('Dismiss')} onPress={() => ledger.dismissRefreshError()} />
       </If>
-      <View class="rounded-lg bg-subtle gap-2 px-4 py-3">
+      <View class="rounded-[3px] bg-subtle gap-2 px-4 py-3">
         <Text
           class={
             ledger.isMutationsLocked ? 'text-negative font-semibold' : 'text-ink font-semibold'
@@ -316,13 +327,13 @@ export function ToastStack() {
     <If when={ledger.toasts.length}>
       <View
         class="absolute right-4 gap-2 pointer-events-none"
-        style={{ bottom: sidebarWidth() ? 24 : 80, width: Math.min(400, windowSize().width - 32) }}
+        style={{ bottom: 24, width: Math.min(400, windowSize().width - 32) }}
       >
-        <Each of={ledger.toasts.slice(sidebarWidth() ? -3 : -1)} key={(notice) => notice.id}>
+        <Each of={ledger.toasts.slice(compact() ? -1 : -3)} key={(notice) => notice.id}>
           {(notice) => (
             <View
               role="alert"
-              class="bg-paper shadow-lg flex-row items-center gap-2 rounded-xl border border-line pl-4 pr-2 py-2"
+              class="bg-paper shadow-lg flex-row items-center gap-2 rounded-[3px] border border-line pl-4 pr-2 py-2"
             >
               <Icon
                 name={

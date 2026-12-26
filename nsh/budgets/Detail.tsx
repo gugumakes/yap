@@ -69,7 +69,7 @@ function Estimate(props: {
     props.close();
   }
   return (
-    <View class="gap-2 bg-subtle rounded-xl p-3">
+    <View class="gap-2 bg-subtle rounded-[3px] p-3">
       <View class="flex-row flex-wrap gap-2 items-end">
         <Field
           class="flex-1 min-w-[128px]"
