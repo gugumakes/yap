@@ -1,5 +1,13 @@
-import { tick } from 'svelte';
-import { readScroll, restoreScroll } from '../lib/navigationScroll';
+import {
+  appWindow,
+  cell,
+  memo,
+  readScroll,
+  restoreScroll,
+  tick,
+  writePreference,
+} from '#yap-runtime';
+import { readPreference, THEME_KEY } from '../lib/preferences';
 import { t, systemLabel } from '../lib/i18n/index.svelte';
 import type {
   BudgetImpact,
@@ -121,75 +129,177 @@ export const REGISTER_VIEW_PAGE_SIZE = 1000;
 export const ARCHIVE_AUTO_FLATTEN_MAX_ROWS = 30;
 export const REGISTER_VIEW_STORAGE_KEY = 'ledger-register-view-mode';
 
-export class LedgerStore {
-  readonly api: LedgerApi;
-
-  summary = $state.raw<WorkspaceSummaryDto | null>(null);
-  overview = $state.raw<OverviewDto | null>(null);
-  accountTree = $state.raw<AccountTreeNodeDto[]>([]);
-  catalog = $state.raw<AutocompleteCatalogDto>({
+/** Each mutable field is a separate dependency in both renderers. Replace objects and arrays
+ * on write. Request generations, timers and other non-UI state stay on LedgerStore. */
+class LedgerState {
+  summary: WorkspaceSummaryDto | null = null;
+  overview: OverviewDto | null = null;
+  accountTree: AccountTreeNodeDto[] = [];
+  catalog: AutocompleteCatalogDto = {
     accounts: [],
     payees: [],
     tags: [],
     projects: [],
     currencies: ['CNY', 'USD'],
-  });
+  };
 
-  activePage = $state<AppPage>('dashboard');
-  accountTreeExpanded = $state<Record<string, boolean>>({});
-  accountsOwnerTab = $state<string>(OWNER_TAB_ALL);
-  analyticsTab = $state<AnalyticsTab>('cashflow');
-  dashboardRangeMonths = $state<6 | 12 | 60>(6);
-  analyticsLoading = $state<boolean>(false);
-  analyticsError = $state<string | null>(null);
-  cashflowAnalytics = $state.raw<CashflowAnalyticsDto | null>(null);
-  hierarchyBreakdown = $state.raw<HierarchyBreakdownDto | null>(null);
-  netWorthAnalytics = $state.raw<NetWorthAnalyticsDto | null>(null);
-  activityAnalytics = $state.raw<ActivityAnalyticsDto | null>(null);
-  analyticsCashflowMonths = $state<6 | 12 | 36 | 60>(12);
-  analyticsSankeyDepth = $state<1 | 2 | 3>(2);
-  analyticsBreakdownRoot = $state<'expenses' | 'assets' | 'liabilities' | 'income'>('expenses');
-  analyticsNetWorthMonths = $state<6 | 12 | 36 | 60>(12);
-  analyticsNetWorthGroupBy = $state<NetWorthGroupBy>('category');
-  analyticsActivityYear = $state<number | null>(null);
-  analyticsActivityDimension = $state<ActivityDimension>('project');
-  analyticsSelectedProject = $state<string | null>(null);
-  analyticsUpcomingMonths = $state<6 | 12>(6);
-  budgetOverview = $state.raw<BudgetOverviewDto | null>(null);
-  budgetLoading = $state<boolean>(false);
-  budgetError = $state<string | null>(null);
-  budgetAsOfDate = $state<IsoDate>(todayIso());
-  selectedBudgetProject = $state<string | null>(null);
-  selectedBudgetCurrency = $state<string | null>(null);
-  openBudgetEnvelope = $state<EntityId | null>(null);
-  budgetProjectModalSignal = $state<number>(0);
-  budgetModalOpen = $state<boolean>(false);
-  readonly ownerMode = $derived(this.summary?.ownerMode ?? false);
-  readonly ownerEmojis = $derived(
-    (this.ownerMode ? this.summary?.ownerEmojis : undefined) ?? EMPTY_OWNER_EMOJIS,
-  );
-  readonly knownOwners = $derived(
-    this.ownerMode ? detectKnownOwners(this.catalog.accounts, this.ownerEmojis) : EMPTY_OWNERS,
-  );
+  activePage: AppPage = 'dashboard';
+  accountTreeExpanded: Record<string, boolean> = {};
+  accountsOwnerTab: string = OWNER_TAB_ALL;
+  analyticsTab: AnalyticsTab = 'cashflow';
+  dashboardRangeMonths: 6 | 12 | 60 = 6;
+  analyticsLoading: boolean = false;
+  analyticsError: string | null = null;
+  cashflowAnalytics: CashflowAnalyticsDto | null = null;
+  hierarchyBreakdown: HierarchyBreakdownDto | null = null;
+  netWorthAnalytics: NetWorthAnalyticsDto | null = null;
+  activityAnalytics: ActivityAnalyticsDto | null = null;
+  analyticsCashflowMonths: 6 | 12 | 36 | 60 = 12;
+  analyticsSankeyDepth: 1 | 2 | 3 = 2;
+  analyticsBreakdownRoot: 'expenses' | 'assets' | 'liabilities' | 'income' = 'expenses';
+  analyticsNetWorthMonths: 6 | 12 | 36 | 60 = 12;
+  analyticsNetWorthGroupBy: NetWorthGroupBy = 'category';
+  analyticsActivityYear: number | null = null;
+  analyticsActivityDimension: ActivityDimension = 'project';
+  analyticsSelectedProject: string | null = null;
+  analyticsUpcomingMonths: 6 | 12 = 6;
+  budgetOverview: BudgetOverviewDto | null = null;
+  budgetLoading: boolean = false;
+  budgetError: string | null = null;
+  budgetAsOfDate: IsoDate = todayIso();
+  selectedBudgetProject: string | null = null;
+  selectedBudgetCurrency: string | null = null;
+  openBudgetEnvelope: EntityId | null = null;
+  budgetProjectModalSignal: number = 0;
+  budgetModalOpen: boolean = false;
 
-  asOfDate = $state<IsoDate>(todayIso());
-  overviewMonth = $state<string>(currentMonthIso());
+  asOfDate: IsoDate = todayIso();
+  overviewMonth: string = currentMonthIso();
 
   // Filter updates replace the entire value. History can share even large txIds arrays.
-  filter = $state.raw<Readonly<RegisterFilter>>({ ...EMPTY_REGISTER_FILTER, dateTo: todayIso() });
-  readonly registerCutoff = $derived(this.asOfDate === todayIso() ? null : this.asOfDate);
-  readonly defaultDateTo = $derived<IsoDate>(this.registerCutoff ?? todayIso());
-  readonly effectiveAsOfDate = $derived<IsoDate>(this.filter.dateTo ?? this.asOfDate);
-  private readonly effectiveCutoff = $derived<IsoDate | null>(
-    this.registerCutoff ?? (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null),
-  );
-  readonly isRegisterActive = $derived(
-    this.activePage === 'transactions' ||
-      (this.activePage === 'accounts' && this.filter.accountPrefix !== null),
-  );
-  private options = $state.raw<RegisterFilterOptions | null>(null);
+  filter: Readonly<RegisterFilter> = { ...EMPTY_REGISTER_FILTER, dateTo: todayIso() };
+  protected options: RegisterFilterOptions | null = null;
+
+  /** Monotonic counter incremented on filter resets so FilterBar cancels pending search debounce even when committed search was null */
+  filterResetSeq: number = 0;
+  accountTreeSearch = '';
+  dayRowLimits: Record<string, number> = {};
+  expandedTxIds: ReadonlySet<number> = new Set();
+  sortDirection: 'desc' | 'asc' = 'desc';
+
+  registerFinalBalance: CurrencyAmount[] | undefined = undefined;
+  registerTotalCount: number = 0;
+  registerPage: number = 0;
+  registerRows: Map<number, RegisterRowDto> = new Map();
+  registerLoadedVersion: number = 0;
+  selectedRowIndex: number = 0;
+  /** Incremented on explicit keyboard navigation and filter/sort resets so VirtualRegister never yanks scroll on count changes */
+  selectionNavSeq: number = 0;
+
+  /** Monthly Ledger Bookshelf Mode: yearly pagination, single open month accordion & lazy on-demand month window */
+  registerViewPref: RegisterViewMode = 'books';
+  archiveIndex: RegisterArchiveIndexDto | null = null;
+  archiveIndexLoadedVersion: number = 0;
+  activeArchiveYear: number | null = null;
+  openArchiveMonth: string | null = null;
+  manualBooksOverride: boolean = false;
+  archiveMonthRows: Map<number, RegisterRowDto> = new Map();
+  archiveMonthTotalCount: number = 0;
+  archiveMonthLoadedVersion: number = 0;
+  archiveMonthLoading: boolean = false;
+  archiveMonthError: string | null = null;
+  archiveMonthSelectedIndex: number = 0;
+  archiveMonthOpenSeq: number = 0;
+
+  /** Lightweight retracting bezel ghost shown for 200ms after closing/saving NO.80 PRESS */
+  exitingPrinterVisible: boolean = false;
+  exitingPrinterSeq: number = 0;
+  /** Horizontal nudge (px) from viewport center on medium-width Transactions screens so the target day stays unobstructed */
+  printerHorizontalShiftPx: number = 0;
+
+  /** Form modals stay mounted even while Command Palette or Shortcuts Help is toggled on top (P1.7) */
+  activeModal: ActiveModal = { kind: 'none' };
+  commandPaletteOpen: boolean = false;
+  shortcutsHelpOpen: boolean = false;
+  gitBackup: GitBackupStatusDto | null = null;
+  gitBackupBusy: boolean = false;
+  gitBackupModalOpen: boolean = false;
+  gitBackupError: string | null = null;
+
+  /** Live POS printer -> horizontal day-column ledger synchronization state (one-way, zero filter mutation) */
+  activeDraftDate: IsoDate | null = null;
+  editingTxId: EntityId | null = null;
+  draftSyncSeq: number | null = null;
+  draftPreviewEnabled: boolean = false;
+  isDraftDirty: boolean = false;
+  discardConfirmOpen: boolean = false;
+  lastPastedTx: PastedSlipFeedback | null = null;
+  tornSlipGhost: PastedSlipFeedback | null = null;
+  draftDatePreview: DraftDatePreviewState | null = null;
+  lastSavedEntityId: EntityId | null = null;
+
+  loading: boolean = true;
+  busy: boolean = false;
+  fxSyncing: boolean = false;
+  switchingWorkspace = false;
+  lastFxSync: SyncFxRatesResultDto | null = null;
+  /** Non-blocking read-refresh error (does not mask an already-persisted mutation, P1.4) */
+  refreshError: string | null = null;
+  toasts: ToastNotice[] = [];
+  theme: 'light' | 'dark' = 'light';
+  demoHealthMode: DemoHealthMode = 'healthy';
+  protected failedDraftChunkPageKey: string | null = null;
+  protected pendingHealthEvent: { gen: number; health: WorkspaceHealthDto } | null = null;
+  protected budgetStale: boolean = true;
+
+  budgetImpact: BudgetPreview | null = null;
+
+  constructor() {
+    for (const [name, initial] of Object.entries(this)) {
+      Object.defineProperty(this, name, cell(initial));
+    }
+  }
+}
+
+export class LedgerStore extends LedgerState {
+  readonly api: LedgerApi;
+  get ownerMode() {
+    return this.summary?.ownerMode ?? false;
+  }
+  get ownerEmojis() {
+    return (this.ownerMode ? this.summary?.ownerEmojis : undefined) ?? EMPTY_OWNER_EMOJIS;
+  }
+  private readonly computeKnownOwners = memo(() => {
+    return this.ownerMode
+      ? detectKnownOwners(this.catalog.accounts, this.ownerEmojis)
+      : EMPTY_OWNERS;
+  });
+
+  get knownOwners() {
+    return this.computeKnownOwners();
+  }
+  get registerCutoff() {
+    return this.asOfDate === todayIso() ? null : this.asOfDate;
+  }
+  get defaultDateTo(): IsoDate {
+    return this.registerCutoff ?? todayIso();
+  }
+  get effectiveAsOfDate(): IsoDate {
+    return this.filter.dateTo ?? this.asOfDate;
+  }
+  private get effectiveCutoff(): IsoDate | null {
+    return (
+      this.registerCutoff ?? (this.filter.dateTo !== this.defaultDateTo ? this.filter.dateTo : null)
+    );
+  }
+  get isRegisterActive() {
+    return (
+      this.activePage === 'transactions' ||
+      (this.activePage === 'accounts' && this.filter.accountPrefix !== null)
+    );
+  }
   private optionsGen = 0;
-  readonly periodAccounts = $derived.by(() => {
+  private readonly computePeriodAccounts = memo(() => {
     if (!this.effectiveCutoff) return null;
     const names = new Set<string>();
     for (const account of this.options?.accounts ?? []) {
@@ -204,7 +314,11 @@ export class LedgerStore {
     }
     return names;
   });
-  readonly filterCatalog = $derived.by(() => {
+
+  get periodAccounts() {
+    return this.computePeriodAccounts();
+  }
+  private readonly computeFilterCatalog = memo(() => {
     const options = this.options;
     if (!options) return this.catalog;
     const accounts = this.periodAccounts;
@@ -223,6 +337,10 @@ export class LedgerStore {
     };
   });
 
+  get filterCatalog() {
+    return this.computeFilterCatalog();
+  }
+
   private get globalQueryFilter(): RegisterFilter {
     return { ...this.filter, dateTo: this.filter.dateTo ?? this.registerCutoff };
   }
@@ -237,86 +355,17 @@ export class LedgerStore {
     const result = await this.api.getRegisterFilterOptions({ ...this.filter }, cutoff);
     if (gen === this.optionsGen) this.options = result;
   }
-
-  /** Monotonic counter incremented on filter resets so FilterBar cancels pending search debounce even when committed search was null */
-  filterResetSeq = $state<number>(0);
-  accountTreeSearch = $state('');
-  dayRowLimits = $state.raw<Record<string, number>>({});
-  expandedTxIds = $state.raw<ReadonlySet<number>>(new Set());
-  sortDirection = $state<'desc' | 'asc'>('desc');
-
-  registerFinalBalance = $state.raw<CurrencyAmount[] | undefined>();
-  registerTotalCount = $state<number>(0);
-  registerPage = $state<number>(0);
-  readonly registerTotalPages = $derived(
-    Math.max(1, Math.ceil(this.registerTotalCount / REGISTER_VIEW_PAGE_SIZE)),
-  );
-  readonly registerPageStart = $derived(
-    this.registerTotalCount === 0
+  get registerTotalPages() {
+    return Math.max(1, Math.ceil(this.registerTotalCount / REGISTER_VIEW_PAGE_SIZE));
+  }
+  get registerPageStart() {
+    return this.registerTotalCount === 0
       ? 0
-      : Math.min(this.registerPage * REGISTER_VIEW_PAGE_SIZE, this.registerTotalCount),
-  );
-  readonly registerPageEnd = $derived(
-    Math.min(this.registerTotalCount, this.registerPageStart + REGISTER_VIEW_PAGE_SIZE),
-  );
-  registerRows = $state.raw<Map<number, RegisterRowDto>>(new Map());
-  registerLoadedVersion = $state<number>(0);
-  selectedRowIndex = $state<number>(0);
-  /** Incremented on explicit keyboard navigation and filter/sort resets so VirtualRegister never yanks scroll on count changes */
-  selectionNavSeq = $state<number>(0);
-
-  /** Monthly Ledger Bookshelf Mode: yearly pagination, single open month accordion & lazy on-demand month window */
-  registerViewPref = $state<RegisterViewMode>('books');
-  archiveIndex = $state.raw<RegisterArchiveIndexDto | null>(null);
-  archiveIndexLoadedVersion = $state<number>(0);
-  activeArchiveYear = $state<number | null>(null);
-  openArchiveMonth = $state<string | null>(null);
-  manualBooksOverride = $state<boolean>(false);
-  archiveMonthRows = $state.raw<Map<number, RegisterRowDto>>(new Map());
-  archiveMonthTotalCount = $state<number>(0);
-  archiveMonthLoadedVersion = $state<number>(0);
-  archiveMonthLoading = $state<boolean>(false);
-  archiveMonthError = $state<string | null>(null);
-  archiveMonthSelectedIndex = $state<number>(0);
-  archiveMonthOpenSeq = $state<number>(0);
-
-  /** Lightweight retracting bezel ghost shown for 200ms after closing/saving NO.80 PRESS */
-  exitingPrinterVisible = $state<boolean>(false);
-  exitingPrinterSeq = $state<number>(0);
-  /** Horizontal nudge (px) from viewport center on medium-width Transactions screens so the target day stays unobstructed */
-  printerHorizontalShiftPx = $state<number>(0);
-
-  /** Form modals stay mounted even while Command Palette or Shortcuts Help is toggled on top (P1.7) */
-  activeModal = $state<ActiveModal>({ kind: 'none' });
-  commandPaletteOpen = $state<boolean>(false);
-  shortcutsHelpOpen = $state<boolean>(false);
-  gitBackup = $state.raw<GitBackupStatusDto | null>(null);
-  gitBackupBusy = $state<boolean>(false);
-  gitBackupModalOpen = $state<boolean>(false);
-  gitBackupError = $state<string | null>(null);
-
-  /** Live POS printer -> horizontal day-column ledger synchronization state (one-way, zero filter mutation) */
-  activeDraftDate = $state<IsoDate | null>(null);
-  editingTxId = $state<EntityId | null>(null);
-  draftSyncSeq = $state<number | null>(null);
-  draftPreviewEnabled = $state<boolean>(false);
-  isDraftDirty = $state<boolean>(false);
-  discardConfirmOpen = $state<boolean>(false);
-  lastPastedTx = $state.raw<PastedSlipFeedback | null>(null);
-  tornSlipGhost = $state.raw<PastedSlipFeedback | null>(null);
-  draftDatePreview = $state.raw<DraftDatePreviewState | null>(null);
-  lastSavedEntityId = $state<EntityId | null>(null);
-
-  loading = $state<boolean>(true);
-  busy = $state<boolean>(false);
-  fxSyncing = $state<boolean>(false);
-  switchingWorkspace = $state(false);
-  lastFxSync = $state.raw<SyncFxRatesResultDto | null>(null);
-  /** Non-blocking read-refresh error (does not mask an already-persisted mutation, P1.4) */
-  refreshError = $state<string | null>(null);
-  toasts = $state<ToastNotice[]>([]);
-  theme = $state<'light' | 'dark'>('light');
-  demoHealthMode = $state<DemoHealthMode>('healthy');
+      : Math.min(this.registerPage * REGISTER_VIEW_PAGE_SIZE, this.registerTotalCount);
+  }
+  get registerPageEnd() {
+    return Math.min(this.registerTotalCount, this.registerPageStart + REGISTER_VIEW_PAGE_SIZE);
+  }
 
   private nextToastId = 1;
   private nextModalSeq = 1;
@@ -326,7 +375,6 @@ export class LedgerStore {
   private pendingGuardedAction: (() => void) | null = null;
   private dayNavInFlight = false;
   private draftPageResolvingKey: string | null = null;
-  private failedDraftChunkPageKey = $state<string | null>(null);
   private tornGhostTimer: ReturnType<typeof setTimeout> | null = null;
   private pastedHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   private exitingPrinterTimer: ReturnType<typeof setTimeout> | null = null;
@@ -357,7 +405,6 @@ export class LedgerStore {
   // Monotonic async request & validity generation counters (P1.5, P2)
   private summaryGen = 0;
   private healthGen = 0;
-  private pendingHealthEvent = $state<{ gen: number; health: WorkspaceHealthDto } | null>(null);
   private overviewGen = 0;
   private treeGen = 0;
   private catalogGen = 0;
@@ -375,15 +422,14 @@ export class LedgerStore {
   private budgetGen = 0;
   private budgetLoadedVersion = 0;
   private budgetLoadedAsOf: IsoDate | null = null;
-  private budgetStale = $state<boolean>(true);
 
-  readonly health = $derived<WorkspaceHealthDto | null>(
-    this.summary?.health ?? this.pendingHealthEvent?.health ?? null,
-  );
-  readonly isMutationsLocked = $derived(
-    Boolean(this.health?.mutationsLocked || this.gitBackup?.mutationsLocked),
-  );
-  readonly budgetSnapshotStale = $derived.by(() => {
+  get health(): WorkspaceHealthDto | null {
+    return this.summary?.health ?? this.pendingHealthEvent?.health ?? null;
+  }
+  get isMutationsLocked() {
+    return Boolean(this.health?.mutationsLocked || this.gitBackup?.mutationsLocked);
+  }
+  get budgetSnapshotStale() {
     if (this.budgetError) return true;
     if (this.budgetOverview === null) return false;
     if (this.budgetOverview.asOfDate !== this.budgetAsOfDate) return true;
@@ -395,9 +441,9 @@ export class LedgerStore {
       return true;
     }
     return this.budgetStale;
-  });
-  readonly hasSliceFilter = $derived(
-    Boolean(
+  }
+  get hasSliceFilter() {
+    return Boolean(
       this.filter.accountPrefix ||
       this.filter.project ||
       this.filter.tag ||
@@ -407,49 +453,59 @@ export class LedgerStore {
       this.filter.kind ||
       (this.filter.txIds !== undefined && this.filter.txIds !== null) ||
       (this.filter.search && this.filter.search.trim()),
-    ),
-  );
-  readonly hasFilterBarFilter = $derived(
-    Boolean(this.filter.dateFrom || this.filter.dateTo !== this.defaultDateTo) ||
-      this.hasSliceFilter,
-  );
-  readonly hasActiveFilter = $derived(this.hasFilterBarFilter);
+    );
+  }
+  get hasFilterBarFilter() {
+    return (
+      Boolean(this.filter.dateFrom || this.filter.dateTo !== this.defaultDateTo) ||
+      this.hasSliceFilter
+    );
+  }
+  get hasActiveFilter() {
+    return this.hasFilterBarFilter;
+  }
 
-  readonly isArchiveAutoFlattened = $derived.by(() => {
+  get isArchiveAutoFlattened() {
     if (this.registerViewPref !== 'books' || this.manualBooksOverride) return false;
     if (!this.hasActiveFilter) return false;
     const idx = this.archiveIndex;
     if (!idx || idx.totalCount === 0) return false;
     return idx.totalCount <= ARCHIVE_AUTO_FLATTEN_MAX_ROWS || idx.months.length <= 1;
-  });
+  }
 
-  readonly effectiveRegisterViewMode = $derived<RegisterViewMode>(
-    this.registerViewPref === 'days' || this.isArchiveAutoFlattened ? 'days' : 'books',
-  );
+  get effectiveRegisterViewMode(): RegisterViewMode {
+    return this.registerViewPref === 'days' || this.isArchiveAutoFlattened ? 'days' : 'books';
+  }
 
-  readonly isBookshelfActive = $derived(
-    this.activePage === 'transactions' && this.effectiveRegisterViewMode === 'books',
-  );
+  get isBookshelfActive() {
+    return this.activePage === 'transactions' && this.effectiveRegisterViewMode === 'books';
+  }
 
-  readonly needsArchiveIndex = $derived(
-    this.activePage === 'transactions' && this.registerViewPref === 'books',
-  );
+  get needsArchiveIndex() {
+    return this.activePage === 'transactions' && this.registerViewPref === 'books';
+  }
 
-  readonly needsOpenArchiveMonth = $derived(
-    this.isBookshelfActive && this.openArchiveMonth !== null,
-  );
+  get needsOpenArchiveMonth() {
+    return this.isBookshelfActive && this.openArchiveMonth !== null;
+  }
 
-  readonly needsFlatRegister = $derived(
-    (this.activePage === 'transactions' && this.effectiveRegisterViewMode === 'days') ||
-      (this.activePage === 'accounts' && this.filter.accountPrefix !== null),
-  );
+  get needsFlatRegister() {
+    return (
+      (this.activePage === 'transactions' && this.effectiveRegisterViewMode === 'days') ||
+      (this.activePage === 'accounts' && this.filter.accountPrefix !== null)
+    );
+  }
 
-  readonly activeArchiveYearMonths = $derived.by<RegisterMonthBucketDto[]>(() => {
+  private readonly computeActiveArchiveYearMonths = memo(() => {
     if (!this.archiveIndex || this.activeArchiveYear === null) return [];
     return this.archiveIndex.months.filter((m) => m.year === this.activeArchiveYear);
   });
 
-  readonly archiveYearsForPager = $derived.by<number[]>(() => {
+  get activeArchiveYearMonths(): RegisterMonthBucketDto[] {
+    return this.computeActiveArchiveYearMonths();
+  }
+
+  private readonly computeArchiveYearsForPager = memo(() => {
     const base = this.archiveIndex?.years ?? [];
     if (
       this.isBookshelfActive &&
@@ -467,23 +523,28 @@ export class LedgerStore {
     return base;
   });
 
-  readonly hasUnloadedOlderRowsInOpenMonth = $derived.by(() => {
+  get archiveYearsForPager(): number[] {
+    return this.computeArchiveYearsForPager();
+  }
+
+  get hasUnloadedOlderRowsInOpenMonth() {
     if (!this.openArchiveMonth || this.archiveMonthTotalCount <= 0) return false;
     const edge = this.sortDirection === 'desc' ? this.archiveMonthTotalCount - 1 : 0;
     return !this.archiveMonthRows.has(edge);
-  });
+  }
 
-  readonly hasUnloadedNewerRowsInOpenMonth = $derived.by(() => {
+  get hasUnloadedNewerRowsInOpenMonth() {
     if (!this.openArchiveMonth || this.archiveMonthTotalCount <= 0) return false;
     const edge = this.sortDirection === 'desc' ? 0 : this.archiveMonthTotalCount - 1;
     return !this.archiveMonthRows.has(edge);
-  });
+  }
 
   constructor(apiOverride?: LedgerApi) {
+    super();
     this.api = apiOverride ?? getLedgerClient();
 
     if (typeof window !== 'undefined') {
-      const saved = window.localStorage?.getItem('ledger-theme');
+      const saved = readPreference(THEME_KEY);
       if (saved === 'dark' || saved === 'light') {
         this.theme = saved;
       } else if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
@@ -491,7 +552,7 @@ export class LedgerStore {
       }
       this.applyTheme();
 
-      const savedView = window.localStorage?.getItem(REGISTER_VIEW_STORAGE_KEY);
+      const savedView = readPreference(REGISTER_VIEW_STORAGE_KEY);
       if (savedView === 'books' || savedView === 'days') {
         this.registerViewPref = savedView;
       }
@@ -506,9 +567,7 @@ export class LedgerStore {
 
   toggleTheme(): void {
     this.theme = this.theme === 'dark' ? 'light' : 'dark';
-    if (typeof window !== 'undefined') {
-      window.localStorage?.setItem('ledger-theme', this.theme);
-    }
+    writePreference(THEME_KEY, this.theme);
     this.applyTheme();
   }
 
@@ -590,7 +649,7 @@ export class LedgerStore {
   destroy(): void {
     this.previous = null;
     this.accountTreeSearch = '';
-    this.returning = null;
+    this.returning.set(null);
     this.markAllAnalyticsStale();
     this.markBudgetStale();
     this.unsubEvents?.();
@@ -617,7 +676,7 @@ export class LedgerStore {
     }
   }
 
-  readonly isCurrentPageFullyLoaded = $derived.by(() => {
+  get isCurrentPageFullyLoaded() {
     if (this.registerPageEnd <= this.registerPageStart) return true;
     const firstChunk = Math.floor(this.registerPageStart / PAGE_SIZE);
     const lastChunk = Math.floor((this.registerPageEnd - 1) / PAGE_SIZE);
@@ -626,23 +685,23 @@ export class LedgerStore {
       if (!this.registerRows.has(probe)) return false;
     }
     return true;
-  });
+  }
 
-  readonly hasUnloadedOlderRowsOnPage = $derived.by(() => {
+  get hasUnloadedOlderRowsOnPage() {
     if (this.registerPageEnd <= this.registerPageStart) return false;
     if (this.isCurrentPageFullyLoaded) return false;
     const oldestEdgeIdx =
       this.sortDirection === 'desc' ? this.registerPageEnd - 1 : this.registerPageStart;
     return !this.registerRows.has(oldestEdgeIdx);
-  });
+  }
 
-  readonly hasUnloadedNewerRowsOnPage = $derived.by(() => {
+  get hasUnloadedNewerRowsOnPage() {
     if (this.registerPageEnd <= this.registerPageStart) return false;
     if (this.isCurrentPageFullyLoaded) return false;
     const newestEdgeIdx =
       this.sortDirection === 'desc' ? this.registerPageStart : this.registerPageEnd - 1;
     return !this.registerRows.has(newestEdgeIdx);
-  });
+  }
 
   private get currentDraftChunkScopeKey(): string {
     return `${this.registerGen}:${this.registerPage}`;
@@ -1713,11 +1772,13 @@ export class LedgerStore {
 
   // Navigation shares immutable filter and register values, never rows or component instances.
   private previous: ReturnType<LedgerStore['navigationState']> | null = null;
-  private returning = $state.raw<ReturnType<LedgerStore['navigationState']> | null>(null);
-  readonly restoring = $derived(this.returning !== null);
+  private readonly returning = cell<ReturnType<LedgerStore['navigationState']> | null>(null);
+  get restoring() {
+    return this.returning.get() !== null;
+  }
 
   restoredScrollTop(key: string) {
-    return this.returning?.scroll.get(key)?.[1] ?? 0;
+    return this.returning.get()?.scroll.get(key)?.[1] ?? 0;
   }
 
   private navigationState() {
@@ -1749,7 +1810,7 @@ export class LedgerStore {
   }
 
   private rememberView() {
-    this.returning = null;
+    this.returning.set(null);
     this.previous = this.navigationState();
   }
 
@@ -1765,7 +1826,7 @@ export class LedgerStore {
       this.filter === target.filter &&
       this.asOfDate === target.asOfDate &&
       this.summary?.snapshotVersion === target.version;
-    this.returning = target;
+    this.returning.set(target);
     const registerChanged =
       target.register &&
       (target.register.sortDirection !== this.sortDirection ||
@@ -1810,9 +1871,9 @@ export class LedgerStore {
         ]);
       }
       await tick();
-      if (this.returning === target) await restoreScroll(target.scroll);
+      if (this.returning.get() === target) await restoreScroll(target.scroll);
     } finally {
-      if (this.returning === target) this.returning = null;
+      if (this.returning.get() === target) this.returning.set(null);
     }
   }
 
@@ -1956,9 +2017,7 @@ export class LedgerStore {
     const wasAutoFlattened = this.isArchiveAutoFlattened;
     this.registerViewPref = mode;
     this.manualBooksOverride = mode === 'books' && wasAutoFlattened;
-    if (typeof window !== 'undefined') {
-      window.localStorage?.setItem(REGISTER_VIEW_STORAGE_KEY, mode);
-    }
+    writePreference(REGISTER_VIEW_STORAGE_KEY, mode);
     if (mode === 'days') {
       this.closeArchiveMonth();
     }
@@ -1968,9 +2027,7 @@ export class LedgerStore {
   overrideAutoFlattenToBooks(): Promise<void> {
     this.registerViewPref = 'books';
     this.manualBooksOverride = true;
-    if (typeof window !== 'undefined') {
-      window.localStorage?.setItem(REGISTER_VIEW_STORAGE_KEY, 'books');
-    }
+    writePreference(REGISTER_VIEW_STORAGE_KEY, 'books');
     return this.syncRegisterForActiveView();
   }
 
@@ -3140,8 +3197,6 @@ export class LedgerStore {
       return false;
     }
   }
-
-  budgetImpact = $state.raw<BudgetPreview | null>(null);
   private acceptImpact: ((answer: boolean) => void) | null = null;
   finishBudgetImpact(answer: boolean) {
     const accept = this.acceptImpact;
@@ -3315,7 +3370,7 @@ export class LedgerStore {
       if (await this.api.switchWorkspace()) {
         // The new ledger has its own snapshot versions, filters, selections and event subscriptions.
         this.destroy();
-        window.location.reload();
+        appWindow()?.location.reload();
         return;
       }
     } catch (err) {

@@ -28,3 +28,6 @@ bookkeeper.db-*
 # VitePress
 docs/.vitepress/cache/
 docs/public/demo/
+
+# Native Shell runtime, type declarations and packages
+.nsh/

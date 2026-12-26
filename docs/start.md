@@ -6,7 +6,7 @@ Already running the desktop app? Skip to [opening a ledger](#workspace).
 
 ## Run the demo locally
 
-To work with the source on your computer, install [Bun](https://bun.sh/) and Git first.
+To work with the source on your computer, install [Bun](https://bun.sh/) and Git. Make sure `tar` is available. The first launch can download NSH from its official GitHub release.
 
 ```sh
 git clone https://github.com/gugumakes/yap.git
@@ -30,7 +30,7 @@ The first build compiles Rust dependencies and may take several minutes. See [De
 
 ## Open or create a ledger {#workspace}
 
-1. Click the workspace name in the upper left, then **Switch workspace…**.
+1. Open **Settings** and choose **Switch workspace**.
 2. Choose an empty directory to create a ledger, or the folder containing `workspace.toml` to reopen one. Keep it outside the application source tree.
 3. Check the workspace name before [adding your first transaction](./transactions). Quit and reopen YAP to verify it remembers the folder.
 

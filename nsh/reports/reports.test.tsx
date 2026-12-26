@@ -1,0 +1,202 @@
+import { expect, open, test } from 'nsh/test';
+import type { NetWorthAnalyticsDto, ValuedTotalDto } from '../../src/api/types';
+import { calendar, change, netWorthRows, ticks } from './model';
+
+async function report(page: 'analytics' | 'accounts', width = 1360, language = 'en-US') {
+  const app = await open('../App.tsx', {
+    width,
+    height: 920,
+    platform: 'web',
+    storage: { 'ledger-language': language },
+    clock: { time: new Date('2026-12-20T12:00:00Z') },
+    reducedMotion: true,
+  });
+  await app.press('id:nav-' + page);
+  await app.waitFor(page === 'analytics' ? 'id:cashflow-plot' : 'id:account-open-Assets:Bank:CMB');
+  return app;
+}
+
+test('Chinese reports translate totals and periods while keeping account names intact', async () => {
+  const app = await report('analytics', 1360, 'zh-CN');
+  await app.press('id:sankey-details');
+  await app.waitFor('Income:Salary');
+  expect(app.texts()).toContain('Expenses:Food:Dining');
+  expect(app.texts()).toContain('现金流总额');
+  expect(app.texts()).toContain('净储蓄');
+  await app.press('id:nav-accounts');
+  await app.waitFor('id:account-open-Assets:Bank:CMB');
+  await app.press('id:account-open-Assets:Bank:CMB');
+  await app.waitFor('id:account-period-30d');
+  for (const label of ['30 天', '90 天', '今年至今', '全部']) expect(app.texts()).toContain(label);
+});
+
+test('the account tree preserves a search across drill-in, reconciles openings, and respects sign mode', async () => {
+  const app = await report('accounts');
+  await app.press('id:accounts-collapse');
+  expect(app.shows('id:account-open-Assets:Bank:CMB')).toBe(false);
+  await app.type('id:accounts-search', 'cmb');
+  await app.waitFor('id:account-open-Assets:Bank:CMB');
+  expect(app.shows('id:account-open-Assets:Broker')).toBe(false);
+  await app.press('id:account-open-Assets:Bank:CMB');
+  await app.waitFor('id:transaction-register');
+  await app.waitFor('228,005.00 CNY');
+  await app.press('id:statement-chart-toggle');
+  expect(app.shows('id:statement-chart')).toBe(false);
+  await app.press('id:statement-chart-toggle');
+  expect(app.shows('id:statement-chart')).toBe(true);
+  await app.press('id:account-period-30d');
+  await app.waitFor('3 entries');
+  await app.press('id:statement-details');
+  await app.waitFor('Opening balance');
+  expect(app.texts()).toContain('204,505.00 CNY');
+  expect(app.texts()).toContain('+23,500.00 CNY');
+  await app.press('label:Close');
+  await app.press('id:account-back');
+  expect(app.value('id:accounts-search')).toBe('cmb');
+  await app.press('id:accounts-clear');
+  await app.press('id:accounts-expand');
+  await app.press('id:accounts-sign');
+  expect(app.texts('id:account-open-Income:Salary').join('')).toContain('-38,500.00');
+  await app.press('id:account-open-Income:Salary');
+  await app.waitFor('id:statement-cumulative-all');
+  await app.press('id:statement-cumulative-all');
+  await app.press('id:statement-sign');
+  await app.waitFor('38,500.00 CNY');
+  expect(app.shows('Top Payees')).toBe(true);
+  await app.press('id:statement-days');
+  await app.waitFor('Statement view');
+  expect(app.shows('id:account-statement')).toBe(false);
+  await app.press('Statement view');
+  await app.waitFor('id:account-statement');
+});
+
+test('cashflow windows, Sankey depth, and monthly filters update the active report', async () => {
+  const app = await report('analytics');
+  expect(app.texts()).toContain('+¥71,250.00');
+  await app.press('id:cashflow-range-6');
+  await app.press('id:cashflow-prev');
+  await app.waitFor('Nov 2026');
+  expect(app.texts('id:cashflow-detail').join('')).toContain('Savings Rate');
+  await app.press('id:cashflow-rate');
+  expect(app.texts('id:cashflow-detail').join('')).not.toContain('Savings Rate');
+  await app.press('id:sankey-depth-1');
+  await app.press('id:sankey-details');
+  await app.waitFor('Income:Salary');
+  await app.press('id:sankey-depth-2');
+  await app.waitFor('Expenses:Food:Dining');
+  await app.press('id:cashflow-open');
+  await app.waitFor('Clear Global Filters');
+  expect(app.shows('id:cashflow-range-6')).toBe(false);
+  expect(app.texts('id:cashflow-open').join('')).toContain('Nov 2026');
+}, 60_000);
+
+test('net worth grouping and hierarchical breakdown support drill-downs to account statements', async () => {
+  const app = await report('analytics');
+  await app.press('id:analytics-tab-networth');
+  await app.waitFor('id:networth-plot');
+  expect(app.texts('id:networth-asset0').join('')).toContain('Bank');
+  await app.press('id:networth-group-currency');
+  await app.waitUntil(() => app.texts('id:networth-asset0').join('').includes('CNY'));
+  await app.press('id:analytics-tab-breakdown');
+  await app.waitFor('id:breakdown-map');
+  // A touch press has no preceding hover event.
+  await app.press('id:breakdown-map', { position: { x: 30, y: 70 } });
+  await app.waitFor('id:breakdown-path-Expenses:Housing');
+  await app.press('id:breakdown-path-Expenses');
+  await app.press('id:breakdown-item-Expenses:Food');
+  await app.waitFor('id:breakdown-item-Expenses:Food:Dining');
+  await app.press('id:breakdown-path-Expenses');
+  expect(app.shows('id:breakdown-item-Expenses:Food:Dining')).toBe(false);
+  await app.press('id:breakdown-root-assets');
+  await app.waitFor('id:breakdown-item-Assets:Bank');
+  await app.press('id:breakdown-item-Assets:Bank');
+  await app.press('id:breakdown-item-Assets:Bank:CMB');
+  await app.waitFor('id:account-statement');
+  expect(app.texts()).toContain('228,005.00 CNY');
+});
+
+test('compact activity view shows both half-years and filters by project', async () => {
+  const app = await report('analytics', 390);
+  await app.press('id:analytics-tab-activity');
+  await app.waitFor('id:activity-weeks-0');
+  expect(app.shows('id:activity-weeks-26')).toBe(true);
+  const last = app.texts('id:activity-day-open');
+  await app.press('id:activity-day-prev');
+  expect(app.texts('id:activity-day-open')).not.toEqual(last);
+  await app.press('id:activity-day-next');
+  expect(app.texts('id:activity-day-open')).toEqual(last);
+  await app.press('id:activity-dim-tag');
+  expect(app.shows('id:dimension-row-Home Renovation 2026')).toBe(false);
+  await app.press('id:activity-dim-project');
+  await app.press('id:dimension-row-Home Renovation 2026');
+  await app.waitFor('id:activity-project-detail');
+  await app.press('id:activity-project-open');
+  await app.waitFor('id:transaction-register');
+  await app.waitFor('3 entries');
+});
+
+test('pressing a cashflow band narrows the window and tapping an income node opens its entries', async () => {
+  const app = await report('analytics');
+  const bars = app.layout('id:cashflow-plot')!;
+  await app.press('id:cashflow-plot', {
+    position: { x: (bars.width * 9.5) / 12, y: bars.height / 2 },
+  });
+  await app.waitFor('Oct 2026');
+  await app.press('id:cashflow-open');
+  await app.waitFor('id:cashflow-range-12');
+  const flows = app.layout('id:sankey-plot')!;
+  await app.press('id:sankey-plot', { position: { x: 124, y: flows.height * 0.4 } });
+  await app.waitFor('id:transaction-register');
+  await app.waitFor('2 entries');
+  expect(app.shows('November payroll deposit')).toBe(true);
+});
+
+test('leap-day positions use Monday-first weeks and a cutoff never marks tomorrow active', () => {
+  const grid = calendar({ year: 2024, asOfDate: '2024-02-29', dailyCalendar: [] });
+  expect(grid.days.length).toBe(366);
+  expect(grid.days[59]).toMatchObject({ date: '2024-02-29', week: '8', day: '3', level: 'empty' });
+  expect(grid.days[60]?.level).toBe('future');
+  expect(ticks(60, 220)).toEqual([0, 20, 39, 59]);
+});
+
+test('the chart keeps debt below zero, exact decimal changes, and unvalued gaps', () => {
+  function total(amount: string | null): ValuedTotalDto {
+    return {
+      displayCurrency: 'USD',
+      amount,
+      status: amount === null ? 'unvalued' : 'complete',
+      missingCurrencies: [],
+      staleCurrencies: [],
+      nativeBreakdown: [],
+      oldestQuoteDate: null,
+    };
+  }
+  const report: NetWorthAnalyticsDto = {
+    asOfDate: '2026-03-31',
+    displayCurrency: 'USD',
+    groupBy: 'category',
+    ownerModeEnabled: false,
+    isFiltered: false,
+    assetSeriesKeys: [{ key: 'bank', label: 'Bank', accountPrefix: 'Assets:Bank' }],
+    liabilitySeriesKeys: [{ key: 'card', label: 'Card', accountPrefix: 'Liabilities:Card' }],
+    points: ['9007199254740992.01', null, '9007199254740992.02'].map((balance, index) => {
+      const month = '2026-0' + (index + 1);
+      const assets = total(index === 2 ? '9007199254741002.02' : balance);
+      const debt = total(index === 2 ? '10.00' : '0.00');
+      return {
+        month,
+        date: month + '-28',
+        netWorth: total(balance),
+        assetsTotal: assets,
+        liabilitiesTotal: debt,
+        assetSlices: [{ key: 'bank', total: assets }],
+        liabilitySlices: [{ key: 'card', total: debt }],
+      };
+    }),
+  };
+  const rows = netWorthRows(report);
+  expect(rows[0]).toMatchObject({ liability0Base: 0, liability0: 0 });
+  expect(rows[1]).toMatchObject({ asset0: null, netWorth: null });
+  expect(rows[2]).toMatchObject({ liability0Base: 0, liability0: -10 });
+  expect(change(report)?.delta.amount).toBe('0.01');
+});

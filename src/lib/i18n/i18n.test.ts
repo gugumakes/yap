@@ -14,6 +14,7 @@ import {
 } from './index.svelte';
 import { historyLabel } from './history';
 import zhCN from './zh-CN.json';
+import nshZhCN from '../../../nsh/zh-CN.json';
 
 afterEach(() => {
   setLanguage('system');
@@ -46,7 +47,8 @@ test('Chinese families, unsupported languages and invalid stored preferences', (
 });
 
 test('all Chinese messages preserve all placeholders, including literal memo tokens', () => {
-  for (const [source, translation] of Object.entries(zhCN)) {
+  for (const key of Object.keys(nshZhCN)) expect(Object.hasOwn(zhCN, key), key).toBe(false);
+  for (const [source, translation] of Object.entries({ ...zhCN, ...nshZhCN })) {
     const tokens = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort();
     expect(translation.trim().length, source).toBeGreaterThan(0);
     expect(tokens(translation), source).toEqual(tokens(source));

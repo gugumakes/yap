@@ -6,7 +6,7 @@
 
 ## 在本地运行演示
 
-如果需要在本机运行源码，请先安装 [Bun](https://bun.sh/) 和 Git。
+如果需要在本机运行源码，请先安装 [Bun](https://bun.sh/) 和 Git，并确认 `tar` 命令可用。首次运行时可能会从 GitHub 官方发布页下载 NSH。
 
 ```sh
 git clone https://github.com/gugumakes/yap.git
@@ -30,7 +30,7 @@ cargo tauri dev
 
 ## 创建或打开账本 {#workspace}
 
-1. 点击左上角的工作区名称，选择「切换工作区…」。
+1. 打开「设置」，选择「切换工作区」。
 2. 选一个空目录新建账本，或选择包含 `workspace.toml` 的文件夹打开已有账本。建议把账本放在应用源码目录之外。
 3. 核对工作区名称后[记下第一笔交易](./transactions)。退出并重新打开 YAP，确认它记住了这个目录。
 

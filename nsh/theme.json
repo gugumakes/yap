@@ -1,0 +1,42 @@
+{
+  "cssVars": {
+    "light": {
+      "canvas": "#f7f8f5",
+      "paper": "#ffffff",
+      "subtle": "#f1f4ef",
+      "line": "#e1e6df",
+      "ink": "#192d28",
+      "muted": "#61736b",
+      "accent": "#116b54",
+      "selected": "#e1f2e9",
+      "positive": "#107551",
+      "negative": "#bc442c",
+      "warning": "#93590d",
+      "background": "var(--canvas)",
+      "foreground": "var(--ink)",
+      "primary": "var(--accent)",
+      "muted-foreground": "var(--muted)",
+      "border": "var(--line)",
+      "ring": "var(--accent)"
+    },
+    "dark": {
+      "canvas": "#111b19",
+      "paper": "#1b2925",
+      "subtle": "#253531",
+      "line": "#354841",
+      "ink": "#eff6ef",
+      "muted": "#abbdb5",
+      "accent": "#89ddba",
+      "selected": "#22453b",
+      "positive": "#7addb0",
+      "negative": "#ff9b86",
+      "warning": "#efbb70",
+      "background": "var(--canvas)",
+      "foreground": "var(--ink)",
+      "primary": "var(--accent)",
+      "muted-foreground": "var(--muted)",
+      "border": "var(--line)",
+      "ring": "var(--accent)"
+    }
+  }
+}

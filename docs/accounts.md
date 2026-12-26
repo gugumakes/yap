@@ -20,7 +20,7 @@ If you start with 500 CNY in cash, record `Assets:Cash` **+500** and `Equity:Ope
 
 ## Check a statement
 
-In **Accounts**, select the account and choose **+ Record assertion**. Enter the statement date, currency and expected end-of-day balance. Use the account's signed balance. A card debt of 200 appears as −200 in the ledger.
+In **Accounts**, choose the scales icon beside the account or click **Assert EOD** and enter the account name. Enter the statement date, currency and expected end-of-day balance. Use the account's signed balance. A card debt of 200 appears as −200 in the ledger.
 
 An assertion checks the ledger without changing its balance. If the comparison fails, filter by account and check missing payments, duplicate entries and posting dates through that day.
 

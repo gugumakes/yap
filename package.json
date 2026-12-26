@@ -5,17 +5,28 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port 1420 --strictPort",
-    "build": "vite build",
-    "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "dev": "bun run dev:nsh",
+    "build": "bun run build:nsh",
+    "preview": "vite preview --outDir dist/YAP",
+    "nsh": "bun scripts/nsh.mjs",
+    "dev:native": "bun run nsh run --port 1421",
+    "dev:nsh": "bun run nsh dev --target web --host 127.0.0.1 --port 1420 --auto-reload",
+    "build:nsh": "bun run nsh package --target web --out dist",
+    "check:nsh": "bun run nsh check",
+    "test:nsh": "bun run nsh test nsh",
+    "test:nsh:web": "bun run nsh test nsh --target web",
+    "verify:nsh": "bun run check:nsh && bun run test:nsh && bun run build:nsh",
+    "dev:classic": "vite --port 1420 --strictPort",
+    "build:classic": "vite build",
+    "check:classic": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "check": "bun run check:classic && bun run check:nsh",
     "test": "bun test --conditions=browser --preload ./src/test/setup.ts src",
-    "test:layout": "node --test tests/*layout.mjs",
-    "lint": "oxlint --deny-warnings src tests/*layout.mjs vite.config.ts svelte.config.js",
+    "test:layout": "bun run build:classic && node --test tests/*layout.mjs",
+    "lint": "oxlint --deny-warnings src nsh scripts tests/*layout.mjs vite.config.ts svelte.config.js",
     "lint:fix": "bun run lint --fix",
-    "format": "oxfmt --write src tests/*layout.mjs index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
-    "format:check": "oxfmt --check src tests/*layout.mjs index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
-    "verify": "bun run lint && bun run format:check && bun run check && bun run test"
+    "format": "oxfmt --write src nsh nsh.json scripts tests/*layout.mjs index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
+    "format:check": "oxfmt --check src nsh nsh.json scripts tests/*layout.mjs index.html vite.config.ts svelte.config.js package.json tsconfig.json .oxlintrc.json .oxfmtrc.json .vscode/settings.json .vscode/extensions.json",
+    "verify": "bun run lint && bun run format:check && bun run check && bun run test && bun run test:nsh"
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
@@ -45,5 +56,16 @@
     "tslib": "^2.8.1",
     "typescript": "^5.8.2",
     "vite": "^6.2.2"
+  },
+  "imports": {
+    "#yap-runtime": "./src/state/runtime.svelte.ts"
+  },
+  "optionalDependencies": {
+    "@typescript/typescript-darwin-arm64": "7.0.2",
+    "@typescript/typescript-darwin-x64": "7.0.2",
+    "@typescript/typescript-linux-arm64": "7.0.2",
+    "@typescript/typescript-linux-x64": "7.0.2",
+    "@typescript/typescript-win32-arm64": "7.0.2",
+    "@typescript/typescript-win32-x64": "7.0.2"
   }
 }

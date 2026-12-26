@@ -4,7 +4,7 @@
 
 ## 启动桌面应用
 
-通常只需运行以下命令，Tauri 会自动启动 Vite。
+Tauri 会在 1420 端口启动 [Native Shell](https://nsh.dev/) 开发服务，通过 Web 渲染器显示界面，并连接 Rust 工作区服务。
 
 ```sh
 cargo tauri dev
@@ -12,13 +12,21 @@ cargo tauri dev
 
 如果已经在 1420 端口运行了本地演示，可以先按 `Ctrl+C` 停止演示，再运行上面的命令。
 
-::: details 保留正在运行的 Vite 服务
-在另一个终端执行以下命令。它仅在本次启动时清空 `beforeDevCommand`，让 Tauri 复用现有的 Vite 服务，避免端口冲突。
+::: details 保留正在运行的 NSH 服务
+在另一个终端执行以下命令。它仅在本次启动时清空 `beforeDevCommand`，让 Tauri 复用现有的 NSH 服务，避免端口冲突。
 
 ```sh
 cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 ```
 :::
+
+## 开发前端
+
+运行 `bun run dev` 可启动浏览器演示。首次运行时，启动脚本会在 PATH 中查找 NSH 0.11.1。若未找到，则下载官方命令行工具和 Web 渲染器，校验后安装到 `.nsh/tools`。解压需要 `tar`。运行 `bun run verify:nsh` 可检查类型、测试并打包。运行 `bun run test:nsh:web` 可在无界面的 Chromium 上测试相同场景。再用 `bun run preview` 预览 `dist/YAP` 中的文件。
+
+运行 `bun run dev:native` 可使用原生桌面控件预览同一套 TSX 界面。Linux 需要 GTK 4.14 及以上和 glibc 2.39 及以上版本。运行 `bun run nsh test nsh --target linux --headless` 可测试 GTK 渲染。两种独立预览都使用内存中的示例数据。要保存真实账本，请使用 Tauri。
+
+原有的 Svelte 界面可用 `bun run dev:classic` 启动，用 `bun run build:classic` 构建到 `dist/svelte`。
 
 ## 构建 macOS 应用
 
@@ -28,8 +36,10 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 
 | 目录 | 职责 |
 | --- | --- |
-| `src/features` | Svelte 页面与表单 |
-| `src/lib/i18n` | 界面翻译 |
+| `nsh` | NSH 页面、通用控件、图表和交互测试 |
+| `src/state` | 通过 `#yap-runtime` 在两套界面间共享的账本状态 |
+| `src/features` | 共用的表单逻辑与原有 Svelte 页面 |
+| `src/lib/i18n` | 共用的界面翻译，NSH 新增文案在 `nsh/zh-CN.json` |
 | `src/api/mockBackend.ts` | 内存演示 |
 | `src-tauri` | 桌面命令、Git 与汇率 |
 | `crates/ledger-core` | 记账规则与查询 |
