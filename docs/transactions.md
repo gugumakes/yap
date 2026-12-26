@@ -14,7 +14,7 @@ Try this in the [sample ledger](./start) or a new workspace. If you are using re
 | `Assets:Cash` | -35.00 | CNY |
 | **Total** | **0.00** | |
 
-![A sample register with the entry form open at the lower right](../assets/screenshot-create.png)
+![A balanced 35 CNY lunch in the receipt editor](../assets/screenshot-create.png)
 
 ## Split one receipt
 

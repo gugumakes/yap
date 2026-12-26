@@ -6,7 +6,7 @@
 
 A desktop application for multi-currency, double-entry bookkeeping. YAP stores your ledger on your computer as plain-text TOML files, with one journal per month. Its account hierarchy and balance checks draw on [Beancount](https://github.com/beancount/beancount).
 
-**Contents** · [Features](#features) · [Budget upgrades](#budget-upgrades) · [Running from source](#running-from-source) · [Roadmap](#roadmap) · [License](#license) · [Credits](#credits)
+**Contents** · [Features](#features) · [Running from source](#running-from-source) · [License](#license) · [Credits](#credits)
 
 ## Features
 
@@ -19,7 +19,6 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 - **Git backups.** Save local commits or sync with your own private remote. See [Backup and sync](https://yap.gugumakes.com/workspace.html).
 - **Local storage.** Read, edit, and search your ledger offline. Open a monthly journal in a text editor or copy the workspace folder to back it up. An optional exchange-rate update sends the display currency code to a quote service. Transaction details stay local.
 
-
 ## Running from source
 
 <a id="quick-start"></a>
@@ -30,6 +29,8 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 bun install --frozen-lockfile
 bun run dev
 ```
+
+**Try the NSH port.** Svelte remains the default. Run `bun run dev:nsh` to open the same sample ledger in [Native Shell](https://nsh.dev/). The first launch requires `tar`. See [Development](docs/development.md) for desktop options and the frontend benchmark.
 
 <a id="desktop"></a>
 
@@ -55,11 +56,10 @@ Setting `YAP_WORKSPACE` explicitly overrides the remembered folder for that laun
 
 On macOS, run `cargo tauri build` and open `target/release/bundle/macos/YAP.app` in Finder. Use `cargo tauri build --bundles app` to build just the `.app`.
 
-
 ## Screenshots
 
-![transaction-list](assets/screenshot-create.png)
-![transaction-dashboard](assets/screenshot-dashboard.png)
+![Dashboard with net worth, cash flow and exchange rates](assets/screenshot-dashboard.png)
+![A balanced 35 CNY transaction](assets/screenshot-create.png)
 
 ## License
 

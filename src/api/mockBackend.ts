@@ -4697,7 +4697,8 @@ export class DemoLedgerBackend implements LedgerApi {
       snapshotVersion: overview.snapshotVersion,
       asOfDate: input.asOfDate,
       total: filtered.length,
-      items: structuredClone(rows),
+      // Resolution DTOs cross a JSON boundary. The native JS engine lacks structuredClone.
+      items: JSON.parse(JSON.stringify(rows)) as typeof rows,
     };
   }
 

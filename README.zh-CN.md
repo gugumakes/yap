@@ -6,7 +6,7 @@
 
 YAP 是一款本地多币种复式记账桌面应用。账本以 TOML 纯文本保存在自己的电脑上，每月一个流水文件。分层账户和余额核对的设计借鉴了 [Beancount](https://github.com/beancount/beancount)。
 
-**目录** · [主要功能](#主要功能) · [预算升级](#预算升级) · [从源码运行](#从源码运行) · [路线图](#路线图) · [许可证](#许可证) · [致谢](#致谢)
+**目录** · [主要功能](#主要功能) · [从源码运行](#从源码运行) · [许可证](#许可证) · [致谢](#致谢)
 
 ## 主要功能
 
@@ -19,7 +19,6 @@ YAP 是一款本地多币种复式记账桌面应用。账本以 TOML 纯文本�
 - **Git 备份。** 保存本地提交，或与自己的私有远程仓库同步。详见[备份与同步](https://yap.gugumakes.com/zh/workspace.html)。
 - **本地存储。** 录入、修改和查询都可离线完成。每月的流水文件可以用文本编辑器打开，复制工作区目录即可备份。手动更新汇率时，应用会向报价服务发送展示币种代码，交易明细留在本机。
 
-
 ## 从源码运行
 
 <a id="quick-start"></a>
@@ -30,6 +29,8 @@ YAP 是一款本地多币种复式记账桌面应用。账本以 TOML 纯文本�
 bun install --frozen-lockfile
 bun run dev
 ```
+
+**试用 NSH 版本。** 默认界面沿用 Svelte。运行 `bun run dev:nsh` 可用相同的示例账本试用 [Native Shell](https://nsh.dev/) 版本。首次运行需要 `tar`。详见[开发指南](docs/zh/development.md)，其中包含两个前端的性能对比方法。
 
 <a id="desktop"></a>
 
@@ -57,9 +58,8 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 
 ## 屏幕截图
 
-![transaction-list](assets/screenshot-create.png)
-![transaction-dashboard](assets/screenshot-dashboard.png)
-
+![概览中的净资产、现金流和汇率](assets/screenshot-dashboard-zh-CN.png)
+![已平衡的 35 元午餐交易](assets/screenshot-create-zh-CN.png)
 
 ## 许可证
 

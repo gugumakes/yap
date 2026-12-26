@@ -1,0 +1,620 @@
+import {
+  batch,
+  cleanup,
+  computed,
+  effect,
+  keymap,
+  platform,
+  Scroll,
+  signal,
+  Text,
+  untracked,
+  View,
+  windowSize,
+} from 'nsh';
+import { Button, Input } from 'nsh/base';
+import type { TxKind, TxStatus, UpsertTransactionInput } from '../../src/api/types';
+import type { ActiveModal } from '../../src/state/ledger.svelte';
+import { buildCatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
+import {
+  analyzeTransactionDraft,
+  buildTransactionPostings,
+  createEmptyDraftPosting,
+  parseCsvTags,
+  type DraftPosting,
+} from '../../src/features/entry-form/txFormModel';
+import { formatIsoWeekday, isValidIsoDate, todayIso } from '../../src/lib/date';
+import { formatExactDecimal } from '../../src/lib/decimal';
+import {
+  buildAutoBalanceRequest,
+  findFirstEmptyPostingTarget,
+  isPostingRowEmpty,
+  type PostingFieldKey,
+} from '../../src/lib/ledger/autoBalance';
+import { suggestAccountCurrency } from '../../src/lib/ledger/currency';
+import { getBusinessPostings } from '../../src/lib/ledger/links';
+import { ledger, t } from '../store';
+import { colors, Icon } from '../ui';
+import { Barcode, Receipt, ReceiptHeader } from './Receipt';
+import { ReceiptPosting } from './ReceiptPosting';
+import {
+  bindSubmit,
+  blocked,
+  DayInput,
+  saveWithFeedback,
+  Suggest,
+  type FocusTarget,
+} from '../controls';
+
+type TransactionModal = Extract<ActiveModal, { kind: 'transaction' }>;
+
+function initialRows(seed: TransactionModal): DraftPosting[] {
+  const business = seed.initial ? getBusinessPostings(seed.initial) : [];
+  if (business.length >= 2) {
+    return business.map((posting, index) =>
+      createEmptyDraftPosting(index, {
+        account: posting.account,
+        amount: posting.amount,
+        currency: posting.currency,
+        payee: posting.payee ?? '',
+        tagsInput: posting.tags.join(', '),
+        links: seed.mode === 'duplicate' ? [] : [...(posting.links ?? [])],
+        memo: posting.memo ?? '',
+      }),
+    );
+  }
+  const account = seed.initialAccount ?? '';
+  const currency = suggestAccountCurrency(ledger.catalog.accounts, account)?.currency ?? '';
+  return [
+    createEmptyDraftPosting(0, { account, currency, currencyAutoFilled: !!currency }),
+    createEmptyDraftPosting(1),
+  ];
+}
+
+export function Transaction(props: { modal: TransactionModal }) {
+  const seed = props.modal;
+  const mode = signal(seed.mode);
+  const date = signal(
+    seed.mode === 'edit' && seed.initial ? seed.initial.date : seed.initialDate || todayIso(),
+  );
+  const kind = signal<TxKind>(seed.initial?.kind ?? 'standard');
+  const status = signal<TxStatus>(seed.initial?.status ?? 'cleared');
+  const project = signal(seed.initial?.project ?? '');
+  const tags = signal(seed.initial?.tags.join(', ') ?? '');
+  const memo = signal(seed.initial?.memo ?? '');
+  const rows = signal(initialRows(seed));
+  const current = signal(0);
+  const feed = signal(0);
+  const formError = signal('');
+  const saving = signal(false);
+  const catalog = computed(() => buildCatalogFuzzyItems(ledger.catalog));
+  const analysis = computed(() => analyzeTransactionDraft(rows(), kind()));
+  // Unpriced rows are excluded from the currency sums. Keep a zero sum
+  // from masking a posting that still needs a currency.
+  const missingCurrency = computed(() =>
+    rows().findIndex((row) => row.amount.trim() && !row.currency.trim()),
+  );
+  const valid = () =>
+    missingCurrency() === -1 &&
+    (kind() === 'standard' ? analysis().isBalancedStandard : analysis().isValidExchange);
+  const disabled = () => ledger.isMutationsLocked || saving();
+  const title = () =>
+    t(
+      mode() === 'edit'
+        ? 'Edit transaction'
+        : mode() === 'duplicate'
+          ? 'Duplicate transaction'
+          : mode() === 'refund'
+            ? 'Refund transaction'
+            : 'New Transaction',
+    );
+  const editingId = () => (mode() === 'edit' && seed.initial ? seed.initial.id : null);
+  const ownsModal = () =>
+    ledger.activeModal.kind === 'transaction' && ledger.activeModal.seq === seed.seq;
+  const signature = () =>
+    JSON.stringify([
+      date(),
+      kind(),
+      status(),
+      project().trim(),
+      tags().trim(),
+      memo(),
+      rows().map((row) => [
+        row.account,
+        row.amount,
+        row.currencyAutoFilled && !row.account.trim() && !row.amount.trim() ? '' : row.currency,
+        row.payee,
+        row.tagsInput,
+        row.memo,
+        row.links,
+      ]),
+    ]);
+  const baseline = signal(signature());
+  const targets = new Map<number, Partial<Record<PostingFieldKey, FocusTarget>>>();
+  const focusArea = signal<'date' | 'memo' | null>(null);
+  let day: FocusTarget | undefined;
+  let memoInput: FocusTarget | undefined;
+  let tagInput: FocusTarget | undefined;
+  let uid = rows().length,
+    balanceGeneration = 0;
+
+  effect(() => {
+    const dirty = signature() !== baseline();
+    untracked(() => {
+      if (ownsModal()) ledger.setDraftDirty(dirty, seed.seq);
+    });
+  });
+  effect(() => {
+    const day = date(),
+      id = editingId();
+    void ledger.activePage;
+    void ledger.filter;
+    void ledger.registerRows;
+    void ledger.archiveIndex;
+    void ledger.openArchiveMonth;
+    void ledger.effectiveRegisterViewMode;
+    untracked(() => {
+      if (!ownsModal()) return;
+      // A closed shelf can show a temporary volume. Keep an open book's
+      // cursor in place until the user commits a cross-month change.
+      const staysInBook =
+        !ledger.needsOpenArchiveMonth || ledger.openArchiveMonth === day.slice(0, 7);
+      ledger.setDraftSync(staysInBook && isValidIsoDate(day) ? day : null, id, seed.seq);
+    });
+  });
+  cleanup(() => ledger.clearDraftSync(seed.seq));
+
+  function focus(index: number, field: PostingFieldKey) {
+    if (index < 0) {
+      if (field === 'account') day?.focus();
+      else tagInput?.focus();
+      return;
+    }
+    const row = rows()[index];
+    if (!row) return;
+    const select = () => {
+      if (!ownsModal() || current() !== index || row.uid !== rows()[index]?.uid) return;
+      const refs = targets.get(row.uid);
+      (refs?.[field] ?? refs?.account)?.focus();
+    };
+    const opening =
+      current() !== index && (field === 'payee' || field === 'tagsInput' || field === 'memo');
+    current.set(index);
+    if (opening) setTimeout(select, 0);
+    else select();
+  }
+
+  function update(index: number, patch: Partial<DraftPosting>) {
+    formError.set('');
+    rows.update((list) => list.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  }
+  function insert(copy?: number) {
+    if (disabled()) return;
+    const row = copy != null ? rows()[copy] : null;
+    const newRow = createEmptyDraftPosting(
+      uid++,
+      row
+        ? {
+            account: row.account,
+            currency: row.currency,
+            currencyAutoFilled: row.currencyAutoFilled,
+            tagsInput: row.tagsInput,
+          }
+        : {},
+    );
+    const list = [...rows()];
+    const index = copy == null ? list.length : copy + 1;
+    list.splice(index, 0, newRow);
+    batch(() => {
+      rows.set(list);
+      current.set(index);
+    });
+    setTimeout(() => {
+      if (ownsModal() && rows()[index]?.uid === newRow.uid) focus(index, 'account');
+    }, 0);
+  }
+  function remove(index: number, onlyEmpty = false) {
+    if (disabled() || rows().length <= 2 || !rows()[index]) return;
+    if (onlyEmpty && !isPostingRowEmpty(rows()[index])) {
+      formError.set(
+        t(
+          'Cmd+Backspace deletes only completely empty rows (clear Account/Amount/Payee/Tags/Memo or click trash).',
+        ),
+      );
+      return;
+    }
+    targets.delete(rows()[index].uid);
+    rows.update((list) => list.filter((_, i) => i !== index));
+    focus(Math.max(index - 1, 0), 'account');
+  }
+  async function balance(index: number) {
+    const snapshot = rows(),
+      type = kind();
+    if (!snapshot[index] || ledger.isMutationsLocked) return;
+    const request = buildAutoBalanceRequest(snapshot, index, type);
+    const gen = ++balanceGeneration;
+    formError.set('');
+    try {
+      const result = await ledger.api.autoBalancePostings(request);
+      if (gen !== balanceGeneration || rows() !== snapshot || kind() !== type || !ownsModal())
+        return;
+      if (result.kind === 'error') formError.set(result.message);
+      if (result.kind === 'switch-exchange') kind.set('exchange');
+      if (result.kind === 'filled')
+        update(index, {
+          amount: result.amount,
+          currency: result.currency,
+          currencyAutoFilled: false,
+        });
+      if (result.kind === 'noop') focus(index, 'currency');
+    } catch (e) {
+      if (gen === balanceGeneration && rows() === snapshot && ownsModal())
+        formError.set(e instanceof Error ? e.message : String(e));
+    }
+  }
+  function close() {
+    if (!saving() && !blocked()) ledger.requestCloseModal(seed.seq);
+  }
+  function clearDraft() {
+    batch(() => {
+      mode.set('create');
+      kind.set('standard');
+      status.set('cleared');
+      project.set('');
+      tags.set('');
+      memo.set('');
+      targets.clear();
+      current.set(0);
+      feed.update((value) => value + 1);
+      rows.set([createEmptyDraftPosting(uid++), createEmptyDraftPosting(uid++)]);
+      baseline.set(signature());
+      ledger.setDraftDirty(false, seed.seq);
+    });
+    setTimeout(() => {
+      if (ownsModal()) focus(0, 'account');
+    }, 0);
+  }
+  async function submit(again: boolean) {
+    if (disabled() || blocked() || ledger.busy || !ownsModal()) return;
+    formError.set('');
+    saving.set(true);
+    try {
+      const blanks = rows().filter((row) => !row.amount.trim() && !isPostingRowEmpty(row));
+      if (blanks.length === 1) await balance(rows().indexOf(blanks[0]));
+      if (!ownsModal() || formError() || ledger.isMutationsLocked) return;
+      const built = buildTransactionPostings(date(), kind(), rows(), analysis());
+      if (!built.ok) {
+        formError.set(built.error);
+        return;
+      }
+      const payload: UpsertTransactionInput = {
+        id: editingId(),
+        date: date(),
+        kind: kind(),
+        status: status(),
+        project: project().trim() || null,
+        tags: parseCsvTags(tags()),
+        memo: memo().trim(),
+        postings: built.postings,
+      };
+      const saved = await saveWithFeedback(
+        () =>
+          mode() === 'refund' && seed.sourceTxUpdate
+            ? ledger.saveTransactionsBatch(
+                {
+                  sourceTxUpdate: seed.sourceTxUpdate,
+                  transactions: [payload],
+                  description: payload.memo || t('Refund transaction'),
+                },
+                t('Refund saved'),
+              )
+            : ledger.saveTransaction(payload),
+        formError.set,
+      );
+      if (!saved || !ownsModal()) return;
+      if (ledger.isBookshelfActive && ledger.openArchiveMonth !== payload.date.slice(0, 7)) {
+        ledger.setDraftSync(payload.date, payload.id, seed.seq);
+      }
+      ledger.markJustPasted(payload.date, payload.memo, payload.id ?? ledger.lastSavedEntityId, {
+        mutationKind: payload.id !== null ? 'update' : 'create',
+      });
+      if (again && mode() !== 'refund') clearDraft();
+      else ledger.closeModal(seed.seq);
+    } catch (e) {
+      formError.set(e instanceof Error ? e.message : String(e));
+    } finally {
+      saving.set(false);
+    }
+  }
+
+  function balanceText() {
+    const info = analysis();
+    if (info.overflowMessage) return info.overflowMessage;
+    const invalid = info.invalidRows[0];
+    if (invalid) return t('Row #{0}: {1}', invalid.row, invalid.message);
+    if (missingCurrency() >= 0)
+      return t('Row #{0}: {1}', missingCurrency() + 1, t('Please select a valid currency.'));
+    if (kind() === 'exchange')
+      return info.isValidExchange
+        ? [t('Exchange'), info.referenceRatio, t('{0} trading', info.tradingLegs.length)]
+            .filter(Boolean)
+            .join(' · ')
+        : t('Exchange needs +/- currencies');
+    if (info.isBalancedStandard) return t('Balanced');
+    if (!info.entries.length) return t('Enter amounts');
+    return (
+      'Δ  ' + info.nonZero.map(([ccy, value]) => formatExactDecimal(value) + ' ' + ccy).join(' · ')
+    );
+  }
+  const toggleStatus = () => status.update((s) => (s === 'cleared' ? 'pending' : 'cleared'));
+  const memoPlaceholder = () =>
+    t(
+      mode() === 'edit'
+        ? 'Edit Transaction — add memo...'
+        : mode() === 'duplicate'
+          ? 'Duplicate Transaction — add memo...'
+          : mode() === 'refund'
+            ? 'Refund — add memo...'
+            : 'New Transaction — add memo...',
+    );
+  const warning = () =>
+    missingCurrency() >= 0 ||
+    analysis().entries.length > 0 ||
+    analysis().invalidRows.length > 0 ||
+    kind() === 'exchange';
+  bindSubmit(submit);
+  effect(() => {
+    const area = focusArea();
+    if (!area || blocked() || disabled()) return;
+    const keys: Record<string, () => void> =
+      area === 'memo'
+        ? { down: () => day?.focus() }
+        : { up: () => memoInput?.focus(), down: () => focus(0, 'account') };
+    return keymap.bind(keys, { when: 'always', forFocus: true });
+  });
+  effect(() => {
+    if (blocked() || disabled()) return;
+    const direct = keymap.bind(
+      {
+        'mod+.': toggleStatus,
+        'mod+d': () => insert(current()),
+        'mod+backspace': () => remove(current(), true),
+      },
+      { when: 'always' },
+    );
+    const normal = keymap.bind(
+      {
+        t: () => day?.focus(),
+        p: () => {
+          const target = findFirstEmptyPostingTarget(rows());
+          if (target) focus(target.rowIndex, target.field);
+        },
+        a: () => insert(),
+      },
+      { when: 'notEditing' },
+    );
+    return () => {
+      direct();
+      normal();
+    };
+  });
+
+  function BalanceStamp() {
+    return (
+      <View>
+        <If when={formError()}>
+          <Text
+            class="px-[9px] py-1 text-[13px] text-negative bg-negative-soft"
+            accessibilityLiveRegion="polite"
+          >
+            {formError()}
+          </Text>
+        </If>
+        <View testID="tx-balance-status" class="mt-px border-t border-line bg-paper">
+          <If when={kind() === 'exchange' && analysis().tradingLegs.length > 0}>
+            <Scroll class="max-h-[50px]" keyboardShouldPersistTaps="handled">
+              <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
+                {(leg) => (
+                  <Text class="text-xs tabular-nums text-muted px-[9px] pt-1">
+                    {leg().account} {leg().amount} {leg().currency}
+                  </Text>
+                )}
+              </Each>
+            </Scroll>
+          </If>
+          <View class="min-h-[33px] flex-row items-center justify-between gap-[6px] px-[9px] py-[5px]">
+            <View
+              class={`min-h-[22px] min-w-0 shrink flex-row items-center gap-[4px] rounded-[2px] border border-dashed px-[6px] ${valid() ? (kind() === 'exchange' ? 'border-accent/55 bg-selected' : 'border-positive/55 bg-positive-soft') : warning() ? 'border-warning/60 bg-warning-soft' : 'border-strong bg-slip'}`}
+            >
+              <If when={valid()}>
+                <Icon
+                  name={kind() === 'exchange' ? 'arrow-left-right' : 'circle-check'}
+                  size={12}
+                  color={kind() === 'exchange' ? colors().accent : colors().positive}
+                />
+              </If>
+              <Text
+                class={`min-w-0 shrink ${valid() ? (kind() === 'exchange' ? 'text-[13px] font-bold text-accent' : 'text-[13px] font-bold text-positive') : warning() ? 'text-[13px] font-bold text-warning' : 'text-[12px] text-muted'}`}
+              >
+                {balanceText()}
+              </Text>
+            </View>
+            <If when={editingId() && windowSize().width >= 390}>
+              <Text class="ml-auto text-xs text-muted">{t('id {0}', editingId())}</Text>
+            </If>
+            <Barcode seed={String(editingId() ?? date())} />
+          </View>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <Receipt
+      title={title()}
+      mode={mode()}
+      footer={<BalanceStamp />}
+      feed={feed()}
+      saving={saving()}
+      submit={submit}
+      close={close}
+    >
+      <ReceiptHeader
+        mode={mode()}
+        link={seed.refundLink}
+        kind={kind()}
+        status={status()}
+        setKind={kind.set}
+        toggleStatus={toggleStatus}
+        disabled={disabled()}
+      />
+      <If when={ledger.activePage !== 'transactions'}>
+        <View class="flex-row items-center gap-[5px] border-b border-dashed border-line bg-selected/45 px-[9px] py-[3px]">
+          <Text testID="drawer-date-summary" class="min-w-0 flex-1 text-[13px] text-secondary">
+            {t('Folio')} {date()}{' '}
+            {ledger.draftDatePreview?.error
+              ? t('Preview unavailable: {0}', ledger.draftDatePreview.error)
+              : !ledger.draftDatePreview || ledger.draftDatePreview.loading
+                ? ''
+                : t(
+                    '· {0} {1} on date',
+                    ledger.draftDatePreview.totalCount,
+                    ledger.draftDatePreview.totalCount === 1 ? t('entry') : t('entries'),
+                  )}
+          </Text>
+          <Button
+            testID="open-in-journal"
+            class="rounded-[2px] border border-accent/55 bg-slip px-[5px] py-[2px] hover:border-accent focus-visible:ring-1 focus-visible:ring-accent"
+            onPress={() => void ledger.navigate('transactions')}
+          >
+            <Text class="text-[12px] font-bold text-accent">{t('Open in Journal →')}</Text>
+          </Button>
+        </View>
+      </If>
+      <View class="h-[38px] justify-center border-b border-dashed border-line px-[9px]">
+        <Input
+          class="h-[28px] rounded-[2px] border border-transparent px-[3px] font-display text-[17px] text-ink hover:border-line focus:border-accent focus:bg-paper/45 placeholder:text-muted/60"
+          ref={(target) => {
+            memoInput = target;
+          }}
+          value={memo()}
+          onFocus={() => focusArea.set('memo')}
+          onBlur={() => focusArea.set(null)}
+          accessibilityLabel={t('Transaction memo')}
+          placeholder={memoPlaceholder()}
+          testID="transaction-memo"
+          readonly={disabled()}
+          onChange={({ value }) => memo.set(value)}
+        />
+      </View>
+      <View
+        onFocusIn={() => focusArea.set('date')}
+        onFocusOut={() => focusArea.set(null)}
+        class="h-[32px] flex-row items-center gap-[5px] border-b border-dashed border-line bg-paper/65 pr-[9px]"
+      >
+        <DayInput
+          value={date()}
+          accessibilityLabel={t('Transaction date')}
+          class="flex-1"
+          boxClass="h-[28px] flex-row-reverse items-center rounded-[2px] border border-transparent pl-[4px] gap-[5px] focus-within:bg-slip focus-within:border-accent"
+          inputClass="min-w-0 flex-1 text-[15px] tracking-[2px] text-ink placeholder:text-muted"
+          testID="transaction-date"
+          disabled={disabled()}
+          autoFocus={mode() === 'edit' || mode() === 'duplicate'}
+          onRef={(target) => {
+            day = target;
+          }}
+          onChange={date.set}
+        />
+        <If when={isValidIsoDate(date())}>
+          <View class="h-[22px] justify-center rounded-[1px] border border-line bg-subtle px-[5px]">
+            <Text class="text-[12px] font-bold text-muted">
+              {formatIsoWeekday(date()).toUpperCase()}
+            </Text>
+          </View>
+        </If>
+      </View>
+      <View class="h-[31px] flex-row border-b border-dashed border-line bg-paper/65">
+        <View class="min-w-0 flex-1 flex-row items-center gap-[5px] border-r border-dashed border-line px-[9px] focus-within:bg-slip">
+          <Icon name="folder" size={11} color={colors().muted} />
+          <Suggest
+            items={catalog().projects}
+            value={project()}
+            hideChevron
+            boxClass="h-[28px] flex-row items-center"
+            inputClass="min-w-0 flex-1 text-[14px] text-ink placeholder:text-muted/65"
+            accessibilityLabel={t('Transaction project')}
+            placeholder={t('Optional project name...')}
+            testID="transaction-project"
+            disabled={disabled()}
+            onChange={project.set}
+          />
+        </View>
+        <View class="min-w-0 flex-1 flex-row items-center gap-[5px] px-[9px] focus-within:bg-slip">
+          <Icon name="tag" size={11} color={colors().muted} />
+          <Suggest
+            items={catalog().tags}
+            value={tags()}
+            tags
+            hideChevron
+            boxClass="h-[28px] flex-row items-center"
+            inputClass="min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted/65"
+            accessibilityLabel={t('Transaction tags')}
+            placeholder={t('+ add tx tag...')}
+            onRef={(target) => {
+              tagInput = target;
+            }}
+            testID="transaction-tags"
+            disabled={disabled()}
+            onChange={tags.set}
+          />
+        </View>
+      </View>
+      <Each of={rows()} key={(row) => row.uid}>
+        {(row, index) => (
+          <ReceiptPosting
+            item={row()}
+            number={index() + 1}
+            active={current() === index()}
+            canRemove={rows().length > 2}
+            balanceOnTab={
+              index() === rows().length - 1 &&
+              !row().amount.trim() &&
+              rows().some((p) => p.amount.trim())
+            }
+            disabled={disabled()}
+            catalog={catalog()}
+            preview={analysis().expressionPreviews.get(row().uid)}
+            autoFocus={
+              platform.desktop && index() === 0 && mode() === 'create'
+                ? 'account'
+                : index() === 0 && mode() === 'refund'
+                  ? 'amount'
+                  : undefined
+            }
+            change={(patch) => update(index(), patch)}
+            onFocus={() => current.set(index())}
+            onRef={(field, target) => {
+              const id = row().uid;
+              const fields = targets.get(id) ?? {};
+              fields[field] = target;
+              targets.set(id, fields);
+            }}
+            focusAdjacent={(delta, field) => focus(index() + delta, field)}
+            duplicate={() => insert(index())}
+            remove={() => remove(index())}
+            balance={() => void balance(index())}
+          />
+        )}
+      </Each>
+      <Button
+        class="h-[29px] flex-row items-center justify-center gap-[3px] border-b border-dashed border-line bg-paper/45 hover:bg-subtle focus-visible:bg-selected disabled:opacity-50"
+        testID="add-posting"
+        onPress={() => insert()}
+        disabled={disabled()}
+      >
+        <Icon name="plus" color={colors().muted} size={11} />
+        <Text class="text-[13px] font-bold text-muted">{t('Add Row')}</Text>
+      </Button>
+    </Receipt>
+  );
+}

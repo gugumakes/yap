@@ -14,7 +14,7 @@
 | `Assets:Cash` | -35.00 | CNY |
 | **合计** | **0.00** | |
 
-![示例流水，右下角是打开的交易录入表单](../../assets/screenshot-create.png)
+![交易录入表单中已平衡的 35 元午餐支出](../../assets/screenshot-create-zh-CN.png)
 
 ## 拆分一张小票
 

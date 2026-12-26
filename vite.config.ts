@@ -21,6 +21,7 @@ export default defineConfig({
     },
   },
   build: {
+    outDir: 'dist/svelte',
     target: 'es2022',
     rollupOptions: {
       output: {

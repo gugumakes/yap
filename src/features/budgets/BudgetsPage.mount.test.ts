@@ -290,7 +290,12 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       // Simulate the browser clamping scrollTop on the shorter loading placeholder.
       detail()!.scrollTop = 0;
       release();
-      await flushAsync();
+      // The scroll offset is restored after the activity and projection requests finish.
+      // Wait for the loaded plot even if those requests span more than four event-loop turns.
+      const plot = () => detail()?.querySelector('[role="slider"]');
+      const deadline = performance.now() + 2000;
+      while (!plot() && performance.now() < deadline) await flushAsync(1);
+      expect(plot()).toBeTruthy();
       expect(detail()!.scrollTop).toBe(420);
 
       await ledger.navigate('dashboard');

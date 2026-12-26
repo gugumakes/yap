@@ -1,0 +1,322 @@
+import { expect, open, test } from 'nsh/test';
+
+// Each test gets its own demo ledger. Keep the clock after December's allocations
+// but before month end so the forecast has both posted and future days.
+async function budgets(width = 1360) {
+  const app = await open('../App.tsx', {
+    width,
+    height: 860,
+    platform: 'web',
+    clock: { time: new Date('2026-12-26T12:00:00Z') },
+    reducedMotion: true,
+  });
+  await app.press('id:nav-budgets');
+  await app.waitFor('id:pool-CNY');
+  return app;
+}
+
+test('compact budgets filter currency and search without losing the query on back', async () => {
+  const app = await budgets(390);
+  expect(app.layout('id:pool-USD')?.clipped).toBe(false);
+  await app.press('id:pool-USD');
+  expect(app.shows('Food & Dining')).toBe(false);
+  await app.type('id:budget-search', 'cloud');
+  expect(app.shows('US Dining & Travel')).toBe(false);
+  await app.press('Cloud & Infrastructure');
+  await app.waitFor('id:budget-timeline');
+  await app.keyboard.press('right');
+  expect(app.texts('id:envelope-detail')).toEqual(['Cloud & Infrastructure']);
+  await app.press('id:envelope-back');
+  expect(app.value('id:budget-search')).toBe('cloud');
+  await app.clear('id:budget-search');
+  await app.press('id:pool-USD');
+  await app.press('Collapse all');
+  expect(app.shows('Food & Dining')).toBe(false);
+  await app.press('id:scope-general');
+  expect(app.shows('Food & Dining')).toBe(true);
+});
+
+test('the detail keyboard respects dialogs and the selected period drills into its exact transactions', async () => {
+  const app = await budgets();
+  await app.press('Food & Dining');
+  await app.waitFor('id:budget-timeline');
+  await app.keyboard.press('escape');
+  await app.keyboard.press('down');
+  await app.keyboard.press('enter');
+  expect(app.texts('id:envelope-detail')).toEqual(['Commute & Transit']);
+  await app.keyboard.press('left');
+  await app.press('id:edit-envelope');
+  await app.keyboard.press('escape');
+  await app.waitFor('id:budget-submit', { state: 'gone' });
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+  await app.press('id:period-previous');
+  await app.waitFor('2026-11-01 – 2026-11-30');
+  expect(app.texts()).toContain('874.80 CNY');
+  await app.press('id:envelope-transactions');
+  await app.waitFor('id:transaction-register');
+  expect(app.texts()).toContain('2 entries');
+  expect(app.texts()).toContain('Weekend bistro dinner');
+  await app.keyboard.press('ctrl+left');
+  await app.waitFor('id:envelope-detail');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+});
+
+test('expected expenses affect the forecast only and are local to an envelope', async () => {
+  const app = await budgets();
+  await app.press('Food & Dining');
+  await app.waitFor('id:budget-timeline');
+  await app.press('id:activity-tab-0');
+  await app.press('id:expected-expense');
+  await app.type('id:estimate-name', 'Preview meals');
+  await app.type('id:estimate-amount', '12.50');
+  await app.press('id:estimate-preview');
+  expect(app.texts()).toContain('Preview meals · Expected');
+  expect(app.texts()).toContain('4,612.70 CNY');
+  await app.press('Include expected expenses');
+  expect(app.texts()).not.toContain('4,612.70 CNY');
+  await app.keyboard.press('escape');
+  await app.press('Food & Dining');
+  await app.waitFor('id:budget-timeline');
+  await app.press('id:activity-tab-0');
+  expect(app.shows('Preview meals · Expected')).toBe(false);
+});
+
+test('monthly savings validates category mode, funds the first period and shows the automatic history', async () => {
+  const app = await budgets();
+  await app.press('id:new-envelope');
+  await app.type('id:envelope-name', 'Rainy day');
+  await app.type('id:envelope-target', '123');
+  await app.press('id:budget-submit');
+  await app.waitFor(
+    'Add at least one account/category prefix, or switch mode to Pure Savings or All Outflows.',
+  );
+  await app.press('id:envelope-mode-savings');
+  await app.press('id:autoallocate-toggle');
+  await app.keyboard.press('mod+enter');
+  await app.waitFor('Rainy day');
+  expect(app.texts()).toContain('123.00 CNY');
+  await app.press('Rainy day');
+  await app.waitFor('id:budget-timeline');
+  await app.press('id:envelope-history');
+  await app.waitFor('2026-12-01 · Rainy day');
+  expect(app.texts()).toContain('123.00 CNY');
+  expect(app.shows('label:Edit allocation')).toBe(false);
+});
+
+test('allocation previews stay current through create, edit and confirmed deletion', async () => {
+  const app = await budgets();
+  await app.press('id:allocate');
+  expect(app.enabled('id:budget-submit')).toBe(false);
+  await app.type('id:allocation-amount', '12.30');
+  await app.waitFor('115,705.00 CNY → 115,692.70 CNY');
+  await app.type('id:allocation-memo', 'Rollover test');
+  await app.press('id:budget-submit');
+  await app.waitFor('115,692.70');
+  await app.press('id:budget-history');
+  await app.waitFor('2026-12-26 · Rollover test');
+  await app.press('label:Edit allocation >> nth=0');
+  expect(app.value('id:allocation-memo')).toBe('Rollover test');
+  await app.clear('id:allocation-amount');
+  expect(app.enabled('id:budget-submit')).toBe(false);
+  await app.type('id:allocation-amount', '8.50');
+  await app.waitFor('115,692.70 CNY → 115,696.50 CNY');
+  await app.press('id:budget-submit');
+  await app.waitFor('8.50 CNY');
+  await app.press('label:Delete allocation >> nth=0');
+  await app.waitFor('Delete allocation?');
+  await app.press('id:budget-submit');
+  await app.waitFor('2026-12-26 · Rollover test', { state: 'gone' });
+  await app.press('id:budget-envelopes');
+  await app.waitFor('115,705.00');
+});
+
+test('a project can be created with a cap, closed after preview and reopened', async () => {
+  const app = await budgets();
+  await app.press('id:pool-USD');
+  await app.press('id:new-project');
+  await app.type('id:project-name', 'Garden');
+  await app.press('id:add-cap');
+  await app.type('id:cap-target-0', '2000');
+  await app.press('id:budget-submit');
+  await app.waitFor('Assigned 0.00 CNY / 2,000.00 CNY');
+  await app.type('id:budget-search', 'Garden');
+  await app.press('id:close-project-Garden');
+  await app.waitUntil(() => app.enabled('id:budget-submit'));
+  await app.press('id:budget-submit');
+  await app.waitFor('id:budget-submit', { state: 'gone' });
+  await app.waitFor('id:reopen-project-Garden');
+  await app.press('id:reopen-project-Garden');
+  await app.waitFor('id:close-project-Garden');
+});
+
+test('cash flow reconciles the selected currency and includes dated inflows and outflows', async () => {
+  const app = await budgets();
+  await app.press('id:budget-cash');
+  await app.waitFor('id:budget-timeline');
+  await app.press('id:cash-USD');
+  await app.waitFor('15,608.28 USD');
+  expect(app.texts()).toContain('14,602.18 USD');
+  expect(app.texts()).toContain('42.18 USD');
+  expect(app.texts()).toContain('USD to CNY conversion via Wise');
+});
+
+test('the account boundary uses unfiltered balances and saves only a changed account', async () => {
+  const app = await budgets();
+  await app.press('id:budget-settings');
+  await app.press('id:open-budget-accounts');
+  await app.waitFor('-333.90 USD');
+  await app.type('id:budget-account-search', 'Chase');
+  expect(app.shows('Assets:Bank:USD')).toBe(false);
+  await app.press('id:budget-account-Liabilities:Card:Chase');
+  expect(app.texts()).toContain('On-Budget Accounts (4)');
+  await app.press('id:budget-submit');
+  await app.waitFor('Updated on-budget status for Liabilities:Card:Chase');
+  await app.press('id:budget-settings');
+  expect(app.shows('On-Budget Accounts (4)')).toBe(true);
+});
+
+test('a pending multicurrency split requires a price and effective date before confirming', async () => {
+  const app = await budgets();
+  await app.press('id:budget-payments');
+  await app.press('id:payments-pending');
+  await app.waitFor('id:payment-2026110343200302');
+  await app.press('id:payment-2026110343200302');
+  await app.waitFor('id:settlement-target-0');
+  expect(app.enabled('id:settlement-review')).toBe(false);
+  await app.waitFor('id:settlement-fill-rate-0');
+  expect(app.value('id:settlement-target-0')).toBe('');
+  await app.press('id:settlement-fill-rate-0');
+  expect(app.value('id:settlement-target-0')).toMatch(/^[0-9]+[.][0-9]{2}$/);
+  await app.clear('id:settlement-target-0');
+  await app.type('id:settlement-target-0', '288.76');
+  await app.press('id:settlement-review');
+  await app.waitFor('Pending → 12,381.24 CNY');
+  await app.keyboard.press('escape');
+  await app.waitFor('id:settlement-target-0');
+  expect(app.value('id:settlement-target-0')).toBe('288.76');
+  await app.press('id:settlement-review');
+  await app.waitFor('Pending → 12,381.24 CNY');
+  expect(app.texts()).toContain('115,705.00 CNY → 115,993.76 CNY');
+  await app.clear('id:payment-effective');
+  expect(app.enabled('id:settlement-confirm')).toBe(false);
+  await app.type('id:payment-effective', '2026-12-26');
+  await app.waitFor('id:budget-preview');
+  await app.press('id:settlement-confirm');
+  await app.waitFor('No matching payments.');
+  await app.press('id:payments-all');
+  await app.waitFor('id:payment-2026110343200302');
+  await app.press('id:payment-2026110343200302');
+  await app.waitFor('Confirmed 2026-12-26');
+});
+
+test('as-of and chart ranges change the visible period without changing the ledger', async () => {
+  const app = await budgets(320);
+  expect(app.layout('id:budget-history')?.clipped).toBe(false);
+  await app.type('id:budget-as-of', '2026-11-30');
+  await app.press('id:apply-budget-date');
+  await app.waitFor('126,905.00');
+  await app.press('Emergency Reserve');
+  await app.waitFor('id:budget-timeline');
+  await app.press('id:chart-days-30');
+  expect(app.texts()).toContain('2026-10-31');
+  expect(app.texts()).toContain('2026-12-30');
+  await app.press('id:chart-days-0');
+  expect(app.texts()).toContain('2026-09-02');
+  await app.press('id:envelope-back');
+  await app.press('Today');
+  await app.waitFor('115,705.00');
+  await app.press('Food & Dining');
+  await app.waitFor('id:period-history');
+  expect(app.layout('id:period-previous')?.y).toBe(app.layout('id:period-next')?.y);
+  await app.press('id:period-jump');
+  await app.type('id:period-date', '2026-11-15');
+  await app.press('id:period-apply');
+  await app.waitFor('2026-11-01 – 2026-11-30');
+  await app.press('id:period-history');
+  expect(app.texts()).toContain('218.70 CNY');
+  expect(app.texts()).toContain('1,375.00 CNY');
+});
+
+test('an unfunded envelope can be archived, restored and deleted only after confirmation', async () => {
+  const app = await budgets();
+  await app.press('id:new-envelope');
+  await app.type('id:envelope-name', 'Spare');
+  await app.press('id:envelope-mode-savings');
+  await app.press('id:budget-submit');
+  await app.waitFor('Spare');
+  await app.press('Spare');
+  await app.press('id:archive-envelope');
+  await app.waitFor('id:show-archived');
+  expect(app.shows('Spare')).toBe(false);
+  await app.press('id:show-archived');
+  await app.press('Spare');
+  await app.press('id:archive-envelope');
+  await app.waitFor('id:pool-CNY');
+  await app.press('Spare');
+  await app.press('id:delete-envelope');
+  await app.press('Cancel');
+  expect(app.shows('id:envelope-detail')).toBe(true);
+  await app.press('id:delete-envelope');
+  await app.press('id:budget-submit');
+  await app.waitFor('id:pool-CNY');
+  expect(app.shows('Spare')).toBe(false);
+});
+
+test('linking a register refund confirms its original and protects both during a boundary edit', async () => {
+  const app = await budgets();
+  await app.press('id:nav-transactions');
+  await app.press('id:month-2026-11');
+  await app.waitFor('id:register-row-3');
+  await app.press('id:register-row-3');
+  await app.press('id:posting-actions');
+  await app.press('id:posting-refund-btn-0');
+  await app.press('id:entry-submit');
+  await app.waitFor('id:transaction-form', { state: 'gone' });
+  await app.press('id:nav-budgets');
+  await app.waitFor('id:budget-payments');
+  await app.press('id:budget-payments');
+  await app.press('id:payments-needsSplit');
+  const refund = 'Refund: Team offsite lunch (awaiting receipt settlement)';
+  await app.waitFor(refund);
+  await app.press(refund);
+  await app.waitFor('Original payment');
+  await app.press('label:Original payment');
+  await app.press('Linked · 2026-11-28 · US Dining & Travel · 145.00 USD · #2026112839000313/1');
+  await app.press('id:settlement-review');
+  await app.waitFor('Pending → 400.00 USD');
+  await app.press('id:settlement-confirm');
+  await app.waitFor('No matching payments.');
+  await app.press('id:budget-settings');
+  await app.press('id:open-budget-accounts');
+  await app.press('id:budget-account-Liabilities:Card:Chase');
+  await app.press('id:budget-submit');
+  await app.waitFor('400.00 USD → Pending');
+  expect(app.texts().some((line) => /suspend confirmed payments for #\d+, #\d+/.test(line))).toBe(
+    true,
+  );
+  await app.press('id:budget-impact-cancel');
+  await app.waitFor('id:budget-impact-cancel', { state: 'gone' });
+  expect(app.shows('On-Budget Accounts (4)')).toBe(true);
+  await app.press('id:budget-submit');
+  await app.waitFor('id:budget-impact-save');
+  await app.press('id:budget-impact-save');
+  await app.waitFor('Updated on-budget status for Liabilities:Card:Chase');
+});
+
+test('currency and category suggestions retain a manual envelope rule on reopening', async () => {
+  const app = await budgets();
+  await app.press('id:new-envelope');
+  await app.type('id:envelope-name', 'Produce');
+  await app.clear('id:envelope-currency');
+  await app.type('id:envelope-currency', 'US');
+  await app.keyboard.press('enter');
+  expect(app.value('id:envelope-currency')).toBe('USD');
+  await app.type('id:envelope-category', 'grc');
+  await app.press('Expenses:Food:Groceries');
+  await app.press('id:budget-submit');
+  await app.waitFor('Produce');
+  await app.press('Produce');
+  await app.press('id:edit-envelope');
+  await app.waitFor('label:Remove Expenses:Food:Groceries');
+  expect(app.value('id:envelope-currency')).toBe('USD');
+});
