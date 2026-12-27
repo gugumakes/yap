@@ -258,7 +258,7 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
   });
   function add(catchAll?: string) {
     ledger.selectedBudgetProject = props.group.name;
-    session.dialog.set({
+    session.open({
       kind: 'envelope',
       preset: catchAll
         ? {
@@ -298,7 +298,7 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
                 tone="ghost"
                 disabled={locked()}
                 accessibilityLabel={t('Edit Project {0}', project().name)}
-                onPress={() => session.dialog.set({ kind: 'project', project: project() })}
+                onPress={() => session.open({ kind: 'project', project: project() })}
               />
               <If
                 when={project().status === 'active'}
@@ -318,7 +318,7 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
                   small
                   tone="ghost"
                   disabled={locked()}
-                  onPress={() => session.dialog.set({ kind: 'close', project: project() })}
+                  onPress={() => session.open({ kind: 'close', project: project() })}
                 />
               </If>
             </>

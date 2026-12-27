@@ -100,9 +100,7 @@ export function Payments(props: { snapshot: Snapshot }) {
                 {(item) => (
                   <Pressable
                     testID={'payment-' + item().transactionId}
-                    onPress={() =>
-                      session.dialog.set({ kind: 'payment', id: item().transactionId })
-                    }
+                    onPress={() => session.open({ kind: 'payment', id: item().transactionId })}
                     class="flex-row flex-wrap items-center gap-2 border-t border-line py-3 hover:bg-subtle focus-visible:bg-selected"
                   >
                     <View class="min-w-[126px] flex-1 gap-1">
@@ -188,6 +186,7 @@ function Balance(props: { env: Envelope; snapshot: Snapshot; item: ResolutionIte
 
 function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: string }) {
   const session = budget();
+  const { source } = session.dialog()!;
   const item = props.item;
   const canEdit = !!item.sourceHash && !!item.parts.length && !automatic(item);
   const mode = signal<'detail' | 'edit' | 'review'>(
@@ -214,7 +213,9 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
       mode.set('detail');
     } else session.dismiss();
   }
-  const canReview = computed(() => canEdit && balanced(item, parts()) && !locked());
+  const canReview = computed(
+    () => canEdit && balanced(item, parts()) && !locked() && !ledger.budgets.sourceChanged(source),
+  );
   const refund = item.parts.some((p) => p.kind === 'refund' || p.kind === 'inflow');
   const limit = signal(100);
   const originals = resource(
@@ -259,7 +260,7 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
     error.set('');
     saving.set(true);
     try {
-      if (await saveWithFeedback(() => ledger.applySettlement(request()!), error.set))
+      if (await saveWithFeedback(() => ledger.applySettlement(request()!, source), error.set))
         session.dismiss();
     } catch (err) {
       error.set(err instanceof Error ? err.message : String(err));
@@ -329,6 +330,11 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
       }
     >
       <View class="gap-2">
+        <If when={ledger.budgets.sourceChanged(source)}>
+          <Text role="alert" class="text-sm text-negative">
+            {ledger.budgets.conflictMessage()}
+          </Text>
+        </If>
         <Text class="text-[17px] text-ink font-semibold">{props.memo}</Text>
         <Text class="text-xs text-muted">
           {item.date} · {label(item)}
@@ -432,14 +438,17 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
 
 export function PaymentDialog(props: { id: number }) {
   const session = budget();
+  const { snapshot } = session.dialog()!.source;
   const payment = resource(
-    () => ({ id: props.id, snapshot: ledger.budgetOverview! }),
+    () => ({ id: props.id, snapshot }),
     async ({ id, snapshot }) => {
       const page = await ledger.budgetPayments({
         asOfDate: snapshot.asOfDate,
         transactionId: id,
         limit: 1,
       });
+      if (page.snapshotVersion !== snapshot.snapshotVersion || page.asOfDate !== snapshot.asOfDate)
+        throw Error(ledger.budgets.conflictMessage());
       const item = page.items[0];
       if (!item) throw Error(t('No matching payments.'));
       return { snapshot, item, memo: paymentName(item, page.memos) };

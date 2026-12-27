@@ -11,7 +11,7 @@ import {
   createSession,
   locked,
   Session,
-  type BudgetDialog,
+  type OpenBudgetDialog,
   type Pane,
   type Snapshot,
 } from './session';
@@ -26,8 +26,8 @@ import { EnvelopeForm } from './EnvelopeForm';
 import { AccountsForm, Settings } from './Settings';
 import { Pools, Register } from './Register';
 
-function Dialogs(props: { dialog: BudgetDialog }) {
-  function render(dialog: BudgetDialog) {
+function Dialogs(props: { dialog: OpenBudgetDialog }) {
+  function render(dialog: OpenBudgetDialog) {
     switch (dialog.kind) {
       case 'allocation':
         return <AllocationForm dialog={dialog} />;
@@ -152,7 +152,7 @@ function Toolbar(props: { snapshot: Snapshot }) {
           icon="settings"
           accessibilityLabel={t('Budget settings')}
           testID="budget-settings"
-          onPress={() => session.dialog.set({ kind: 'settings' })}
+          onPress={() => session.open({ kind: 'settings' })}
         />
         <Button
           small
@@ -173,7 +173,7 @@ function Toolbar(props: { snapshot: Snapshot }) {
             accessibilityLabel={t('New project')}
             testID="new-project"
             disabled={locked()}
-            onPress={() => session.dialog.set({ kind: 'project' })}
+            onPress={() => session.open({ kind: 'project' })}
           />
           <Button
             small
@@ -185,7 +185,7 @@ function Toolbar(props: { snapshot: Snapshot }) {
             disabled={locked()}
             onPress={() => {
               ledger.selectedBudgetProject = null;
-              session.dialog.set({ kind: 'envelope' });
+              session.open({ kind: 'envelope' });
             }}
           />
         </View>
@@ -256,7 +256,7 @@ function Screen(props: { snapshot: Snapshot }) {
                 tone="primary"
                 label={t('Choose On-Budget Accounts')}
                 disabled={locked()}
-                onPress={() => session.dialog.set({ kind: 'accounts' })}
+                onPress={() => session.open({ kind: 'accounts' })}
               />
             </View>
           </If>

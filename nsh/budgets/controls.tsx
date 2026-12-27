@@ -155,9 +155,11 @@ export function Editor(props: {
   children: JSX.Element;
 }) {
   const session = budget();
+  const { source } = session.dialog()!;
+  const stale = () => ledger.budgets.sourceChanged(source);
   const saving = signal(false);
   const error = signal('');
-  const disabled = () => locked() || saving() || !!props.disabled;
+  const disabled = () => locked() || stale() || saving() || !!props.disabled;
   const close = () => {
     if (!saving()) session.dismiss();
   };
@@ -181,9 +183,9 @@ export function Editor(props: {
       width={612}
       footer={
         <View class="flex-1 gap-2">
-          <If when={error()}>
+          <If when={stale() || error()}>
             <Text accessibilityLiveRegion="polite" class="text-sm text-negative">
-              {error()}
+              {stale() ? ledger.budgets.conflictMessage() : error()}
             </Text>
           </If>
           <If when={ledger.budgetSnapshotStale && !ledger.budgetLoading}>

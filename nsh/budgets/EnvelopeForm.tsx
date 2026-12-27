@@ -15,19 +15,19 @@ import { budget } from './session';
 
 export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
   const session = budget();
-  const env = props.dialog.initial;
+  const { initial: env, source } = props.dialog;
   const draft = signal(
     envelopeDraft(
       props.dialog,
       session.currency(),
       ledger.selectedBudgetProject,
-      ledger.budgetAsOfDate,
+      source.snapshot.asOfDate,
     ),
   );
   const change = (patch: Partial<EnvelopeDraft>) => draft.update((d) => ({ ...d, ...patch }));
-  const grant = computed(() => funding(draft(), ledger.budgetOverview!, env));
+  const grant = computed(() => funding(draft(), source.snapshot, env));
   const prefixes = computed(() => {
-    const blocked = new Set(ledger.budgetOverview?.onBudgetAccounts);
+    const blocked = new Set(source.snapshot.onBudgetAccounts);
     const candidates = new Map<string, FuzzyItem>();
     for (const account of ledger.catalog.accounts) {
       if (account.onBudget || account.rootType === 'income' || account.rootType === 'equity')
@@ -56,8 +56,8 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
     if (name) change({ categories: [...new Set([...draft().categories, name])], category: '' });
   }
   async function save() {
-    const input = envelopeInput(draft(), ledger.budgetOverview!, env);
-    if (!(await ledger.upsertBudgetEnvelope(input))) return false;
+    const input = envelopeInput(draft(), source.snapshot, env);
+    if (!(await ledger.upsertBudgetEnvelope(input, source))) return false;
     if (!env) session.reveal(input.project, input.currency);
     else ledger.selectedBudgetProject = input.project;
     return true;
@@ -84,7 +84,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
           testID="envelope-project"
           options={[
             { value: '', title: t('General (Everyday)') },
-            ...(ledger.budgetOverview?.projects ?? [])
+            ...source.snapshot.projects
               .filter((p) => p.status === 'active' || p.name === draft().project)
               .map((p) => ({ value: p.name, title: p.name })),
           ]}

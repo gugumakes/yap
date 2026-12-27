@@ -16,6 +16,15 @@ export type Pool = CurrencyBudgetPoolDto;
 export type Project = ProjectBudgetSummaryDto;
 export type PaymentFilter = Pick<ResolutionFilter, 'envelopeId' | 'transactionId' | 'status'>;
 
+// Keep the overview that supplied the fields, even while the page refreshes.
+export interface BudgetSource {
+  readonly workspaceEpoch: number;
+  readonly sourceVersion: number;
+  readonly snapshot: Snapshot;
+}
+
+export type OpenBudgetDialog = BudgetDialog & { source: BudgetSource };
+
 export type BudgetDialog =
   | { kind: 'project'; project?: Project }
   | { kind: 'close'; project: Project }
@@ -93,6 +102,8 @@ function registerGroups(snap: Snapshot, currency: string | null, archived: boole
 export function createSession() {
   const selectedPane = signal<Pane>('envelopes');
   const dialog = ledger.budgetDialog;
+  const open = (input: BudgetDialog, source?: BudgetSource) =>
+    ledger.budgets.openDialog(input, source);
   const opened = () => ledger.openBudgetEnvelope;
   const payments = signal<PaymentFilter>({});
   const historyEnvelope = signal<number | undefined>();
@@ -199,7 +210,7 @@ export function createSession() {
     );
   }
   function allocate(env?: Envelope, code?: string) {
-    dialog.set({
+    open({
       kind: 'allocation',
       currency: code ?? env?.currency ?? currency(),
       to: env?.id,
@@ -210,6 +221,7 @@ export function createSession() {
   return {
     pane: () => (opened() == null ? selectedPane() : 'envelopes'),
     dialog,
+    open,
     opened,
     payments,
     historyEnvelope,

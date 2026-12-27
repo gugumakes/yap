@@ -40,7 +40,7 @@ function Outflows(props: { pool: Pool; asOf: string }) {
               disabled={locked()}
               onPress={() => {
                 ledger.selectedBudgetProject = item().project;
-                session.dialog.set({
+                session.open({
                   kind: 'envelope',
                   preset: {
                     currency: props.pool.currency,

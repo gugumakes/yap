@@ -525,7 +525,7 @@ function Outlook(props: Detail & { data: Forecast }) {
                 tone="selected"
                 disabled={locked()}
                 onPress={() =>
-                  session.dialog.set({
+                  session.open({
                     kind: 'allocation',
                     to: props.env.id,
                     currency: code(),
@@ -702,7 +702,7 @@ function ForecastPanel(props: Detail & { events: Movement[] }) {
           <Text class="text-sm text-negative">{String(projection.error())}</Text>
           <Button label={t('Retry')} onPress={() => projection.refetch()} />
         </If>
-        <EnvelopeDetails env={props.env} />
+        <EnvelopeDetails env={props.env} snapshot={props.snapshot} />
       </View>
       <If when={split()}>
         <View class="shrink-0 w-[3px] border-l border-r border-line" testID="detail-spine" />
@@ -798,7 +798,12 @@ export function DetailPage(props: Detail) {
           icon="pencil"
           disabled={locked()}
           testID="edit-envelope"
-          onPress={() => session.dialog.set({ kind: 'envelope', initial: props.env })}
+          onPress={() =>
+            session.open(
+              { kind: 'envelope', initial: props.env },
+              ledger.budgets.captureSource(props.snapshot),
+            )
+          }
         />
         <If when={!props.env.archived}>
           <Button
@@ -822,32 +827,42 @@ export function DetailPage(props: Detail) {
           <Text class="text-sm text-ink">
             {t('Budget tracking begins {0}.', props.snapshot.budgetStartDate)}
           </Text>
-          <EnvelopeDetails env={props.env} />
+          <EnvelopeDetails env={props.env} snapshot={props.snapshot} />
         </View>
       </If>
     </>
   );
 }
 
-function EnvelopeDetails(props: { env: Envelope }) {
+function EnvelopeDetails(props: { env: Envelope; snapshot: Snapshot }) {
   const session = budget();
   const code = () => props.env.currency;
   async function archive() {
-    if (await ledger.archiveBudgetEnvelope(props.env, !props.env.archived))
+    if (
+      await ledger.archiveBudgetEnvelope(
+        props.env,
+        ledger.budgets.captureSource(props.snapshot),
+        !props.env.archived,
+      )
+    )
       session.show('envelopes');
   }
   function remove() {
     const env = props.env;
-    session.dialog.set({
-      kind: 'confirm',
-      title: t('Delete envelope'),
-      message: t('Delete envelope “{0}”?', env.name),
-      submit: async () => {
-        if (!(await ledger.deleteBudgetEnvelope(env.id, env.name))) return false;
-        session.show('envelopes');
-        return true;
+    const source = ledger.budgets.captureSource(props.snapshot);
+    session.open(
+      {
+        kind: 'confirm',
+        title: t('Delete envelope'),
+        message: t('Delete envelope “{0}”?', env.name),
+        submit: async () => {
+          if (!(await ledger.deleteBudgetEnvelope(env.id, source, env.name))) return false;
+          session.show('envelopes');
+          return true;
+        },
       },
-    });
+      source,
+    );
   }
   return (
     <View class="border-t border-line pt-2 gap-2">

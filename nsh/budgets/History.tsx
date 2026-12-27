@@ -3,26 +3,29 @@ import type { BudgetAllocationDto, BudgetAllocationFilterDto } from '../api/type
 import { ledger, t } from '../store';
 import { Button, Empty, Panel, Section } from '../ui';
 import { Choice, Data, money, Pager } from './controls';
-import { budget, locked, type Envelope, type Snapshot } from './session';
+import { budget, locked, type BudgetSource, type Envelope, type Snapshot } from './session';
 
 const size = 25;
 
-function AllocationRow(props: { entry: BudgetAllocationDto }) {
+function AllocationRow(props: { entry: BudgetAllocationDto; source: BudgetSource }) {
   const session = budget();
   const label = () =>
     (props.entry.fromEnvelopeName ?? t('Ready to Assign')) +
     ' → ' +
     (props.entry.toEnvelopeName ?? t('Ready to Assign'));
   function remove() {
-    const entry = props.entry;
-    session.dialog.set({
-      kind: 'confirm',
-      title: t('Delete allocation?'),
-      message: [entry.date, label(), money(entry.amount, entry.currency), entry.memo]
-        .filter(Boolean)
-        .join(' · '),
-      submit: () => ledger.deleteBudgetAllocation(entry.id),
-    });
+    const { entry, source } = props;
+    session.open(
+      {
+        kind: 'confirm',
+        title: t('Delete allocation?'),
+        message: [entry.date, label(), money(entry.amount, entry.currency), entry.memo]
+          .filter(Boolean)
+          .join(' · '),
+        submit: () => ledger.deleteBudgetAllocation(entry.id, source),
+      },
+      source,
+    );
   }
   return (
     <View
@@ -46,11 +49,14 @@ function AllocationRow(props: { entry: BudgetAllocationDto }) {
         small
         disabled={locked()}
         onPress={() =>
-          session.dialog.set({
-            kind: 'allocation',
-            initial: props.entry,
-            currency: props.entry.currency,
-          })
+          session.open(
+            {
+              kind: 'allocation',
+              initial: props.entry,
+              currency: props.entry.currency,
+            },
+            props.source,
+          )
         }
       />
       <Button
@@ -119,7 +125,7 @@ function ResolutionHistory(props: { snapshot: Snapshot; envelopes: Envelope[] })
                   <Button
                     small
                     label={'#' + row().id}
-                    onPress={() => session.dialog.set({ kind: 'payment', id: row().id })}
+                    onPress={() => session.open({ kind: 'payment', id: row().id })}
                   />
                 </View>
               )}
@@ -179,8 +185,10 @@ export function History(props: { snapshot: Snapshot }) {
     return 0;
   });
   const entries = resource(
-    () => ({ version: props.snapshot.snapshotVersion, filter: filter() }),
-    (request) => ledger.getBudgetAllocations(request.filter),
+    // Allocation reads have no version field. Keep the requesting overview
+    // with the result so an old row can never borrow a newer overview.
+    () => ({ source: ledger.budgets.captureSource(props.snapshot), filter: filter() }),
+    async ({ source, filter }) => ({ source, rows: await ledger.getBudgetAllocations(filter) }),
   );
   return (
     <>
@@ -228,13 +236,13 @@ export function History(props: { snapshot: Snapshot }) {
         <Data value={entries}>
           {(list) => (
             <>
-              <If when={!list().length}>
+              <If when={!list().rows.length}>
                 <Empty text={t('No allocations yet.')} />
               </If>
-              <Each of={list().slice(offset(), offset() + size)} key={(row) => row.id}>
-                {(row) => <AllocationRow entry={row()} />}
+              <Each of={list().rows.slice(offset(), offset() + size)} key={(row) => row.id}>
+                {(row) => <AllocationRow entry={row()} source={list().source} />}
               </Each>
-              <Pager total={list().length} offset={offset()} size={size} change={offset.set} />
+              <Pager total={list().rows.length} offset={offset()} size={size} change={offset.set} />
             </>
           )}
         </Data>

@@ -17,18 +17,18 @@ import type { AllocationDialog } from './forms';
 import { Changes } from './Preview';
 
 export function AllocationForm(props: { dialog: AllocationDialog }) {
-  const initial = props.dialog.initial;
-  const snapshot = () => ledger.budgetOverview!;
+  const { initial, source } = props.dialog;
+  const { snapshot } = source;
   const code = signal(initial?.currency ?? props.dialog.currency);
-  const date = signal(initial?.date ?? ledger.budgetAsOfDate);
+  const date = signal(initial?.date ?? snapshot.asOfDate);
   const amount = signal(initial?.amount ?? props.dialog.amount ?? '');
   const memo = signal(initial?.memo ?? '');
   const first = () =>
-    snapshot().envelopes.find((e) => !e.archived && e.currency === code())?.id ?? '';
+    snapshot.envelopes.find((e) => !e.archived && e.currency === code())?.id ?? '';
   const from = signal(String(initial?.fromEnvelope ?? ''));
   const to = signal(String(initial ? (initial.toEnvelope ?? '') : (props.dialog.to ?? first())));
-  const target = () => snapshot().envelopes.find((e) => String(e.id) === to());
-  const pool = () => snapshot().pools.find((p) => p.currency === code());
+  const target = () => snapshot.envelopes.find((e) => String(e.id) === to());
+  const pool = () => snapshot.pools.find((p) => p.currency === code());
   const choices = (source: boolean) => [
     {
       value: '',
@@ -36,8 +36,8 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
         ? t('Ready to Assign ({0})', money(pool()?.readyToAssign ?? '0', code()))
         : t('Ready to Assign (Return to Pool)'),
     },
-    ...snapshot()
-      .envelopes.filter(
+    ...snapshot.envelopes
+      .filter(
         (env) =>
           env.currency === code() &&
           (!env.archived ||
@@ -81,8 +81,8 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
     error()
       ? null
       : {
-          expectedVersion: snapshot().snapshotVersion,
-          asOfDate: snapshot().asOfDate,
+          expectedVersion: source.sourceVersion,
+          asOfDate: snapshot.asOfDate,
           allocation: {
             id: initial?.id ?? null,
             currency: code(),
@@ -127,7 +127,10 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
   });
   async function save() {
     if (!ready()) return false;
-    return ledger.upsertBudgetAllocation({ ...request()!.allocation, memo: memo().trim() || null });
+    return ledger.upsertBudgetAllocation(
+      { ...request()!.allocation, memo: memo().trim() || null },
+      source,
+    );
   }
   return (
     <Editor
@@ -151,8 +154,8 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
           options={[
             ...new Set([
               code(),
-              ...snapshot().pools.map((p) => p.currency),
-              ...snapshot().envelopes.map((env) => env.currency),
+              ...snapshot.pools.map((p) => p.currency),
+              ...snapshot.envelopes.map((env) => env.currency),
             ]),
           ]
             .sort()

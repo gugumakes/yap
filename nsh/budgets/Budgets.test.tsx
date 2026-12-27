@@ -3,8 +3,8 @@ import { mockLedgerModule } from '../testing/mockBridge';
 
 // Each test gets its own demo ledger. Keep the clock after December's allocations
 // but before month end so the forecast has both posted and future days.
-async function budgets(width = 1360, bridge = mockLedgerModule()) {
-  const app = await open('../App.tsx', {
+async function budgets(width = 1360, bridge = mockLedgerModule(), entry = '../App.tsx') {
+  const app = await open(entry, {
     modules: { 'yap-native': bridge },
     width,
     height: 860,
@@ -490,3 +490,79 @@ test('currency and category suggestions retain a manual envelope rule on reopeni
   await app.waitFor('label:Remove Expenses:Food:Groceries');
   expect(app.value('id:envelope-currency')).toBe('USD');
 });
+
+for (const action of [
+  'delete allocation',
+  'edit allocation',
+  'edit envelope',
+  'delete envelope',
+] as const) {
+  test('budget refresh cannot rebase an open dialog: ' + action, async () => {
+    const bridge = mockLedgerModule();
+    const read = bridge['Budgets.readOverview'];
+    const versions: number[] = [];
+    bridge['Budgets.readOverview'] = (request) => {
+      const overview = read(request);
+      versions.push(overview.snapshotVersion);
+      const env = overview.envelopes.find((e) => e.name === 'Food & Dining')!;
+      env.cumulativeAssigned = '0';
+      if (overview.snapshotVersion > 1) env.name = 'External edit';
+      return overview;
+    };
+    const allocations = bridge['Budgets.getAllocations'];
+    bridge['Budgets.getAllocations'] = (filter) => {
+      const rows = allocations(filter);
+      if (versions.at(-1) === 2 && rows.length) rows[0]!.memo = 'External memo';
+      return rows;
+    };
+    const writes: number[] = [];
+    function record({ expectedVersion }: { expectedVersion: number }): never {
+      writes.push(expectedVersion);
+      throw Error('Intercepted write');
+    }
+    bridge['Budgets.deleteAllocation'] =
+      bridge['Budgets.upsertAllocation'] =
+      bridge['Budgets.deleteEnvelope'] =
+      bridge['Budgets.upsertEnvelope'] =
+        record;
+    const app = await budgets(1360, bridge, '../testing/BudgetRefresh.tsx');
+    if (action === 'delete allocation' || action === 'edit allocation') {
+      await app.press('id:budget-history');
+      if (action === 'delete allocation') await app.press('label:Delete allocation >> nth=0');
+      else {
+        await app.press('label:Edit allocation >> nth=0');
+        await app.clear('id:allocation-memo');
+        await app.type('id:allocation-memo', 'My memo');
+      }
+    } else {
+      await app.press('Food & Dining');
+      if (action === 'edit envelope') {
+        await app.press('id:edit-envelope');
+        await app.clear('id:envelope-name');
+        await app.type('id:envelope-name', 'My draft');
+      } else await app.press('id:delete-envelope');
+    }
+    await app.waitUntil(() => app.enabled('id:budget-submit'));
+    expect(versions.at(-1)).toBe(1);
+    await app.keyboard.press('ctrl+r');
+    await app.waitFor('Workspace reloaded');
+    expect(versions.at(-1)).toBe(2);
+    if (app.enabled('id:budget-submit')) await app.press('id:budget-submit');
+    else await app.keyboard.press('ctrl+enter');
+    expect(writes).toEqual([]);
+    expect(app.shows('id:budget-submit')).toBe(true);
+    expect(app.enabled('id:budget-submit')).toBe(false);
+    expect(app.shows('The budget changed. Reopen this dialog to review the latest values.')).toBe(
+      true,
+    );
+    if (action === 'edit allocation') expect(app.value('id:allocation-memo')).toBe('My memo');
+    if (action === 'edit envelope') expect(app.value('id:envelope-name')).toBe('My draft');
+    await app.press('Cancel');
+    if (action === 'delete allocation') {
+      await app.press('label:Delete allocation >> nth=0');
+      expect(app.texts().some((line) => line.includes('External memo'))).toBe(true);
+      await app.press('id:budget-submit');
+      expect(writes).toEqual([2]);
+    }
+  });
+}

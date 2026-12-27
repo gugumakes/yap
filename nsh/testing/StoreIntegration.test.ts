@@ -209,3 +209,79 @@ test('typed modules share one snapshot, reject six stale writes and publish only
   Workspace.reload();
   expect(snapshots.length).toBe(1);
 });
+
+test('budget sources cannot cross workspaces even when snapshot versions match', async () => {
+  const api = createMockLedgerApi();
+  api.switchWorkspaceOutcome = async () => 'switched';
+  const store = new LedgerStore(api);
+  await store.init();
+  await store.refreshBudgetOverview();
+  const source = store.budgets.captureSource(store.budgetOverview!);
+  await store.switchWorkspace();
+  await store.refreshBudgetOverview();
+  expect(store.budgetOverview!.snapshotVersion).toBe(source.sourceVersion);
+  expect(store.workspaceEpoch === source.workspaceEpoch).toBe(false);
+  const writes: number[] = [];
+  const reject = async (_: unknown, version: number): Promise<never> => {
+    writes.push(version);
+    throw Error('Intercepted write');
+  };
+  api.deleteBudgetAllocation =
+    api.deleteBudgetEnvelope =
+    api.upsertBudgetEnvelope =
+    api.upsertBudgetAllocation =
+    api.createBudgetAllocationsBatch =
+    api.setBudgetStartDate =
+      reject;
+  api.setAccountsOnBudget = (updates, _start, version) => reject(updates, version);
+  const env = source.snapshot.envelopes[0]!;
+  const allocation = {
+    date: source.snapshot.asOfDate,
+    currency: env.currency,
+    amount: '1',
+    fromEnvelope: null,
+    memo: null,
+    toEnvelope: env.id,
+  };
+  expect(await store.deleteBudgetAllocation(1, source)).toBe(false);
+  expect(await store.deleteBudgetEnvelope(env.id, source)).toBe(false);
+  expect(await store.archiveBudgetEnvelope(env, source)).toBe(false);
+  expect(await store.upsertBudgetAllocation(allocation, source)).toBe(false);
+  expect(await store.createBudgetAllocationsBatch([allocation], source)).toBe(false);
+  expect(await store.setBudgetStartDate(null, source)).toBe(false);
+  expect(await store.setAccountsOnBudget([], source)).toBe(false);
+  expect(writes).toEqual([]);
+  store.destroy();
+});
+
+test('a refresh during budget impact review invalidates the second confirmation', async () => {
+  const api = createMockLedgerApi();
+  const store = new LedgerStore(api);
+  await store.init();
+  await store.refreshBudgetOverview();
+  const snapshot = store.budgetOverview!;
+  const source = store.budgets.captureSource(snapshot);
+  store.summary = { ...store.summary!, hasBudgetResolutions: true };
+  let writes = 0;
+  api.setBudgetStartDate = async () => {
+    writes++;
+    throw Error('unexpected write');
+  };
+  api.previewBudgetImpact = async (req) => ({
+    snapshotVersion: req.expectedVersion,
+    asOfDate: req.asOfDate,
+    before: snapshot,
+    after: snapshot,
+    affected: [1],
+  });
+  const saving = store.setBudgetStartDate(null, source);
+  await Promise.resolve();
+  expect(store.budgetImpact?.snapshotVersion).toBe(source.sourceVersion);
+  store.summary = { ...store.summary, snapshotVersion: source.sourceVersion + 1 };
+  store.budgetOverview = { ...snapshot, snapshotVersion: source.sourceVersion + 1 };
+  store.finishBudgetImpact(true);
+  expect(await saving).toBe(false);
+  expect(writes).toBe(0);
+  expect(store.toasts.at(-1)?.message).toContain('STALE_SNAPSHOT');
+  store.destroy();
+});

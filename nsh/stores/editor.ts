@@ -667,8 +667,10 @@ export class EditorStore {
       expectedVersion,
       asOfDate: todayIso(),
     });
-    if (kind === 'transaction' && result.snapshotVersion !== expectedVersion)
-      throw Error(t('SOURCE_CHANGED Transaction changed'));
+    if (result.snapshotVersion !== expectedVersion) {
+      if (kind === 'transaction') throw Error(t('SOURCE_CHANGED Transaction changed'));
+      throw Error('STALE_SNAPSHOT ' + t('Refresh the budget to see the latest projections.'));
+    }
     if (!result.affected.length) return;
     if (this.host.budgetImpact) throw Error(t('Another change is being reviewed'));
     this.host.budgetImpact = result;

@@ -12,7 +12,7 @@ import { budget, type Project } from './session';
 
 export function ProjectForm(props: { project?: Project }) {
   const session = budget();
-  const source = ledger.budgetOverview!;
+  const { snapshot: source, sourceVersion } = session.dialog()!.source;
   const project = props.project;
   const name = signal(project?.name ?? '');
   const description = signal(project?.description ?? '');
@@ -25,7 +25,7 @@ export function ProjectForm(props: { project?: Project }) {
     original?.map(({ currency, target }) => ({ currency, target })) ?? [],
   );
   function addCap() {
-    const codes = [ledger.budgetOverview!.displayCurrency, ...ledger.catalog.currencies];
+    const codes = [source.displayCurrency, ...ledger.catalog.currencies];
     const currency =
       codes.find((code) => !caps().some((row) => row.currency.trim().toUpperCase() === code)) ?? '';
     caps.update((rows) => [...rows, { currency, target: '' }]);
@@ -47,8 +47,7 @@ export function ProjectForm(props: { project?: Project }) {
       source,
       ledger.catalog.projects,
     );
-    if (!(await ledger.upsertProjectWithCaps(input, undefined, source.snapshotVersion)))
-      return false;
+    if (!(await ledger.upsertProjectWithCaps(input, undefined, sourceVersion))) return false;
     session.reveal(input.project.name);
     return true;
   }
@@ -127,14 +126,13 @@ export function ProjectForm(props: { project?: Project }) {
 }
 
 export function CloseProject(props: { project: Project }) {
+  const { snapshot: source, sourceVersion } = budget().dialog()!.source;
   const project = props.project;
   const status = signal<'completed' | 'archived'>('completed');
-  const date = signal(ledger.budgetAsOfDate);
-  const end = signal(project.endDate ?? ledger.budgetAsOfDate);
+  const date = signal(source.asOfDate);
+  const end = signal(project.endDate ?? source.asOfDate);
   const sweep = signal(
-    ledger.budgetOverview!.envelopes.some(
-      (e) => e.project === project.name && positiveAmount(e.sweepable),
-    ),
+    source.envelopes.some((e) => e.project === project.name && positiveAmount(e.sweepable)),
   );
   const request = computed(() => {
     const closeDate = date().trim(),
@@ -143,7 +141,7 @@ export function CloseProject(props: { project: Project }) {
       return null;
     return {
       input: { name: project.name, closeDate, endDate },
-      version: ledger.budgetOverview!.snapshotVersion,
+      version: sourceVersion,
     };
   });
   const preview = resource(request, async ({ input, version }) => {
@@ -183,12 +181,7 @@ export function CloseProject(props: { project: Project }) {
   async function save() {
     if (!ready()) return false;
     const { input } = request()!;
-    checkProjectDates(
-      project.name,
-      project.startDate,
-      input.endDate ?? project.endDate,
-      ledger.budgetOverview!,
-    );
+    checkProjectDates(project.name, project.startDate, input.endDate ?? project.endDate, source);
     return ledger.closeProject(
       { ...input, status: status(), sweepRemainingBalances: sweep() },
       preview()!.version,

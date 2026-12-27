@@ -1,5 +1,5 @@
 import { batch, signal } from 'nsh';
-import type { BudgetDialog } from '../budgets/session';
+import type { BudgetDialog, BudgetSource, OpenBudgetDialog, Snapshot } from '../budgets/session';
 import { LoadingFrame, memo } from '../runtime';
 import { t } from '../i18n';
 import type { ResolutionFilter, ResolutionRequest } from '../api/types';
@@ -29,7 +29,42 @@ export class BudgetsStore {
     this.dialogOpen = memo(() => this.budgetDialog() !== null);
   }
   private readonly loadingFrame = new LoadingFrame();
-  readonly budgetDialog = signal<BudgetDialog | null>(null);
+  readonly budgetDialog = signal<OpenBudgetDialog | null>(null);
+
+  captureSource(snapshot: Snapshot): BudgetSource {
+    return {
+      snapshot,
+      sourceVersion: snapshot.snapshotVersion,
+      workspaceEpoch: this.host.workspace.workspaceEpoch,
+    };
+  }
+
+  openDialog(dialog: BudgetDialog, source?: BudgetSource) {
+    const snapshot = this.host.budgetOverview;
+    if (!snapshot) return;
+    this.budgetDialog.set({ ...dialog, source: source ?? this.captureSource(snapshot) });
+  }
+
+  sourceChanged({ snapshot, sourceVersion, workspaceEpoch }: BudgetSource) {
+    return (
+      this.host.switchingWorkspace ||
+      workspaceEpoch !== this.host.workspace.workspaceEpoch ||
+      sourceVersion !== this.host.summary?.snapshotVersion ||
+      sourceVersion !== this.host.budgetOverview?.snapshotVersion ||
+      snapshot.asOfDate !== this.host.budgetAsOfDate ||
+      snapshot.asOfDate !== this.host.budgetOverview.asOfDate
+    );
+  }
+
+  conflictMessage() {
+    return t('The budget changed. Reopen this dialog to review the latest values.');
+  }
+
+  private checkedSourceVersion(source: BudgetSource) {
+    if (this.sourceChanged(source) || this.budgetSnapshotStale)
+      throw Error('STALE_SNAPSHOT ' + this.conflictMessage());
+    return source.sourceVersion;
+  }
 
   private readonly dialogOpen;
 
@@ -87,12 +122,14 @@ export class BudgetsStore {
     this.detailRequest++;
   }
 
-  async applySettlement(input: ResolutionRequest) {
+  async applySettlement(input: ResolutionRequest, source: BudgetSource) {
     if (
       this.host.busy ||
       this.budgetSnapshotStale ||
       this.host.workspace.isMutationsLocked ||
-      this.host.budgetOverview?.snapshotVersion !== input.expectedVersion
+      this.sourceChanged(source) ||
+      source.snapshot.asOfDate !== input.asOfDate ||
+      source.sourceVersion !== input.expectedVersion
     )
       return false;
     return this.host.editor.runMutation(
@@ -234,7 +271,7 @@ export class BudgetsStore {
       this.host.activePage === 'budgets' &&
       this.host.budgetOverview
     )
-      this.budgetDialog.set({ kind: 'project' });
+      this.openDialog({ kind: 'project' });
   }
 
   async reviewBudgetEnvelope(env: BudgetEnvelopeEvaluationDto, date: IsoDate) {
@@ -363,20 +400,22 @@ export class BudgetsStore {
 
   setAccountsOnBudget(
     updates: AccountOnBudgetUpdateDto[],
+    source: BudgetSource,
     budgetStartDate?: IsoDate | null,
   ): Promise<boolean> {
     return this.host.editor.runMutation(
       async () => {
-        const version = this.host.editor.mutationVersion(
-          this.host.budgetOverview ?? this.host.summary,
-        );
         if (this.host.summary?.hasBudgetResolutions)
           await this.host.editor.reviewBudgetChange(
             'accounts',
             { updates, startDate: budgetStartDate },
-            version,
+            this.checkedSourceVersion(source),
           );
-        return this.host.api.setAccountsOnBudget(updates, budgetStartDate, version);
+        return this.host.api.setAccountsOnBudget(
+          updates,
+          budgetStartDate,
+          this.checkedSourceVersion(source),
+        );
       },
       'success',
       () =>
@@ -387,16 +426,17 @@ export class BudgetsStore {
     );
   }
 
-  setBudgetStartDate(startDate: IsoDate | null): Promise<boolean> {
+  setBudgetStartDate(startDate: IsoDate | null, source: BudgetSource): Promise<boolean> {
     const norm = startDate?.trim() || null;
     return this.host.editor.runMutation(
       async () => {
-        const version = this.host.editor.mutationVersion(
-          this.host.budgetOverview ?? this.host.summary,
-        );
         if (this.host.summary?.hasBudgetResolutions)
-          await this.host.editor.reviewBudgetChange('startDate', { startDate: norm }, version);
-        return this.host.api.setBudgetStartDate(norm, version);
+          await this.host.editor.reviewBudgetChange(
+            'startDate',
+            { startDate: norm },
+            this.checkedSourceVersion(source),
+          );
+        return this.host.api.setBudgetStartDate(norm, this.checkedSourceVersion(source));
       },
       'success',
       () =>
@@ -409,13 +449,12 @@ export class BudgetsStore {
 
   upsertBudgetEnvelope(
     input: UpsertBudgetEnvelopeInput,
+    source: BudgetSource,
     successMessage?: string,
   ): Promise<boolean> {
     const isUpdate = Boolean(input.id && input.id > 0);
     const archived = Boolean(input.archived);
-    const archivedAt = archived
-      ? (input.archivedAt ?? this.host.budgetOverview?.asOfDate ?? this.host.budgetAsOfDate)
-      : null;
+    const archivedAt = archived ? (input.archivedAt ?? source.snapshot.asOfDate) : null;
     const cleanInput: UpsertBudgetEnvelopeInput = {
       id: isUpdate ? input.id! : null,
       name: input.name.trim(),
@@ -449,12 +488,13 @@ export class BudgetsStore {
     };
     return this.host.editor.runMutation(
       async () => {
-        const version = this.host.editor.mutationVersion(
-          this.host.budgetOverview ?? this.host.summary,
-        );
         if (this.host.summary?.hasBudgetResolutions)
-          await this.host.editor.reviewBudgetChange('envelope', { envelope: cleanInput }, version);
-        return this.host.api.upsertBudgetEnvelope(cleanInput, version);
+          await this.host.editor.reviewBudgetChange(
+            'envelope',
+            { envelope: cleanInput },
+            this.checkedSourceVersion(source),
+          );
+        return this.host.api.upsertBudgetEnvelope(cleanInput, this.checkedSourceVersion(source));
       },
       'success',
       () =>
@@ -466,13 +506,9 @@ export class BudgetsStore {
     );
   }
 
-  deleteBudgetEnvelope(id: EntityId, name?: string): Promise<boolean> {
+  deleteBudgetEnvelope(id: EntityId, source: BudgetSource, name?: string): Promise<boolean> {
     return this.host.editor.runMutation(
-      () =>
-        this.host.api.deleteBudgetEnvelope(
-          id,
-          this.host.editor.mutationVersion(this.host.budgetOverview ?? this.host.summary),
-        ),
+      () => this.host.api.deleteBudgetEnvelope(id, this.checkedSourceVersion(source)),
       'info',
       () => (name ? t('Deleted envelope {0}', name) : t('Deleted budget envelope')),
       t('Budget envelope deleted, but view refresh failed'),
@@ -493,9 +529,10 @@ export class BudgetsStore {
       | 'target'
       | 'archivedAt'
     >,
+    source: BudgetSource,
     archived = true,
   ): Promise<boolean> {
-    const defaultArchiveDate = this.host.budgetOverview?.asOfDate ?? this.host.budgetAsOfDate;
+    const defaultArchiveDate = source.snapshot.asOfDate;
     return this.upsertBudgetEnvelope(
       {
         id: env.id,
@@ -510,6 +547,7 @@ export class BudgetsStore {
         archived,
         archivedAt: archived ? (env.archivedAt ?? defaultArchiveDate) : null,
       },
+      source,
       archived ? t('Archived envelope {0}', env.name) : t('Unarchived envelope {0}', env.name),
     );
   }
@@ -540,6 +578,7 @@ export class BudgetsStore {
 
   upsertBudgetAllocation(
     input: UpsertBudgetAllocationInput,
+    source: BudgetSource,
     successMessage?: string,
   ): Promise<boolean> {
     const isUpdate = Boolean(input.id && input.id > 0);
@@ -553,11 +592,7 @@ export class BudgetsStore {
       memo: input.memo ?? null,
     };
     return this.host.editor.runMutation(
-      () =>
-        this.host.api.upsertBudgetAllocation(
-          cleanInput,
-          this.host.editor.mutationVersion(this.host.budgetOverview ?? this.host.summary),
-        ),
+      () => this.host.api.upsertBudgetAllocation(cleanInput, this.checkedSourceVersion(source)),
       'success',
       () =>
         successMessage ??
@@ -566,13 +601,9 @@ export class BudgetsStore {
     );
   }
 
-  deleteBudgetAllocation(id: EntityId): Promise<boolean> {
+  deleteBudgetAllocation(id: EntityId, source: BudgetSource): Promise<boolean> {
     return this.host.editor.runMutation(
-      () =>
-        this.host.api.deleteBudgetAllocation(
-          id,
-          this.host.editor.mutationVersion(this.host.budgetOverview ?? this.host.summary),
-        ),
+      () => this.host.api.deleteBudgetAllocation(id, this.checkedSourceVersion(source)),
       'info',
       () => t('Budget allocation deleted'),
       t('Budget allocation deleted, but view refresh failed'),
@@ -581,6 +612,7 @@ export class BudgetsStore {
 
   createBudgetAllocationsBatch(
     allocations: UpsertBudgetAllocationInput[],
+    source: BudgetSource,
     description?: string | null,
   ): Promise<boolean> {
     const cleanAllocations: UpsertBudgetAllocationInput[] = allocations.map((a) => ({
@@ -599,7 +631,7 @@ export class BudgetsStore {
             allocations: cleanAllocations,
             description: description ?? null,
           },
-          this.host.editor.mutationVersion(this.host.budgetOverview ?? this.host.summary),
+          this.checkedSourceVersion(source),
         ),
       'success',
       (res) =>

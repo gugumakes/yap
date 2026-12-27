@@ -123,6 +123,7 @@
   "Switch workspace": "切换工作区",
   "Sync conflict": "同步冲突",
   "System": "跟随系统",
+  "The budget changed. Reopen this dialog to review the latest values.": "预算已变更。请重新打开此对话框，核对最新数据。",
   "This folder is inside {0}. Create a separate Git repository here?": "此文件夹位于 {0} 内。要在这里创建独立的 Git 仓库吗？",
   "Toggle pending": "切换待结清状态",
   "Top expenses": "主要支出",

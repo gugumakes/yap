@@ -10,21 +10,22 @@ import { budget } from './session';
 
 export function Settings() {
   const session = budget();
-  const date = signal(ledger.budgetOverview!.budgetStartDate ?? '');
-  const changed = () => (date().trim() || null) !== ledger.budgetOverview?.budgetStartDate;
+  const { source } = session.dialog()!;
+  const date = signal(source.snapshot.budgetStartDate ?? '');
+  const changed = () => (date().trim() || null) !== source.snapshot.budgetStartDate;
   async function save() {
     const start = date().trim() || null;
     if (start && !isValidPersistedIsoDate(start))
       throw Error(t('Budget start date must be a valid YYYY-MM-DD date.'));
-    return !changed() || ledger.setBudgetStartDate(start);
+    return !changed() || ledger.setBudgetStartDate(start, source);
   }
   return (
     <Editor title={t('Budget settings')} submit={save}>
       <Button
-        label={t('On-Budget Accounts ({0})', ledger.budgetOverview?.onBudgetAccounts.length ?? 0)}
+        label={t('On-Budget Accounts ({0})', source.snapshot.onBudgetAccounts.length)}
         testID="open-budget-accounts"
-        disabled={changed()}
-        onPress={() => session.dialog.set({ kind: 'accounts' })}
+        disabled={changed() || ledger.budgets.sourceChanged(source)}
+        onPress={() => session.open({ kind: 'accounts' })}
       />
       <View class="gap-1.5">
         <DayInput
@@ -50,13 +51,14 @@ export function Settings() {
 type Candidate = { name: string; selected: boolean; amounts?: CurrencyAmount[] };
 
 export function AccountsForm() {
-  const initial = ledger.budgetOverview!;
+  const { source } = budget().dialog()!;
+  const initial = source.snapshot;
   const firstTime = !initial.onBudgetAccounts.length && !initial.budgetStartDate;
   const start = signal(firstTime ? todayIso() : '');
   const search = signal('');
   const toggled = signal(new Map<string, boolean>());
   const data = resource(
-    () => ledger.budgetOverview,
+    () => initial,
     (snapshot) => ledger.readAccountTree(snapshot.asOfDate, snapshot.snapshotVersion),
   );
   const accounts = computed(() => {
@@ -93,13 +95,13 @@ export function AccountsForm() {
       .filter((acc) => checked(acc) !== acc.selected)
       .map((acc) => ({ name: acc.name, onBudget: checked(acc) }));
     if (!updates.length) return true;
-    if (firstTime && !ledger.budgetOverview!.budgetStartDate) {
+    if (firstTime) {
       const date = start().trim() || null;
       if (date && !isValidPersistedIsoDate(date))
         throw Error(t('Budget start date must be a valid YYYY-MM-DD date.'));
-      return ledger.setAccountsOnBudget(updates, date);
+      return ledger.setAccountsOnBudget(updates, source, date);
     }
-    return ledger.setAccountsOnBudget(updates);
+    return ledger.setAccountsOnBudget(updates, source);
   }
   return (
     <Editor

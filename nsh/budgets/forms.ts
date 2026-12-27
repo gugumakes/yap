@@ -12,10 +12,10 @@ import {
   resolveTotalCadenceBounds,
 } from '../lib/ledger/budget';
 import { t } from '../store';
-import type { BudgetDialog, Envelope, Project, Snapshot } from './session';
+import type { OpenBudgetDialog, Envelope, Project, Snapshot } from './session';
 
-export type EnvelopeDialog = Extract<BudgetDialog, { kind: 'envelope' }>;
-export type AllocationDialog = Extract<BudgetDialog, { kind: 'allocation' }>;
+export type EnvelopeDialog = Extract<OpenBudgetDialog, { kind: 'envelope' }>;
+export type AllocationDialog = Extract<OpenBudgetDialog, { kind: 'allocation' }>;
 type Mode = 'categories' | 'catch-all' | 'savings';
 export interface EnvelopeDraft {
   name: string;
