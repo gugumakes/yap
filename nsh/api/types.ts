@@ -892,7 +892,6 @@ export interface BudgetAllocationDto {
 }
 
 export interface LedgerApi {
-  readonly mode: 'native' | 'demo';
   getWorkspaceSummary(): Promise<WorkspaceSummaryDto>;
   getOverview(params?: {
     asOfDate?: IsoDate;
@@ -956,7 +955,7 @@ export interface LedgerApi {
   redoLastAction(): Promise<UndoRedoResultDto>;
   reloadWorkspace(): Promise<WorkspaceSummaryDto>;
   /** Desktop folder picker. Resolves true when a different workspace is active. */
-  switchWorkspace?(): Promise<boolean>;
+  switchWorkspace(): Promise<boolean>;
   autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome>;
   syncLatestFxRates(): Promise<SyncFxRatesResultDto>;
   getGitBackupStatus(): Promise<GitBackupStatusDto>;

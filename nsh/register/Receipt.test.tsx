@@ -1,7 +1,9 @@
 import { expect, open, test } from 'nsh/test';
+import { mockLedgerModule } from '../testing/mockBridge';
 
 async function printer(width = 1360, height = 860) {
-  const app = await open('../testing/App.tsx', {
+  const app = await open('../App.tsx', {
+    modules: { 'yap-native': mockLedgerModule() },
     width,
     height,
     platform: 'linux',

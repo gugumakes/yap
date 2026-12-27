@@ -43,15 +43,15 @@ import {
   ROOT_LABEL,
   ROOT_ORDER,
 } from '../lib/ledger/account';
-import { evaluateAutoBalanceDraft } from '../lib/ledger/autoBalance';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { evaluateAutoBalanceDraft } from './mockAutoBalance';
 import {
   evaluateBudgetsInMemory,
-  isValidPersistedIsoDate,
   queryBudgetAllocationsInMemory,
   validateBudgetStateInMemory,
   type StoredBudgetAllocation,
   type StoredBudgetEnvelope,
-} from '../lib/ledger/budget';
+} from './mockBudget';
 import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
 import { classifyPostingLink } from '../lib/ledger/links';
 import {

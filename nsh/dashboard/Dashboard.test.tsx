@@ -1,7 +1,9 @@
 import { expect, open, test } from 'nsh/test';
+import { mockLedgerModule } from '../testing/mockBridge';
 
 async function dashboard(width = 1360, time = '2026-12-20', language = 'en-US') {
-  const app = await open('../testing/App.tsx', {
+  const app = await open('../App.tsx', {
+    modules: { 'yap-native': mockLedgerModule() },
     width,
     height: 900,
     platform: 'linux',

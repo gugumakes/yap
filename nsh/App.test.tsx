@@ -1,10 +1,14 @@
 import { expect, open, test, type App } from 'nsh/test';
+import { mockLedgerModule } from './testing/mockBridge';
 
 async function dashboard(width = 1360, height = 860, folder: string | null = null) {
-  const app = await open('./testing/App.tsx', {
+  const app = await open('./App.tsx', {
+    modules: {
+      'yap-native': mockLedgerModule(),
+      'nsh/desktop': { 'FileDialog.openFolder': () => folder },
+    },
     width,
     height,
-    modules: { 'nsh/desktop': { 'FileDialog.openFolder': () => folder } },
     platform: 'linux',
     reducedMotion: true,
     clock: { time: new Date('2026-12-20T12:00:00Z') },
@@ -225,7 +229,8 @@ test('clearing a pending entry, undo and redo update a filtered register', async
 });
 
 test('saved preferences restore the theme, language and register view, including localized dates', async () => {
-  const app = await open('./testing/App.tsx', {
+  const app = await open('./App.tsx', {
+    modules: { 'yap-native': mockLedgerModule() },
     width: 1360,
     height: 860,
     platform: 'linux',

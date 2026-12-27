@@ -161,3 +161,18 @@ export function createMockNativeBridge(): NativeBridgeModule {
     },
   };
 }
+
+// NSH passes module function arguments as JSON between the test and app VMs.
+// Use constants for synchronous members that don't need a cross-VM callback.
+export function mockLedgerModule() {
+  const bridge = createMockNativeBridge();
+  return {
+    'LedgerBridge.init': null,
+    'LedgerBridge.takeRestoreWarning': null,
+    'LedgerBridge.callSync': bridge.callSync,
+    'LedgerBridge.callAsync': bridge.callAsync,
+    'LedgerBridge.switchWorkspace': bridge.switchWorkspace,
+    'LedgerBridge.subscribe': 1,
+    'LedgerBridge.unsubscribe': null,
+  };
+}

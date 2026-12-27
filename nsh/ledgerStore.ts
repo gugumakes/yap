@@ -1,7 +1,6 @@
 import { cell, memo, readScroll, restoreScroll, tick } from './runtime';
 import { writePreference, THEME_KEY, REGISTER_VIEW_STORAGE_KEY } from './lib/preferences';
 import { clearAmountCache } from './lib/ledger/currency';
-import { getDefaultBridge } from './api/bridge';
 import { createNativeLedgerClient } from './api/nativeClient';
 import { t, systemLabel } from './i18n';
 import type { BudgetImpact, BudgetPreview, ResolutionFilter, ResolutionRequest } from './api/types';
@@ -256,7 +255,7 @@ export class LedgerStore extends LedgerState {
   }
   private client?: LedgerApi;
   get api(): LedgerApi {
-    return (this.client ??= createNativeLedgerClient(getDefaultBridge()));
+    return (this.client ??= createNativeLedgerClient());
   }
   get ownerMode() {
     return this.summary?.ownerMode ?? false;
@@ -1310,7 +1309,7 @@ export class LedgerStore extends LedgerState {
             if (this.needsOpenArchiveMonth && this.archiveMonthLoadedVersion > 0) {
               displayedVersions.push(this.archiveMonthLoadedVersion);
             }
-          } else if (typeof this.api.getRegisterArchiveIndex === 'function') {
+          } else {
             activeRegisterConsistent = false;
           }
         }
@@ -1321,7 +1320,7 @@ export class LedgerStore extends LedgerState {
             activeRegisterConsistent = false;
           }
         }
-        if (this.activePage === 'budgets' && typeof this.api.getBudgetOverview === 'function') {
+        if (this.activePage === 'budgets') {
           if (this.budgetLoadedVersion > 0) {
             displayedVersions.push(this.budgetLoadedVersion);
           } else {
@@ -1413,8 +1412,7 @@ export class LedgerStore extends LedgerState {
         this.accountTree = tree;
       }
       const viewApplied =
-        (!this.needsFlatRegister || flatApplied) &&
-        (!wantArchive || archiveApplied || typeof this.api.getRegisterArchiveIndex !== 'function');
+        (!this.needsFlatRegister || flatApplied) && (!wantArchive || archiveApplied);
       if (viewApplied && ovGen === this.overviewGen && trGen === this.treeGen) {
         this.clearRefreshErrorGuarded(errGen);
       }
@@ -1532,48 +1530,42 @@ export class LedgerStore extends LedgerState {
 
     try {
       if (tab === 'cashflow') {
-        if (typeof this.api.getCashflowAnalytics === 'function') {
-          const res = await this.api.getCashflowAnalytics({
-            asOfDate: targetAsOf,
-            filter: globalFilter,
-            rangeMonths: this.analyticsCashflowMonths,
-            sankeyDepth: this.analyticsSankeyDepth,
-          });
-          if (gen === this.analyticsGen) {
-            this.cashflowAnalytics = res;
-            this.analyticsStaleTabs.delete('cashflow');
-          }
+        const res = await this.api.getCashflowAnalytics({
+          asOfDate: targetAsOf,
+          filter: globalFilter,
+          rangeMonths: this.analyticsCashflowMonths,
+          sankeyDepth: this.analyticsSankeyDepth,
+        });
+        if (gen === this.analyticsGen) {
+          this.cashflowAnalytics = res;
+          this.analyticsStaleTabs.delete('cashflow');
         }
       } else if (tab === 'breakdown') {
-        if (typeof this.api.getHierarchyBreakdown === 'function') {
-          const res = await this.api.getHierarchyBreakdown({
-            asOfDate: targetAsOf,
-            filter: globalFilter,
-            rootType: this.analyticsBreakdownRoot,
-          });
-          if (gen === this.analyticsGen) {
-            this.hierarchyBreakdown = res;
-            this.analyticsStaleTabs.delete('breakdown');
-          }
+        const res = await this.api.getHierarchyBreakdown({
+          asOfDate: targetAsOf,
+          filter: globalFilter,
+          rootType: this.analyticsBreakdownRoot,
+        });
+        if (gen === this.analyticsGen) {
+          this.hierarchyBreakdown = res;
+          this.analyticsStaleTabs.delete('breakdown');
         }
       } else if (tab === 'networth') {
-        if (typeof this.api.getNetWorthAnalytics === 'function') {
-          const effectiveGroupBy: NetWorthGroupBy =
-            !this.ownerMode && this.analyticsNetWorthGroupBy === 'owner'
-              ? 'category'
-              : this.analyticsNetWorthGroupBy;
-          const res = await this.api.getNetWorthAnalytics({
-            asOfDate: targetAsOf,
-            filter: globalFilter,
-            rangeMonths: this.analyticsNetWorthMonths,
-            groupBy: effectiveGroupBy,
-          });
-          if (gen === this.analyticsGen) {
-            this.netWorthAnalytics = res;
-            this.analyticsStaleTabs.delete('networth');
-          }
+        const effectiveGroupBy: NetWorthGroupBy =
+          !this.ownerMode && this.analyticsNetWorthGroupBy === 'owner'
+            ? 'category'
+            : this.analyticsNetWorthGroupBy;
+        const res = await this.api.getNetWorthAnalytics({
+          asOfDate: targetAsOf,
+          filter: globalFilter,
+          rangeMonths: this.analyticsNetWorthMonths,
+          groupBy: effectiveGroupBy,
+        });
+        if (gen === this.analyticsGen) {
+          this.netWorthAnalytics = res;
+          this.analyticsStaleTabs.delete('networth');
         }
-      } else if (typeof this.api.getActivityAnalytics === 'function') {
+      } else {
         this.clampAnalyticsActivityYear();
         const defaultYear = Number(targetAsOf.slice(0, 4));
         const res = await this.api.getActivityAnalytics({
@@ -2081,10 +2073,6 @@ export class LedgerStore extends LedgerState {
    * consistent `snapshotVersion` before publishing.
    */
   async refreshArchiveState(preserveWindow = true): Promise<boolean> {
-    if (typeof this.api.getRegisterArchiveIndex !== 'function') {
-      this.archiveIndexStale = false;
-      return false;
-    }
     const idxGen = ++this.archiveIndexGen;
     const monthGen = ++this.archiveMonthGen;
     this.archiveMonthInflight.clear();
@@ -3065,7 +3053,7 @@ export class LedgerStore extends LedgerState {
     this.shortcutsHelpOpen = false;
     this.gitBackupError = null;
     this.gitBackupModalOpen = true;
-    if (!this.gitBackupBusy && typeof this.api.getGitBackupStatus === 'function') {
+    if (!this.gitBackupBusy) {
       void this.refreshGitBackupStatus();
     }
   }
@@ -3297,8 +3285,6 @@ export class LedgerStore extends LedgerState {
 
   get canSwitchWorkspace(): boolean {
     return (
-      this.api.mode === 'native' &&
-      !!this.api.switchWorkspace &&
       !this.loading &&
       !this.switchingWorkspace &&
       !this.busy &&
@@ -3310,7 +3296,7 @@ export class LedgerStore extends LedgerState {
   }
 
   async switchWorkspace(): Promise<void> {
-    if (!this.canSwitchWorkspace || !this.api.switchWorkspace) return;
+    if (!this.canSwitchWorkspace) return;
     this.switchingWorkspace = true;
     try {
       if (!(await this.api.switchWorkspace())) return;
@@ -3380,9 +3366,7 @@ export class LedgerStore extends LedgerState {
       }
       this.applyMutationSummary(summary, effectiveHealthGen);
       await this.refreshAll(errGen, summary.snapshotVersion);
-      if (typeof this.api.getGitBackupStatus === 'function') {
-        void this.refreshGitBackupStatus();
-      }
+      void this.refreshGitBackupStatus();
       this.pushToast('info', t('Workspace reloaded'));
     } catch (err) {
       this.setRefreshErrorGuarded(errGen, t('Reload failed: {0}', this.errMsg(err)));
@@ -3484,7 +3468,6 @@ export class LedgerStore extends LedgerState {
   }
 
   private async loadInitialGitBackupStatus(): Promise<void> {
-    if (typeof this.api.getGitBackupStatus !== 'function') return;
     const gen = ++this.gitBackupGen;
     try {
       const status = await this.api.getGitBackupStatus();
@@ -3499,7 +3482,6 @@ export class LedgerStore extends LedgerState {
   }
 
   async refreshGitBackupStatus(): Promise<GitBackupStatusDto | null> {
-    if (typeof this.api.getGitBackupStatus !== 'function') return null;
     const gen = ++this.gitBackupGen;
     try {
       const status = await this.api.getGitBackupStatus();
@@ -3716,7 +3698,6 @@ export class LedgerStore extends LedgerState {
   }
 
   async refreshBudgetOverview(): Promise<void> {
-    if (typeof this.api.getBudgetOverview !== 'function') return;
     const gen = ++this.budgetGen;
     const targetAsOf = this.budgetAsOfDate;
     this.budgetLoading = true;
@@ -3804,9 +3785,6 @@ export class LedgerStore extends LedgerState {
   }
 
   getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]> {
-    if (typeof this.api.getBudgetAllocations !== 'function') {
-      return Promise.resolve([]);
-    }
     return this.api.getBudgetAllocations(filter);
   }
 

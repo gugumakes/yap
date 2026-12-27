@@ -56,7 +56,7 @@ export function t<S extends Message>(message: S, ...args: ArgumentsFor<S>): stri
   return template.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)]));
 }
 
-// For synthetic labels supplied by the desktop and demo backends only.
+// For synthetic labels supplied by the ledger only.
 export function systemLabel(label: string): string {
   const catalog = catalogs[currentLocale()];
   return Object.hasOwn(catalog, label) ? (catalog[label as Message] ?? label) : label;

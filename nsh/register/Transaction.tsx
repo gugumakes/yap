@@ -312,8 +312,12 @@ export function Transaction(props: { modal: TransactionModal }) {
         formError.set,
       );
       if (!saved || !ownsModal()) return;
-      if (ledger.isBookshelfActive && ledger.openArchiveMonth !== payload.date.slice(0, 7)) {
-        ledger.setDraftSync(payload.date, payload.id, seed.seq);
+      const month = payload.date.slice(0, 7);
+      if (ledger.needsOpenArchiveMonth && ledger.openArchiveMonth !== month) {
+        // A new month may not be in the index yet. The book loader reconciles
+        // its rows and index against the committed snapshot.
+        await ledger.openArchiveMonthBook(month);
+        if (!ownsModal()) return;
       }
       ledger.markJustPasted(payload.date, payload.memo, payload.id ?? ledger.lastSavedEntityId, {
         mutationKind: payload.id !== null ? 'update' : 'create',

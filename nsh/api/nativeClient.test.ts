@@ -171,14 +171,15 @@ test('native commands use the Rust dispatch paths and camelCase argument keys', 
 });
 
 test('startup consumes the restore warning once and rejects native failures', async () => {
-  let warning: string | null = 'Previous folder is unavailable';
+  let warning: string | null =
+    'Could not reopen the last workspace: folder unavailable\nOpened /tmp/data/workspace instead.';
   const alerts: string[] = [];
   const bridge = createMockNativeBridge();
   const api = createNativeLedgerClient(
     {
       ...bridge,
       init(dataDir, configDir) {
-        expect([dataDir, configDir]).toEqual(['/tmp/data', null]);
+        expect([dataDir, configDir]).toEqual(['/tmp/data', '/tmp/data']);
       },
       takeRestoreWarning() {
         const result = warning;
@@ -202,7 +203,9 @@ test('startup consumes the restore warning once and rejects native failures', as
   );
   await api.getWorkspaceSummary();
   await api.getWorkspaceSummary();
-  expect(alerts).toEqual(['Previous folder is unavailable']);
+  expect(alerts).toEqual([
+    'Could not reopen the last workspace: folder unavailable\nOpened /tmp/data/workspace instead.',
+  ]);
   await expect(api.getOverview()).rejects.toThrow('read failed');
   await expect(api.syncLatestFxRates()).rejects.toThrow('sync failed');
 });

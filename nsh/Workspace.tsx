@@ -16,7 +16,7 @@ function launch(action: () => void) {
 
 export function WorkspaceTools() {
   return (
-    <If when={ledger.api.mode === 'native'}>
+    <>
       <Button
         icon="folder"
         label={t('Open folder')}
@@ -27,7 +27,7 @@ export function WorkspaceTools() {
         label={t('Open terminal')}
         onPress={() => ledger.openWorkspaceInTerminal()}
       />
-    </If>
+    </>
   );
 }
 
@@ -44,20 +44,13 @@ function Settings() {
           <Text class="text-xs text-muted select-text">{ledger.summary?.workspacePath}</Text>
         </View>
       </View>
-      <If when={ledger.api.mode === 'demo'}>
-        <Text class="text-sm text-muted">
-          {t('This demo keeps changes in memory until you reload.')}
-        </Text>
-      </If>
       <View class="flex-row flex-wrap items-center gap-2">
-        <If when={ledger.api.mode === 'native' && !!ledger.api.switchWorkspace}>
-          <Button
-            icon="arrow-left-right"
-            label={t('Switch workspace')}
-            disabled={!ledger.canSwitchWorkspace}
-            onPress={() => launch(() => ledger.switchWorkspace())}
-          />
-        </If>
+        <Button
+          icon="arrow-left-right"
+          label={t('Switch workspace')}
+          disabled={!ledger.canSwitchWorkspace}
+          onPress={() => launch(() => ledger.switchWorkspace())}
+        />
         <Button
           icon="refresh"
           disabled={ledger.busy}

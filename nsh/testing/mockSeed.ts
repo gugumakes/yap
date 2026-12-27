@@ -1,4 +1,4 @@
-import type { StoredBudgetAllocation, StoredBudgetEnvelope } from '../lib/ledger/budget';
+import type { StoredBudgetAllocation, StoredBudgetEnvelope } from './mockBudget';
 import type {
   AccountDto,
   EntityId,

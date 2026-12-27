@@ -84,11 +84,6 @@ function WorkspaceButton() {
       <Text class="text-ink font-bold text-[15px] shrink truncate">
         {ledger.switchingWorkspace ? t('Switching workspace…') : workspaceName()}
       </Text>
-      <If when={ledger.api.mode === 'demo' && contentWidth() >= 450}>
-        <View class="border border-dashed border-strong bg-subtle px-[3px] rounded-[2px]">
-          <Text class="text-muted text-[12px] font-bold">{t('Demo').toUpperCase()}</Text>
-        </View>
-      </If>
       <Icon name="chevron-down" size={12} color={colors().muted} />
     </Pressable>
   );

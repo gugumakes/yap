@@ -1,3 +1,5 @@
+import process from 'process';
+import { LedgerBridge } from 'yap-native';
 import { AlertDialog } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
 import type { AppEvent, NativeBridgeModule } from './bridge';
@@ -60,7 +62,7 @@ import type {
   WorkspaceSummaryDto,
 } from './types';
 
-type CommandMethod = Exclude<keyof LedgerApi, 'mode' | 'subscribeEvents'>;
+type CommandMethod = Exclude<keyof LedgerApi, 'subscribeEvents'>;
 
 export const NATIVE_COMMANDS = {
   getWorkspaceSummary: 'get_workspace_summary',
@@ -142,16 +144,19 @@ async function showAlert(title: string, description: string) {
 }
 
 export function createNativeLedgerClient(
-  bridge: NativeBridgeModule,
+  bridge?: NativeBridgeModule,
   options: NativeClientOptions = {},
 ) {
-  bridge.init(options.dataDir ?? null, null);
-  return new NativeLedgerClient(bridge, options);
+  const native = bridge ?? LedgerBridge;
+  // An explicitly supplied bridge may already own a workspace opened with openAt.
+  if (!bridge || options.dataDir !== undefined) {
+    const dataDir = options.dataDir === undefined ? (process.dataDir ?? null) : options.dataDir;
+    native.init(dataDir, dataDir);
+  }
+  return new NativeLedgerClient(native, options);
 }
 
 class NativeLedgerClient implements LedgerApi {
-  readonly mode = 'native' as const;
-
   constructor(
     private readonly bridge: NativeBridgeModule,
     private readonly options: NativeClientOptions,
@@ -162,15 +167,16 @@ class NativeLedgerClient implements LedgerApi {
     args: Record<string, unknown> = {},
   ): Promise<T> {
     const json = JSON.stringify(args);
+    // NSH test modules can deliver even synchronous exports over a promise.
     const result = asyncCommands.has(cmd)
-      ? await this.bridge.callAsync(cmd, json)
+      ? this.bridge.callAsync(cmd, json)
       : this.bridge.callSync(cmd, json);
-    return JSON.parse(result) as T;
+    return JSON.parse(await result) as T;
   }
 
   async getWorkspaceSummary(): Promise<WorkspaceSummaryDto> {
     const warning = this.bridge.takeRestoreWarning();
-    if (warning)
+    if (warning !== null)
       await (this.options.showAlert ?? showAlert)(t('Workspace restore warning'), warning);
     return this.invokeCmd(NATIVE_COMMANDS.getWorkspaceSummary, { locale: currentLocale() });
   }

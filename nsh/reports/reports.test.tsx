@@ -1,9 +1,11 @@
 import { expect, open, test } from 'nsh/test';
+import { mockLedgerModule } from '../testing/mockBridge';
 import type { NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
 import { calendar, change, netWorthRows, ticks } from './model';
 
 async function report(page: 'analytics' | 'accounts', width = 1360, language = 'en-US') {
-  const app = await open('../testing/App.tsx', {
+  const app = await open('../App.tsx', {
+    modules: { 'yap-native': mockLedgerModule() },
     width,
     height: 920,
     platform: 'linux',

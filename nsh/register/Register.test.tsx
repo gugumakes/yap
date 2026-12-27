@@ -1,9 +1,11 @@
 import { expect, open, test, type App } from 'nsh/test';
+import { mockLedgerModule } from '../testing/mockBridge';
 
 // A fresh demo ledger per test. Keep the clock after all the seeded entries
 // so that the cutoff, statement dates and newest-first book are deterministic.
 async function register(width = 1360, today = '2026-12-26') {
-  const app = await open('../testing/App.tsx', {
+  const app = await open('../App.tsx', {
+    modules: { 'yap-native': mockLedgerModule() },
     width,
     height: 860,
     platform: 'linux',
