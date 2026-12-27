@@ -7,6 +7,7 @@
 mod reads;
 mod register;
 mod runtime;
+mod transactions;
 mod workspace;
 
 use std::{
@@ -54,6 +55,8 @@ fn native(registry: &mut Registry) {
     registry.module::<reads::Analytics>();
     registry.module::<reads::Budgets>();
     registry.module::<workspace::Workspace>();
+    registry.module::<transactions::Transactions>();
+    registry.module::<transactions::History>();
 }
 
 /// Dedicated multi-threaded Tokio runtime for async ledger commands (FX HTTP
@@ -117,19 +120,19 @@ enum InitKey {
     },
 }
 
-struct BridgeInstance {
+pub(crate) struct BridgeInstance {
     key: InitKey,
-    host: Arc<WorkspaceHost>,
+    pub(crate) host: Arc<WorkspaceHost>,
     host_generation: Arc<AtomicU64>,
 }
 
-enum BridgeState {
+pub(crate) enum BridgeState {
     Uninitialized,
     Active(BridgeInstance),
     Failed(String),
 }
 
-static BRIDGE: LazyLock<RwLock<BridgeState>> =
+pub(crate) static BRIDGE: LazyLock<RwLock<BridgeState>> =
     LazyLock::new(|| RwLock::new(BridgeState::Uninitialized));
 
 static NEXT_SUBSCRIPTION_ID: AtomicU32 = AtomicU32::new(1);
@@ -398,7 +401,7 @@ fn canonical_or_raw(path: &Path) -> PathBuf {
 
 /// Checks whether a path string is non-blank while preserving legitimate
 /// leading/trailing whitespace in directory or file names (e.g. `"book "`).
-fn non_empty_path(value: Option<String>) -> Option<PathBuf> {
+pub(crate) fn non_empty_path(value: Option<String>) -> Option<PathBuf> {
     value.and_then(|s| {
         if s.trim().is_empty() {
             None
@@ -473,7 +476,7 @@ fn resolve_dirs(
 /// Retire any active host: advance the global event generation, drain and
 /// silence the old host's event stream, and drop the old `WorkspaceHost` so
 /// its file lock and watcher are released before opening a replacement.
-fn retire_state(guard: &mut BridgeState) -> u64 {
+pub(crate) fn retire_state(guard: &mut BridgeState) -> u64 {
     let next_gen = next_host_generation();
     let previous = std::mem::replace(guard, BridgeState::Uninitialized);
     if let BridgeState::Active(old) = previous {
@@ -484,7 +487,7 @@ fn retire_state(guard: &mut BridgeState) -> u64 {
     next_gen
 }
 
-fn init_with_dirs(
+pub(crate) fn init_with_dirs(
     data_dir: Option<String>,
     config_dir: Option<String>,
     sys_data_dir: Option<PathBuf>,
@@ -546,7 +549,7 @@ fn init_with_dirs(
 }
 
 #[cfg(test)]
-fn init_with_explicit_override(
+pub(crate) fn init_with_explicit_override(
     data_dir: PathBuf,
     config_dir: Option<PathBuf>,
     workspace_override: Option<PathBuf>,
@@ -603,7 +606,7 @@ fn init_with_explicit_override(
     }
 }
 
-fn open_at_impl(
+pub(crate) fn open_at_impl(
     root: PathBuf,
     default_currency: String,
     preference_path: PathBuf,
@@ -813,7 +816,7 @@ fn start_call_async(
     }))
 }
 
-fn format_restore_warning(warning: RestoreWarning) -> String {
+pub(crate) fn format_restore_warning(warning: RestoreWarning) -> String {
     format!(
         "Could not reopen the last workspace: {}\nOpened {} instead.",
         warning.reason, warning.fallback_root

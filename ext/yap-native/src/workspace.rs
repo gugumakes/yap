@@ -27,7 +27,11 @@ use nsh_core::{
     prelude::{CallCx, Callback, JsObject, JsValue, Later, PropEnum, System, module},
 };
 
-use crate::{VmSubscribers, ensure_host, register::SafeU64, runtime::ReadCoalescer};
+use crate::{
+    BRIDGE, BridgeState, VmSubscribers, WorkspaceSwitchOutcome, ensure_host,
+    format_restore_warning, init_with_dirs, non_empty_path, open_at_impl, register::SafeU64,
+    retire_state, runtime::ReadCoalescer, start_switch_workspace_outcome,
+};
 
 // ---------------------------------------------------------------------------
 // Workspace Health & Summary DTOs
@@ -577,6 +581,81 @@ pub struct Workspace;
 
 #[module]
 impl Workspace {
+    /// Initialize (or re-target) the in-process ledger workspace host.
+    pub fn init(
+        data_dir: Option<String>,
+        config_dir: Option<String>,
+        sys: System,
+    ) -> Result<(), String> {
+        init_with_dirs(data_dir, config_dir, sys.data_dir)?;
+        Ok(())
+    }
+
+    /// Open a workspace directly at `root`, bypassing environment overrides.
+    pub fn open_at(
+        root: String,
+        default_currency: Option<String>,
+        preference_path: Option<String>,
+    ) -> Result<(), String> {
+        let root_path = std::path::PathBuf::from(&root);
+        let currency = default_currency
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "CNY".to_owned());
+        let pref = non_empty_path(preference_path)
+            .unwrap_or_else(|| root_path.join(".last-workspace.json"));
+        open_at_impl(root_path, currency, pref)?;
+        Ok(())
+    }
+
+    /// Close the active workspace host and release its file lock and watcher.
+    pub fn reset() {
+        let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
+        retire_state(&mut guard);
+    }
+
+    /// Consume the one-shot startup restore warning, or `null` when none occurred.
+    pub fn take_restore_warning() -> Option<String> {
+        let host = {
+            let guard = BRIDGE.read().unwrap_or_else(|e| e.into_inner());
+            match &*guard {
+                BridgeState::Active(inst) => std::sync::Arc::clone(&inst.host),
+                BridgeState::Uninitialized | BridgeState::Failed(_) => return None,
+            }
+        };
+        host.take_restore_warning().map(format_restore_warning)
+    }
+
+    /// Reload workspace files from disk and return the refreshed summary.
+    pub fn reload(sys: System) -> Result<WorkspaceSummary, String> {
+        let host = ensure_host(sys.data_dir)?;
+        WorkspaceSummary::try_from(host.reload_workspace()?)
+    }
+
+    /// Switch the active workspace to `path` on a blocking worker thread,
+    /// returning `"switched"`, `"same_root"`, or `"cancelled"` (when `path` is
+    /// `null`/`undefined`).
+    pub fn switch_outcome(
+        path: Option<String>,
+        sys: System,
+    ) -> Result<Later<WorkspaceSwitchOutcome>, String> {
+        Ok(Later::new(start_switch_workspace_outcome(
+            path,
+            sys.data_dir,
+        )?))
+    }
+
+    /// Open the active workspace directory in the system terminal.
+    pub fn open_in_terminal(sys: System) -> Result<(), String> {
+        let host = ensure_host(sys.data_dir)?;
+        host.open_workspace_in_terminal()
+    }
+
+    /// Reveal the active workspace directory in the system file manager.
+    pub fn open_in_folder(sys: System) -> Result<(), String> {
+        let host = ensure_host(sys.data_dir)?;
+        host.open_workspace_in_folder()
+    }
+
     /// Read the authoritative workspace summary (available even when invalid / without LKG).
     pub fn get_summary(sys: System) -> Result<WorkspaceSummary, String> {
         let host = ensure_host(sys.data_dir)?;
