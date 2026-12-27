@@ -418,6 +418,7 @@ impl BalanceAssertionInput {
 #[prop(exact)]
 pub struct DeleteBalanceAssertionRequestInput {
     pub id: SafeU64,
+    pub expected_version: Option<SafeU64>,
 }
 
 /// Posting text row for `Transactions.autoBalancePostings` draft balancing.
@@ -679,24 +680,29 @@ impl Transactions {
         MutationResult::try_from(result)
     }
 
-    /// Create an end-of-day balance assertion.
+    /// Create an end-of-day balance assertion, optionally guarded by `expectedVersion`.
     pub fn create_balance_assertion(
         input: BalanceAssertionInput,
+        expected_version: Option<SafeU64>,
         sys: System,
     ) -> Result<MutationResult, String> {
         let host = ensure_host(sys.data_dir)?;
         let raw = input.into_raw()?;
-        let result = host.create_balance_assertion(raw)?;
+        let result =
+            host.create_balance_assertion_checked(raw, expected_version.map(|SafeU64(v)| v))?;
         MutationResult::try_from(result)
     }
 
-    /// Delete a balance assertion by ID.
+    /// Delete a balance assertion by ID, optionally guarded by `expectedVersion`.
     pub fn delete_balance_assertion(
         request: DeleteBalanceAssertionRequestInput,
         sys: System,
     ) -> Result<MutationResult, String> {
         let host = ensure_host(sys.data_dir)?;
-        let result = host.delete_balance_assertion(request.id.0)?;
+        let result = host.delete_balance_assertion_checked(
+            request.id.0,
+            request.expected_version.map(|SafeU64(v)| v),
+        )?;
         MutationResult::try_from(result)
     }
 
@@ -925,7 +931,29 @@ mod tests {
         assert!(redone.applied);
         assert_eq!(redone.summary.tx_count, 6);
 
-        // 6. Balance assertion create + delete.
+        // 6. Balance assertion create + delete (unchecked + stale/checked expectedVersion).
+        let v_before_ba = redone.summary.snapshot_version.0;
+        let stale_ba_err = Transactions::create_balance_assertion(
+            from_json(&json!({
+                "date": "2026-05-20",
+                "account": "Assets:Cash",
+                "amount": "0",
+                "currency": "CNY"
+            }))
+            .unwrap(),
+            Some(SafeU64(v_before_ba.saturating_sub(1))),
+            System::default(),
+        )
+        .unwrap_err();
+        assert!(stale_ba_err.contains("STALE_SNAPSHOT"));
+        assert_eq!(
+            Workspace::get_summary(System::default())
+                .unwrap()
+                .snapshot_version
+                .0,
+            v_before_ba
+        );
+
         let ba = Transactions::create_balance_assertion(
             from_json(&json!({
                 "date": "2026-05-20",
@@ -934,16 +962,54 @@ mod tests {
                 "currency": "CNY"
             }))
             .unwrap(),
+            Some(SafeU64(v_before_ba)),
             System::default(),
         )
         .unwrap();
         let ba_id = ba.entity_id.expect("assertion id").0;
+        let v_with_ba = ba.snapshot_version.0;
+        assert!(v_with_ba > v_before_ba);
+
+        let stale_ba_del_err = Transactions::delete_balance_assertion(
+            from_json(&json!({ "id": ba_id, "expectedVersion": v_before_ba })).unwrap(),
+            System::default(),
+        )
+        .unwrap_err();
+        assert!(stale_ba_del_err.contains("STALE_SNAPSHOT"));
+        assert_eq!(
+            Workspace::get_summary(System::default())
+                .unwrap()
+                .balance_assertion_count,
+            ba.summary.balance_assertion_count
+        );
+
         let ba_del = Transactions::delete_balance_assertion(
-            from_json(&json!({ "id": ba_id })).unwrap(),
+            from_json(&json!({ "id": ba_id, "expectedVersion": v_with_ba })).unwrap(),
             System::default(),
         )
         .unwrap();
         let v_after_ba = ba_del.snapshot_version.0;
+        assert!(v_after_ba > v_with_ba);
+
+        // Omitting expectedVersion remains backward-compatible.
+        let ba_compat = Transactions::create_balance_assertion(
+            from_json(&json!({
+                "date": "2026-05-20",
+                "account": "Assets:Cash",
+                "amount": "0",
+                "currency": "CNY"
+            }))
+            .unwrap(),
+            None,
+            System::default(),
+        )
+        .unwrap();
+        let ba_compat_del = Transactions::delete_balance_assertion(
+            from_json(&json!({ "id": ba_compat.entity_id.expect("assertion id").0 })).unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        let v_after_ba = ba_compat_del.snapshot_version.0;
 
         // 7. Delete transaction.
         let deleted = Transactions::delete(

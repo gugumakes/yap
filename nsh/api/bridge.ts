@@ -196,6 +196,7 @@ export type {
   VersionedFxHistory,
   VersionedHierarchyBreakdown,
   VersionedNetWorthAnalytics,
+  VersionedProjectClosePreview,
   WorkspaceAppEvent,
   WorkspaceDiagnostic,
   WorkspaceDiagnosticCode,

@@ -1468,6 +1468,14 @@ pub struct CloseProjectRequestInput {
 pub struct DeleteProjectBudgetCapRequestInput {
     pub project: String,
     pub currency: String,
+    pub expected_version: Option<SafeU64>,
+}
+
+/// Snapshot-versioned close-project preview response returned by `Projects.readPreviewClose`.
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct VersionedProjectClosePreview {
+    pub snapshot_version: SafeU64,
+    pub data: Vec<BudgetEnvelopeEvaluation>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1710,15 +1718,23 @@ pub struct Projects;
 
 #[module]
 impl Projects {
-    /// Create or update project metadata.
-    pub fn upsert(input: ProjectInput, sys: System) -> Result<MutationResult, String> {
+    /// Create or update project metadata, optionally guarded by `expectedVersion`.
+    pub fn upsert(
+        input: ProjectInput,
+        expected_version: Option<SafeU64>,
+        sys: System,
+    ) -> Result<MutationResult, String> {
         let host = ensure_host(sys.data_dir)?;
-        MutationResult::try_from(host.upsert_project(input.into_raw()?)?)
+        MutationResult::try_from(
+            host.upsert_project_checked(input.into_raw()?, expected_version.map(|SafeU64(v)| v))?,
+        )
     }
 
-    /// Create or update a project alongside its currency budget caps atomically.
+    /// Create or update a project alongside its currency budget caps atomically,
+    /// optionally guarded by `expectedVersion`.
     pub fn upsert_with_caps(
         input: UpsertProjectWithCapsInput,
+        expected_version: Option<SafeU64>,
         sys: System,
     ) -> Result<MutationResult, String> {
         let host = ensure_host(sys.data_dir)?;
@@ -1730,7 +1746,9 @@ impl Projects {
                 .map(ProjectBudgetCapInput::into_raw)
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        MutationResult::try_from(host.upsert_project_with_caps(dto)?)
+        MutationResult::try_from(
+            host.upsert_project_with_caps_checked(dto, expected_version.map(|SafeU64(v)| v))?,
+        )
     }
 
     /// Preview envelope balances that would be swept when closing a project.
@@ -1750,6 +1768,32 @@ impl Projects {
             .collect()
     }
 
+    /// Preview envelope balances that would be swept when closing a project,
+    /// bound to the exact snapshot version read.
+    pub fn read_preview_close(
+        input: PreviewCloseProjectInput,
+        sys: System,
+    ) -> Result<VersionedProjectClosePreview, String> {
+        let host = ensure_host(sys.data_dir)?;
+        let dto = PreviewCloseProjectInputDto {
+            name: input.name,
+            close_date: input.close_date,
+            end_date: input.end_date,
+        };
+        let read = host
+            .read_preview_close_project(dto)
+            .map_err(|e| e.to_string())?;
+        let data = read
+            .data
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(VersionedProjectClosePreview {
+            snapshot_version: SafeU64::new(read.snapshot_version, "snapshotVersion")?,
+            data,
+        })
+    }
+
     /// Close or archive a project (optionally sweeping remaining envelope balances).
     pub fn close(request: CloseProjectRequestInput, sys: System) -> Result<MutationResult, String> {
         let host = ensure_host(sys.data_dir)?;
@@ -1767,24 +1811,30 @@ impl Projects {
         MutationResult::try_from(host.close_project(request.expected_version.0, dto)?)
     }
 
-    /// Create or update a single project currency budget cap.
+    /// Create or update a single project currency budget cap, optionally guarded by `expectedVersion`.
     pub fn upsert_budget_cap(
         input: ProjectBudgetCapInput,
+        expected_version: Option<SafeU64>,
         sys: System,
     ) -> Result<MutationResult, String> {
         let host = ensure_host(sys.data_dir)?;
-        MutationResult::try_from(host.upsert_project_budget_cap(input.into_raw()?)?)
+        MutationResult::try_from(host.upsert_project_budget_cap_checked(
+            input.into_raw()?,
+            expected_version.map(|SafeU64(v)| v),
+        )?)
     }
 
-    /// Delete a project currency budget cap.
+    /// Delete a project currency budget cap, optionally guarded by `expectedVersion`.
     pub fn delete_budget_cap(
         request: DeleteProjectBudgetCapRequestInput,
         sys: System,
     ) -> Result<MutationResult, String> {
         let host = ensure_host(sys.data_dir)?;
-        MutationResult::try_from(
-            host.delete_project_budget_cap(request.project, request.currency)?,
-        )
+        MutationResult::try_from(host.delete_project_budget_cap_checked(
+            request.project,
+            request.currency,
+            request.expected_version.map(|SafeU64(v)| v),
+        )?)
     }
 }
 
@@ -2127,7 +2177,7 @@ mod tests {
         .unwrap();
         let v8 = r_del_env.snapshot_version.0;
 
-        // 4. Projects CRUD, caps, previewClose, and close.
+        // 4. Projects CRUD, caps, previewClose, readPreviewClose, and close.
         let r_proj = Projects::upsert(
             from_json(&json!({
                 "name": "Renovation",
@@ -2136,6 +2186,7 @@ mod tests {
                 "description": "Kitchen refresh"
             }))
             .unwrap(),
+            None,
             System::default(),
         )
         .unwrap();
@@ -2148,6 +2199,7 @@ mod tests {
                 "target": "5000.00"
             }))
             .unwrap(),
+            None,
             System::default(),
         )
         .unwrap();
@@ -2169,6 +2221,7 @@ mod tests {
                 "caps": [{ "project": "Renovation", "currency": "CNY", "target": "6000.00" }]
             }))
             .unwrap(),
+            None,
             System::default(),
         )
         .unwrap();
@@ -2185,6 +2238,18 @@ mod tests {
         .unwrap();
         assert!(close_preview.is_empty());
 
+        let versioned_preview = Projects::read_preview_close(
+            from_json(&json!({
+                "name": "Renovation",
+                "closeDate": "2026-05-20",
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        assert_eq!(versioned_preview.snapshot_version.0, v_before_close);
+        assert!(versioned_preview.data.is_empty());
+
         let r_closed = Projects::close(
             from_json(&json!({
                 "expectedVersion": v_before_close,
@@ -2200,6 +2265,237 @@ mod tests {
         )
         .unwrap();
         assert!(r_closed.snapshot_version.0 > v_before_close);
+
+        Workspace::reset();
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn t11_projects_checked_writes_reject_stale_version_and_read_preview_close_binds_snapshot() {
+        let _guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let (first, _) = baseline_roots(&tmp);
+        let pref = tmp.path().join("prefs.json");
+        Workspace::open_at(
+            first.display().to_string(),
+            Some("CNY".into()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+
+        let v0 = Workspace::get_snapshot_version(System::default())
+            .unwrap()
+            .0;
+
+        // 1. Stale expectedVersion rejected on Projects.upsert without mutating workspace.
+        let stale_upsert = Projects::upsert(
+            from_json(&json!({
+                "name": "SummerTrip",
+                "status": "active",
+                "startDate": "2026-05-01",
+                "description": "Stale"
+            }))
+            .unwrap(),
+            Some(SafeU64(v0.saturating_sub(1))),
+            System::default(),
+        )
+        .unwrap_err();
+        assert!(stale_upsert.contains("STALE_SNAPSHOT"));
+        assert_eq!(
+            Workspace::get_snapshot_version(System::default())
+                .unwrap()
+                .0,
+            v0
+        );
+
+        let r_proj = Projects::upsert(
+            from_json(&json!({
+                "name": "SummerTrip",
+                "status": "active",
+                "startDate": "2026-05-01",
+                "description": "Original"
+            }))
+            .unwrap(),
+            Some(SafeU64(v0)),
+            System::default(),
+        )
+        .unwrap();
+        let v1 = r_proj.snapshot_version.0;
+        assert!(v1 > v0);
+
+        // 2. Stale expectedVersion rejected on Projects.upsertBudgetCap; current version succeeds.
+        let stale_cap = Projects::upsert_budget_cap(
+            from_json(&json!({
+                "project": "SummerTrip",
+                "currency": "CNY",
+                "target": "999.00"
+            }))
+            .unwrap(),
+            Some(SafeU64(v0)),
+            System::default(),
+        )
+        .unwrap_err();
+        assert!(stale_cap.contains("STALE_SNAPSHOT"));
+        assert_eq!(
+            Workspace::get_snapshot_version(System::default())
+                .unwrap()
+                .0,
+            v1
+        );
+
+        let r_cap = Projects::upsert_budget_cap(
+            from_json(&json!({
+                "project": "SummerTrip",
+                "currency": "CNY",
+                "target": "1200.00"
+            }))
+            .unwrap(),
+            Some(SafeU64(v1)),
+            System::default(),
+        )
+        .unwrap();
+        let v2 = r_cap.snapshot_version.0;
+        assert!(v2 > v1);
+
+        // 3. Stale expectedVersion rejected on Projects.upsertWithCaps; caps remain untouched.
+        let stale_with_caps = Projects::upsert_with_caps(
+            from_json(&json!({
+                "project": {
+                    "name": "SummerTrip",
+                    "status": "active",
+                    "startDate": "2026-05-01",
+                    "description": "Should not overwrite"
+                },
+                "caps": [{ "project": "SummerTrip", "currency": "CNY", "target": "1.00" }]
+            }))
+            .unwrap(),
+            Some(SafeU64(v1)),
+            System::default(),
+        )
+        .unwrap_err();
+        assert!(stale_with_caps.contains("STALE_SNAPSHOT"));
+        let overview_after_stale = Budgets::read_overview(
+            Some(from_json(&json!({ "asOfDate": "2026-05-20" })).unwrap()),
+            System::default(),
+        )
+        .unwrap();
+        let trip_summary = overview_after_stale
+            .projects
+            .iter()
+            .find(|p| p.name == "SummerTrip")
+            .expect("SummerTrip project summary");
+        assert_eq!(
+            trip_summary.currencies[0].cap_target.as_deref(),
+            Some("1200.00")
+        );
+
+        let r_with_caps = Projects::upsert_with_caps(
+            from_json(&json!({
+                "project": {
+                    "name": "SummerTrip",
+                    "status": "active",
+                    "startDate": "2026-05-01",
+                    "description": "Updated"
+                },
+                "caps": [{ "project": "SummerTrip", "currency": "CNY", "target": "1500.00" }]
+            }))
+            .unwrap(),
+            Some(SafeU64(v2)),
+            System::default(),
+        )
+        .unwrap();
+        let v3 = r_with_caps.snapshot_version.0;
+        assert!(v3 > v2);
+
+        // 4. Stale expectedVersion rejected on Projects.deleteBudgetCap; cap stays intact.
+        let stale_del_cap = Projects::delete_budget_cap(
+            from_json(&json!({
+                "project": "SummerTrip",
+                "currency": "CNY",
+                "expectedVersion": v2
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap_err();
+        assert!(stale_del_cap.contains("STALE_SNAPSHOT"));
+        assert_eq!(
+            Workspace::get_snapshot_version(System::default())
+                .unwrap()
+                .0,
+            v3
+        );
+
+        let r_del_cap = Projects::delete_budget_cap(
+            from_json(&json!({
+                "project": "SummerTrip",
+                "currency": "CNY",
+                "expectedVersion": v3
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        let v4 = r_del_cap.snapshot_version.0;
+        assert!(v4 > v3);
+
+        // 5. Add a funded project envelope and verify Projects.readPreviewClose returns
+        //    both the matching snapshotVersion and the non-empty envelope evaluation.
+        let r_env = Budgets::upsert_envelope(
+            from_json(&json!({
+                "expectedVersion": v4,
+                "input": {
+                    "id": null,
+                    "name": "SummerTrip Flights",
+                    "project": "SummerTrip",
+                    "currency": "CNY",
+                    "categories": ["Expenses:Food"],
+                    "matchAllOutflows": false,
+                    "cadence": { "kind": "total", "start": "2026-05-01", "end": null },
+                    "target": "800.00",
+                    "archived": false
+                }
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        let env_id = r_env.entity_id.expect("project envelope id").0;
+        let v5 = r_env.snapshot_version.0;
+
+        let r_alloc = Budgets::upsert_allocation(
+            from_json(&json!({
+                "expectedVersion": v5,
+                "input": {
+                    "id": null,
+                    "date": "2026-05-15",
+                    "currency": "CNY",
+                    "fromEnvelope": null,
+                    "toEnvelope": env_id,
+                    "amount": "200.00",
+                    "memo": "Flight deposit"
+                }
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        let v6 = r_alloc.snapshot_version.0;
+
+        let versioned = Projects::read_preview_close(
+            from_json(&json!({
+                "name": "SummerTrip",
+                "closeDate": "2026-05-20"
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        assert_eq!(versioned.snapshot_version.0, v6);
+        assert_eq!(versioned.data.len(), 1);
+        assert_eq!(versioned.data[0].name, "SummerTrip Flights");
+        assert_eq!(versioned.data[0].period_assigned, "200.00");
+        assert_eq!(versioned.data[0].sweepable, "200.00");
 
         Workspace::reset();
         LedgerBridge::reset();
