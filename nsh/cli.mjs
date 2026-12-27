@@ -1,5 +1,5 @@
 // The application has no filesystem grants. Give only the headless suite a
-// private filesystem root, so it can edit real journals outside LedgerBridge.
+// private filesystem root, so it can edit test journals outside the native Workspace module.
 import { cp, mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';

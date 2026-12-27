@@ -20,7 +20,6 @@ import type {
   WorkspaceSummary,
   WorkspaceSwitchOutcome,
 } from '../api/bridge';
-import { clientFixture } from './nativeClientFixture';
 import { EMPTY_REGISTER_FILTER } from '../api/types';
 import type {
   OverviewDto,
@@ -923,19 +922,7 @@ export function createMockLedgerApi(
   modules = createMockTypedModules(),
   options: Pick<NativeClientOptions, 'pickFolder' | 'showAlert'> = {},
 ): LedgerStoreApi {
-  const api: LedgerStoreApi = createNativeLedgerClient(undefined, { ...options, modules });
-  // Remove this forwarding layer once the client accepts the checked arguments.
-  api.readPreviewCloseProject = async (input) => modules.Projects.readPreviewClose(input);
-  api.createBalanceAssertion = async (input, v) =>
-    modules.Transactions.createBalanceAssertion(input, v);
-  api.deleteBalanceAssertion = async (id, expectedVersion) =>
-    modules.Transactions.deleteBalanceAssertion({ id, expectedVersion });
-  api.upsertProject = async (input, v) => modules.Projects.upsert(input, v);
-  api.upsertProjectWithCaps = async (input, v) => modules.Projects.upsertWithCaps(input, v);
-  api.upsertProjectBudgetCap = async (input, v) => modules.Projects.upsertBudgetCap(input, v);
-  api.deleteProjectBudgetCap = async (project, currency, expectedVersion) =>
-    modules.Projects.deleteBudgetCap({ project, currency, expectedVersion });
-  return api;
+  return createNativeLedgerClient(undefined, { ...options, modules });
 }
 
 // NSH test VMs cannot pass callbacks across their boundary. In-process tests
@@ -1016,12 +1003,4 @@ export function mockLedgerModule(modules = createMockTypedModules()) {
     'GitBackup.syncNow': GitBackup.syncNow,
     'GitBackup.resolveConflict': GitBackup.resolveConflict,
   };
-}
-
-// Temporary exports consumed only by api/nativeClient.test.ts.
-export function createMockNativeBridge() {
-  return clientFixture(createMockTypedModules());
-}
-export function mockRegisterModule(fixture?: ReturnType<typeof clientFixture>) {
-  return fixture?.Register ?? createMockTypedModules().Register;
 }
