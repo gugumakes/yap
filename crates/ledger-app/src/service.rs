@@ -978,37 +978,40 @@ pub fn remove_transaction(
 
 pub fn add_balance_assertion(
     manager: &WorkspaceManager,
+    input: RawBalanceAssertion,
+) -> Result<MutationResultDto, String> {
+    add_balance_assertion_checked(manager, input, None)
+}
+
+fn add_balance_assertion_checked(
+    manager: &WorkspaceManager,
     mut input: RawBalanceAssertion,
+    expected_version: Option<u64>,
 ) -> Result<MutationResultDto, String> {
     input.id = EntityId::UNASSIGNED;
     let outcome = manager
-        .upsert_balance_assertion(input)
+        .upsert_balance_assertion_checked(input, expected_version)
         .map_err(|e| e.to_string())?;
-    validate_safe_int(outcome.version, "snapshotVersion")?;
-    if let Some(id) = outcome.entity_id {
-        validate_safe_int(id, "entityId")?;
-    }
-    Ok(MutationResultDto {
-        snapshot_version: outcome.version,
-        entity_id: outcome.entity_id,
-        summary: workspace_summary(manager),
-    })
+    mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn remove_balance_assertion(
     manager: &WorkspaceManager,
     id: EntityIdDto,
 ) -> Result<MutationResultDto, String> {
+    remove_balance_assertion_checked(manager, id, None)
+}
+
+fn remove_balance_assertion_checked(
+    manager: &WorkspaceManager,
+    id: EntityIdDto,
+    expected_version: Option<u64>,
+) -> Result<MutationResultDto, String> {
     validate_safe_int(id, "id")?;
     let outcome = manager
-        .delete_balance_assertion(id)
+        .delete_balance_assertion_checked(id, expected_version)
         .map_err(|e| e.to_string())?;
-    validate_safe_int(outcome.version, "snapshotVersion")?;
-    Ok(MutationResultDto {
-        snapshot_version: outcome.version,
-        entity_id: outcome.entity_id,
-        summary: workspace_summary(manager),
-    })
+    mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn undo(manager: &WorkspaceManager) -> Result<UndoRedoResultDto, String> {
@@ -1239,7 +1242,15 @@ pub fn budget_allocations(
 
 pub fn save_project(
     manager: &WorkspaceManager,
+    input: RawProject,
+) -> Result<MutationResultDto, String> {
+    save_project_checked(manager, input, None)
+}
+
+fn save_project_checked(
+    manager: &WorkspaceManager,
     mut input: RawProject,
+    expected_version: Option<u64>,
 ) -> Result<MutationResultDto, String> {
     input.name = input.name.trim().to_owned();
     input.description = input
@@ -1247,13 +1258,23 @@ pub fn save_project(
         .take()
         .map(|d| d.trim().to_owned())
         .filter(|d| !d.is_empty());
-    let outcome = manager.upsert_project(input).map_err(|e| e.to_string())?;
+    let outcome = manager
+        .upsert_project_checked(input, expected_version)
+        .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
 
 pub fn save_project_with_caps(
     manager: &WorkspaceManager,
+    input: UpsertProjectWithCapsInputDto,
+) -> Result<MutationResultDto, String> {
+    save_project_with_caps_checked(manager, input, None)
+}
+
+fn save_project_with_caps_checked(
+    manager: &WorkspaceManager,
     mut input: UpsertProjectWithCapsInputDto,
+    expected_version: Option<u64>,
 ) -> Result<MutationResultDto, String> {
     input.project.name = input.project.name.trim().to_owned();
     input.project.description = input
@@ -1267,7 +1288,7 @@ pub fn save_project_with_caps(
         cap.currency = cap.currency.trim().to_ascii_uppercase();
     }
     let outcome = manager
-        .upsert_project_with_caps(input.project, input.caps)
+        .upsert_project_with_caps_checked(input.project, input.caps, expected_version)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
@@ -1276,6 +1297,13 @@ pub fn close_project_preview(
     manager: &WorkspaceManager,
     input: PreviewCloseProjectInputDto,
 ) -> Result<Vec<BudgetEnvelopeEvaluationDto>, String> {
+    versioned_close_project_preview(manager, input).map(|result| result.data)
+}
+
+fn versioned_close_project_preview(
+    manager: &WorkspaceManager,
+    input: PreviewCloseProjectInputDto,
+) -> Result<VersionedRead<Vec<BudgetEnvelopeEvaluationDto>>, String> {
     let close_date = parse_iso_date(&input.close_date, "closeDate")?;
     let end_date = input
         .end_date
@@ -1284,7 +1312,7 @@ pub fn close_project_preview(
         .filter(|s| !s.is_empty())
         .map(|s| parse_iso_date(s, "endDate"))
         .transpose()?;
-    with_readable_ledger(manager, |_, ledger, _| {
+    with_versioned_ledger(manager, |_, ledger, _| {
         build_close_project_preview(ledger, &input.name, close_date, end_date)
     })
 }
@@ -1379,8 +1407,16 @@ pub fn save_project_budget_cap(
     manager: &WorkspaceManager,
     input: RawProjectBudgetCap,
 ) -> Result<MutationResultDto, String> {
+    save_project_budget_cap_checked(manager, input, None)
+}
+
+fn save_project_budget_cap_checked(
+    manager: &WorkspaceManager,
+    input: RawProjectBudgetCap,
+    expected_version: Option<u64>,
+) -> Result<MutationResultDto, String> {
     let outcome = manager
-        .upsert_project_budget_cap(input)
+        .upsert_project_budget_cap_checked(input, expected_version)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
@@ -1390,8 +1426,17 @@ pub fn remove_project_budget_cap(
     project: &str,
     currency: &str,
 ) -> Result<MutationResultDto, String> {
+    remove_project_budget_cap_checked(manager, project, currency, None)
+}
+
+fn remove_project_budget_cap_checked(
+    manager: &WorkspaceManager,
+    project: &str,
+    currency: &str,
+    expected_version: Option<u64>,
+) -> Result<MutationResultDto, String> {
     let outcome = manager
-        .delete_project_budget_cap(project, currency)
+        .delete_project_budget_cap_checked(project, currency, expected_version)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
 }
@@ -2073,8 +2118,28 @@ impl WorkspaceHost {
         create_balance_assertion_in_state(&*self.current()?, input)
     }
 
+    pub fn create_balance_assertion_checked(
+        &self,
+        input: RawBalanceAssertion,
+        expected_version: Option<u64>,
+    ) -> Result<MutationResultDto, String> {
+        let state = self.current()?;
+        state.git_backup.ensure_writable()?;
+        add_balance_assertion_checked(&state.manager, input, expected_version)
+    }
+
     pub fn delete_balance_assertion(&self, id: EntityIdDto) -> Result<MutationResultDto, String> {
         delete_balance_assertion_in_state(&*self.current()?, id)
+    }
+
+    pub fn delete_balance_assertion_checked(
+        &self,
+        id: EntityIdDto,
+        expected_version: Option<u64>,
+    ) -> Result<MutationResultDto, String> {
+        let state = self.current()?;
+        state.git_backup.ensure_writable()?;
+        remove_balance_assertion_checked(&state.manager, id, expected_version)
     }
 
     pub fn undo_last_action(&self) -> Result<UndoRedoResultDto, String> {
@@ -2252,11 +2317,31 @@ impl WorkspaceHost {
         upsert_project_in_state(&*self.current()?, input)
     }
 
+    pub fn upsert_project_checked(
+        &self,
+        input: RawProject,
+        expected_version: Option<u64>,
+    ) -> Result<MutationResultDto, String> {
+        let state = self.current()?;
+        state.git_backup.ensure_writable()?;
+        save_project_checked(&state.manager, input, expected_version)
+    }
+
     pub fn upsert_project_with_caps(
         &self,
         input: UpsertProjectWithCapsInputDto,
     ) -> Result<MutationResultDto, String> {
         upsert_project_with_caps_in_state(&*self.current()?, input)
+    }
+
+    pub fn upsert_project_with_caps_checked(
+        &self,
+        input: UpsertProjectWithCapsInputDto,
+        expected_version: Option<u64>,
+    ) -> Result<MutationResultDto, String> {
+        let state = self.current()?;
+        state.git_backup.ensure_writable()?;
+        save_project_with_caps_checked(&state.manager, input, expected_version)
     }
 
     pub fn preview_close_project(
@@ -2265,6 +2350,14 @@ impl WorkspaceHost {
     ) -> Result<Vec<BudgetEnvelopeEvaluationDto>, String> {
         let state = self.current()?;
         close_project_preview(&state.manager, input)
+    }
+
+    pub fn read_preview_close_project(
+        &self,
+        input: PreviewCloseProjectInputDto,
+    ) -> Result<VersionedRead<Vec<BudgetEnvelopeEvaluationDto>>, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
+        versioned_close_project_preview(&state.manager, input).map_err(AppError::Query)
     }
 
     pub fn close_project(
@@ -2320,12 +2413,33 @@ impl WorkspaceHost {
         upsert_project_budget_cap_in_state(&*self.current()?, input)
     }
 
+    pub fn upsert_project_budget_cap_checked(
+        &self,
+        input: RawProjectBudgetCap,
+        expected_version: Option<u64>,
+    ) -> Result<MutationResultDto, String> {
+        let state = self.current()?;
+        state.git_backup.ensure_writable()?;
+        save_project_budget_cap_checked(&state.manager, input, expected_version)
+    }
+
     pub fn delete_project_budget_cap(
         &self,
         project: String,
         currency: String,
     ) -> Result<MutationResultDto, String> {
         delete_project_budget_cap_in_state(&*self.current()?, &project, &currency)
+    }
+
+    pub fn delete_project_budget_cap_checked(
+        &self,
+        project: String,
+        currency: String,
+        expected_version: Option<u64>,
+    ) -> Result<MutationResultDto, String> {
+        let state = self.current()?;
+        state.git_backup.ensure_writable()?;
+        remove_project_budget_cap_checked(&state.manager, &project, &currency, expected_version)
     }
 
     pub fn upsert_budget_allocation(

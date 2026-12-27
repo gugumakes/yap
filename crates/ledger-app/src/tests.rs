@@ -4111,3 +4111,5 @@ mod register_period {
 }
 
 mod t04;
+
+mod checked_writes;
