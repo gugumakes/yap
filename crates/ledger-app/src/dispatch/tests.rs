@@ -385,3 +385,84 @@ fn async_commands_use_the_same_dtos_and_keep_switch_compatible() {
         .block_on(dispatch_async(host.clone(), "unknown", ""))
         .is_err());
 }
+
+#[test]
+fn queued_git_init_is_registered_before_the_executor_can_poll_it() {
+    let dir = TempDir::new().unwrap();
+    let host = open(&dir, Arc::new(NoopEventSink));
+    let a = host.current_root().unwrap();
+    let b = dir.path().join("other");
+    std::fs::create_dir(&b).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+
+    // This runtime cannot poll the queued task until block_on, so the switch
+    // attempt deterministically falls between submission and the first poll.
+    let pinned = host.begin_async_op().unwrap();
+    let id = pinned.session_id();
+    let queued = runtime.spawn(dispatch_async_pinned(
+        pinned,
+        "init_git_backup",
+        r#"{"allowNested":false}"#,
+    ));
+    assert!(!a.join(".git").exists());
+    assert!(host.switch_workspace_to(&b).is_err());
+    assert!(!b.join("workspace.toml").exists());
+    let result = runtime.block_on(queued).unwrap().unwrap();
+    assert!(
+        serde_json::from_str::<GitBackupStatusDto>(&result)
+            .unwrap()
+            .repo_initialized
+    );
+    assert!(a.join(".git").is_dir());
+    assert!(host.switch_workspace_to(&b).unwrap());
+    assert!(host.begin_async_op().unwrap().session_id() > id);
+    assert!(!b.join(".git").exists());
+}
+
+#[test]
+fn cancellation_error_and_unwind_release_exactly_one_registration() {
+    let dir = TempDir::new().unwrap();
+    let host = open(&dir, Arc::new(NoopEventSink));
+    let b = dir.path().join("other");
+    std::fs::create_dir(&b).unwrap();
+    let first = host.begin_async_op().unwrap();
+    let cancelled =
+        dispatch_async_pinned(host.begin_async_op().unwrap(), "get_git_backup_status", "");
+    drop(cancelled);
+    assert!(host.switch_workspace_to(&b).is_err());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    assert!(runtime
+        .block_on(dispatch_async_pinned(first, "init_git_backup", "{}"))
+        .is_err());
+    let guard = host.begin_async_op().unwrap();
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = guard;
+            panic!("operation failed");
+        }))
+        .is_err()
+    );
+    assert!(host.switch_workspace_to(&b).unwrap());
+}
+
+#[test]
+fn direct_awaitable_calls_pin_at_construction_too() {
+    let dir = TempDir::new().unwrap();
+    let host = Arc::new(open(&dir, Arc::new(NoopEventSink)));
+    let b = dir.path().join("other");
+    std::fs::create_dir(&b).unwrap();
+
+    let typed = host.init_git_backup(false);
+    let json = dispatch_async(host.clone(), "init_git_backup", r#"{"allowNested":false}"#);
+    assert!(host.switch_workspace_to(&b).is_err());
+    drop(typed);
+    assert!(host.switch_workspace_to(&b).is_err());
+    drop(json);
+    let switching = dispatch_async(host.clone(), "switch_workspace", "{}");
+    assert!(host.switch_workspace_to(&b).unwrap());
+    drop(switching);
+}

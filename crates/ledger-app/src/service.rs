@@ -1,4 +1,5 @@
 //! Ledger operations, snapshot-scoped caches and typed host methods.
+use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{Local, NaiveDate};
@@ -35,7 +36,7 @@ use crate::mapper::{
     compute_dashboard_aggregation, format_iso_date, parse_iso_date, query_budget_allocations,
     query_register_archive_index, query_register_page, DashboardAggregation,
 };
-use crate::{AppState, WorkspaceHost};
+use crate::{AppState, PinnedAsyncSession, WorkspaceHost};
 
 fn default_as_of_date() -> NaiveDate {
     Local::now().date_naive()
@@ -1882,50 +1883,50 @@ impl WorkspaceHost {
         Ok(auto_balance(&request))
     }
 
-    pub async fn sync_latest_fx_rates(&self) -> Result<SyncFxRatesResultDto, String> {
-        let current = self.pin_current()?;
-        sync_fx_rates_in_state(&current).await
+    // Register at call time even if the resulting future waits in a queue.
+    pub fn sync_latest_fx_rates(
+        &self,
+    ) -> impl Future<Output = Result<SyncFxRatesResultDto, String>> + Send {
+        let session = self.begin_async_op();
+        async move { session?.sync_latest_fx_rates().await }
     }
 
-    pub async fn get_git_backup_status(&self) -> Result<GitBackupStatusDto, String> {
-        let current = self.pin_current()?;
-        tokio::task::spawn_blocking(move || current.git_backup.refresh_status())
-            .await
-            .map_err(|e| e.to_string())
+    pub fn get_git_backup_status(
+        &self,
+    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
+        let session = self.begin_async_op();
+        async move { session?.get_git_backup_status().await }
     }
 
-    pub async fn init_git_backup(&self, allow_nested: bool) -> Result<GitBackupStatusDto, String> {
-        let current = self.pin_current()?;
-        tokio::task::spawn_blocking(move || current.git_backup.init_backup(allow_nested))
-            .await
-            .map_err(|e| e.to_string())?
+    pub fn init_git_backup(
+        &self,
+        allow_nested: bool,
+    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
+        let session = self.begin_async_op();
+        async move { session?.init_git_backup(allow_nested).await }
     }
 
-    pub async fn update_git_backup_settings(
+    pub fn update_git_backup_settings(
         &self,
         settings: GitBackupSettingsDto,
-    ) -> Result<GitBackupStatusDto, String> {
-        let current = self.pin_current()?;
-        tokio::task::spawn_blocking(move || current.git_backup.update_settings(settings))
-            .await
-            .map_err(|e| e.to_string())?
+    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
+        let session = self.begin_async_op();
+        async move { session?.update_git_backup_settings(settings).await }
     }
 
-    pub async fn sync_git_backup_now(&self) -> Result<GitBackupStatusDto, String> {
-        let current = self.pin_current()?;
-        tokio::task::spawn_blocking(move || current.git_backup.sync_now())
-            .await
-            .map_err(|e| e.to_string())?
+    pub fn sync_git_backup_now(
+        &self,
+    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
+        let session = self.begin_async_op();
+        async move { session?.sync_git_backup_now().await }
     }
 
-    pub async fn resolve_git_conflict(
+    pub fn resolve_git_conflict(
         &self,
         action: GitResolutionActionDto,
-    ) -> Result<GitBackupStatusDto, String> {
-        let current = self.pin_current()?;
-        tokio::task::spawn_blocking(move || current.git_backup.resolve_conflict(action))
-            .await
-            .map_err(|e| e.to_string())?
+    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
+        let session = self.begin_async_op();
+        async move { session?.resolve_git_conflict(action).await }
     }
 
     pub fn open_workspace_in_terminal(&self) -> Result<(), String> {
@@ -2271,5 +2272,56 @@ impl WorkspaceHost {
 
     pub fn preview_budget_impact(&self, input: BudgetImpact) -> Result<BudgetPreview, String> {
         preview_budget_impact_in_state(&*self.current()?, input)
+    }
+}
+
+impl PinnedAsyncSession {
+    async fn git(
+        self,
+        operation: impl FnOnce(&crate::git_backup::GitBackupController) -> Result<GitBackupStatusDto, String>
+            + Send
+            + 'static,
+    ) -> Result<GitBackupStatusDto, String> {
+        tokio::task::spawn_blocking(move || {
+            // Cancellation of the awaiting task cannot stop running Git I/O.
+            // Keep the entire registration alive until the worker itself exits.
+            let session = self;
+            operation(&session.state.git_backup)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub(crate) async fn sync_latest_fx_rates(self) -> Result<SyncFxRatesResultDto, String> {
+        sync_fx_rates_in_state(&self.state).await
+    }
+
+    pub(crate) async fn get_git_backup_status(self) -> Result<GitBackupStatusDto, String> {
+        self.git(move |git| Ok(git.refresh_status())).await
+    }
+
+    pub(crate) async fn init_git_backup(
+        self,
+        allow_nested: bool,
+    ) -> Result<GitBackupStatusDto, String> {
+        self.git(move |git| git.init_backup(allow_nested)).await
+    }
+
+    pub(crate) async fn update_git_backup_settings(
+        self,
+        settings: GitBackupSettingsDto,
+    ) -> Result<GitBackupStatusDto, String> {
+        self.git(move |git| git.update_settings(settings)).await
+    }
+
+    pub(crate) async fn sync_git_backup_now(self) -> Result<GitBackupStatusDto, String> {
+        self.git(move |git| git.sync_now()).await
+    }
+
+    pub(crate) async fn resolve_git_conflict(
+        self,
+        action: GitResolutionActionDto,
+    ) -> Result<GitBackupStatusDto, String> {
+        self.git(move |git| git.resolve_conflict(action)).await
     }
 }

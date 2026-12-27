@@ -1,11 +1,12 @@
 //! JSON boundary used by in-process clients. Only the outer argument object
 //! is defined here. Nested inputs and results share the desktop DTOs.
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{dto::*, WorkspaceHost};
+use crate::{dto::*, PinnedAsyncSession, WorkspaceHost};
 
 fn decode<'a, T: Deserialize<'a>>(cmd: &str, args: &'a str) -> Result<T, String> {
     let args = args.trim();
@@ -73,27 +74,45 @@ macro_rules! commands {
             }
         }
 
-        /// Run with a Tokio runtime. A path-based switch also works here for
-        /// callers that want to keep disk I/O off the UI thread.
-        pub async fn dispatch_async(host: Arc<WorkspaceHost>, cmd: &str, args_json: &str) -> Result<String, String> {
+        /// Consume an operation registered by WorkspaceHost::begin_async_op before enqueueing.
+        pub async fn dispatch_async_pinned(
+            session: PinnedAsyncSession,
+            cmd: &str,
+            args_json: &str,
+        ) -> Result<String, String> {
             match cmd {
-                "switch_workspace" => {
-                    let args: SwitchArgs = decode(cmd, args_json)?;
-                    let switched = tokio::task::spawn_blocking(move || host.switch_workspace_to(&args.path))
-                        .await.map_err(|e| e.to_string())??;
-                    encode(switched)
-                }
                 $(stringify!($async) => {
                     #[derive(Deserialize)]
                     #[serde(rename_all = "camelCase", deny_unknown_fields)]
                     struct Args { $( $akey: $aty, )* }
                     let Args { $( $akey, )* } = decode(cmd, args_json)?;
-                    encode(host.$async($( $akey ),*).await?)
+                    encode(session.$async($( $akey ),*).await?)
                 })*
                 _ => Err(format!("Unknown async command: {cmd}")),
             }
         }
     };
+}
+
+/// Awaitable like an async fn, but registers on construction, before first poll.
+/// When constructing the call *inside* a spawned task, pin outside that task
+/// with begin_async_op and pass the guard to dispatch_async_pinned instead.
+pub fn dispatch_async<'a>(
+    host: Arc<WorkspaceHost>,
+    cmd: &'a str,
+    args_json: &'a str,
+) -> impl Future<Output = Result<String, String>> + Send + 'a {
+    let operation = (cmd != "switch_workspace").then(|| host.begin_async_op());
+    async move {
+        if let Some(session) = operation {
+            return dispatch_async_pinned(session?, cmd, args_json).await;
+        }
+        let args: SwitchArgs = decode(cmd, args_json)?;
+        let switched = tokio::task::spawn_blocking(move || host.switch_workspace_to(&args.path))
+            .await
+            .map_err(|e| e.to_string())??;
+        encode(switched)
+    }
 }
 
 commands! {

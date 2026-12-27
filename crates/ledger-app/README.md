@@ -18,7 +18,14 @@ pub struct RestoreWarning {
     pub reason: String,
     pub fallback_root: String,
 }
+pub struct PinnedAsyncSession { /* private */ }
+impl PinnedAsyncSession {
+    pub fn session_id(&self) -> u64;
+}
 impl WorkspaceHost {
+    pub fn begin_async_op(&self) -> Result<PinnedAsyncSession, String>;
+    pub fn invalidate_events(&self);
+    pub fn open_default_with_override(config_dir: PathBuf, fallback_data_dir: PathBuf, workspace_override: Option<PathBuf>, sink: Arc<dyn EventSink>) -> Result<Self, String>;
     pub fn open_default(config_dir: PathBuf, fallback_data_dir: PathBuf, sink: Arc<dyn EventSink>) -> Result<Self, String>;
     pub fn open_at(root: &Path, default_currency: &str, preference_path: PathBuf, sink: Arc<dyn EventSink>) -> Result<Self, String>;
     pub fn take_restore_warning(&self) -> Option<RestoreWarning>;
@@ -27,13 +34,44 @@ impl WorkspaceHost {
 }
 pub fn is_async_command(cmd: &str) -> bool;
 pub fn dispatch_sync(host: &WorkspaceHost, cmd: &str, args_json: &str) -> Result<String, String>;
-pub async fn dispatch_async(host: Arc<WorkspaceHost>, cmd: &str, args_json: &str) -> Result<String, String>;
+pub fn dispatch_async<'a>(host: Arc<WorkspaceHost>, cmd: &'a str, args_json: &'a str) -> impl Future<Output = Result<String, String>> + Send + 'a;
+pub async fn dispatch_async_pinned(session: PinnedAsyncSession, cmd: &str, args_json: &str) -> Result<String, String>;
 ```
 
 `open_default` checks `YAP_WORKSPACE`, then `MONEY_WORKSPACE`, then
 `config_dir/last-workspace.json`. The fallback is `fallback_data_dir/workspace`
 with support for the legacy `app.money.ledger` directory. Read the one-shot
 warning after opening. It serializes as `{"reason":"…","fallbackRoot":"…"}`.
+
+In tests, use `open_default_with_override(config, data, None, sink)` with both
+directories under a `TempDir`. This reads the supplied config's preference and
+falls back to `data/workspace`. It skips both environment variables and the
+legacy lookup. Pass `Some(root)` to override the preference.
+
+## Queueing and retiring sessions
+
+For the six commands identified by `is_async_command`, register the operation
+on the submitting thread before calling `spawn`. Move the guard and owned
+strings into the task.
+
+```rust
+let session = host.begin_async_op()?;
+let task = runtime.spawn(async move {
+    ledger_app::dispatch_async_pinned(session, &cmd, &args_json).await
+});
+```
+
+`dispatch_async(host, &cmd, &args_json).await` still works for direct callers.
+It reserves the session when the future is constructed. If that construction
+happens inside a queued task, it is too late to protect the submission.
+Switches use `switch_workspace_to` or the ordinary dispatchers without a pin.
+An outstanding registration prevents switching until released. A running
+blocking Git job retains its registration even if its caller is cancelled.
+
+Call `host.invalidate_events()` when retiring a host, before replacing it
+or releasing its last bridge reference. This permanently silences its sinks
+even while another owner keeps it alive. Drop also invalidates automatically.
+A normal in-host switch rotates the session ID automatically.
 
 The sink may be called on a watcher, Git or command thread. Queue events and
 deliver them on the JS thread. Avoid synchronous calls back into the host.
@@ -106,9 +144,9 @@ finishes. The desktop host handles the folder picker and localization itself.
 
 | JSON key names | WorkspaceHost method |
 | --- | --- |
-| `{}` | `pub async fn sync_latest_fx_rates(&self) -> Result<SyncFxRatesResultDto, String>` |
-| `{}` | `pub async fn get_git_backup_status(&self) -> Result<GitBackupStatusDto, String>` |
-| `allowNested` | `pub async fn init_git_backup(&self, allow_nested: bool) -> Result<GitBackupStatusDto, String>` |
-| `settings` | `pub async fn update_git_backup_settings(&self, settings: GitBackupSettingsDto) -> Result<GitBackupStatusDto, String>` |
-| `{}` | `pub async fn sync_git_backup_now(&self) -> Result<GitBackupStatusDto, String>` |
-| `action` | `pub async fn resolve_git_conflict(&self, action: GitResolutionActionDto) -> Result<GitBackupStatusDto, String>` |
+| `{}` | `pub fn sync_latest_fx_rates(&self) -> impl Future<Output = Result<SyncFxRatesResultDto, String>> + Send` |
+| `{}` | `pub fn get_git_backup_status(&self) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send` |
+| `allowNested` | `pub fn init_git_backup(&self, allow_nested: bool) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send` |
+| `settings` | `pub fn update_git_backup_settings(&self, settings: GitBackupSettingsDto) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send` |
+| `{}` | `pub fn sync_git_backup_now(&self) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send` |
+| `action` | `pub fn resolve_git_conflict(&self, action: GitResolutionActionDto) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send` |

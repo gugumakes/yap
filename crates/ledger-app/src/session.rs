@@ -2,6 +2,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
@@ -160,6 +161,31 @@ fn workspace_override() -> Option<PathBuf> {
     None
 }
 
+// Zero is reserved for invalidated hosts. Never recycle a session identity.
+fn next_session_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .expect("workspace session ids exhausted")
+}
+
+struct SessionScopedSink {
+    active_session_id: Arc<AtomicU64>,
+    my_session_id: u64,
+    inner: Arc<dyn EventSink>,
+    delivery: Arc<RwLock<()>>,
+}
+
+impl EventSink for SessionScopedSink {
+    fn emit(&self, event: AppEvent) {
+        // Keep the identity check and delivery together. Invalidation also
+        // drains callbacks that already passed this check.
+        let _delivery = self.delivery.read().unwrap_or_else(|e| e.into_inner());
+        if self.active_session_id.load(Ordering::Acquire) == self.my_session_id {
+            self.inner.emit(event);
+        }
+    }
+}
+
 fn subscribe_workspace(state: &AppState, sink: Arc<dyn EventSink>) {
     let git_backup = Arc::downgrade(&state.git_backup);
     let workspace_sink = Arc::clone(&sink);
@@ -182,13 +208,84 @@ fn subscribe_workspace(state: &AppState, sink: Arc<dyn EventSink>) {
     state.git_backup.start();
 }
 
+struct HostState {
+    current: Arc<AppState>,
+    session_id: u64,
+    in_flight_async: Arc<AtomicUsize>,
+    switching: bool,
+}
+
+struct Current<'a>(RwLockReadGuard<'a, HostState>);
+
+impl std::ops::Deref for Current<'_> {
+    type Target = AppState;
+
+    fn deref(&self) -> &AppState {
+        &self.0.current
+    }
+}
+
+/// A single operation registered before it enters an executor queue.
+/// Move this guard into the task, including any non-cancellable blocking work.
+#[must_use]
+pub struct PinnedAsyncSession {
+    pub(crate) state: Arc<AppState>,
+    session_id: u64,
+    in_flight_async: Arc<AtomicUsize>,
+}
+
+impl PinnedAsyncSession {
+    pub fn session_id(&self) -> u64 {
+        self.session_id
+    }
+}
+
+impl Drop for PinnedAsyncSession {
+    fn drop(&mut self) {
+        self.in_flight_async.fetch_sub(1, Ordering::Release);
+    }
+}
+
+// Admission is exclusive, but no host lock is held while performing disk I/O
+// or joining the outgoing session's worker threads.
+struct SwitchGuard<'a> {
+    host: &'a WorkspaceHost,
+    next_id: u64,
+    previous_root: PathBuf,
+}
+
+impl Drop for SwitchGuard<'_> {
+    fn drop(&mut self) {
+        let mut active = self.host.active.write().unwrap_or_else(|e| e.into_inner());
+        // Failed or same-root switch: restore the original event stream unless
+        // the host was explicitly invalidated in the meantime.
+        if active.session_id != self.next_id {
+            let _ = self.host.active_session_id.compare_exchange(
+                self.next_id,
+                active.session_id,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        active.switching = false;
+    }
+}
+
 /// Owns one active workspace. Share the host across clients using Arc.
 /// Synchronous methods can run on ordinary threads without an async runtime.
 pub struct WorkspaceHost {
-    active: RwLock<Arc<AppState>>,
+    active: RwLock<HostState>,
+    active_session_id: Arc<AtomicU64>,
+    delivery: Arc<RwLock<()>>,
     preference_path: PathBuf,
     sink: Arc<dyn EventSink>,
     warning: Mutex<Option<RestoreWarning>>,
+}
+
+impl Drop for WorkspaceHost {
+    fn drop(&mut self) {
+        self.invalidate_events();
+    }
 }
 
 impl WorkspaceHost {
@@ -197,20 +294,32 @@ impl WorkspaceHost {
         fallback_data_dir: PathBuf,
         sink: Arc<dyn EventSink>,
     ) -> Result<Self, String> {
-        Self::restore(
-            config_dir.join("last-workspace.json"),
-            fallback_data_dir,
-            workspace_override(),
-            sink,
-        )
+        // Resolve the legacy fallback lazily, only after both the override
+        // and preference paths have been considered.
+        Self::restore(config_dir, workspace_override(), sink, || {
+            default_workspace_dir(&fallback_data_dir)
+        })
+    }
+
+    /// Like open_default, with explicit paths only. No environment or legacy directory lookup.
+    pub fn open_default_with_override(
+        config_dir: PathBuf,
+        fallback_data_dir: PathBuf,
+        workspace_override: Option<PathBuf>,
+        sink: Arc<dyn EventSink>,
+    ) -> Result<Self, String> {
+        Self::restore(config_dir, workspace_override, sink, || {
+            Ok(fallback_data_dir.join("workspace"))
+        })
     }
 
     fn restore(
-        preference_path: PathBuf,
-        fallback_data_dir: PathBuf,
+        config_dir: PathBuf,
         override_root: Option<PathBuf>,
         sink: Arc<dyn EventSink>,
+        fallback: impl FnOnce() -> std::io::Result<PathBuf>,
     ) -> Result<Self, String> {
+        let preference_path = config_dir.join("last-workspace.json");
         let restored = match override_root {
             Some(root) => AppState::open_or_init(&root, "CNY").map(Some),
             None => restore_workspace(&preference_path),
@@ -218,7 +327,7 @@ impl WorkspaceHost {
         let (state, warning) = match restored {
             Ok(Some(state)) => (state, None),
             result => {
-                let root = default_workspace_dir(&fallback_data_dir).map_err(|e| e.to_string())?;
+                let root = fallback().map_err(|e| e.to_string())?;
                 let state = AppState::open_or_init(&root, "CNY")?;
                 let warning = result.err().map(|reason| RestoreWarning {
                     reason,
@@ -250,14 +359,39 @@ impl WorkspaceHost {
         sink: Arc<dyn EventSink>,
         warning: Option<RestoreWarning>,
     ) -> Result<Self, String> {
-        subscribe_workspace(&state, Arc::clone(&sink));
-        state.start_watcher(WATCH_INTERVAL)?;
-        Ok(Self {
-            active: RwLock::new(Arc::new(state)),
+        let session_id = next_session_id();
+        let state = Arc::new(state);
+        let host = Self {
+            active: RwLock::new(HostState {
+                current: Arc::clone(&state),
+                session_id,
+                in_flight_async: Arc::new(AtomicUsize::new(0)),
+                switching: false,
+            }),
+            active_session_id: Arc::new(AtomicU64::new(session_id)),
+            delivery: Arc::new(RwLock::new(())),
             preference_path,
             sink,
             warning: Mutex::new(warning),
+        };
+        subscribe_workspace(&state, host.scoped_sink(session_id));
+        state.start_watcher(WATCH_INTERVAL)?;
+        Ok(host)
+    }
+
+    fn scoped_sink(&self, session_id: u64) -> Arc<dyn EventSink> {
+        Arc::new(SessionScopedSink {
+            active_session_id: Arc::clone(&self.active_session_id),
+            my_session_id: session_id,
+            inner: Arc::clone(&self.sink),
+            delivery: Arc::clone(&self.delivery),
         })
+    }
+
+    /// Silence a retired host even if other tasks still own it or its pinned state.
+    pub fn invalidate_events(&self) {
+        self.active_session_id.store(0, Ordering::Release);
+        let _drain = self.delivery.write().unwrap_or_else(|e| e.into_inner());
     }
 
     pub fn take_restore_warning(&self) -> Option<RestoreWarning> {
@@ -272,34 +406,74 @@ impl WorkspaceHost {
     }
 
     // Never queue an outgoing view's command behind a switch and edit the next ledger.
-    pub(crate) fn current(&self) -> Result<RwLockReadGuard<'_, Arc<AppState>>, String> {
-        self.active
+    fn read_active(&self) -> Result<RwLockReadGuard<'_, HostState>, String> {
+        let active = self
+            .active
             .try_read()
-            .map_err(|_| "Workspace is switching".to_owned())
+            .map_err(|_| "Workspace is switching".to_owned())?;
+        if active.switching {
+            return Err("Workspace is switching".into());
+        }
+        Ok(active)
     }
 
-    // Async commands pin the session without holding a non-Send guard across await.
-    pub(crate) fn pin_current(&self) -> Result<Arc<AppState>, String> {
-        Ok(Arc::clone(&*self.current()?))
+    pub(crate) fn current(&self) -> Result<impl std::ops::Deref<Target = AppState> + '_, String> {
+        self.read_active().map(Current)
+    }
+
+    /// Call synchronously before enqueueing any of the six asynchronous commands.
+    pub fn begin_async_op(&self) -> Result<PinnedAsyncSession, String> {
+        let active = self.read_active()?;
+        // Increment and capture under the same read lock that excludes begin_switch.
+        active.in_flight_async.fetch_add(1, Ordering::Relaxed);
+        Ok(PinnedAsyncSession {
+            state: Arc::clone(&active.current),
+            session_id: active.session_id,
+            in_flight_async: Arc::clone(&active.in_flight_async),
+        })
+    }
+
+    fn begin_switch(&self) -> Result<SwitchGuard<'_>, String> {
+        let mut active = self
+            .active
+            .write()
+            .map_err(|_| "Workspace lock poisoned".to_owned())?;
+        if active.switching {
+            return Err("Workspace is switching".into());
+        }
+        if active.in_flight_async.load(Ordering::Acquire) != 0
+            || Arc::strong_count(&active.current) != 1
+        {
+            return Err(
+                "Wait for the current workspace operation to finish before switching.".into(),
+            );
+        }
+        let switch = SwitchGuard {
+            host: self,
+            next_id: next_session_id(),
+            previous_root: active.current.manager.root().to_owned(),
+        };
+        active.switching = true;
+        // Mute old callbacks before any disk work. Zero is terminal even if
+        // invalidate_events races a switch or its rollback.
+        let _ = self.active_session_id.compare_exchange(
+            active.session_id,
+            switch.next_id,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        Ok(switch)
     }
 
     /// Returns false for the active root. Retry after an in-flight FX or Git
     /// operation completes: it pins the old ledger until its final write.
     pub fn switch_workspace_to(&self, selected: &Path) -> Result<bool, String> {
+        let switch = self.begin_switch()?;
         let preference = &self.preference_path;
         let root = selected.canonicalize().map_err(|e| e.to_string())?;
-        let mut active = self
-            .active
-            .write()
-            .map_err(|_| "Workspace lock poisoned".to_owned())?;
-        if active.manager.root().canonicalize().ok().as_ref() == Some(&root) {
+        if switch.previous_root.canonicalize().ok().as_ref() == Some(&root) {
             remember_workspace(preference, &root)?;
             return Ok(false);
-        }
-        if Arc::strong_count(&active) != 1 {
-            return Err(
-                "Wait for the current workspace operation to finish before switching.".into(),
-            );
         }
 
         let candidate = if root.join(WORKSPACE_TOML).is_file() {
@@ -324,8 +498,16 @@ impl WorkspaceHost {
         }
         candidate.start_watcher(WATCH_INTERVAL)?;
         remember_workspace(preference, &root)?;
-        subscribe_workspace(&candidate, Arc::clone(&self.sink));
-        *active = Arc::new(candidate);
+        // Drain already admitted events before publishing the replacement.
+        let candidate = Arc::new(candidate);
+        let previous = {
+            let _delivery = self.delivery.write().unwrap_or_else(|e| e.into_inner());
+            let mut active = self.active.write().unwrap_or_else(|e| e.into_inner());
+            active.session_id = switch.next_id;
+            std::mem::replace(&mut active.current, Arc::clone(&candidate))
+        };
+        subscribe_workspace(&candidate, self.scoped_sink(switch.next_id));
+        drop(previous);
         Ok(true)
     }
 }
@@ -436,8 +618,8 @@ mod tests {
         let selected = dir.path().join("override");
         fs::write(&preference, "invalid json").unwrap();
         let restore = |root| {
-            WorkspaceHost::restore(
-                preference.clone(),
+            WorkspaceHost::open_default_with_override(
+                dir.path().to_owned(),
                 fallback.clone(),
                 root,
                 Arc::new(NoopEventSink),
@@ -498,7 +680,7 @@ mod tests {
             Arc::new(Sink(tx)),
         )
         .unwrap();
-        let pinned = host.pin_current().unwrap();
+        let pinned = host.begin_async_op().unwrap();
         assert!(host.switch_workspace_to(&second).is_err());
         assert!(!second.join(WORKSPACE_TOML).exists());
         drop(pinned);
@@ -516,5 +698,116 @@ mod tests {
                 is_valid
             );
         }
+    }
+
+    #[test]
+    fn retired_sinks_cannot_deliver_after_switch_invalidation_or_drop() {
+        #[derive(Default)]
+        struct Recorded(Mutex<Vec<u64>>);
+        impl EventSink for Recorded {
+            fn emit(&self, event: AppEvent) {
+                if let AppEvent::SnapshotPublished(snapshot) = event {
+                    self.0.lock().unwrap().push(snapshot.snapshot_version);
+                }
+            }
+        }
+        let tmp = tempfile::TempDir::new().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        fs::create_dir(&b).unwrap();
+        let recorded = Arc::new(Recorded::default());
+        let open = || {
+            WorkspaceHost::open_at(
+                &a,
+                "CNY",
+                tmp.path().join("last-workspace.json"),
+                recorded.clone(),
+            )
+            .unwrap()
+        };
+        let event = |snapshot_version| {
+            AppEvent::SnapshotPublished(SnapshotPublishedEvent { snapshot_version })
+        };
+        let host = open();
+        let old_id = host.begin_async_op().unwrap().session_id();
+        let old = host.scoped_sink(old_id);
+        old.emit(event(1));
+        {
+            let _pending = host.begin_switch().unwrap();
+            assert!(host.begin_async_op().is_err());
+            assert!(host.current_root().is_err());
+            assert!(host.switch_workspace_to(&b).is_err());
+            old.emit(event(2));
+        }
+        old.emit(event(3)); // rollback
+        assert!(host.switch_workspace_to(&b).unwrap());
+        let id = host.begin_async_op().unwrap().session_id();
+        assert!(id > old_id);
+        let current = host.scoped_sink(id);
+        old.emit(event(4));
+        current.emit(event(5));
+        host.invalidate_events();
+        current.emit(event(6));
+        drop(host);
+
+        let replacement = open();
+        let pinned = replacement.begin_async_op().unwrap();
+        assert!(pinned.session_id() > id);
+        let latest = replacement.scoped_sink(pinned.session_id());
+        latest.emit(event(7));
+        drop(replacement); // AppState still lives through pinned
+        latest.emit(event(8));
+        old.emit(event(9));
+        drop(pinned);
+        assert_eq!(*recorded.0.lock().unwrap(), [1, 3, 5, 7]);
+    }
+
+    #[test]
+    fn explicit_defaults_ignore_environment_and_legacy_data() {
+        // Change only a subprocess's environment, never the parallel test runner's.
+        const CHILD: &str = "YAP_LEDGER_APP_OVERRIDE_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let yap = tmp.path().join("env-yap");
+            let money = tmp.path().join("env-money");
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "session::tests::explicit_defaults_ignore_environment_and_legacy_data",
+                ])
+                .env(CHILD, "1")
+                .env("YAP_WORKSPACE", &yap)
+                .env("MONEY_WORKSPACE", &money)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(
+                result.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert!(!yap.exists() && !money.exists());
+            return;
+        }
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let config = tmp.path().join("config");
+        let data = tmp.path().join("app.yap.ledger");
+        let legacy = tmp.path().join("app.money.ledger/workspace");
+        drop(AppState::open_or_init(&legacy, "AUD").unwrap());
+        assert_eq!(default_workspace_dir(&data).unwrap(), legacy);
+        let host = WorkspaceHost::open_default_with_override(
+            config,
+            data.clone(),
+            None,
+            Arc::new(NoopEventSink),
+        )
+        .unwrap();
+        assert_eq!(
+            host.current_root().unwrap().canonicalize().unwrap(),
+            data.join("workspace").canonicalize().unwrap()
+        );
+        assert!(host.take_restore_warning().is_none());
+        assert!(WorkspaceManager::open(&legacy).is_ok());
     }
 }
