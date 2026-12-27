@@ -904,116 +904,215 @@ fn register_stats(balances: RegisterAccountBalances) -> Result<RegisterAccountSt
     })
 }
 
+mod window;
+use crate::dto::RegisterWindowSelection;
+pub use window::read_register_window;
+
+#[derive(Clone, Copy)]
+enum RowRef<'a> {
+    Tx(&'a ledger_core::Transaction),
+    Balance(&'a ledger_core::BalanceAssertionResult),
+}
+
+impl<'a> RowRef<'a> {
+    fn date(self) -> NaiveDate {
+        match self {
+            Self::Tx(tx) => tx.date,
+            Self::Balance(b) => b.date,
+        }
+    }
+
+    fn id(self) -> EntityId {
+        match self {
+            Self::Tx(tx) => tx.id,
+            Self::Balance(b) => b.id,
+        }
+    }
+
+    fn transaction(self) -> Option<&'a ledger_core::Transaction> {
+        match self {
+            Self::Tx(tx) => Some(tx),
+            Self::Balance(_) => None,
+        }
+    }
+}
+
+fn matching_rows<'a>(
+    ledger: &'a Ledger,
+    filter: &RegisterFilter,
+) -> impl Iterator<Item = RowRef<'a>> {
+    ledger
+        .query_transactions(filter)
+        .into_iter()
+        .filter_map(|id| ledger.transaction(id))
+        .map(RowRef::Tx)
+        .chain(
+            ledger
+                .query_balance_assertions(filter)
+                .into_iter()
+                .map(RowRef::Balance),
+        )
+}
+
+fn ordered_rows<'a>(ledger: &'a Ledger, filter: &RegisterFilter) -> Vec<RowRef<'a>> {
+    let mut rows: Vec<_> = matching_rows(ledger, filter).collect();
+    rows.sort_unstable_by_key(|row| match row {
+        RowRef::Tx(tx) => (tx.date, KindOrder::Transaction, tx.seq.unwrap_or(0), tx.id),
+        RowRef::Balance(b) => (b.date, KindOrder::BalanceAssertion, 0, b.id),
+    });
+    rows
+}
+
 pub fn query_register_page(
     ledger: &Ledger,
     snapshot_version: u64,
     req: &RegisterPageRequestDto,
 ) -> Result<RegisterPageResponseDto, String> {
-    let tx_indices = ledger.query_transactions(&req.filter);
-    let assertions = ledger.query_balance_assertions(&req.filter);
-
-    #[derive(Clone, Copy)]
-    enum RowRef<'a> {
-        Tx(&'a ledger_core::Transaction),
-        Balance(&'a ledger_core::BalanceAssertionResult),
+    let rows = ordered_rows(ledger, &req.filter);
+    RegisterView {
+        ledger,
+        snapshot_version,
+        filter: &req.filter,
+        direction: req.sort_direction,
     }
+    .page(&rows, req.offset, req.limit, None, true)
+    .map(|(page, _)| page)
+}
 
-    impl<'a> RowRef<'a> {
-        fn transaction(self) -> Option<&'a ledger_core::Transaction> {
-            match self {
-                Self::Tx(tx) => Some(tx),
-                Self::Balance(_) => None,
-            }
-        }
-    }
+struct RegisterView<'a> {
+    ledger: &'a Ledger,
+    snapshot_version: u64,
+    filter: &'a RegisterFilter,
+    direction: SortDirectionDto,
+}
 
-    // Compute the chronological sequence once. Page direction never changes
-    // which transaction closes a day, and assertions follow that transaction.
-    let mut rows = Vec::with_capacity(tx_indices.len() + assertions.len());
-    rows.extend(
-        tx_indices
-            .into_iter()
-            .filter_map(|id| ledger.transaction(id))
-            .map(RowRef::Tx),
-    );
-    rows.extend(assertions.iter().copied().map(RowRef::Balance));
-    rows.sort_unstable_by_key(|row| match row {
-        RowRef::Tx(tx) => (tx.date, KindOrder::Transaction, tx.seq.unwrap_or(0), tx.id),
-        RowRef::Balance(b) => (b.date, KindOrder::BalanceAssertion, 0, b.id),
-    });
-    let total_count = rows.len() as u32;
-    let offset = (req.offset as usize).min(rows.len());
-    let limit = (req.limit as usize).min(rows.len() - offset);
-    // Keep the full result chronological for accumulation, including earlier pages.
-    let start = match req.sort_direction {
-        SortDirectionDto::Asc => offset,
-        SortDirectionDto::Desc => rows.len() - offset - limit,
-    };
-    let page = &rows[start..start + limit];
-    let mut balances = ledger
-        .register_account_balances(
-            &req.filter,
-            rows.iter().filter_map(|row| row.transaction()),
-            page.iter()
-                .filter_map(|row| row.transaction().map(|tx| tx.id)),
-        )
-        .map_err(|e| format!("failed to compute register balance: {e}"))?;
-    if let Some(activity) = &mut balances {
-        for assertion in assertions {
-            activity.record_assertion(assertion);
-        }
-    }
-    let matcher = PostingSliceMatcher::new(ledger, Some(&req.filter));
-    let mut page_rows = Vec::with_capacity(page.len());
-    for &row_ref in page {
-        page_rows.push(match row_ref {
-            RowRef::Tx(tx) => {
-                let matched = match &mut balances {
-                    Some(b) => b.matches.remove(&tx.id).ok_or("missing register match")?,
-                    None => matcher.row_match(tx).map_err(|e| e.to_string())?,
-                };
-                RegisterRowDto {
-                    kind: RegisterRowKindDto::Transaction,
-                    transaction: Some(ledger.transaction_to_raw(tx)),
-                    balance_assertion: None,
-                    running_balance: balances
-                        .as_mut()
-                        .and_then(|b| b.by_transaction.remove(&tx.id)),
-                    matched_posting_indices: matched.indices,
-                    matched_net: matched.net,
+impl RegisterView<'_> {
+    fn page(
+        &self,
+        rows: &[RowRef<'_>],
+        requested_offset: u32,
+        limit: u32,
+        selected_id: Option<u64>,
+        include_stats: bool,
+    ) -> Result<(RegisterPageResponseDto, Option<RegisterWindowSelection>), String> {
+        let ledger = self.ledger;
+        let total_count = rows.len() as u32;
+        let offset = (requested_offset as usize).min(rows.len());
+        let limit = (limit as usize).min(rows.len() - offset);
+        // Keep the full result chronological for accumulation, including earlier pages.
+        let start = match self.direction {
+            SortDirectionDto::Asc => offset,
+            SortDirectionDto::Desc => rows.len() - offset - limit,
+        };
+        let page = &rows[start..start + limit];
+        let selected = selected_id.and_then(|id| rows.iter().position(|row| row.id().raw() == id));
+        let retained = page.iter().chain(selected.map(|i| &rows[i]));
+        let mut balances = ledger
+            .register_account_balances_with_stats(
+                self.filter,
+                rows.iter().filter_map(|row| row.transaction()),
+                retained.filter_map(|row| row.transaction().map(|tx| tx.id)),
+                include_stats,
+            )
+            .map_err(|e| format!("failed to compute register balance: {e}"))?;
+        if let Some(activity) = balances.as_mut().filter(|_| include_stats) {
+            for row in rows {
+                if let RowRef::Balance(assertion) = row {
+                    activity.record_assertion(assertion);
                 }
             }
-            RowRef::Balance(res) => RegisterRowDto {
-                kind: RegisterRowKindDto::Balance,
-                transaction: None,
-                balance_assertion: Some(res.clone()),
-                running_balance: None,
-                matched_posting_indices: Vec::new(),
-                matched_net: Vec::new(),
+        }
+        let matcher = PostingSliceMatcher::new(ledger, Some(self.filter));
+        let mut render = |row_ref: RowRef<'_>| -> Result<RegisterRowDto, String> {
+            Ok(match row_ref {
+                RowRef::Tx(tx) => {
+                    let matched = match &mut balances {
+                        Some(b) => b.matches.remove(&tx.id).ok_or("missing register match")?,
+                        None => matcher.row_match(tx).map_err(|e| e.to_string())?,
+                    };
+                    RegisterRowDto {
+                        kind: RegisterRowKindDto::Transaction,
+                        transaction: Some(ledger.transaction_to_raw(tx)),
+                        balance_assertion: None,
+                        running_balance: balances
+                            .as_mut()
+                            .and_then(|b| b.by_transaction.remove(&tx.id)),
+                        matched_posting_indices: matched.indices,
+                        matched_net: matched.net,
+                    }
+                }
+                RowRef::Balance(res) => RegisterRowDto {
+                    kind: RegisterRowKindDto::Balance,
+                    transaction: None,
+                    balance_assertion: Some(res.clone()),
+                    running_balance: None,
+                    matched_posting_indices: Vec::new(),
+                    matched_net: Vec::new(),
+                },
+            })
+        };
+        let mut page_rows = page
+            .iter()
+            .copied()
+            .map(&mut render)
+            .collect::<Result<Vec<_>, _>>()?;
+        // Resolve selection against the full query, preserving its global running balance.
+        let selected = if let Some(i) = selected {
+            let row = if (start..start + limit).contains(&i) {
+                page_rows[i - start].clone()
+            } else {
+                render(rows[i])?
+            };
+            let index = match self.direction {
+                SortDirectionDto::Asc => i,
+                SortDirectionDto::Desc => rows.len() - 1 - i,
+            };
+            Some(RegisterWindowSelection {
+                index: index as u32,
+                row,
+            })
+        } else {
+            None
+        };
+        if self.direction == SortDirectionDto::Desc {
+            page_rows.reverse();
+        }
+
+        Ok((
+            RegisterPageResponseDto {
+                snapshot_version: self.snapshot_version,
+                total_count,
+                offset: requested_offset,
+                rows: page_rows,
+                final_balance: balances
+                    .as_mut()
+                    .map(|b| std::mem::take(&mut b.final_balance)),
+                account_stats: balances
+                    .filter(|_| include_stats)
+                    .map(register_stats)
+                    .transpose()?,
             },
-        });
+            selected,
+        ))
     }
-
-    if req.sort_direction == SortDirectionDto::Desc {
-        page_rows.reverse();
-    }
-
-    Ok(RegisterPageResponseDto {
-        snapshot_version,
-        total_count,
-        offset: req.offset,
-        rows: page_rows,
-        final_balance: balances
-            .as_mut()
-            .map(|b| std::mem::take(&mut b.final_balance)),
-        account_stats: balances.map(register_stats).transpose()?,
-    })
 }
 
 pub fn query_register_archive_index(
     ledger: &Ledger,
     snapshot_version: u64,
     req: &RegisterArchiveIndexRequestDto,
+) -> RegisterArchiveIndexDto {
+    archive_index(
+        snapshot_version,
+        req.sort_direction,
+        matching_rows(ledger, &req.filter),
+    )
+}
+
+fn archive_index<'a>(
+    snapshot_version: u64,
+    direction: SortDirectionDto,
+    rows: impl Iterator<Item = RowRef<'a>>,
 ) -> RegisterArchiveIndexDto {
     #[derive(Default)]
     struct MonthAccumulator {
@@ -1028,28 +1127,21 @@ pub fn query_register_archive_index(
     let mut year_set: BTreeSet<i32> = BTreeSet::new();
     let mut total_count: u32 = 0;
 
-    for tx_idx in ledger.query_transactions(&req.filter) {
-        if let Some(tx) = ledger.transaction(tx_idx) {
-            let key = (tx.date.year(), tx.date.month() as u8);
-            year_set.insert(key.0);
-            let acc = buckets.entry(key).or_default();
-            acc.days.insert(tx.date);
-            acc.tx_count += 1;
-            if tx.status == TransactionStatus::Pending {
-                acc.pending_count += 1;
-            }
-            total_count += 1;
-        }
-    }
-
-    for assertion in ledger.query_balance_assertions(&req.filter) {
-        let key = (assertion.date.year(), assertion.date.month() as u8);
+    for row in rows {
+        let date = row.date();
+        let key = (date.year(), date.month() as u8);
         year_set.insert(key.0);
         let acc = buckets.entry(key).or_default();
-        acc.days.insert(assertion.date);
-        acc.balance_count += 1;
-        if !assertion.passed {
-            acc.failed_assertion_count += 1;
+        acc.days.insert(date);
+        match row {
+            RowRef::Tx(tx) => {
+                acc.tx_count += 1;
+                acc.pending_count += u32::from(tx.status == TransactionStatus::Pending);
+            }
+            RowRef::Balance(assertion) => {
+                acc.balance_count += 1;
+                acc.failed_assertion_count += u32::from(!assertion.passed);
+            }
         }
         total_count += 1;
     }
@@ -1069,7 +1161,7 @@ pub fn query_register_archive_index(
         })
         .collect();
 
-    if req.sort_direction == SortDirectionDto::Desc {
+    if direction == SortDirectionDto::Desc {
         years.reverse();
         months.reverse();
     }

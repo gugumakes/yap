@@ -135,6 +135,73 @@ pub struct RegisterPageResponseDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegisterWindowRequest {
+    pub filter: RegisterFilter,
+    pub sort_direction: SortDirectionDto,
+    #[serde(default)]
+    pub offset: u32,
+    /// Zero requests no flat rows. All flat and month limits share one budget.
+    pub limit: u32,
+    #[serde(default)]
+    pub selected_id: Option<EntityIdDto>,
+    #[serde(default)]
+    pub expanded_months: Vec<RegisterMonthRange>,
+    #[serde(default)]
+    pub include_archive_index: bool,
+    #[serde(default)]
+    pub include_account_stats: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegisterMonthRange {
+    pub year_month: String,
+    #[serde(default)]
+    pub offset: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterWindowResponse {
+    pub snapshot_version: u64,
+    pub total_count: u32,
+    pub offset: u32,
+    pub rows: Vec<RegisterRowDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_balance: Option<Vec<CurrencyAmountDto>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<RegisterWindowSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive_index: Option<RegisterArchiveIndexDto>,
+    pub months: Vec<RegisterMonthWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_stats: Option<RegisterAccountStatsDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterWindowSelection {
+    /// Zero-based position in the full filtered display order, even outside the window.
+    pub index: u32,
+    pub row: RegisterRowDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterMonthWindow {
+    pub year_month: String,
+    /// Balances follow the intersection of the month and the outer filter.
+    pub page: RegisterPageResponseDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterAccountStatsDto {
     pub tx_count: u32,

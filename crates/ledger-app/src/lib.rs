@@ -16,5 +16,15 @@ pub use session::{
     AppEvent, EventSink, NoopEventSink, PinnedAsyncSession, RestoreWarning, WorkspaceHost,
 };
 
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum AppError {
+    #[error("invalid register window: {0}")]
+    InvalidRequest(String),
+    #[error("{0}")]
+    Workspace(String),
+    #[error("{0}")]
+    Query(String),
+}
+
 #[cfg(test)]
 mod tests;

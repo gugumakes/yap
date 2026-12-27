@@ -192,6 +192,18 @@ impl Ledger {
         ordered_matches: impl Iterator<Item = &'a Transaction>,
         page_ids: impl Iterator<Item = EntityId>,
     ) -> Result<Option<RegisterAccountBalances>, DecimalError> {
+        self.register_account_balances_with_stats(filter, ordered_matches, page_ids, true)
+    }
+
+    /// Window reads can skip payee, month and daily series work while retaining
+    /// the identical posting predicate and running balance calculation.
+    pub fn register_account_balances_with_stats<'a>(
+        &self,
+        filter: &RegisterFilter,
+        ordered_matches: impl Iterator<Item = &'a Transaction>,
+        page_ids: impl Iterator<Item = EntityId>,
+        include_stats: bool,
+    ) -> Result<Option<RegisterAccountBalances>, DecimalError> {
         if filter.account_prefix.is_none() {
             return Ok(None);
         }
@@ -209,13 +221,16 @@ impl Ledger {
                 if on_page {
                     indices.push(index);
                 }
+                result.posting_count += 1;
+                if !include_stats {
+                    return Ok(());
+                }
                 let payee = posting
                     .payee_id
                     .and_then(|id| self.symbols.payee_name(id))
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| tx.memo.trim());
-                result.posting_count += 1;
                 currencies.entry(code).or_default().record_posting(
                     account.root_type,
                     posting.amount.sum(),
@@ -238,21 +253,23 @@ impl Ledger {
             let mut row = Vec::new();
             // Net same-currency legs before adding the transaction to the balance.
             for (code, delta) in changes {
-                let currency = currencies.get_mut(code).expect("matched posting");
+                let currency = currencies.entry(code).or_default();
                 currency.net = currency.net.checked_add(delta)?;
-                let month = currency
-                    .months
-                    .entry(YearMonth::from_date(tx.date))
-                    .or_default();
-                *month = month.checked_add(delta)?;
-                currency.eod.insert(
-                    tx.date,
-                    RegisterDay {
-                        balance: currency.net,
-                        assertion_passed: None,
-                        assertion_only: false,
-                    },
-                );
+                if include_stats {
+                    let month = currency
+                        .months
+                        .entry(YearMonth::from_date(tx.date))
+                        .or_default();
+                    *month = month.checked_add(delta)?;
+                    currency.eod.insert(
+                        tx.date,
+                        RegisterDay {
+                            balance: currency.net,
+                            assertion_passed: None,
+                            assertion_only: false,
+                        },
+                    );
+                }
                 if on_page {
                     row.push(CurrencyAmount {
                         currency: code.to_owned(),

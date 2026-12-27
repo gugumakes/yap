@@ -1829,6 +1829,17 @@ impl WorkspaceHost {
         register_page(&self.current()?.manager, &request)
     }
 
+    pub fn read_register_window(
+        &self,
+        req: crate::dto::RegisterWindowRequest,
+    ) -> Result<crate::dto::RegisterWindowResponse, crate::AppError> {
+        let state = self.current().map_err(crate::AppError::Workspace)?;
+        with_readable_ledger(&state.manager, |version, ledger, _| {
+            Ok(crate::mapper::read_register_window(ledger, version, &req))
+        })
+        .map_err(crate::AppError::Workspace)?
+    }
+
     pub fn get_register_archive_index(
         &self,
         request: RegisterArchiveIndexRequestDto,

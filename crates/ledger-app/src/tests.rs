@@ -16,6 +16,8 @@ use crate::{
 use ledger_workspace::WorkspaceEvent;
 use std::time::Duration;
 
+mod register_window;
+
 fn d(y: i32, m: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, day).unwrap()
 }
