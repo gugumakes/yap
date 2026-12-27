@@ -501,8 +501,17 @@ export function isZeroWire(a: WireDecimal): boolean {
 }
 
 export function isNegativeWire(a: WireDecimal): boolean {
-  const pa = parseExactDecimal(a);
-  return pa !== null && isNegativeExact(pa);
+  const text = a.trim();
+  if (text[0] !== '-') return false;
+  // Up to 38 digits always fit i128. Longer inputs may have leading zeros.
+  if (text.length > 39) {
+    const parsed = parseExactDecimal(text);
+    return parsed !== null && isNegativeExact(parsed);
+  }
+  const dot = text.indexOf('.');
+  return (
+    (dot < 0 || text.length - dot - 1 <= MAX_SCALE) && DECIMAL_RE.test(text) && /[1-9]/.test(text)
+  );
 }
 
 export function sumWireDecimals(values: readonly WireDecimal[]): WireDecimal {
@@ -513,6 +522,9 @@ export function sumWireDecimals(values: readonly WireDecimal[]): WireDecimal {
   return formatExactDecimal(acc);
 }
 
+const displayCache = new Map<string, string>();
+const displayCacheLimit = 2000;
+
 /**
  * Formats a WireDecimal string with thousands grouping purely via string manipulation.
  * Never touches IEEE-754 floats.
@@ -521,23 +533,36 @@ export function formatAmountDisplay(
   raw: WireDecimal,
   options: { showPlus?: boolean; minDecimals?: number } = {},
 ): string {
-  const parsed = parseExactDecimal(raw);
-  if (!parsed) return raw;
+  const min = options.minDecimals ?? 0;
+  const key = (options.showPlus ? '+' : '') + min + ':' + raw;
+  const cached = displayCache.get(key);
+  if (cached !== undefined) return cached;
 
-  const formatted = formatExactDecimal(
-    parsed,
-    options.minDecimals !== undefined ? Math.max(parsed.scale, options.minDecimals) : parsed.scale,
-  );
+  const match = DECIMAL_RE.exec(raw.trim());
+  if (!match) return raw;
+  let intPart = match[2]!.replace(/^0+(?=\d)/, '');
+  let fracPart = match[3] ?? '';
+  if (fracPart.length > MAX_SCALE) return raw;
+  const scale = Math.min(MAX_SCALE, Math.max(fracPart.length, min));
+  // Keep the exact overflow and padding rules at the signed i128 boundary.
+  if (intPart.length + scale > 38 || !Number.isInteger(scale)) {
+    const parsed = parseExactDecimal(raw);
+    if (!parsed) return raw;
+    fracPart = formatExactDecimal(parsed, min).split('.')[1] ?? '';
+  } else if (scale > fracPart.length) {
+    fracPart = fracPart.padEnd(scale, '0');
+  }
 
-  const isNeg = formatted.startsWith('-');
-  const unsigned = isNeg ? formatted.slice(1) : formatted;
-  const dotIdx = unsigned.indexOf('.');
-  const intPart = dotIdx >= 0 ? unsigned.slice(0, dotIdx) : unsigned;
-  const fracPart = dotIdx >= 0 ? unsigned.slice(dotIdx) : '';
-
-  const groupedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const sign = isNeg ? '-' : options.showPlus && !isZeroExact(parsed) ? '+' : '';
-  return `${sign}${groupedInt}${fracPart}`;
+  const nonzero = intPart !== '0' || /[1-9]/.test(fracPart);
+  const sign = !nonzero ? '' : match[1] === '-' ? '-' : options.showPlus ? '+' : '';
+  if (intPart.length > 3) intPart = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const result = sign + intPart + (fracPart ? '.' + fracPart : '');
+  if (raw.length <= 64) {
+    if (displayCache.size >= displayCacheLimit)
+      displayCache.delete(displayCache.keys().next().value!);
+    displayCache.set(key, result);
+  }
+  return result;
 }
 
 export function defaultDisplayDecimals(currency: string): number {

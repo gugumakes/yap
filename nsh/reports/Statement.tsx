@@ -1,4 +1,4 @@
-import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
+import { computed, linkedSignal, resource, signal, Text, View, windowSize } from 'nsh';
 import { Bar, Dot, Grid, Line, Plot } from 'nsh/base/plot';
 import type { AccountTreeNodeDto, CurrencyAmount, RegisterRowDto } from '../api/types';
 import {
@@ -29,7 +29,8 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
     void props.prefix;
     return false;
   });
-  const height = signal(0);
+  // Estimate the header and filter bar until the actual bounds arrive.
+  const height = signal(windowSize().height - 80);
   // The shared tree reflects every register filter. Under a date window its
   // rollups are movements, so they cannot be used to reconstruct the opening.
   const sliced = () => {
@@ -62,36 +63,61 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
   });
   const currentAmount = () =>
     node() ? amounts(balances().current) : snapshot.loading() ? t('Loading...') : '—';
-  const root = () => node()?.rootType ?? inferRootTypeFromName(props.prefix);
+  const root = computed(() => node()?.rootType ?? inferRootTypeFromName(props.prefix));
   const flow = () => isFlowAccount(root());
-  const exact = () =>
-    canComputeExactOpeningBalance(ledger.filter, ledger.effectiveAsOfDate, node());
+  const exact = computed(() =>
+    canComputeExactOpeningBalance(ledger.filter, ledger.effectiveAsOfDate, node()),
+  );
+  // The register and the account tree arrive separately. An equivalent tree
+  // must not invalidate the statement or its chronological posting scan.
+  const opening = computed(
+    () => computeOpeningBalanceMap(node(), ledger.registerFinalBalance, exact()),
+    {
+      equals: (a, b) => {
+        if (a.size !== b.size) return false;
+        for (const [currency, value] of a) {
+          const other = b.get(currency);
+          if (other?.mantissa !== value.mantissa || other.scale !== value.scale) return false;
+        }
+        return true;
+      },
+    },
+  );
   const account = computed<StatementAccount>(() => ({
     prefix: props.prefix,
     raw: props.raw,
     includeOpening: exact() && (!flow() || lifetime()),
-    opening: computeOpeningBalanceMap(node(), ledger.registerFinalBalance, exact()),
+    opening: opening(),
     rootType: root(),
   }));
   const entries = computed(() => {
     const rows: RegisterRowDto[] = [];
-    for (let index = ledger.registerPageStart; index < ledger.registerPageEnd; index++) {
-      const row = ledger.registerRows.get(index);
+    const source = ledger.registerRows;
+    const end = ledger.registerPageEnd;
+    for (let index = ledger.registerPageStart; index < end; index++) {
+      const row = source.get(index);
       if (row) rows.push(row);
     }
     return rows;
   });
-  const metrics = computed(() =>
-    computeAccountPeriodMetrics(
+  // Only the fallback currency is read from the node by computeAccountPeriodMetrics.
+  const fallbackCurrency = (n: AccountTreeNodeDto | null) =>
+    n?.rollupBalances[0]?.currency ?? n?.allowedCurrencies[0];
+  const metricsNode = computed(node, {
+    equals: (a, b) => fallbackCurrency(a) === fallbackCurrency(b),
+  });
+  const metrics = computed(() => {
+    const { prefix, rootType, raw, opening, includeOpening } = account();
+    return computeAccountPeriodMetrics(
       entries(),
-      props.prefix,
-      root(),
-      props.raw,
-      account().opening,
-      account().includeOpening,
-      node(),
-    ),
-  );
+      prefix,
+      rootType,
+      raw,
+      opening,
+      includeOpening,
+      metricsNode(),
+    );
+  });
   const balances = computed(() => {
     const current = (props.raw ? node()?.rollupBalances : node()?.displayRollupBalances) ?? [];
     const net = ledger.registerFinalBalance?.length

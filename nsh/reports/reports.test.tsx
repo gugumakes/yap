@@ -1,6 +1,7 @@
 import { expect, open, test } from 'nsh/test';
 import { mockLedgerModule } from '../testing/mockBridge';
-import type { NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
+import { formatAmountDisplay, isNegativeWire } from '../lib/decimal';
+import type { AccountTreeNodeDto, NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
 import { calendar, change, netWorthRows, ticks } from './model';
 
 async function report(page: 'analytics' | 'accounts', width = 1360, language = 'en-US') {
@@ -30,6 +31,79 @@ test('Chinese reports translate totals and periods while keeping account names i
   await app.press('id:account-open-Assets:Bank:CMB');
   await app.waitFor('id:account-period-30d');
   for (const label of ['30 天', '90 天', '今年至今', '全部']) expect(app.texts()).toContain(label);
+});
+
+test('large trees only expand roots by default and search preserves manual choices', async () => {
+  const bridge = mockLedgerModule();
+  const call = bridge['LedgerBridge.callSync'];
+  bridge['LedgerBridge.callSync'] = (command, json) => {
+    const response = call(command, json);
+    if (command !== 'get_account_tree') return response;
+    const roots: AccountTreeNodeDto[] = JSON.parse(response);
+    const assets = roots.find((root) => root.name === 'Assets')!;
+    const bank = assets.children.find((child) => child.name === 'Assets:Bank')!;
+    for (let i = 0; i < 50; i++) {
+      bank.children.push({
+        ...bank.children[0]!,
+        name: 'Assets:Bank:Extra' + i,
+        segment: 'Extra' + i,
+      });
+    }
+    return JSON.stringify(roots);
+  };
+  const app = await open('../App.tsx', {
+    modules: { 'yap-native': bridge },
+    width: 1360,
+    height: 920,
+    platform: 'linux',
+    reducedMotion: true,
+    clock: { time: new Date('2026-12-20T12:00:00Z') },
+  });
+  await app.press('id:nav-accounts');
+  const toggle = 'id:account-toggle-Assets:Bank';
+  const leaf = 'id:account-open-Assets:Bank:CMB';
+  await app.waitFor(toggle);
+  expect(app.shows(leaf)).toBe(false);
+  await app.type('id:accounts-search', 'cmb');
+  await app.waitFor(leaf);
+  await app.press('id:accounts-clear');
+  expect(app.shows(leaf)).toBe(false);
+  await app.press(toggle);
+  await app.waitFor(leaf);
+  await app.press('id:account-toggle-Assets');
+  await app.press('id:account-toggle-Assets');
+  expect(app.shows(leaf)).toBe(true);
+  await app.press('id:account-assert-Assets:Bank:CMB');
+  await app.waitFor('id:assertion-account');
+  expect(app.value('id:assertion-account')).toBe('Assets:Bank:CMB');
+});
+
+test('amount display preserves exact signs, scale, invalid inputs and i128 limits', () => {
+  for (const raw of ['-0', ' -0.00 ', '-000.000']) {
+    expect(isNegativeWire(raw)).toBe(false);
+    expect(formatAmountDisplay(raw, { minDecimals: 3, showPlus: true })).toBe('0.000');
+  }
+  for (const raw of [
+    '',
+    '  ',
+    '-1e3',
+    '-.1',
+    '-1.',
+    '-0.0000000000000000001',
+    '-170141183460469231731687303715884105729',
+  ]) {
+    expect(isNegativeWire(raw)).toBe(false);
+    expect(formatAmountDisplay(raw)).toBe(raw);
+  }
+  expect(isNegativeWire('  -000.010 ')).toBe(true);
+  expect(isNegativeWire('-170141183460469231731687303715884105728')).toBe(true);
+  expect(formatAmountDisplay('170141183460469231731687303715884105727', { minDecimals: 2 })).toBe(
+    '170,141,183,460,469,231,731,687,303,715,884,105,727',
+  );
+  const amount = ' +001234.5 ';
+  expect(formatAmountDisplay(amount, { minDecimals: 2 })).toBe('1,234.50');
+  expect(formatAmountDisplay(amount, { showPlus: true })).toBe('+1,234.5');
+  expect(formatAmountDisplay(amount, { minDecimals: 2 })).toBe('1,234.50');
 });
 
 test('the account tree preserves a search across drill-in, reconciles openings, and respects sign mode', async () => {
@@ -86,6 +160,10 @@ test('cashflow windows, Sankey depth, and monthly filters update the active repo
   await app.waitFor('Income:Salary');
   await app.press('id:sankey-depth-2');
   await app.waitFor('Expenses:Food:Dining');
+  const inspected = app.texts('id:cashflow-detail');
+  await app.press('id:sankey-depth-3');
+  await app.press('id:sankey-depth-2');
+  expect(app.texts('id:cashflow-detail')).toEqual(inspected);
   await app.press('id:cashflow-open');
   await app.waitFor('Clear Global Filters');
   expect(app.shows('id:cashflow-range-6')).toBe(false);

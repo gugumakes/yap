@@ -1,4 +1,15 @@
-import { Canvas, computed, Scroll, signal, Text, View, type ScrollRef, type WheelEvent } from 'nsh';
+import {
+  Canvas,
+  computed,
+  effect,
+  Scroll,
+  signal,
+  Text,
+  View,
+  type ScrollRef,
+  type ViewRef,
+  type WheelEvent,
+} from 'nsh';
 import { Button as Pressable } from 'nsh/base';
 import {
   createWheelArbitrationState,
@@ -63,16 +74,29 @@ export function Folio(props: {
       ? (preview()?.rows ?? []).map((row, rowIndex) => ({ row, rowIndex }))
       : (day()?.sections.flatMap((s) => s.items) ?? []),
   );
-  const selected = computed(() =>
-    props.preview ? -1 : rows().findIndex((i) => i.rowIndex === selectedIndex()),
-  );
+  const selected = computed(() => {
+    const block = day();
+    if (!block || props.preview) return -1;
+    const index = selectedIndex();
+    if (index < block.startIndex || index > block.endIndex) return -1;
+    return rows().findIndex((i) => i.rowIndex === index);
+  });
+  const rowRefs = new Map<number, ViewRef>();
+  effect(() => {
+    if (selected() < 0 || !ledger.selectionNavSeq || ledger.activeDraftDate) return;
+    const key = selectedIndex();
+    const frame = requestAnimationFrame(() =>
+      rowRefs.get(key)?.reveal({ horizontal: 'nearest', vertical: 'nearest', animated: false }),
+    );
+    return () => cancelAnimationFrame(frame);
+  });
   const limitKey = () =>
     (ledger.isBookshelfActive
       ? (ledger.openArchiveMonth ?? 'books')
       : 'days:' + ledger.registerPage) +
     ':' +
     date();
-  const limit = () => Math.max(ledger.dayRowLimits[limitKey()] ?? step, selected() + 1);
+  const limit = computed(() => Math.max(ledger.dayRowLimits[limitKey()] ?? step, selected() + 1));
   const clipped = computed(() => rows().slice(0, limit()));
   const continuation = () => {
     const block = day();
@@ -220,10 +244,16 @@ export function Folio(props: {
               </If>
               <Each of={clipped()} key={(r) => r.rowIndex}>
                 {(r, i) => (
-                  <View classList={{ '-mt-[4px]': i() > 0 && !!r().row.balanceAssertion }}>
+                  <View
+                    ref={(node: ViewRef) => {
+                      rowRefs.set(r().rowIndex, node);
+                    }}
+                    classList={{ '-mt-[4px]': i() > 0 && !!r().row.balanceAssertion }}
+                  >
                     <Slip
                       row={r().row}
                       index={r().rowIndex}
+                      selected={i() === selected()}
                       showAuto={props.showAuto}
                       width={props.width}
                       preview={props.preview}

@@ -1,5 +1,6 @@
 import { trackScroll } from '../runtime';
 import { computed, Scroll, signal, Text, View } from 'nsh';
+import { Button as Pressable } from 'nsh/base';
 import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import {
   buildOwnerTabs,
@@ -12,7 +13,7 @@ import {
 import { rootLabel } from '../lib/ledger/account';
 import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import { ledger, t } from '../store';
-import { Button, colors, compact, contentWidth, Empty, Field, Icon } from '../ui';
+import { Button, colors, compact, contentWidth, Empty, Field, Hint, Icon } from '../ui';
 import { Choices } from './parts';
 import { Statement } from './Statement';
 
@@ -23,6 +24,15 @@ const rootIcons = {
   income: 'arrow-down-left',
   expenses: 'arrow-up-right',
 };
+
+// Count virtual groups too, but stop walking as soon as the tree exceeds the limit.
+function largeTree(roots: AccountTreeNodeDto[]) {
+  let count = 0;
+  function visit(node: AccountTreeNodeDto): boolean {
+    return ++count > 40 || node.children.some(visit);
+  }
+  return roots.some(visit);
+}
 
 export function Accounts() {
   const scroll = trackScroll('accounts');
@@ -43,6 +53,7 @@ export function Accounts() {
       ? sliceAccountTreeForOwner(ledger.accountTree, active(), tabs.knownOwners)
       : ledger.accountTree;
   });
+  const foldDeep = computed(() => largeTree(ledger.accountTree));
   const visible = computed(() => filterAccountRootsByQuery(roots(), query()));
   const wide = () => contentWidth() >= 900;
   const columns = computed(() => {
@@ -179,6 +190,7 @@ export function Accounts() {
                               depth={0}
                               raw={raw()}
                               searching={!!query().trim()}
+                              foldDeep={foldDeep()}
                             />
                           </View>
                         )}
@@ -204,10 +216,12 @@ function Branch(props: {
   depth: number;
   raw: boolean;
   searching: boolean;
+  foldDeep: boolean;
 }) {
   const node = () => props.node;
   const root = () => props.depth === 0;
-  const expanded = () => props.searching || (ledger.accountTreeExpanded[node().name] ?? true);
+  const expanded = () =>
+    props.searching || (ledger.accountTreeExpanded[node().name] ?? (root() || !props.foldDeep));
   const label = () => (root() ? rootLabel(node().rootType) : node().segment);
   const canAssert = () => !root() && !node().isVirtual;
   const balances = () => (props.raw ? node().rollupBalances : node().displayRollupBalances);
@@ -221,9 +235,9 @@ function Branch(props: {
         <If
           when={node().children.length}
           else={
-            <View class="w-7 items-center">
-              <View class="size-[5px] rounded-full bg-muted/50" />
-            </View>
+            <Text class="w-7 text-center text-muted/50" accessibilityElementsHidden>
+              •
+            </Text>
           }
         >
           <View
@@ -242,11 +256,9 @@ function Branch(props: {
               };
             }}
           >
-            <Icon
-              name={expanded() ? 'chevron-down' : 'chevron-right'}
-              size={15}
-              color={colors().muted}
-            />
+            <Text class="text-[15px] text-muted" accessibilityElementsHidden>
+              {expanded() ? '▾' : '▸'}
+            </Text>
           </View>
         </If>
         <View
@@ -278,29 +290,21 @@ function Branch(props: {
           </View>
           <If when={node().latestAssertion}>
             {(assertion) => (
-              <Icon
-                name={assertion().passed ? 'circle-check' : 'circle-alert'}
-                size={15}
-                color={assertion().passed ? colors().positive : colors().negative}
-              />
+              <Text
+                class="text-[15px] font-semibold"
+                style={{ color: assertion().passed ? colors().positive : colors().negative }}
+              >
+                {assertion().passed ? '✓' : '!'}
+              </Text>
             )}
           </If>
           <Balances items={balances()} strong={root() || !node().isVirtual} />
         </View>
         <If when={canAssert()} else={<View class="w-7" />}>
-          <Button
-            small
-            label=""
-            tone="ghost"
-            icon="scale"
-            disabled={ledger.isMutationsLocked}
-            testID={'account-assert-' + node().name}
-            accessibilityLabel={t('Add End-of-Day Balance Assertion for {0}', node().name)}
-            onPress={() => ledger.openNewBalanceAssertion(node().name)}
-          />
+          <AssertionButton name={node().name} />
         </If>
       </View>
-      <If when={expanded()}>
+      <If when={(root() || node().children.length) && expanded()}>
         <If when={root()}>
           <View class="mx-2 h-px bg-line" />
           <If when={!node().children.length}>
@@ -316,11 +320,33 @@ function Branch(props: {
               raw={props.raw}
               depth={props.depth + 1}
               searching={props.searching}
+              foldDeep={props.foldDeep}
             />
           )}
         </Each>
       </If>
     </>
+  );
+}
+
+function AssertionButton(props: { name: string }) {
+  const hovered = signal(false);
+  const label = () => t('Add End-of-Day Balance Assertion for {0}', props.name);
+  return (
+    <Pressable
+      class="size-6 items-center justify-center rounded-[3px] hover:bg-hover disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
+      disabled={ledger.isMutationsLocked}
+      testID={'account-assert-' + props.name}
+      accessibilityLabel={label()}
+      onPress={() => ledger.openNewBalanceAssertion(props.name)}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      tooltip={hovered() ? <Hint text={label()} /> : undefined}
+    >
+      <Text class="text-[16px] text-secondary" accessibilityElementsHidden>
+        ⚖︎
+      </Text>
+    </Pressable>
   );
 }
 
