@@ -1,7 +1,7 @@
 import { expect, test } from 'nsh/test';
 import type { LedgerStoreApi } from '../api/types';
 import { LedgerStore } from '../ledgerStore';
-import { createMockLedgerApi } from './mockBridge';
+import { createMockLedgerApi, createMockTypedModules } from './mockBridge';
 
 test('dashboard, catalog, analytics and budget reject a different response snapshot', async () => {
   const api = createMockLedgerApi();
@@ -9,14 +9,14 @@ test('dashboard, catalog, analytics and budget reject a different response snaps
   await store.init();
   const overview = store.overview;
   const catalog = store.catalog;
-  const read = api.readDashboard!;
-  const catalogRead = api.readCatalog!;
+  const read = api.readDashboard!.bind(api);
+  const catalogRead = api.readCatalog!.bind(api);
   api.readDashboard = async (req) => ({ ...(await read(req)), snapshotVersion: 99999 });
   api.readCatalog = async (req) => ({ ...(await catalogRead(req)), snapshotVersion: 99999 });
   await expect(store.refreshAll()).rejects.toThrow('STALE_SNAPSHOT');
   expect(store.overview).toBe(overview);
   expect(store.catalog).toBe(catalog);
-  const cashflow = api.readCashflowAnalyticsVersioned!;
+  const cashflow = api.readCashflowAnalyticsVersioned!.bind(api);
   api.readCashflowAnalyticsVersioned = async (req) => ({
     ...(await cashflow(req)),
     snapshotVersion: 99999,
@@ -135,10 +135,18 @@ test('six checked writes forward their source version and stale form and close s
   store.destroy();
 });
 
-test('a delayed echo after a successful refresh cannot repeat legacy reads', async () => {
-  const api = createMockLedgerApi();
+test('a delayed echo cannot repeat individual reads without composite API support', async () => {
+  const modules = createMockTypedModules();
+  const api = createMockLedgerApi(modules);
+  // Simulate a consumer with only individual reads. The regular client
+  // implements these by delegating to its own composite methods.
   api.readCatalog = undefined;
   api.readDashboard = undefined;
+  api.getOverview = async (req) => modules.Dashboard.read(req).overview;
+  api.getAutocompleteCatalog = async () =>
+    modules.Catalog.read({ includeAutocompleteCatalog: true }).autocompleteCatalog!;
+  api.getRegisterFilterOptions = async (filter, asOfDate) =>
+    modules.Catalog.read({ filter, asOfDate, includeFilterOptions: true }).filterOptions!;
   let listener!: Parameters<LedgerStoreApi['subscribeEvents']>[0];
   api.subscribeEvents = async (handlers) => {
     listener = handlers;
@@ -157,4 +165,47 @@ test('a delayed echo after a successful refresh cannot repeat legacy reads', asy
   expect(calls).toBe(1);
   expect(!!store.overview).toBe(true);
   store.destroy();
+});
+
+test('typed modules share one snapshot, reject six stale writes and publish only committed changes', async () => {
+  const modules = createMockTypedModules();
+  const { Workspace, Projects } = modules;
+  const api = createMockLedgerApi(modules);
+  const snapshots: number[] = [];
+  const stop = await api.subscribeEvents({
+    onSnapshotPublished: (event) => snapshots.push(event.snapshotVersion),
+  });
+  const before = Workspace.getSnapshotVersion();
+  const project = { name: 'Typed mock project', status: 'active' as const };
+  const cap = { project: project.name, currency: 'CNY', target: '10' };
+  const close = { name: project.name, closeDate: '2026-12-26' };
+  try {
+    const saved = await api.upsertProjectWithCaps({ project, caps: [cap] }, before);
+    const version = saved.snapshotVersion;
+    expect(version).toBeGreaterThan(before);
+    const preview = await api.readPreviewCloseProject!(close);
+    expect(preview).toEqual({ snapshotVersion: version, data: Projects.previewClose(close) });
+    const assertion = {
+      date: close.closeDate,
+      amount: '1',
+      currency: 'CNY',
+      account: 'Assets:Bank:CMB',
+    };
+    const summary = Workspace.getSummary();
+    for (const change of [
+      () => api.createBalanceAssertion(assertion, before),
+      () => api.deleteBalanceAssertion(1, before),
+      () => api.upsertProject(project, before),
+      () => api.upsertProjectWithCaps({ project, caps: [] }, before),
+      () => api.upsertProjectBudgetCap(cap, before),
+      () => api.deleteProjectBudgetCap(project.name, cap.currency, before),
+    ])
+      await expect(change()).rejects.toThrow('STALE_SNAPSHOT');
+    expect(Workspace.getSummary()).toEqual(summary);
+    expect(snapshots).toEqual([version]);
+  } finally {
+    stop();
+  }
+  Workspace.reload();
+  expect(snapshots.length).toBe(1);
 });

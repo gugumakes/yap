@@ -5,8 +5,22 @@ import type {
 } from '../api/bridge';
 import { isValidIsoDate } from '../lib/date';
 import { clampFilterToMonth } from '../features/register/registerLayout';
-import { createNativeLedgerClient } from '../api/nativeClient';
-import type { AppEvent, NativeBridgeModule, WorkspaceSwitchOutcome } from '../api/bridge';
+import {
+  createNativeLedgerClient,
+  type TypedNativeModules,
+  type NativeClientOptions,
+} from '../api/nativeClient';
+import type {
+  BudgetEnvelopeInput,
+  BudgetAllocationInput,
+  WorkspaceHealth,
+  WorkspaceAppEvent,
+  TransactionInput,
+  PostingInput,
+  WorkspaceSummary,
+  WorkspaceSwitchOutcome,
+} from '../api/bridge';
+import { clientFixture } from './nativeClientFixture';
 import { EMPTY_REGISTER_FILTER } from '../api/types';
 import type {
   OverviewDto,
@@ -20,6 +34,12 @@ import type {
   RegisterFilter,
   RegisterRowDto,
   LedgerStoreApi,
+  WorkspaceSummaryDto,
+  WorkspaceHealthDto,
+  BudgetPreview,
+  BudgetOverviewDto,
+  BudgetEnvelopeEvaluationDto,
+  ResolutionStatus,
 } from '../api/types';
 import {
   absExact,
@@ -61,20 +81,31 @@ export function mockSavingsRate(net: string | null, income: string | null) {
   return formatExactDecimal({ mantissa, scale: 1 });
 }
 
-function withRates<T extends OverviewDto | CashflowAnalyticsDto>(data: T) {
-  const income = 'totalIncome' in data ? data.totalIncome : data.monthlyIncome;
-  const net = 'netSavings' in data ? data.netSavings : data.monthlyNetSavings;
-  data.savingsRatePctExact = mockSavingsRate(net.amount, income.amount);
-  for (const point of data.monthlySeries) {
-    point.savingsRatePctExact = mockSavingsRate(point.netSavings.amount, point.income.amount);
-    if ('savingsRatePct' in point)
-      point.savingsRatePct =
-        point.savingsRatePctExact == null ? null : Number(point.savingsRatePctExact);
-  }
-  if ('savingsRatePct' in data)
-    data.savingsRatePct =
-      data.savingsRatePctExact == null ? null : Number(data.savingsRatePctExact);
-  return data;
+function monthRate<
+  T extends OverviewDto['monthlySeries'][number] | CashflowAnalyticsDto['monthlySeries'][number],
+>(point: T) {
+  const savingsRatePctExact = mockSavingsRate(point.netSavings.amount, point.income.amount);
+  return { ...point, savingsRatePctExact };
+}
+function dashboardRates(data: OverviewDto) {
+  return {
+    ...data,
+    savingsRatePctExact: mockSavingsRate(data.monthlyNetSavings.amount, data.monthlyIncome.amount),
+    monthlySeries: data.monthlySeries.map(monthRate),
+  };
+}
+function cashflowRates(data: CashflowAnalyticsDto) {
+  const savingsRatePctExact = mockSavingsRate(data.netSavings.amount, data.totalIncome.amount);
+  const numeric = (rate: string | null) => (rate == null ? null : Number(rate));
+  return {
+    ...data,
+    savingsRatePctExact,
+    savingsRatePct: numeric(savingsRatePctExact),
+    monthlySeries: data.monthlySeries.map((point) => {
+      const month = monthRate(point);
+      return { ...month, savingsRatePct: numeric(month.savingsRatePctExact) };
+    }),
+  };
 }
 
 // Mirror Rust's original posting offsets. The demo backend already applied
@@ -211,15 +242,7 @@ function typedPage(page: RegisterPageResponse): TypedPage {
   return { ...page, rows: page.rows.map(typedRow) };
 }
 
-// Keep the typed module and legacy commands on the same session across switches.
-const sessions = new WeakMap<NativeBridgeModule, () => DemoLedgerBackend>();
-
-export function mockRegisterModule(
-  bridge: NativeBridgeModule = createMockNativeBridge(),
-): NativeRegisterModule {
-  const current = sessions.get(bridge);
-  if (!current) throw Error('Expected a mock ledger bridge');
-  const backend = current;
+function registerModule(backend: () => DemoLedgerBackend): NativeRegisterModule {
   const keys = ['filter', 'sortDirection', 'offset', 'limit'];
   return {
     queryRegister(request) {
@@ -468,7 +491,7 @@ function exchangePreview(postings: PostingDto[]) {
       }))
   )
     throw Error('invalid or duplicate auto-trading postings');
-  return { kind: 'exchange-preview', postings: [...business, ...expected] };
+  return { kind: 'exchange-preview' as const, postings: [...business, ...expected] };
 }
 
 // The demo backend regenerates trading legs on write, after validating the supplied set.
@@ -530,384 +553,475 @@ function prepareBatch(
   };
 }
 
-export function createMockNativeBridge(): Required<NativeBridgeModule> {
-  let backend = new DemoLedgerBackend();
+function posting(p: PostingInput) {
+  return { payee: null, memo: null, links: [], tags: [], autoTrading: false, ...p };
+}
+function transaction(input: TransactionInput): UpsertTransactionInput {
+  return {
+    id: null,
+    kind: 'standard',
+    status: 'cleared',
+    memo: '',
+    project: null,
+    tags: [],
+    ...input,
+    postings: input.postings.map(posting),
+  };
+}
+function health(h: WorkspaceHealthDto): WorkspaceHealth {
+  return {
+    ...h,
+    diagnostics: h.diagnostics.map((d) => ({
+      ...d,
+      code:
+        d.code === 'BALANCE_ASSERTION_FAILED'
+          ? 'balance_assertion_mismatch'
+          : d.code === 'SYNC_CONFLICT_DETECTED'
+            ? 'sync_conflict'
+            : 'load_error',
+    })),
+  };
+}
+function allocation(input: BudgetAllocationInput) {
+  return { fromEnvelope: null, toEnvelope: null, memo: null, ...input };
+}
+function envelope(input: BudgetEnvelopeInput) {
+  return {
+    project: null,
+    categories: [],
+    matchAllOutflows: false,
+    archived: false,
+    ...input,
+    autoAllocateRules: input.autoAllocateRules?.map((rule) => ({ target: null, ...rule })),
+  };
+}
+function evaluation(e: BudgetEnvelopeEvaluationDto) {
+  const c = e.cadence;
+  return {
+    autoAllocateRules: [],
+    autoAllocations: [],
+    autoAllocationShortfall: '0',
+    ...e,
+    archivedAt: e.archivedAt ?? undefined,
+    cadence:
+      c.kind === 'total'
+        ? { kind: c.kind, start: c.start ?? undefined, end: c.end ?? undefined }
+        : c,
+  };
+}
+function overview(o: BudgetOverviewDto) {
+  return { ...o, envelopes: o.envelopes.map(evaluation) };
+}
+function preview(p: BudgetPreview) {
+  return { ...p, before: overview(p.before), after: overview(p.after) };
+}
+function lastUse<T extends { lastUsedDate?: string | null }>(item: T) {
+  return { ...item, lastUsedDate: item.lastUsedDate ?? null };
+}
+function statusFilter(value?: string | null): ResolutionStatus | null {
+  switch (value) {
+    case null:
+    case undefined:
+      return null;
+    case 'direct':
+    case 'unbudgeted':
+    case 'needsSplit':
+    case 'needsValue':
+    case 'settled':
+    case 'needsReview':
+    case 'refund':
+    case 'refunded':
+      return value;
+    default:
+      throw Error('Unknown resolution status');
+  }
+}
+function summary(value: WorkspaceSummaryDto): WorkspaceSummary {
+  return {
+    ...value,
+    health: health(value.health),
+    hasAutoAllocateRules: value.hasAutoAllocateRules ?? false,
+  };
+}
+function mutation<T extends { summary: WorkspaceSummaryDto }>(value: T) {
+  return { ...value, summary: summary(value.summary) };
+}
+function reportParams<T extends { asOfDate?: string | null; filter?: RegisterFilterInput | null }>(
+  req: T,
+) {
+  return {
+    ...req,
+    asOfDate: req.asOfDate ?? undefined,
+    filter: req.filter ? checkedFilter(req.filter, 'asc') : null,
+  };
+}
+
+// One in-memory session per builder. Reads, event subscriptions, and checked
+// writes all follow the active backend, including after a folder change.
+export function createMockTypedModules(initial = new DemoLedgerBackend()): TypedNativeModules {
+  let backend = initial;
+  const version = () => backend.getWorkspaceSummary().snapshotVersion;
+  function checked(expected: number | null | undefined) {
+    if (expected != null && expected !== version())
+      throw Error('STALE_SNAPSHOT refresh before saving');
+  }
+  function read<T>(data: T) {
+    return { snapshotVersion: version(), data };
+  }
+  const listeners = new Map<number, (event: WorkspaceAppEvent) => void>();
   let nextId = 0;
-  const listeners = new Map<number, (json: string) => void>();
-  function publish(event: AppEvent) {
-    const json = JSON.stringify(event);
-    for (const listener of listeners.values()) listener(json);
+  function publish(event: WorkspaceAppEvent) {
+    for (const listener of listeners.values()) listener(event);
   }
   function connect() {
     return backend.subscribeEvents({
       onSnapshotPublished: (payload) => publish({ type: 'snapshotPublished', payload }),
-      onValidityChanged: (payload) => publish({ type: 'validityChanged', payload }),
+      onValidityChanged: (payload) =>
+        publish({ type: 'validityChanged', payload: health(payload) }),
       onGitBackupStatusChanged: (payload) => publish({ type: 'gitBackupStatusChanged', payload }),
     });
   }
   let disconnect = connect();
-
-  // Decode the wire keys independently of the client, including positional arguments.
-  function dispatch(command: string, json: string) {
-    const args = JSON.parse(json);
-    if (
-      args.expectedVersion != null &&
-      args.expectedVersion !== backend.getWorkspaceSummary().snapshotVersion
-    )
-      throw Error('STALE_SNAPSHOT refresh before saving');
-    switch (command) {
-      case 'get_workspace_summary':
-        return backend.getWorkspaceSummary();
-      case 'get_overview':
-        return withRates(backend.getOverview(args));
-      case 'get_account_tree':
-        return backend.getAccountTree(args);
-      case 'get_cashflow_analytics':
-        return withRates(backend.getCashflowAnalytics(args));
-      case 'get_hierarchy_breakdown':
-        return backend.getHierarchyBreakdown(args);
-      case 'get_net_worth_analytics':
-        return backend.getNetWorthAnalytics(args);
-      case 'get_activity_analytics':
-        return backend.getActivityAnalytics(args);
-      case 'get_fx_history':
-        return backend.getFxHistory(args);
-      case 'query_register':
-        return mockRegister(backend, args.request);
-      case 'get_register_archive_index':
-        return backend.getRegisterArchiveIndex(args.request);
-      case 'get_register_filter_options':
-        return backend.getRegisterFilterOptions(args.filter, args.asOfDate);
-      case 'get_autocomplete_catalog':
-        return backend.getAutocompleteCatalog();
-      case 'upsert_transaction':
-        return backend.upsertTransaction(mockWrite(args.input), args.expectedVersion);
-      case 'create_transactions_batch':
-        return backend.createTransactionsBatch(
-          prepareBatch(backend, args.input, args.expectedVersion),
-          args.expectedVersion,
-        );
-      case 'delete_transaction':
-        return backend.deleteTransaction(args.id, args.expectedVersion);
-      case 'create_balance_assertion':
-        return backend.createBalanceAssertion(args.input);
-      case 'delete_balance_assertion':
-        return backend.deleteBalanceAssertion(args.id);
-      case 'undo_last_action':
-        return backend.undoLastAction();
-      case 'redo_last_action':
-        return backend.redoLastAction();
-      case 'reload_workspace':
-        return backend.reloadWorkspace();
-      case 'auto_balance_postings':
-        return args.request.exchangePreflight
-          ? exchangePreview(args.request.exchangePreflight)
-          : backend.autoBalancePostings(args.request);
-      case 'sync_latest_fx_rates':
-        return backend.syncLatestFxRates();
-      case 'get_git_backup_status':
-        return backend.getGitBackupStatus();
-      case 'init_git_backup':
-        return backend.initGitBackup(args.allowNested);
-      case 'update_git_backup_settings':
-        return backend.updateGitBackupSettings(args.settings);
-      case 'sync_git_backup_now':
-        return backend.syncGitBackupNow();
-      case 'resolve_git_conflict':
-        return backend.resolveGitConflict(args.action);
-      case 'open_workspace_in_terminal':
-        return backend.openWorkspaceInTerminal();
-      case 'open_workspace_in_folder':
-        return backend.openWorkspaceInFolder();
-      case 'get_budget_cash_flow':
-        return mockCashFlow(backend, args.input);
-      case 'get_budget_cash_activity':
-        return mockCashActivity(backend, args.input);
-      case 'get_budget_resolution_items':
-        return backend.getBudgetResolutionItems(args.input);
-      case 'preview_budget_resolution':
-        return backend.previewBudgetResolution(args.input);
-      case 'apply_budget_resolution':
-        return backend.applyBudgetResolution(args.input);
-      case 'preview_budget_impact':
-        return backend.previewBudgetImpact(args.input);
-      case 'get_budget_overview':
-        return backend.getBudgetOverview(args);
-      case 'get_budget_allocations':
-        return backend.getBudgetAllocations(args.filter);
-      case 'upsert_project':
-        return backend.upsertProject(args.input);
-      case 'upsert_project_with_caps':
-        return backend.upsertProjectWithCaps(args.input);
-      case 'preview_close_project':
-        return backend.previewCloseProject(args.input);
-      case 'close_project':
-        return backend.closeProject(args.input, args.expectedVersion);
-      case 'set_accounts_on_budget':
-        return backend.setAccountsOnBudget(
-          args.updates,
-          args.budgetStartDate,
-          args.expectedVersion,
-        );
-      case 'set_budget_start_date':
-        return backend.setBudgetStartDate(args.startDate, args.expectedVersion);
-      case 'upsert_budget_envelope':
-        return backend.upsertBudgetEnvelope(args.input, args.expectedVersion);
-      case 'delete_budget_envelope':
-        return backend.deleteBudgetEnvelope(args.id, args.expectedVersion);
-      case 'upsert_project_budget_cap':
-        return backend.upsertProjectBudgetCap(args.input);
-      case 'delete_project_budget_cap':
-        return backend.deleteProjectBudgetCap(args.project, args.currency);
-      case 'upsert_budget_allocation':
-        return backend.upsertBudgetAllocation(args.input, args.expectedVersion);
-      case 'delete_budget_allocation':
-        return backend.deleteBudgetAllocation(args.id, args.expectedVersion);
-      case 'create_budget_allocations_batch':
-        return backend.createBudgetAllocationsBatch(
-          { allocations: args.allocations, description: args.description },
-          args.expectedVersion,
-        );
-      default:
-        throw Error('Unknown native command ' + command);
-    }
-  }
-
-  async function switchWorkspaceOutcome(path?: string | null): Promise<WorkspaceSwitchOutcome> {
-    if (path == null) return 'cancelled';
-    if (!path.trim()) throw Error('switch_workspace_outcome: workspace path cannot be empty');
-    if (backend.workspacePath === path) return 'same_root';
-    const next = new DemoLedgerBackend(path);
+  function replace(next: DemoLedgerBackend) {
     disconnect();
     backend = next;
     disconnect = connect();
-    if (path.endsWith('/locked')) backend.setDemoHealthMode('lkg-invalid');
+  }
+  async function switchOutcome(path?: string | null): Promise<WorkspaceSwitchOutcome> {
+    if (path == null) return 'cancelled';
+    if (!path.trim()) throw Error('workspace path cannot be empty');
+    if (path === backend.workspacePath) return 'same_root';
+    const next = new DemoLedgerBackend(path);
+    if (path.endsWith('/locked')) next.setDemoHealthMode('lkg-invalid');
+    replace(next);
     return 'switched';
   }
-
-  const bridge: Required<NativeBridgeModule> = {
-    init() {},
-    callSync(command, json) {
-      return JSON.stringify(dispatch(command, json) ?? null);
+  const getStatus = async () => backend.getGitBackupStatus();
+  return {
+    Workspace: {
+      init() {},
+      openAt(root) {
+        replace(new DemoLedgerBackend(root));
+      },
+      reset() {
+        listeners.clear();
+        replace(new DemoLedgerBackend());
+      },
+      takeRestoreWarning: () => null,
+      getSummary: () => summary(backend.getWorkspaceSummary()),
+      getSnapshotVersion: version,
+      getHealth: () => health(backend.getWorkspaceSummary().health),
+      getWritable: () =>
+        !backend.getWorkspaceSummary().health.mutationsLocked &&
+        !backend.getGitBackupStatus().mutationsLocked,
+      getGitBackupStatus: getStatus,
+      reload: () => summary(backend.reloadWorkspace()),
+      switchOutcome,
+      openInFolder: () => backend.openWorkspaceInFolder(),
+      openInTerminal: () => backend.openWorkspaceInTerminal(),
+      subscribe(listener) {
+        listeners.set(++nextId, listener);
+        return nextId;
+      },
+      unsubscribe(id) {
+        listeners.delete(id);
+      },
     },
-    async callAsync(command, json) {
-      return JSON.stringify(dispatch(command, json) ?? null);
+    Register: registerModule(() => backend),
+    Dashboard: {
+      read(request) {
+        const req = reportParams(request ?? {});
+        return {
+          snapshotVersion: version(),
+          overview: dashboardRates(backend.getOverview({ ...req, month: req.month ?? undefined })),
+          ...(req.includeAccountTree ? { accountTree: backend.getAccountTree(req) } : {}),
+        };
+      },
     },
-    switchWorkspaceOutcome,
-    async switchWorkspace(path) {
-      return (await switchWorkspaceOutcome(path)) === 'switched';
+    Catalog: {
+      read(req) {
+        const catalog = req?.includeAutocompleteCatalog ? backend.getAutocompleteCatalog() : null;
+        return {
+          snapshotVersion: version(),
+          ...(req?.includeFilterOptions
+            ? {
+                filterOptions: backend.getRegisterFilterOptions(
+                  checkedFilter(req.filter ?? {}, 'asc'),
+                  req.asOfDate ?? null,
+                ),
+              }
+            : {}),
+          ...(catalog
+            ? {
+                autocompleteCatalog: {
+                  ...catalog,
+                  accounts: catalog.accounts.map(lastUse),
+                  projects: catalog.projects.map(lastUse),
+                  tags: catalog.tags.map(lastUse),
+                  payees: catalog.payees.map(lastUse),
+                },
+              }
+            : {}),
+        };
+      },
     },
-    takeRestoreWarning: () => null,
-    subscribe(listener) {
-      listeners.set(++nextId, listener);
-      return nextId;
+    Analytics: {
+      readCashflow: (req) =>
+        read(cashflowRates(backend.getCashflowAnalytics(reportParams(req ?? {})))),
+      readActivity: (req) => read(backend.getActivityAnalytics(reportParams(req))),
+      readHierarchy: (req) => read(backend.getHierarchyBreakdown(reportParams(req))),
+      readNetWorth: (req) => read(backend.getNetWorthAnalytics(reportParams(req))),
+      readFxHistory: (req) =>
+        read(backend.getFxHistory({ ...req, asOfDate: req.asOfDate ?? undefined })),
     },
-    unsubscribe(id) {
-      listeners.delete(id);
+    Transactions: {
+      upsert: ({ input, expectedVersion }) =>
+        mutation(backend.upsertTransaction(mockWrite(transaction(input)), expectedVersion)),
+      createBatch({ input, expectedVersion }) {
+        const batch = prepareBatch(
+          backend,
+          {
+            ...input,
+            refund: input.refund ?? undefined,
+            transactions: input.transactions.map(transaction),
+            sourceTxUpdate: input.sourceTxUpdate ? transaction(input.sourceTxUpdate) : null,
+          },
+          expectedVersion,
+        );
+        return mutation(backend.createTransactionsBatch(batch, expectedVersion));
+      },
+      delete: ({ id, expectedVersion }) => mutation(backend.deleteTransaction(id, expectedVersion)),
+      createBalanceAssertion(input, v) {
+        checked(v);
+        return mutation(backend.createBalanceAssertion(input));
+      },
+      deleteBalanceAssertion({ id, expectedVersion }) {
+        checked(expectedVersion);
+        return mutation(backend.deleteBalanceAssertion(id));
+      },
+      autoBalancePostings(req) {
+        const result =
+          'exchangePreflight' in req
+            ? exchangePreview(req.exchangePreflight.map(posting))
+            : backend.autoBalancePostings(req);
+        return result.kind === 'exchange-preview'
+          ? { ...result, postings: result.postings.map(posting) }
+          : result;
+      },
+    },
+    History: {
+      undo: () => mutation(backend.undoLastAction()),
+      redo: () => mutation(backend.redoLastAction()),
+    },
+    Budgets: {
+      getCashFlow: (input) => mockCashFlow(backend, input),
+      getCashActivity: (input) => mockCashActivity(backend, input),
+      getResolutionItems: ({
+        pending,
+        historyEnvelopeIds,
+        refundFor,
+        status,
+        offset,
+        limit,
+        ...rest
+      }) =>
+        backend.getBudgetResolutionItems({
+          ...rest,
+          pending: pending ?? undefined,
+          historyEnvelopeIds: historyEnvelopeIds ?? undefined,
+          refundFor: refundFor ?? undefined,
+          status: statusFilter(status),
+          offset: offset ?? undefined,
+          limit: limit ?? undefined,
+        }),
+      previewResolution: (input) => preview(backend.previewBudgetResolution(input)),
+      applyResolution: (input) => mutation(backend.applyBudgetResolution(input)),
+      previewImpact({ kind, payload: p, ...rest }) {
+        if (
+          kind !== 'transaction' &&
+          kind !== 'allocation' &&
+          kind !== 'envelope' &&
+          kind !== 'accounts' &&
+          kind !== 'startDate'
+        )
+          throw Error('Unknown impact kind');
+        return preview(
+          backend.previewBudgetImpact({
+            ...rest,
+            kind,
+            payload: {
+              deleteId: p.deleteId ?? undefined,
+              allocation: p.allocation ? allocation(p.allocation) : undefined,
+              transaction: p.transaction ? transaction(p.transaction) : undefined,
+              envelope: p.envelope ? envelope(p.envelope) : undefined,
+              startDate: p.startDate,
+              updates: p.updates ?? undefined,
+            },
+          }),
+        );
+      },
+      readOverview: (req) => overview(backend.getBudgetOverview(req ?? {})),
+      getAllocations: (filter) => backend.getBudgetAllocations(filter),
+      setAccountsOnBudget: ({ updates, budgetStartDate, expectedVersion }) =>
+        mutation(backend.setAccountsOnBudget(updates, budgetStartDate, expectedVersion)),
+      setStartDate: ({ startDate, expectedVersion }) =>
+        mutation(backend.setBudgetStartDate(startDate ?? null, expectedVersion)),
+      upsertEnvelope: ({ input, expectedVersion }) =>
+        mutation(backend.upsertBudgetEnvelope(envelope(input), expectedVersion)),
+      deleteEnvelope: ({ id, expectedVersion }) =>
+        mutation(backend.deleteBudgetEnvelope(id, expectedVersion)),
+      upsertAllocation: ({ input, expectedVersion }) =>
+        mutation(backend.upsertBudgetAllocation(allocation(input), expectedVersion)),
+      deleteAllocation: ({ id, expectedVersion }) =>
+        mutation(backend.deleteBudgetAllocation(id, expectedVersion)),
+      createAllocationsBatch: ({ allocations, description, expectedVersion }) =>
+        mutation(
+          backend.createBudgetAllocationsBatch(
+            { allocations: allocations.map(allocation), description },
+            expectedVersion,
+          ),
+        ),
+    },
+    Projects: {
+      upsert(input, v) {
+        checked(v);
+        return mutation(backend.upsertProject({ status: 'active', ...input }));
+      },
+      upsertWithCaps({ project, caps }, v) {
+        checked(v);
+        return mutation(
+          backend.upsertProjectWithCaps({
+            project: { status: 'active', ...project },
+            caps: caps ?? [],
+          }),
+        );
+      },
+      upsertBudgetCap(input, v) {
+        checked(v);
+        return mutation(backend.upsertProjectBudgetCap(input));
+      },
+      deleteBudgetCap({ project, currency, expectedVersion }) {
+        checked(expectedVersion);
+        return mutation(backend.deleteProjectBudgetCap(project, currency));
+      },
+      previewClose: (input) => backend.previewCloseProject(input).map(evaluation),
+      readPreviewClose: (input) => read(backend.previewCloseProject(input).map(evaluation)),
+      close: ({ input, expectedVersion }) => mutation(backend.closeProject(input, expectedVersion)),
+    },
+    FX: { syncLatestRates: async () => mutation(backend.syncLatestFxRates()) },
+    GitBackup: {
+      getStatus,
+      init: async (input) => backend.initGitBackup(input?.allowNested),
+      updateSettings: async (input) => backend.updateGitBackupSettings(input),
+      syncNow: async () => backend.syncGitBackupNow(),
+      resolveConflict: async ({ action }) => backend.resolveGitConflict(action),
     },
   };
-  sessions.set(bridge, () => backend);
-  return bridge;
 }
 
 export function createMockLedgerApi(
-  bridge = createMockNativeBridge(),
-  options?: Parameters<typeof createNativeLedgerClient>[1],
+  modules = createMockTypedModules(),
+  options: Pick<NativeClientOptions, 'pickFolder' | 'showAlert'> = {},
 ): LedgerStoreApi {
-  const register = mockRegisterModule(bridge);
-  const api: LedgerStoreApi = createNativeLedgerClient(bridge, options);
-  api.queryRegister = async (request) => register.queryRegister(request);
-  api.readRegisterWindow = async (request) => register.readWindow(request);
-  const backend = sessions.get(bridge)!;
-  const version = () => backend().getWorkspaceSummary().snapshotVersion;
-  const checked = (expected?: number) => {
-    if (expected != null && expected !== version())
-      throw Error('STALE_SNAPSHOT refresh before saving');
-  };
-  api.getWorkspaceSnapshotVersion = async () => version();
-  api.getWorkspaceHealth = async () => backend().getWorkspaceSummary().health;
-  api.getWorkspaceWritable = async () =>
-    !backend().getWorkspaceSummary().health.mutationsLocked &&
-    !backend().getGitBackupStatus().mutationsLocked;
-  api.readDashboard = async (req) => ({
-    snapshotVersion: version(),
-    overview: withRates(backend().getOverview(req)),
-    ...(req?.includeAccountTree ? { accountTree: backend().getAccountTree(req) } : {}),
-  });
-  api.readCatalog = async (req) => ({
-    snapshotVersion: version(),
-    ...(req?.includeFilterOptions
-      ? {
-          filterOptions: backend().getRegisterFilterOptions(
-            req.filter ?? EMPTY_REGISTER_FILTER,
-            req.asOfDate ?? null,
-          ),
-        }
-      : {}),
-    ...(req?.includeAutocompleteCatalog
-      ? { autocompleteCatalog: backend().getAutocompleteCatalog() }
-      : {}),
-  });
-  api.readPreviewCloseProject = async (input) => ({
-    snapshotVersion: version(),
-    data: backend().previewCloseProject(input),
-  });
-  api.createBalanceAssertion = async (input, v) => {
-    checked(v);
-    return backend().createBalanceAssertion(input);
-  };
-  api.deleteBalanceAssertion = async (id, v) => {
-    checked(v);
-    return backend().deleteBalanceAssertion(id);
-  };
-  api.upsertProject = async (input, v) => {
-    checked(v);
-    return backend().upsertProject(input);
-  };
-  api.upsertProjectWithCaps = async (input, v) => {
-    checked(v);
-    return backend().upsertProjectWithCaps(input);
-  };
-  api.upsertProjectBudgetCap = async (input, v) => {
-    checked(v);
-    return backend().upsertProjectBudgetCap(input);
-  };
-  api.deleteProjectBudgetCap = async (project, currency, v) => {
-    checked(v);
-    return backend().deleteProjectBudgetCap(project, currency);
-  };
-  api.readActivityAnalyticsVersioned = async (req = { dimension: 'project' }) => ({
-    snapshotVersion: version(),
-    data: backend().getActivityAnalytics(req),
-  });
-  api.readNetWorthAnalyticsVersioned = async (req = { groupBy: 'category' }) => ({
-    snapshotVersion: version(),
-    data: backend().getNetWorthAnalytics(req),
-  });
-  api.readFxHistoryVersioned = async (req) => ({
-    snapshotVersion: version(),
-    data: backend().getFxHistory(req),
-  });
-  api.readCashflowAnalyticsVersioned = async (req) => ({
-    snapshotVersion: version(),
-    data: withRates(backend().getCashflowAnalytics(req)),
-  });
-  api.readHierarchyBreakdownVersioned = async (req) => ({
-    snapshotVersion: version(),
-    data: backend().getHierarchyBreakdown(req),
-  });
+  const api: LedgerStoreApi = createNativeLedgerClient(undefined, { ...options, modules });
+  // Remove this forwarding layer once the client accepts the checked arguments.
+  api.readPreviewCloseProject = async (input) => modules.Projects.readPreviewClose(input);
+  api.createBalanceAssertion = async (input, v) =>
+    modules.Transactions.createBalanceAssertion(input, v);
+  api.deleteBalanceAssertion = async (id, expectedVersion) =>
+    modules.Transactions.deleteBalanceAssertion({ id, expectedVersion });
+  api.upsertProject = async (input, v) => modules.Projects.upsert(input, v);
+  api.upsertProjectWithCaps = async (input, v) => modules.Projects.upsertWithCaps(input, v);
+  api.upsertProjectBudgetCap = async (input, v) => modules.Projects.upsertBudgetCap(input, v);
+  api.deleteProjectBudgetCap = async (project, currency, expectedVersion) =>
+    modules.Projects.deleteBudgetCap({ project, currency, expectedVersion });
   return api;
 }
 
-// NSH passes module function arguments as JSON between the test and app VMs.
-// Use constants for synchronous members that don't need a cross-VM callback.
-export function mockLedgerModule() {
-  const bridge = createMockNativeBridge();
-  const register = mockRegisterModule(bridge);
-  const hooks = {
-    'Register.queryRegister': register.queryRegister,
-    'Register.readWindow': register.readWindow,
-    'LedgerBridge.init': null,
-    'LedgerBridge.takeRestoreWarning': null,
-    'LedgerBridge.callSync': bridge.callSync,
-    'LedgerBridge.callAsync': bridge.callAsync,
-    'LedgerBridge.switchWorkspace': bridge.switchWorkspace,
-    'LedgerBridge.switchWorkspaceOutcome': bridge.switchWorkspaceOutcome,
-    'LedgerBridge.subscribe': 1,
-    'LedgerBridge.unsubscribe': null,
-  };
-
-  // Existing app tests override individual legacy hooks. Route the VM's typed
-  // exports to that same in-memory session; never fall through to a real host.
-  const call = (name: string, args: object = {}) =>
-    JSON.parse(hooks['LedgerBridge.callSync'](name, JSON.stringify(args)));
-  const version = () => sessions.get(bridge)!().getWorkspaceSummary().snapshotVersion;
-  const versioned =
-    (name: string) =>
-    (args: object = {}) => ({ snapshotVersion: version(), data: call(name, args) });
-  const input = (name: string) => (input: object, expectedVersion?: number) =>
-    call(name, { input, expectedVersion });
-  const command = (name: string) => (args?: object) => call(name, args);
-  return Object.assign(hooks, {
+// NSH test VMs cannot pass callbacks across their boundary. In-process tests
+// use the real typed event emitter above. VM startup hooks are synchronous.
+export function mockLedgerModule(modules = createMockTypedModules()) {
+  const {
+    Workspace,
+    Register,
+    Dashboard,
+    Catalog,
+    Analytics,
+    Transactions,
+    History,
+    Budgets,
+    Projects,
+    FX,
+    GitBackup,
+  } = modules;
+  return {
     'Workspace.init': null,
+    'Workspace.openAt': Workspace.openAt,
+    'Workspace.reset': Workspace.reset,
     'Workspace.takeRestoreWarning': null,
     'Workspace.subscribe': 1,
     'Workspace.unsubscribe': null,
-    'Workspace.getSummary': command('get_workspace_summary'),
-    'Workspace.getSnapshotVersion': version,
-    'Workspace.getHealth': () => call('get_workspace_summary').health,
-    'Workspace.getWritable': () =>
-      !call('get_workspace_summary').health.mutationsLocked &&
-      !call('get_git_backup_status').mutationsLocked,
-    'Workspace.reload': command('reload_workspace'),
-    'Workspace.switchOutcome': bridge.switchWorkspaceOutcome,
-    'Workspace.openInTerminal': command('open_workspace_in_terminal'),
-    'Workspace.openInFolder': command('open_workspace_in_folder'),
-    'Dashboard.read': (req: import('../api/bridge').DashboardReadRequestInput = {}) => ({
-      snapshotVersion: version(),
-      overview:
-        req.includeAccountTree && !req.month
-          ? withRates(
-              sessions.get(bridge)!().getOverview({
-                asOfDate: req.asOfDate ?? undefined,
-                filter: { ...EMPTY_REGISTER_FILTER, ...req.filter },
-              }),
-            )
-          : call('get_overview', req),
-      ...(req.includeAccountTree ? { accountTree: call('get_account_tree', req) } : {}),
-    }),
-    'Catalog.read': (req: import('../api/bridge').CatalogReadRequestInput = {}) => ({
-      snapshotVersion: version(),
-      ...(req.includeFilterOptions
-        ? { filterOptions: call('get_register_filter_options', req) }
-        : {}),
-      ...(req.includeAutocompleteCatalog
-        ? { autocompleteCatalog: call('get_autocomplete_catalog') }
-        : {}),
-    }),
-    'Analytics.readCashflow': versioned('get_cashflow_analytics'),
-    'Analytics.readHierarchy': versioned('get_hierarchy_breakdown'),
-    'Analytics.readNetWorth': versioned('get_net_worth_analytics'),
-    'Analytics.readActivity': versioned('get_activity_analytics'),
-    'Analytics.readFxHistory': versioned('get_fx_history'),
-    'Transactions.autoBalancePostings': (request: object) =>
-      call('auto_balance_postings', { request }),
-    'Transactions.upsert': command('upsert_transaction'),
-    'Transactions.createBatch': command('create_transactions_batch'),
-    'Transactions.delete': command('delete_transaction'),
-    'Transactions.createBalanceAssertion': input('create_balance_assertion'),
-    'Transactions.deleteBalanceAssertion': command('delete_balance_assertion'),
-    'History.undo': command('undo_last_action'),
-    'History.redo': command('redo_last_action'),
-    'GitBackup.getStatus': command('get_git_backup_status'),
-    'GitBackup.init': command('init_git_backup'),
-    'GitBackup.updateSettings': (settings: object) =>
-      call('update_git_backup_settings', { settings }),
-    'GitBackup.syncNow': command('sync_git_backup_now'),
-    'GitBackup.resolveConflict': command('resolve_git_conflict'),
-    'FX.syncLatestRates': command('sync_latest_fx_rates'),
-    'Budgets.getCashFlow': input('get_budget_cash_flow'),
-    'Budgets.getCashActivity': input('get_budget_cash_activity'),
-    'Budgets.getResolutionItems': input('get_budget_resolution_items'),
-    'Budgets.previewResolution': input('preview_budget_resolution'),
-    'Budgets.applyResolution': input('apply_budget_resolution'),
-    'Budgets.previewImpact': input('preview_budget_impact'),
-    'Budgets.readOverview': command('get_budget_overview'),
-    'Budgets.getAllocations': (filter: object) => call('get_budget_allocations', { filter }),
-    'Budgets.setAccountsOnBudget': command('set_accounts_on_budget'),
-    'Budgets.setStartDate': command('set_budget_start_date'),
-    'Budgets.upsertEnvelope': command('upsert_budget_envelope'),
-    'Budgets.deleteEnvelope': command('delete_budget_envelope'),
-    'Budgets.upsertAllocation': command('upsert_budget_allocation'),
-    'Budgets.deleteAllocation': command('delete_budget_allocation'),
-    'Budgets.createAllocationsBatch': command('create_budget_allocations_batch'),
-    'Projects.upsert': input('upsert_project'),
-    'Projects.upsertWithCaps': input('upsert_project_with_caps'),
-    'Projects.previewClose': input('preview_close_project'),
-    'Projects.readPreviewClose': (req: object) =>
-      versioned('preview_close_project')({ input: req }),
-    'Projects.close': command('close_project'),
-    'Projects.upsertBudgetCap': input('upsert_project_budget_cap'),
-    'Projects.deleteBudgetCap': command('delete_project_budget_cap'),
-  });
+    'Workspace.reload': Workspace.reload,
+    'Workspace.switchOutcome': Workspace.switchOutcome,
+    'Workspace.openInTerminal': Workspace.openInTerminal,
+    'Workspace.openInFolder': Workspace.openInFolder,
+    'Workspace.getSummary': Workspace.getSummary,
+    'Workspace.getHealth': Workspace.getHealth,
+    'Workspace.getSnapshotVersion': Workspace.getSnapshotVersion,
+    'Workspace.getWritable': Workspace.getWritable,
+    'Workspace.getGitBackupStatus': Workspace.getGitBackupStatus,
+    'Register.queryRegister': Register.queryRegister,
+    'Register.readWindow': Register.readWindow,
+    'Dashboard.read': Dashboard.read,
+    'Catalog.read': Catalog.read,
+    'Analytics.readCashflow': Analytics.readCashflow,
+    'Analytics.readHierarchy': Analytics.readHierarchy,
+    'Analytics.readNetWorth': Analytics.readNetWorth,
+    'Analytics.readActivity': Analytics.readActivity,
+    'Analytics.readFxHistory': Analytics.readFxHistory,
+    'Transactions.upsert': Transactions.upsert,
+    'Transactions.createBatch': Transactions.createBatch,
+    'Transactions.delete': Transactions.delete,
+    'Transactions.createBalanceAssertion': Transactions.createBalanceAssertion,
+    'Transactions.deleteBalanceAssertion': Transactions.deleteBalanceAssertion,
+    'Transactions.autoBalancePostings': Transactions.autoBalancePostings,
+    'History.undo': History.undo,
+    'History.redo': History.redo,
+    'Budgets.readOverview': Budgets.readOverview,
+    'Budgets.getCashFlow': Budgets.getCashFlow,
+    'Budgets.getCashActivity': Budgets.getCashActivity,
+    'Budgets.getResolutionItems': Budgets.getResolutionItems,
+    'Budgets.previewResolution': Budgets.previewResolution,
+    'Budgets.applyResolution': Budgets.applyResolution,
+    'Budgets.previewImpact': Budgets.previewImpact,
+    'Budgets.getAllocations': Budgets.getAllocations,
+    'Budgets.setAccountsOnBudget': Budgets.setAccountsOnBudget,
+    'Budgets.setStartDate': Budgets.setStartDate,
+    'Budgets.upsertEnvelope': Budgets.upsertEnvelope,
+    'Budgets.deleteEnvelope': Budgets.deleteEnvelope,
+    'Budgets.upsertAllocation': Budgets.upsertAllocation,
+    'Budgets.deleteAllocation': Budgets.deleteAllocation,
+    'Budgets.createAllocationsBatch': Budgets.createAllocationsBatch,
+    'Projects.upsert': Projects.upsert,
+    'Projects.upsertWithCaps': Projects.upsertWithCaps,
+    'Projects.previewClose': Projects.previewClose,
+    'Projects.readPreviewClose': Projects.readPreviewClose,
+    'Projects.close': Projects.close,
+    'Projects.upsertBudgetCap': Projects.upsertBudgetCap,
+    'Projects.deleteBudgetCap': Projects.deleteBudgetCap,
+    'FX.syncLatestRates': FX.syncLatestRates,
+    'GitBackup.getStatus': GitBackup.getStatus,
+    'GitBackup.init': GitBackup.init,
+    'GitBackup.updateSettings': GitBackup.updateSettings,
+    'GitBackup.syncNow': GitBackup.syncNow,
+    'GitBackup.resolveConflict': GitBackup.resolveConflict,
+  };
+}
+
+// Temporary exports consumed only by api/nativeClient.test.ts.
+export function createMockNativeBridge() {
+  return clientFixture(createMockTypedModules());
+}
+export function mockRegisterModule(fixture?: ReturnType<typeof clientFixture>) {
+  return fixture?.Register ?? createMockTypedModules().Register;
 }

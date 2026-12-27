@@ -2,7 +2,6 @@
 import { cleanup, mount, signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
 import { Window } from 'nsh/desktop';
-import process from 'process';
 import {
   Workspace,
   Catalog,
@@ -10,7 +9,6 @@ import {
   Analytics as NativeAnalytics,
   Dashboard as NativeDashboard,
   GitBackup,
-  LedgerBridge,
   Register as NativeRegister,
 } from 'yap-native';
 import { createNativeLedgerClient } from '../api/nativeClient';
@@ -20,8 +18,6 @@ import { Register } from '../register';
 import { Analytics } from '../reports';
 
 const date = '2026-05-20';
-const wire: { command: string; input: string; output: string }[] = [];
-const legacy = process.env?.YAP_BENCH_PATH === 'legacy';
 const typed: { command: string; request: object }[] = [];
 let sync = 0;
 function timed<T>(command: string, request: object, read: () => T): T {
@@ -31,57 +27,39 @@ function timed<T>(command: string, request: object, read: () => T): T {
   typed.push({ command, request });
   return result;
 }
-const client = createNativeLedgerClient(
-  {
-    ...LedgerBridge,
-    callSync(command, input) {
-      const start = performance.now();
-      const output = LedgerBridge.callSync(command, input);
-      sync += performance.now() - start;
-      wire.push({ command, input, output });
-      return output;
+const client = createNativeLedgerClient(undefined, {
+  modules: {
+    Workspace: {
+      ...Workspace,
+      // The driver already called Workspace.openAt with explicit temp paths.
+      init() {},
+      getSummary: () => timed('Workspace.getSummary', {}, () => Workspace.getSummary()),
     },
-    async callAsync(command, input) {
-      const output = await LedgerBridge.callAsync(command, input);
-      wire.push({ command, input, output });
-      return output;
+    Catalog: {
+      ...Catalog,
+      read: (req) => timed('Catalog.read', req ?? {}, () => Catalog.read(req)),
     },
-  },
-  {
-    modules: legacy
-      ? undefined
-      : {
-          Workspace: {
-            ...Workspace,
-            getSummary: () => timed('Workspace.getSummary', {}, () => Workspace.getSummary()),
-          },
-          Catalog: {
-            ...Catalog,
-            read: (req) => timed('Catalog.read', req ?? {}, () => Catalog.read(req)),
-          },
-          Dashboard: {
-            ...NativeDashboard,
-            read: (req) => timed('Dashboard.read', req ?? {}, () => NativeDashboard.read(req)),
-          },
-          Analytics: {
-            ...NativeAnalytics,
-            readCashflow: (req) =>
-              timed('Analytics.readCashflow', req ?? {}, () => NativeAnalytics.readCashflow(req)),
-          },
-          Transactions: {
-            ...Transactions,
-            upsert: (req) => timed('Transactions.upsert', req, () => Transactions.upsert(req)),
-          },
-          GitBackup: {
-            ...GitBackup,
-            getStatus: () => {
-              typed.push({ command: 'GitBackup.getStatus', request: {} });
-              return GitBackup.getStatus();
-            },
-          },
-        },
-    useLegacyRegisterRead: legacy,
-    register: {
+    Dashboard: {
+      ...NativeDashboard,
+      read: (req) => timed('Dashboard.read', req ?? {}, () => NativeDashboard.read(req)),
+    },
+    Analytics: {
+      ...NativeAnalytics,
+      readCashflow: (req) =>
+        timed('Analytics.readCashflow', req ?? {}, () => NativeAnalytics.readCashflow(req)),
+    },
+    Transactions: {
+      ...Transactions,
+      upsert: (req) => timed('Transactions.upsert', req, () => Transactions.upsert(req)),
+    },
+    GitBackup: {
+      ...GitBackup,
+      getStatus: () => {
+        typed.push({ command: 'GitBackup.getStatus', request: {} });
+        return GitBackup.getStatus();
+      },
+    },
+    Register: {
       queryRegister(req) {
         return timed('Register.queryRegister', req, () => NativeRegister.queryRegister(req));
       },
@@ -90,15 +68,7 @@ const client = createNativeLedgerClient(
       },
     },
   },
-);
-if (legacy)
-  for (const key of [
-    'readRegisterWindow',
-    'readDashboard',
-    'readCatalog',
-    'readCashflowAnalyticsVersioned',
-  ])
-    Object.defineProperty(client, key, { value: undefined });
+});
 
 // Each opened app gets a new Store in its own VM. Keep the real Rust host warm.
 Object.defineProperty(ledger, 'api', { value: client });
@@ -106,23 +76,11 @@ ledger.asOfDate = date;
 ledger.filter = { ...ledger.filter, dateTo: date };
 ledger.registerViewPref = 'days';
 
-// Account for UTF-8 and repeated reads after the driver stops its wall clock.
+// Only encode the comparison keys after the wall clock has stopped.
 function counters() {
-  const encoder = new TextEncoder();
   const reads = new Set<string>();
-  let bytes = 0;
   let retries = 0;
   let writes = 0;
-  for (const { command, input, output } of wire) {
-    bytes += encoder.encode(input).length + encoder.encode(output).length;
-    if (command === 'upsert_transaction') {
-      writes++;
-      continue;
-    }
-    const key = command + input;
-    if (reads.has(key)) retries++;
-    reads.add(key);
-  }
   for (const { command, request } of typed) {
     if (command === 'Transactions.upsert') {
       writes++;
@@ -133,11 +91,9 @@ function counters() {
     reads.add(key);
   }
   return JSON.stringify({
-    legacy,
     sync,
-    calls: wire.length + typed.length,
+    calls: typed.length,
     retries,
-    bytes,
     writes,
   });
 }
@@ -222,7 +178,6 @@ function Bench() {
   const result = signal('');
   let step = 0;
   async function run(action: () => Promise<void>) {
-    wire.length = 0;
     typed.length = 0;
     sync = 0;
     await action();

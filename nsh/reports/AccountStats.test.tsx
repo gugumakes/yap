@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises';
 import { expect, open, test } from 'nsh/test';
 import process from 'process';
-import { LedgerBridge } from 'yap-native';
+import { Workspace } from 'yap-native';
 import { createNativeLedgerClient } from '../api/nativeClient';
 import {
   EMPTY_REGISTER_FILTER,
@@ -82,11 +82,7 @@ test('account stats mock intersects filters on a single posting and handles empt
 
 async function statement(transactions: UpsertTransactionInput[], payee: string) {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  call(
-    'create_transactions_batch',
-    JSON.stringify({ input: { transactions }, expectedVersion: 1 }),
-  );
+  bridge['Transactions.createBatch']({ input: { transactions }, expectedVersion: 1 });
   const query = bridge['Register.queryRegister'];
   bridge['Register.queryRegister'] = (request) =>
     query({ ...request, filter: { ...request.filter, payee } });
@@ -202,10 +198,12 @@ test('account stats real QuickJS preserves matches, EOD, signs and both currenci
   if (!dir) throw Error('Use bun run test:nsh for temporary workspaces');
   const root = dir + '-stats';
   await copyFixture(dir + '-fixture', root);
-  const api = createNativeLedgerClient(LedgerBridge);
+  const api = createNativeLedgerClient(undefined, {
+    modules: { Workspace: { ...Workspace, init() {} } },
+  });
   const store = new LedgerStore(api);
   try {
-    LedgerBridge.openAt(root, 'CNY', dir + '-stats-prefs.json');
+    Workspace.openAt(root, 'CNY', dir + '-stats-prefs.json');
     const page = { offset: 0, limit: 1, sortDirection: 'asc' as const };
     const result = await api.queryRegister({
       ...page,
@@ -334,6 +332,6 @@ test('account stats real QuickJS preserves matches, EOD, signs and both currenci
     expect(store.registerAccountStats).toEqual({ txCount: 0, postingCount: 0, currencies: [] });
   } finally {
     store.destroy();
-    LedgerBridge.reset();
+    Workspace.reset();
   }
 });

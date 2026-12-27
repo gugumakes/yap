@@ -1,5 +1,4 @@
 import { expect, open, test } from 'nsh/test';
-import type { BudgetCashActivityRequest, BudgetOverviewDto } from '../api/types';
 import { mockLedgerModule } from '../testing/mockBridge';
 
 // Each test gets its own demo ledger. Keep the clock after December's allocations
@@ -84,15 +83,13 @@ test('mounted envelope tracks follow the workspace theme', async () => {
 
 test('a tiny target keeps both pixels of the marker inside the left edge', async () => {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  bridge['LedgerBridge.callSync'] = (command, json) => {
-    const response = call(command, json);
-    if (command !== 'get_budget_overview') return response;
-    const snapshot: BudgetOverviewDto = JSON.parse(response);
+  const read = bridge['Budgets.readOverview'];
+  bridge['Budgets.readOverview'] = (req) => {
+    const snapshot = read(req);
     const envelope = snapshot.envelopes.find((e) => e.id === 2026090180000101)!;
     envelope.periodAssigned = '1000';
     envelope.target = '1';
-    return JSON.stringify(snapshot);
+    return snapshot;
   };
   const app = await budgets(1360, bridge);
   const track = app.layout('id:track-2026090180000101')!;
@@ -104,11 +101,9 @@ test('a tiny target keeps both pixels of the marker inside the left edge', async
 
 test('only the excess over assigned is hatched and the target stays inside the track', async () => {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  bridge['LedgerBridge.callSync'] = (command, json) => {
-    const response = call(command, json);
-    if (command !== 'get_budget_overview') return response;
-    const snapshot: BudgetOverviewDto = JSON.parse(response);
+  const read = bridge['Budgets.readOverview'];
+  bridge['Budgets.readOverview'] = (req) => {
+    const snapshot = read(req);
     Object.assign(
       snapshot.envelopes.find((e) => e.id === 2026090180000101)!,
       {
@@ -118,7 +113,7 @@ test('only the excess over assigned is hatched and the target stays inside the t
         available: '-25',
       },
     );
-    return JSON.stringify(snapshot);
+    return snapshot;
   };
   const app = await budgets(1360, bridge);
   const track = app.layout('id:track-2026090180000101')!;
@@ -288,10 +283,7 @@ test('a project can be created with a cap, closed after preview and reopened', a
 
 test('the cash summary shows the first five rows while full cash flow retains its page', async () => {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  bridge['LedgerBridge.callSync'] = (command, json) => {
-    if (command !== 'get_budget_cash_activity') return call(command, json);
-    const { input }: { input: BudgetCashActivityRequest } = JSON.parse(json);
+  bridge['Budgets.getCashActivity'] = (input) => {
     const rows = Array.from({ length: 25 }, (_, i) => ({
       date: input.asOfDate,
       name: 'Cash item ' + (i + 1),
@@ -299,12 +291,12 @@ test('the cash summary shows the first five rows while full cash flow retains it
       series: 0,
       transactionId: null,
     }));
-    return JSON.stringify({
+    return {
       snapshotVersion: input.expectedVersion,
       asOfDate: input.asOfDate,
       total: rows.length,
       rows: rows.slice(input.offset, input.offset + input.limit),
-    });
+    };
   };
   const app = await budgets(1360, bridge);
   await app.press('id:budget-cash');

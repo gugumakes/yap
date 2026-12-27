@@ -2,12 +2,10 @@
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { expect, open, test, type App } from 'nsh/test';
 import process from 'process';
-import { LedgerBridge } from 'yap-native';
-import { createNativeLedgerClient } from '../api/nativeClient';
+import { Workspace } from 'yap-native';
 
 const warmups = 5;
 const samples = 30;
-const api = createNativeLedgerClient(LedgerBridge);
 
 async function seed(dir: string, size: number) {
   const root = dir + '/' + size;
@@ -50,19 +48,17 @@ async function seed(dir: string, size: number) {
 }
 
 interface Sample {
-  legacy: boolean;
   ms: number;
   sync: number;
   calls: number;
   retries: number;
-  bytes: number;
   writes: number;
 }
 
 function summarize([cold, ...rest]: Sample[]) {
   const hot = rest.slice(warmups);
   expect(hot).toHaveLength(samples);
-  function stats(field: Exclude<keyof Sample, 'legacy'>) {
+  function stats(field: keyof Sample) {
     const values = hot.map((s) => s[field]).sort((a, b) => a - b);
     const middle = values.length / 2;
     return {
@@ -78,13 +74,13 @@ function summarize([cold, ...rest]: Sample[]) {
     sync: stats('sync'),
     calls: stats('calls'),
     retries: stats('retries'),
-    bytes: stats('bytes'),
+    writes: stats('writes'),
   };
 }
 
-async function measure(size: number, data: string) {
+async function measure(size: number) {
   const results = new Map<string, Sample[]>();
-  function driver(app: App, path: string) {
+  function driver(app: App) {
     let step = 0;
     return async (action: string, record = true) => {
       const start = performance.now();
@@ -100,47 +96,41 @@ async function measure(size: number, data: string) {
       expect(sample.writes).toBe(action === 'write' ? 1 : 0);
       expect(sample.calls).toBeGreaterThan(0);
       expect(sample.sync).toBeGreaterThan(0);
-      expect(sample.legacy).toBe(path === 'legacy');
-      const key = path + '/' + action;
-      if (!results.has(key)) results.set(key, []);
-      results.get(key)?.push(sample);
+      if (!results.has(action)) results.set(action, []);
+      results.get(action)?.push(sample);
     };
   }
-  const startApp = (path: string) =>
+  const startApp = () =>
     open('./NativeBench.tsx', {
       width: 1360,
       height: 860,
       platform: 'linux',
       reducedMotion: true,
-      modules: { process: { default: { dataDir: data, env: { YAP_BENCH_PATH: path } } } },
     });
-  // Counterbalance order between pairs. The writes use fresh views of the same
-  // transaction so the second arm never submits a stale version.
+  // Each write starts with fresh rows and an independent app VM.
   for (const write of [false, true]) {
     for (let i = 0; i <= warmups + samples; i++) {
-      for (const path of i % 2 ? ['typed', 'legacy'] : ['legacy', 'typed']) {
-        const app = await startApp(path);
-        try {
-          const run = driver(app, path);
-          await run('dashboard', !write);
-          await run('register', !write);
-          if (write) {
-            await run('write');
-          } else {
-            await run('selection');
-            await run('books', false);
-            await run('archive');
-            await run('filter');
-            await run('analytics');
-          }
-        } finally {
-          app.dispose();
+      const app = await startApp();
+      try {
+        const run = driver(app);
+        await run('dashboard', !write);
+        await run('register', !write);
+        if (write) {
+          await run('write');
+        } else {
+          await run('selection');
+          await run('books', false);
+          await run('archive');
+          await run('filter');
+          await run('analytics');
         }
+      } finally {
+        app.dispose();
       }
     }
   }
-  expect((await api.getWorkspaceSummary()).txCount).toBe(size);
-  expect(results.size).toBe(14);
+  expect(Workspace.getSummary().txCount).toBe(size);
+  expect(results.size).toBe(7);
   return Object.fromEntries([...results].map(([name, rows]) => [name, summarize(rows)]));
 }
 
@@ -155,15 +145,15 @@ for (const size of [1000, 10000]) {
       await mkdir(data);
       try {
         const start = performance.now();
-        LedgerBridge.openAt(root, 'CNY', data + '/workspace.json');
+        Workspace.openAt(root, 'CNY', data + '/workspace.json');
         const openMs = performance.now() - start;
-        const results = await measure(size, data);
+        const results = await measure(size);
         await writeFile(
           dir + '/' + size + '.json',
-          JSON.stringify({ size, warmups, samples, openMs, results }),
+          JSON.stringify({ path: 'typed', size, warmups, samples, openMs, results }),
         );
       } finally {
-        LedgerBridge.reset();
+        Workspace.reset();
       }
     },
     600000,

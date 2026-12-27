@@ -6,11 +6,7 @@ import {
   type RegisterRowDto,
 } from '../api/types';
 import { LedgerStore } from '../ledgerStore';
-import {
-  createMockNativeBridge,
-  createMockLedgerApi,
-  mockRegisterModule,
-} from '../testing/mockBridge';
+import { createMockTypedModules, createMockLedgerApi } from '../testing/mockBridge';
 
 function fixture(count: number) {
   const api: LedgerStoreApi = createMockLedgerApi();
@@ -159,7 +155,7 @@ test('T06 superseded query, filter and workspace replies cannot publish', async 
 });
 
 test('T06 mock archive resolves global selection to a local row across months in one call', async () => {
-  const bridge = createMockNativeBridge();
+  const bridge = createMockTypedModules();
   const api: LedgerStoreApi = createMockLedgerApi(bridge);
   const store = new LedgerStore(api);
   store.activePage = 'transactions';
@@ -172,7 +168,7 @@ test('T06 mock archive resolves global selection to a local row across months in
     calls++;
     expect(req.limit).toBe(0);
     expect(req.includeArchiveIndex).toBe(true);
-    return mockRegisterModule(bridge).readWindow(req);
+    return bridge.Register.readWindow(req);
   };
   for (const direction of ['desc', 'asc'] as const) {
     store.sortDirection = direction;
@@ -188,7 +184,7 @@ test('T06 mock archive resolves global selection to a local row across months in
 });
 
 test('T05 T06 strict mock validates requests and includes statistics only when requested', () => {
-  const module = mockRegisterModule();
+  const module = createMockTypedModules().Register;
   const request = { filter: { accountPrefix: 'Assets' }, limit: 1, sortDirection: 'asc' as const };
   const first = module.queryRegister({ ...request, offset: 0 });
   const window = module.readWindow({

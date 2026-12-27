@@ -148,13 +148,10 @@ test('the palette scrolls through commands with the search field fixed', async (
 
 test('the healthy workspace has no diagnostics stamp', async () => {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  bridge['LedgerBridge.callSync'] = (command, json) => {
-    const result = call(command, json);
-    if (command !== 'get_workspace_summary') return result;
-    const summary = JSON.parse(result);
-    summary.health.diagnostics = [];
-    return JSON.stringify(summary);
+  const read = bridge['Workspace.getSummary'];
+  bridge['Workspace.getSummary'] = () => {
+    const summary = read();
+    return { ...summary, health: { ...summary.health, diagnostics: [] } };
   };
   const app = await dashboard(1360, 860, null, bridge);
   expect(app.layout('id:toolbar-diagnostics-trigger')).toBe(null);
@@ -311,12 +308,23 @@ test('saved preferences restore the theme, language and register view, including
 
 function countedBridge() {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  const counts = new Map<string, number>();
-  const count = (command: string) => counts.get(command) ?? 0;
-  bridge['LedgerBridge.callSync'] = (command, json) => {
-    counts.set(command, count(command) + 1);
-    return call(command, json);
+  const counts = { 'Budgets.readOverview': 0, 'Analytics.readCashflow': 0, 'Dashboard.read': 0 };
+  const count = (method: keyof typeof counts) => counts[method];
+  const budget = bridge['Budgets.readOverview'];
+  bridge['Budgets.readOverview'] = (req) => {
+    counts['Budgets.readOverview']++;
+    return budget(req);
+  };
+  const cashflow = bridge['Analytics.readCashflow'];
+  bridge['Analytics.readCashflow'] = (req) => {
+    counts['Analytics.readCashflow']++;
+    return cashflow(req);
+  };
+  const dashboard = bridge['Dashboard.read'];
+  bridge['Dashboard.read'] = (req) => {
+    // Accounts also requests a tree via this export. Count only dashboard windows.
+    if (req?.month) counts['Dashboard.read']++;
+    return dashboard(req);
   };
   return { bridge, count };
 }
@@ -324,8 +332,8 @@ function countedBridge() {
 test('warm page switches keep local state and reuse only matching snapshots and queries', async () => {
   const { bridge, count } = countedBridge();
   const app = await dashboard(1360, 860, '/tmp/second', bridge);
-  expect(count('get_budget_overview')).toBe(0);
-  expect(count('get_cashflow_analytics')).toBe(0);
+  expect(count('Budgets.readOverview')).toBe(0);
+  expect(count('Analytics.readCashflow')).toBe(0);
   await app.press('id:nav-budgets');
   await app.waitFor('id:pool-CNY');
   expect(app.layout('id:register-filter-bar')).toBe(null);
@@ -338,28 +346,28 @@ test('warm page switches keep local state and reuse only matching snapshots and 
   await app.press('id:nav-budgets');
   expect(app.value('id:budget-search')).toBe('cloud');
   await app.press('id:nav-analytics');
-  expect(count('get_budget_overview')).toBe(1);
-  expect(count('get_cashflow_analytics')).toBe(1);
+  expect(count('Budgets.readOverview')).toBe(1);
+  expect(count('Analytics.readCashflow')).toBe(1);
   await app.press('id:cashflow-range-6');
   await app.press('id:sankey-depth-1');
   await app.press('id:analytics-tab-networth');
   await app.press('id:analytics-tab-cashflow');
-  expect(count('get_cashflow_analytics')).toBe(3);
+  expect(count('Analytics.readCashflow')).toBe(3);
   await app.press('id:nav-dashboard');
   await app.press('id:dashboard-pending-attention');
   await app.waitFor('id:register-row-0');
   await app.press('id:nav-analytics');
   await app.waitFor('id:cashflow-plot');
-  expect(count('get_cashflow_analytics')).toBe(4);
+  expect(count('Analytics.readCashflow')).toBe(4);
   await app.press('id:nav-budgets');
-  expect(count('get_budget_overview')).toBe(1);
+  expect(count('Budgets.readOverview')).toBe(1);
   await app.press('id:workspace-menu-trigger');
   await app.press('label:Switch workspace');
   await app.waitFor('id:dashboard-total');
   await app.press('id:nav-budgets');
   await app.waitFor('id:pool-CNY');
   expect(app.value('id:budget-search')).toBe('');
-  expect(count('get_budget_overview')).toBe(2);
+  expect(count('Budgets.readOverview')).toBe(2);
 });
 
 test('back to accounts defers the changed overview until dashboard is shown', async () => {
@@ -368,13 +376,13 @@ test('back to accounts defers the changed overview until dashboard is shown', as
   await app.press('id:nav-accounts');
   await app.press('id:account-open-Assets:Bank:CMB');
   await app.waitFor('id:account-statement');
-  const before = count('get_overview');
+  const before = count('Dashboard.read');
   await app.keyboard.press('ctrl+left');
   await app.waitFor('id:accounts-page');
-  expect(count('get_overview')).toBe(before);
+  expect(count('Dashboard.read')).toBe(before);
   await app.press('id:nav-dashboard');
   await app.waitFor('id:dashboard-total');
-  expect(count('get_overview')).toBe(before + 1);
+  expect(count('Dashboard.read')).toBe(before + 1);
   expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
 });
 
@@ -423,7 +431,7 @@ test('a new budget date and a published snapshot invalidate cached reads once', 
   await app.press('id:nav-analytics');
   await app.waitFor('id:cashflow-plot');
   await app.press('id:nav-budgets');
-  expect(count('get_budget_overview')).toBe(2);
+  expect(count('Budgets.readOverview')).toBe(2);
   await app.press('id:nav-dashboard');
   await app.press('id:workspace-menu-trigger');
   await app.press('label:Reload workspace');
@@ -432,8 +440,8 @@ test('a new budget date and a published snapshot invalidate cached reads once', 
   await app.waitFor('126,905.00');
   await app.press('id:nav-analytics');
   await app.waitFor('id:cashflow-plot');
-  expect(count('get_budget_overview')).toBe(3);
-  expect(count('get_cashflow_analytics')).toBe(2);
+  expect(count('Budgets.readOverview')).toBe(3);
+  expect(count('Analytics.readCashflow')).toBe(2);
 });
 
 test('back preserves the scroll position of the retained page', async () => {

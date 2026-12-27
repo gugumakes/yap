@@ -1,16 +1,12 @@
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises';
 import { expect, open, test } from 'nsh/test';
 import process from 'process';
-import { LedgerBridge } from 'yap-native';
+import { Workspace } from 'yap-native';
 import { createNativeLedgerClient } from '../api/nativeClient';
 import { preflightExchange } from '../features/entry-form/txFormModel';
 import { LedgerStore } from '../ledgerStore';
 import { buildTransactionInput } from '../lib/ledger/links';
-import {
-  createMockLedgerApi,
-  createMockNativeBridge,
-  mockLedgerModule,
-} from '../testing/mockBridge';
+import { createMockLedgerApi, mockLedgerModule } from '../testing/mockBridge';
 
 async function until(condition: () => boolean) {
   const start = Date.now();
@@ -37,10 +33,12 @@ for (const view of ['days', 'books', 'refund'] as const) {
     if (!dir) throw Error('Use bun run test:nsh for the temporary ledger');
     const root = dir + '-' + view;
     await copyFixture(dir + '-fixture', root);
-    const api = createNativeLedgerClient(LedgerBridge);
+    const api = createNativeLedgerClient(undefined, {
+      modules: { Workspace: { ...Workspace, init() {} } },
+    });
     const store = new LedgerStore(api);
     try {
-      LedgerBridge.openAt(root, 'CNY', dir + '-' + view + '-prefs.json');
+      Workspace.openAt(root, 'CNY', dir + '-' + view + '-prefs.json');
       store.asOfDate = '2026-05-20';
       store.filter = { ...store.filter, dateTo: store.asOfDate };
       store.registerViewPref = view === 'books' ? 'books' : 'days';
@@ -101,15 +99,14 @@ for (const view of ['days', 'books', 'refund'] as const) {
       expect(before.txCount).toBe(4);
     } finally {
       store.destroy();
-      LedgerBridge.reset();
+      Workspace.reset();
     }
   });
 }
 
-async function mockApp(intercept: (cmd: string, json: string, run: () => string) => string) {
+async function mockApp(configure: (bridge: ReturnType<typeof mockLedgerModule>) => void) {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  bridge['LedgerBridge.callSync'] = (cmd, json) => intercept(cmd, json, () => call(cmd, json));
+  configure(bridge);
   const app = await open('../App.tsx', {
     width: 1360,
     height: 860,
@@ -125,11 +122,10 @@ async function mockApp(intercept: (cmd: string, json: string, run: () => string)
 }
 
 test('edit version keyboard shortcut refuses a stale selected row', async () => {
-  const app = await mockApp((cmd, _, run) =>
-    cmd === 'get_workspace_summary'
-      ? JSON.stringify({ ...JSON.parse(run()), snapshotVersion: 2 })
-      : run(),
-  );
+  const app = await mockApp((bridge) => {
+    const read = bridge['Workspace.getSummary'];
+    bridge['Workspace.getSummary'] = () => ({ ...read(), snapshotVersion: 2 });
+  });
   await app.press('id:view-days');
   await app.press('id:register-row-3');
   await app.keyboard.press('e');
@@ -140,12 +136,11 @@ test('edit version keyboard shortcut refuses a stale selected row', async () => 
 
 test('edit version conflict leaves the typed memo in the receipt', async () => {
   let writes = 0;
-  const app = await mockApp((cmd, _, run) => {
-    if (cmd === 'upsert_transaction') {
+  const app = await mockApp((bridge) => {
+    bridge['Transactions.upsert'] = () => {
       writes++;
       throw Error('STALE_SNAPSHOT refresh before saving');
-    }
-    return run();
+    };
   });
   await app.press('id:month-2026-11');
   await app.press('id:register-row-3');
@@ -160,12 +155,12 @@ test('edit version conflict leaves the typed memo in the receipt', async () => {
 
 test('edit version save and continue starts a fresh create after editing', async () => {
   const writes: { id: number | null; version: number }[] = [];
-  const app = await mockApp((cmd, json, run) => {
-    if (cmd === 'upsert_transaction') {
-      const { input, expectedVersion } = JSON.parse(json);
-      writes.push({ id: input.id, version: expectedVersion });
-    }
-    return run();
+  const app = await mockApp((bridge) => {
+    const upsert = bridge['Transactions.upsert'];
+    bridge['Transactions.upsert'] = (request) => {
+      writes.push({ id: request.input.id ?? null, version: request.expectedVersion });
+      return upsert(request);
+    };
   });
   await app.press('id:month-2026-11');
   await app.press('id:register-row-3');
@@ -187,8 +182,7 @@ test('edit version save and continue starts a fresh create after editing', async
 });
 
 async function mockRegister() {
-  const bridge = createMockNativeBridge();
-  const api = createMockLedgerApi(bridge, { pickFolder: async () => '/tmp/second' });
+  const api = createMockLedgerApi(undefined, { pickFolder: async () => '/tmp/second' });
   const store = new LedgerStore(api);
   store.registerViewPref = 'days';
   store.filter = { ...store.filter, dateTo: '2026-12-26' };
@@ -312,17 +306,12 @@ test('edit version batch preview, cancellation and confirmation use the posting 
 test('T04 refund sends only source coordinates and preserves rejected draft', async () => {
   let batch;
   let version;
-  const app = await mockApp((cmd, json, run) => {
-    if (cmd === 'get_workspace_summary') {
-      const response = run();
-      version = JSON.parse(response).snapshotVersion;
-      return response;
-    }
-    if (cmd === 'create_transactions_batch') {
-      batch = JSON.parse(json);
+  const app = await mockApp((bridge) => {
+    version = bridge['Workspace.getSnapshotVersion']();
+    bridge['Transactions.createBatch'] = (request) => {
+      batch = request;
       throw Error('Refund rejected');
-    }
-    return run();
+    };
   });
   await app.press('id:month-2026-11');
   await app.press('id:register-row-3');
@@ -342,12 +331,18 @@ test('T04 refund sends only source coordinates and preserves rejected draft', as
 test('T04 exchange replaces the preview and preflights again before writing', async () => {
   let previews = 0;
   let writes = 0;
-  const app = await mockApp((cmd, json, run) => {
-    if (cmd === 'auto_balance_postings' && JSON.parse(json).request.exchangePreflight) {
-      if (++previews > 1) throw Error('reserved Equity:Trading:USD');
-    }
-    if (cmd === 'upsert_transaction') writes++;
-    return run();
+  const app = await mockApp((bridge) => {
+    const balance = bridge['Transactions.autoBalancePostings'];
+    bridge['Transactions.autoBalancePostings'] = (request) => {
+      if ('exchangePreflight' in request && ++previews > 1)
+        throw Error('reserved Equity:Trading:USD');
+      return balance(request);
+    };
+    const upsert = bridge['Transactions.upsert'];
+    bridge['Transactions.upsert'] = (request) => {
+      writes++;
+      return upsert(request);
+    };
   });
   await app.type('id:global-filter-search', 'Wise');
   await app.keyboard.press('enter');
@@ -363,7 +358,7 @@ test('T04 exchange replaces the preview and preflights again before writing', as
 });
 
 test('T04 mock exchange rejects reserved and malformed legs and previews idempotently', async () => {
-  const store = new LedgerStore(createNativeLedgerClient(createMockNativeBridge()));
+  const store = new LedgerStore(createMockLedgerApi());
   const preview = (exchangePreflight: import('../api/types').PostingDto[]) =>
     store.api.autoBalancePostings({ exchangePreflight });
   const legs = ['USD', 'CNY'].map((currency, i) => ({
@@ -391,9 +386,11 @@ test('T04 native failed refund leaves no history and a complete FX preview saves
   if (!dir) throw Error('Use bun run test:nsh');
   const root = dir + '-t04';
   await copyFixture(dir + '-fixture', root);
-  const store = new LedgerStore(createNativeLedgerClient(LedgerBridge));
+  const store = new LedgerStore(
+    createNativeLedgerClient(undefined, { modules: { Workspace: { ...Workspace, init() {} } } }),
+  );
   try {
-    LedgerBridge.openAt(root, 'CNY', root + '-prefs.json');
+    Workspace.openAt(root, 'CNY', root + '-prefs.json');
     const api = store.api;
     const before = await api.getWorkspaceSummary();
     const path = root + '/journals/2026-05.toml';
@@ -448,7 +445,7 @@ test('T04 native failed refund leaves no history and a complete FX preview saves
     expect(page.rows[0].transaction!.postings.filter((p) => p.autoTrading)).toHaveLength(2);
   } finally {
     store.destroy();
-    LedgerBridge.reset();
+    Workspace.reset();
   }
 });
 

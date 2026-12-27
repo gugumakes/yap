@@ -1,7 +1,7 @@
 import { expect, open, test } from 'nsh/test';
 import { mockLedgerModule } from '../testing/mockBridge';
 import { formatAmountDisplay, isNegativeWire } from '../lib/decimal';
-import type { AccountTreeNodeDto, NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
+import type { NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
 import { buildRunwaySeries, heatmapPalette } from './Activity';
 import { formatSankeyNodeLabel } from './Analytics';
 import { calendar, change, netWorthRows, ticks } from './model';
@@ -38,11 +38,11 @@ test('Chinese reports translate totals and periods while keeping account names i
 
 test('large trees expand every level by default and recycle offscreen accounts', async () => {
   const bridge = mockLedgerModule();
-  const call = bridge['LedgerBridge.callSync'];
-  bridge['LedgerBridge.callSync'] = (command, json) => {
-    const response = call(command, json);
-    if (command !== 'get_account_tree') return response;
-    const roots: AccountTreeNodeDto[] = JSON.parse(response);
+  const read = bridge['Dashboard.read'];
+  bridge['Dashboard.read'] = (req) => {
+    const response = read(req);
+    const roots = response.accountTree;
+    if (!roots) return response;
     const assets = roots.find((root) => root.name === 'Assets')!;
     const bank = assets.children.find((child) => child.name === 'Assets:Bank')!;
     const name = bank.name + ':Reserve';
@@ -57,7 +57,7 @@ test('large trees expand every level by default and recycle offscreen accounts',
         latestAssertion: null,
       })),
     });
-    return JSON.stringify(roots);
+    return response;
   };
   const app = await open('../App.tsx', {
     modules: { 'yap-native': bridge },

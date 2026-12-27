@@ -1,7 +1,7 @@
 import { expect, test } from 'nsh/test';
 import type { LedgerStoreApi, UpsertTransactionInput } from './api/types';
 import { LedgerStore } from './ledgerStore';
-import { createMockLedgerApi, createMockNativeBridge } from './testing/mockBridge';
+import { createMockLedgerApi, createMockTypedModules } from './testing/mockBridge';
 
 // In-memory only. No real folders, ledger, watcher or Git provider.
 const date = '2026-12-26';
@@ -38,7 +38,7 @@ function gate() {
 }
 
 function setup() {
-  const bridge = createMockNativeBridge();
+  const bridge = createMockTypedModules();
   const api: LedgerStoreApi = createMockLedgerApi(bridge, {
     pickFolder: async () => '/tmp/second',
   });
@@ -52,20 +52,21 @@ function setup() {
 test('switch rollback mock bridge distinguishes all outcomes and keeps the legacy boolean', async () => {
   const { api, bridge } = setup();
   const original = await api.getWorkspaceSummary();
-  expect(await bridge.switchWorkspaceOutcome()).toBe('cancelled');
-  expect(await bridge.switchWorkspaceOutcome(null)).toBe('cancelled');
-  expect(await bridge.switchWorkspaceOutcome(original.workspacePath)).toBe('same_root');
+  expect(await bridge.Workspace.switchOutcome()).toBe('cancelled');
+  expect(await bridge.Workspace.switchOutcome(null)).toBe('cancelled');
+  expect(await bridge.Workspace.switchOutcome(original.workspacePath)).toBe('same_root');
   let rejected = false;
   try {
-    await bridge.switchWorkspaceOutcome('  ');
+    await bridge.Workspace.switchOutcome('  ');
   } catch {
     rejected = true;
   }
   expect(rejected).toBe(true);
   expect(await api.getWorkspaceSummary()).toEqual(original);
-  expect(await bridge.switchWorkspaceOutcome('/tmp/second')).toBe('switched');
-  expect(await bridge.switchWorkspace('/tmp/second')).toBe(false);
-  expect(await bridge.switchWorkspace(original.workspacePath)).toBe(true);
+  expect(await bridge.Workspace.switchOutcome('/tmp/second')).toBe('switched');
+  expect(await api.switchWorkspace()).toBe(false);
+  await bridge.Workspace.switchOutcome(original.workspacePath);
+  expect(await api.switchWorkspace()).toBe(true);
 });
 
 test('switch rollback cancellation leaves navigation and reads untouched', async () => {
@@ -77,7 +78,7 @@ test('switch rollback cancellation leaves navigation and reads untouched', async
     const rows = store.registerRows;
     const summary = store.summary;
     const git = store.gitBackup;
-    api.switchWorkspaceOutcome = () => bridge.switchWorkspaceOutcome(null);
+    api.switchWorkspaceOutcome = () => bridge.Workspace.switchOutcome(null);
     await store.switchWorkspace();
     expect(store.workspaceEpoch).toBe(0);
     expect(store.activePage).toBe('transactions');
@@ -119,7 +120,7 @@ for (const outcome of ['same_root', 'failure', 'legacy'] as const) {
         await api.upsertTransaction(input, version);
         await api.initGitBackup(true);
         mutedChange = true;
-        return bridge.switchWorkspaceOutcome(outcome === 'failure' ? ' ' : path);
+        return bridge.Workspace.switchOutcome(outcome === 'failure' ? ' ' : path);
       }
       if (outcome === 'legacy') {
         api.switchWorkspaceOutcome = undefined;
@@ -162,7 +163,7 @@ test('switch rollback new workspace rejects delayed A reads and queued A callbac
     };
     const late = store.refreshAll();
     api.getWorkspaceSummary = read;
-    api.switchWorkspaceOutcome = () => bridge.switchWorkspaceOutcome('/tmp/second');
+    api.switchWorkspaceOutcome = () => bridge.Workspace.switchOutcome('/tmp/second');
     await store.switchWorkspace();
     expect(store.workspaceEpoch).toBe(1);
     const b = store.summary;
