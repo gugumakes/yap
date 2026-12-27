@@ -369,7 +369,8 @@ export async function remove(row: RegisterRowDto) {
   });
   if (action !== 'delete' || writeLocked() || version !== ledger.summary?.snapshotVersion) return;
   if (row.transaction) await ledger.removeTransaction(row.transaction.id);
-  else if (row.balanceAssertion) await ledger.removeBalanceAssertion(row.balanceAssertion.id);
+  else if (row.balanceAssertion)
+    await ledger.removeBalanceAssertion(row.balanceAssertion.id, version);
 }
 
 function EntryActions(props: { row: RegisterRowDto }) {

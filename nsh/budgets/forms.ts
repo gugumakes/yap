@@ -249,7 +249,8 @@ export function projectInput(
     changes.set(code, formatExactDecimal(target));
   }
 
-  // Keep changes made in another window unless the user edited that cap here.
+  // Merge against the form's source snapshot. The caller submits that same
+  // snapshotVersion so another writer's changes require a fresh review.
   const merged = new Map<string, string>();
   if (original) {
     for (const cap of snapshot.projectCaps)

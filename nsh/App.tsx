@@ -1,4 +1,14 @@
-import { cleanup, computed, type JSX, colorScheme, mount, signal, untracked, View } from 'nsh';
+import {
+  cleanup,
+  computed,
+  effect,
+  type JSX,
+  colorScheme,
+  mount,
+  signal,
+  untracked,
+  View,
+} from 'nsh';
 import '../public/fonts/courier-prime-latin-400.woff2';
 import '../public/fonts/courier-prime-latin-700.woff2';
 import '../public/fonts/special-elite-latin-400.woff2';
@@ -64,6 +74,10 @@ function Workspace() {
   overlay.set(null);
   filters.set(false);
   bindCommands();
+  effect(() => {
+    const visible = overlay() === 'rates';
+    untracked(() => ledger.setRatesVisible(visible));
+  });
   return (
     <View class="flex-1 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <View class="flex-1 min-w-0">

@@ -33,6 +33,7 @@ import {
   type NetWorthGroupBy,
   type OverviewDto,
   type ProjectBudgetCapDto,
+  type PreviewCloseProjectInputDto,
   type ProjectBudgetSummaryDto,
   type RawProjectDto,
   type RegisterAccountStatsDto,
@@ -80,7 +81,7 @@ export type ActiveModal =
       refund?: CreateTransactionsBatchInput['refund'];
       refundLink?: string | null;
     }
-  | { kind: 'balance'; seq: number; defaultAccount: string | null }
+  | { kind: 'balance'; seq: number; sourceVersion: number; defaultAccount: string | null }
   | { kind: 'posting-actions'; seq: number; transaction: TransactionDto }
   | {
       kind: 'installment';
@@ -354,7 +355,7 @@ export class LedgerStore extends LedgerState {
       (this.activePage === 'accounts' && this.filter.accountPrefix !== null)
     );
   }
-  private optionsGen = 0;
+  private catalogStale = true;
   private readonly computePeriodAccounts = memo(() => {
     if (!this.effectiveCutoff) return null;
     const names = new Set<string>();
@@ -401,16 +402,47 @@ export class LedgerStore extends LedgerState {
     return { ...this.filter, dateTo: this.filter.dateTo ?? this.registerCutoff };
   }
 
-  private async refreshFilterOptions(): Promise<void> {
-    const gen = ++this.optionsGen;
-    const cutoff = this.effectiveCutoff;
-    if (!this.hasActiveFilter && !cutoff && this.filter.tagScope === 'effective') {
+  private async refreshCatalog(full: boolean) {
+    const gen = ++this.catalogGen;
+    const version = this.snapshotVersion;
+    const filter = { ...this.filter };
+    const asOfDate = this.effectiveCutoff;
+    const options = !!(this.hasActiveFilter || asOfDate || filter.tagScope !== 'effective');
+    const autocomplete = full || this.catalogStale;
+    if (!options && !autocomplete) {
       this.options = null;
-      return;
+      return true;
     }
-    const result = await this.api.getRegisterFilterOptions({ ...this.filter }, cutoff);
-    if (gen === this.optionsGen) this.options = result;
+    const res = await this.api.readCatalog?.({
+      filter,
+      asOfDate,
+      includeFilterOptions: options,
+      includeAutocompleteCatalog: autocomplete,
+    });
+    const catalog = res
+      ? res.autocompleteCatalog
+      : autocomplete
+        ? await this.api.getAutocompleteCatalog()
+        : undefined;
+    const choices = res
+      ? res.filterOptions
+      : options
+        ? await this.api.getRegisterFilterOptions(filter, asOfDate)
+        : undefined;
+    if (gen !== this.catalogGen || version !== this.snapshotVersion) return false;
+    if (res && res.snapshotVersion !== version) throw Error('STALE_SNAPSHOT Refresh catalog');
+    if ((autocomplete && !catalog) || (options && !choices))
+      throw Error('Incomplete catalog response');
+    batch(() => {
+      if (catalog) {
+        this.catalog = catalog;
+        this.catalogStale = false;
+      }
+      this.options = choices ?? null;
+    });
+    return !!res;
   }
+
   get registerTotalPages() {
     return Math.max(1, Math.ceil(this.registerTotalCount / REGISTER_VIEW_PAGE_SIZE));
   }
@@ -423,6 +455,7 @@ export class LedgerStore extends LedgerState {
     return Math.min(this.registerTotalCount, this.registerPageStart + REGISTER_VIEW_PAGE_SIZE);
   }
 
+  private toastTimers = new Set<ReturnType<typeof setTimeout>>();
   private nextToastId = 1;
   private nextModalSeq = 1;
   private nextPasteSeq = 1;
@@ -460,7 +493,7 @@ export class LedgerStore extends LedgerState {
   private healthGen = 0;
   private overviewGen = 0;
   private overviewStale = false;
-  private treeGen = 0;
+  private accountTreeStale = true;
   private catalogGen = 0;
   private registerGen = 0;
   private archiveIndexGen = 0;
@@ -616,9 +649,11 @@ export class LedgerStore extends LedgerState {
   pushToast(tone: ToastNotice['tone'], message: string): void {
     const id = this.nextToastId++;
     this.toasts = [...this.toasts, { id, tone, message }];
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      this.toastTimers.delete(timer);
       this.toasts = this.toasts.filter((t) => t.id !== id);
     }, 4200);
+    this.toastTimers.add(timer);
   }
 
   dismissToast(id: number): void {
@@ -644,16 +679,20 @@ export class LedgerStore extends LedgerState {
     }
   }
 
+  private lifecycle = 0;
   async init(): Promise<void> {
+    const life = ++this.lifecycle;
+    this.unsubEvents?.();
+    this.unsubEvents = null;
     this.loading = true;
     const epoch = this.workspaceEpoch;
     this.appliedGitStatusVersion = 0;
     this.gitBackup = null;
     const errGen = ++this.refreshErrGen;
     try {
-      this.unsubEvents = await this.api.subscribeEvents({
+      const unsubscribe = await this.api.subscribeEvents({
         onSnapshotPublished: (evt) => {
-          if (epoch !== this.workspaceEpoch) return;
+          if (life !== this.lifecycle || epoch !== this.workspaceEpoch) return;
           if (this.suppressSnapshotEvents) {
             this.suppressedSnapshotVersion = Math.max(
               this.suppressedSnapshotVersion,
@@ -667,32 +706,54 @@ export class LedgerStore extends LedgerState {
           );
         },
         onValidityChanged: (health) => {
-          if (epoch !== this.workspaceEpoch) return;
-          const gen = ++this.healthGen;
-          this.pendingHealthEvent = { gen, health };
-          if (this.summary) {
-            this.summary = { ...this.summary, health };
-          }
+          if (life !== this.lifecycle || epoch !== this.workspaceEpoch) return;
+          this.publishHealth(health);
         },
         onGitBackupStatusChanged: (status) => {
-          if (epoch !== this.workspaceEpoch) return;
+          if (life !== this.lifecycle || epoch !== this.workspaceEpoch) return;
           if (this.applyGitBackupStatus(status, true)) {
             this.gitBackupGen++;
           }
         },
       });
+      if (life !== this.lifecycle) {
+        unsubscribe();
+        return;
+      }
+      this.unsubEvents = unsubscribe;
       // Pass errGen so initial read failures are NOT discarded by double-incrementing refreshErrGen (P2)
       await Promise.all([this.refreshAll(errGen), this.loadInitialGitBackupStatus()]);
     } catch (err) {
+      if (life !== this.lifecycle) return;
       const msg = this.errMsg(err);
       this.setRefreshErrorGuarded(errGen, t('Failed to load workspace: {0}', msg));
       this.pushToast('error', t('Failed to load workspace: {0}', msg));
     } finally {
-      this.loading = false;
+      if (life === this.lifecycle) this.loading = false;
     }
   }
 
   destroy(): void {
+    this.lifecycle++;
+    this.finishBudgetImpact(false);
+    // Never reuse request generations. A late result from the old workspace
+    // may have a higher snapshot version than the new workspace.
+    this.summaryGen++;
+    this.healthGen++;
+    this.overviewGen++;
+    this.accountTreeStale = true;
+    this.catalogGen++;
+    this.catalogStale = true;
+    this.archiveIndexGen++;
+    this.archiveMonthGen++;
+    this.gitBackupGen++;
+    this.refreshErrGen++;
+    this.markFlatRegisterStaleAndRelease();
+    this.archiveMonthInflight.clear();
+    this.inFlightRefreshTargets.clear();
+
+    for (const timer of this.toastTimers) clearTimeout(timer);
+    this.toastTimers.clear();
     this.previous = null;
     this.accountTreeSearch = '';
     this.returning.set(null);
@@ -1202,6 +1263,7 @@ export class LedgerStore extends LedgerState {
     this.draftDatePreview = null;
     if (
       this.archiveIndex &&
+      !this.openArchiveMonth &&
       this.activeArchiveYear !== null &&
       !this.archiveIndex.years.includes(this.activeArchiveYear)
     ) {
@@ -1288,6 +1350,13 @@ export class LedgerStore extends LedgerState {
     this.publishSummary(nextSummary, startedHealthGen);
   }
 
+  private publishHealth(health: WorkspaceHealthDto) {
+    batch(() => {
+      this.pendingHealthEvent = { gen: ++this.healthGen, health };
+      if (this.summary) this.summary = { ...this.summary, health };
+    });
+  }
+
   private publishSummary(summary: WorkspaceSummaryDto, startedHealthGen: number): void {
     // Health events can advance independently while this summary is in flight.
     const health =
@@ -1297,6 +1366,7 @@ export class LedgerStore extends LedgerState {
           ? this.summary.health
           : summary.health;
     batch(() => {
+      if (summary.snapshotVersion !== this.summary?.snapshotVersion) clearAmountCache();
       this.summary = health === summary.health ? summary : { ...summary, health };
       // Off-register receipts don't observe registerRows. Invalidate both
       // completed and debounced reads as soon as their snapshot is superseded.
@@ -1333,184 +1403,62 @@ export class LedgerStore extends LedgerState {
     const errGen = passedErrGen ?? ++this.refreshErrGen;
     const sumGen = ++this.summaryGen;
     const hGen = this.healthGen;
-    const ovGen = ++this.overviewGen;
-    const trGen = ++this.treeGen;
-    const catGen = ++this.catalogGen;
-
-    if (typeof targetVersion === 'number' && targetVersion > 0) {
-      this.inFlightRefreshTargets.set(sumGen, targetVersion);
-    }
-
-    // For untargeted refreshes (e.g. manual Retry), unversioned reads (overview/tree/catalog)
-    // are only guaranteed to observe >= preRefreshVersion, never a newer version seen mid-flight.
-    const preRefreshVersion = Math.max(
-      this.appliedRefreshVersion,
-      this.summary?.snapshotVersion ?? 0,
-      this.registerLoadedVersion,
-      this.archiveIndexLoadedVersion,
-    );
-
-    const targetAsOf = this.effectiveAsOfDate;
-    const targetMonth = currentMonthIso(targetAsOf);
-    const globalFilter = this.globalQueryFilter;
-    const wantArchive = this.needsArchiveIndex;
-    const prevOwnerMode = this.ownerMode;
-    this.markAllAnalyticsStale();
-    this.budgetStale = true;
-    const overviewParams =
-      this.dashboardRangeMonths === 6
-        ? { asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }
-        : {
-            asOfDate: targetAsOf,
-            month: targetMonth,
-            filter: globalFilter,
-            rangeMonths: this.dashboardRangeMonths,
-          };
-
+    if (targetVersion) this.inFlightRefreshTargets.set(sumGen, targetVersion);
     try {
-      const [summaryRes, overviewRes, treeRes, catalogRes, optionsRes, archiveRes] =
-        await Promise.allSettled([
-          this.api.getWorkspaceSummary(),
-          this.api.getOverview(overviewParams),
-          this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
-          this.api.getAutocompleteCatalog(),
-          this.refreshFilterOptions(),
-          wantArchive ? this.refreshArchiveState(true) : Promise.resolve(false),
-          this.activePage === 'analytics' ? this.refreshActiveAnalytics() : Promise.resolve(),
-          this.activePage === 'budgets' ? this.refreshBudgetOverview() : Promise.resolve(),
-        ]);
-
-      if (epoch !== this.workspaceEpoch) return;
-      const errors: unknown[] = [];
-
-      if (optionsRes.status === 'rejected') errors.push(optionsRes.reason);
-      if (archiveRes.status === 'rejected') errors.push(archiveRes.reason);
-      if (!wantArchive) {
-        this.archiveIndexStale = true;
-      }
-
-      let fetchedSummaryVersion: number | null = null;
-      if (summaryRes.status === 'fulfilled') {
-        const summary = summaryRes.value;
-        fetchedSummaryVersion = summary.snapshotVersion;
+      const summary = await this.api.getWorkspaceSummary().catch(async (error) => {
         if (
-          sumGen === this.summaryGen &&
-          (!this.summary || summary.snapshotVersion >= this.summary.snapshotVersion)
+          this.api.getWorkspaceHealth &&
+          epoch === this.workspaceEpoch &&
+          sumGen === this.summaryGen
         ) {
-          this.publishSummary(summary, hGen);
+          const health = await this.api.getWorkspaceHealth().catch(() => null);
+          if (health && sumGen === this.summaryGen && hGen === this.healthGen)
+            this.publishHealth(health);
         }
-      } else {
-        errors.push(summaryRes.reason);
-      }
-
-      if (this.ownerMode !== prevOwnerMode && this.activePage === 'analytics') {
-        this.analyticsLoadedKey.delete('networth');
-        if (this.analyticsTab === 'networth' && sumGen === this.summaryGen) {
-          await this.refreshActiveAnalytics();
-        }
-      }
-
-      if (overviewRes.status === 'fulfilled') {
-        if (ovGen === this.overviewGen) {
-          this.overview = overviewRes.value;
-          this.overviewStale = false;
-        }
-      } else {
-        errors.push(overviewRes.reason);
-      }
-
-      if (treeRes.status === 'fulfilled') {
-        if (trGen === this.treeGen) {
-          this.accountTree = treeRes.value;
-        }
-      } else {
-        errors.push(treeRes.reason);
-      }
-
-      if (catalogRes.status === 'fulfilled') {
-        if (catGen === this.catalogGen) {
-          this.catalog = catalogRes.value;
-        }
-      } else {
-        errors.push(catalogRes.reason);
-      }
-
-      const wantFlat = this.needsFlatRegister;
-      let flatApplied = false;
-      if (sumGen === this.summaryGen) {
-        if (wantFlat) {
-          try {
-            flatApplied = await this.reloadRegisterPreservingWindow();
-          } catch (err) {
-            errors.push(err);
-          }
-        } else {
-          this.markFlatRegisterStaleAndRelease();
-        }
-      }
-
-      if (errors.length > 0) {
-        throw errors[0];
-      }
-
-      const archiveApplied = archiveRes.status === 'fulfilled' && archiveRes.value;
-
+        throw error;
+      });
       if (
-        ovGen === this.overviewGen &&
-        trGen === this.treeGen &&
-        catGen === this.catalogGen &&
-        sumGen === this.summaryGen
-      ) {
-        const displayedVersions: number[] = [];
-        let activeRegisterConsistent = true;
-        if (fetchedSummaryVersion !== null) {
-          displayedVersions.push(fetchedSummaryVersion);
-        } else {
-          activeRegisterConsistent = false;
-        }
-        if (wantArchive) {
-          if (archiveApplied && this.archiveIndexLoadedVersion > 0) {
-            displayedVersions.push(this.archiveIndexLoadedVersion);
-            if (this.needsOpenArchiveMonth && this.archiveMonthLoadedVersion > 0) {
-              displayedVersions.push(this.archiveMonthLoadedVersion);
-            }
-          } else {
-            activeRegisterConsistent = false;
-          }
-        }
-        if (wantFlat) {
-          if (flatApplied) {
-            displayedVersions.push(this.registerLoadedVersion);
-          } else {
-            activeRegisterConsistent = false;
-          }
-        }
-        if (this.activePage === 'budgets') {
-          if (this.budgetLoadedVersion > 0) {
-            displayedVersions.push(this.budgetLoadedVersion);
-          } else {
-            activeRegisterConsistent = false;
-          }
-        }
-
-        if (activeRegisterConsistent && displayedVersions.length > 0) {
-          // Never advance appliedRefreshVersion past what ALL reads are guaranteed to reflect:
-          // targeted refreshes prove unversioned reads saw >= targetVersion; untargeted refreshes
-          // (e.g. Retry) only prove they saw >= preRefreshVersion.
-          const upperBound =
-            typeof targetVersion === 'number' && targetVersion > 0
-              ? targetVersion
-              : preRefreshVersion;
-          const consistentVersion = Math.min(upperBound, ...displayedVersions);
-          if (consistentVersion > this.appliedRefreshVersion) {
-            this.appliedRefreshVersion = consistentVersion;
-          }
-        }
-        this.clearRefreshErrorGuarded(errGen);
-      }
+        epoch !== this.workspaceEpoch ||
+        sumGen !== this.summaryGen ||
+        summary.snapshotVersion < this.snapshotVersion
+      )
+        return;
+      this.inFlightRefreshTargets.set(sumGen, summary.snapshotVersion);
+      this.publishSummary(summary, hGen);
+      this.markAllAnalyticsStale();
+      this.markBudgetStale();
+      this.catalogStale = true;
+      this.accountTreeStale = this.overviewStale = true;
+      const reads = await Promise.allSettled([
+        this.refreshCatalog(true),
+        this.readActiveDashboard(),
+        this.refreshRegisterViews(true),
+        this.activePage === 'analytics' ? this.refreshActiveAnalytics() : undefined,
+        this.activePage === 'budgets' ? this.refreshBudgetOverview() : undefined,
+      ]);
+      if (epoch !== this.workspaceEpoch || sumGen !== this.summaryGen) return;
+      for (const result of reads) if (result.status === 'rejected') throw result.reason;
+      if (reads.every((r) => r.status === 'fulfilled' && r.value !== false))
+        this.appliedRefreshVersion = summary.snapshotVersion;
+      this.clearRefreshErrorGuarded(errGen);
     } finally {
       this.inFlightRefreshTargets.delete(sumGen);
     }
+  }
+
+  private async refreshRegisterViews(preserve: boolean) {
+    const gen = this.catalogGen;
+    const version = this.summary?.snapshotVersion;
+    if (this.needsArchiveIndex) {
+      if (!(await this.refreshArchiveState(preserve, version)) || gen !== this.catalogGen)
+        return false;
+    } else this.archiveIndexStale = true;
+    if (this.needsFlatRegister)
+      return preserve
+        ? this.reloadRegisterPreservingWindow(version)
+        : this.reloadRegisterFromStart(true, version);
+    this.markFlatRegisterStaleAndRelease();
+    return true;
   }
 
   private markFlatRegisterStaleAndRelease(): void {
@@ -1530,66 +1478,19 @@ export class LedgerStore extends LedgerState {
       this.archiveMonthSelectedIndex = 0;
       this.manualBooksOverride = false;
     }
-    const loadFlat = () =>
-      preserveWindow ? this.reloadRegisterPreservingWindow() : this.reloadRegisterFromStart();
     const errGen = ++this.refreshErrGen;
-    const ovGen = ++this.overviewGen;
-    const trGen = ++this.treeGen;
-    const targetAsOf = this.effectiveAsOfDate;
-    const targetMonth = currentMonthIso(targetAsOf);
-    const globalFilter = this.globalQueryFilter;
-    const wantArchive = this.needsArchiveIndex;
-    // A back navigation can change the shared query without showing the dashboard.
-    const loadOverview = !preserveWindow || this.activePage === 'dashboard';
-    if (!loadOverview) this.overviewStale = true;
-    const initiallyWantFlat = this.needsFlatRegister && !wantArchive;
+    this.accountTreeStale = this.overviewStale = true;
     this.cancelAnalytics();
-    const overviewParams =
-      this.dashboardRangeMonths === 6
-        ? { asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }
-        : {
-            asOfDate: targetAsOf,
-            month: targetMonth,
-            filter: globalFilter,
-            rangeMonths: this.dashboardRangeMonths,
-          };
-
     try {
-      const [overview, tree, , archiveApplied, flatInitialApplied] = await Promise.all([
-        loadOverview ? this.api.getOverview(overviewParams) : null,
-        this.api.getAccountTree({ asOfDate: targetAsOf, filter: globalFilter }),
-        this.refreshFilterOptions(),
-        wantArchive ? this.refreshArchiveState(preserveWindow) : Promise.resolve(false),
-        initiallyWantFlat ? loadFlat() : Promise.resolve(false),
-        this.activePage === 'analytics' ? this.refreshActiveAnalytics() : Promise.resolve(),
+      await Promise.all([
+        this.refreshCatalog(false),
+        this.readActiveDashboard(),
+        this.refreshRegisterViews(preserveWindow),
+        this.refreshActiveAnalytics(),
       ]);
-
-      // A late archive response must not reset the restored register.
-      if (trGen !== this.treeGen) return;
-      if (!wantArchive) this.archiveIndexStale = true;
-      let flatApplied = flatInitialApplied;
-      if (this.needsFlatRegister && !initiallyWantFlat) {
-        flatApplied = await loadFlat();
-      } else if (!this.needsFlatRegister) {
-        this.markFlatRegisterStaleAndRelease();
-      }
-
-      if (overview && ovGen === this.overviewGen) {
-        this.overview = overview;
-        this.overviewStale = false;
-      }
-      if (trGen === this.treeGen) {
-        this.accountTree = tree;
-      }
-      const viewApplied =
-        (!this.needsFlatRegister || flatApplied) && (!wantArchive || archiveApplied);
-      if (viewApplied && ovGen === this.overviewGen && trGen === this.treeGen) {
-        this.clearRefreshErrorGuarded(errGen);
-      }
+      this.clearRefreshErrorGuarded(errGen);
     } catch (err) {
-      if (ovGen === this.overviewGen || trGen === this.treeGen) {
-        this.setRefreshErrorGuarded(errGen, `${errorPrefix}: ${this.errMsg(err)}`);
-      }
+      this.setRefreshErrorGuarded(errGen, `${errorPrefix}: ${this.errMsg(err)}`);
     }
   }
 
@@ -1734,7 +1635,7 @@ export class LedgerStore extends LedgerState {
   });
 
   private readonly analyticsKey = memo(() =>
-    JSON.stringify([this.snapshotVersion, this.analyticsQuery()]),
+    JSON.stringify([this.workspaceEpoch, this.snapshotVersion, this.analyticsQuery()]),
   );
 
   async refreshActiveAnalytics(): Promise<void> {
@@ -1759,30 +1660,39 @@ export class LedgerStore extends LedgerState {
     });
     try {
       let publish: () => void;
+      let version: number | undefined;
       switch (query.tab) {
         case 'cashflow': {
-          const data = await this.api.getCashflowAnalytics(query.params);
+          const result = await this.api.readCashflowAnalyticsVersioned?.(query.params);
+          version = result?.snapshotVersion;
+          const data = result ? result.data : await this.api.getCashflowAnalytics(query.params);
           publish = () => {
             this.cashflowAnalytics = data;
           };
           break;
         }
         case 'breakdown': {
-          const data = await this.api.getHierarchyBreakdown(query.params);
+          const result = await this.api.readHierarchyBreakdownVersioned?.(query.params);
+          version = result?.snapshotVersion;
+          const data = result ? result.data : await this.api.getHierarchyBreakdown(query.params);
           publish = () => {
             this.hierarchyBreakdown = data;
           };
           break;
         }
         case 'networth': {
-          const data = await this.api.getNetWorthAnalytics(query.params);
+          const result = await this.api.readNetWorthAnalyticsVersioned?.(query.params);
+          version = result?.snapshotVersion;
+          const data = result ? result.data : await this.api.getNetWorthAnalytics(query.params);
           publish = () => {
             this.netWorthAnalytics = data;
           };
           break;
         }
         case 'activity': {
-          const data = await this.api.getActivityAnalytics(query.params);
+          const result = await this.api.readActivityAnalyticsVersioned?.(query.params);
+          version = result?.snapshotVersion;
+          const data = result ? result.data : await this.api.getActivityAnalytics(query.params);
           publish = () => {
             this.activityAnalytics = data;
           };
@@ -1790,8 +1700,14 @@ export class LedgerStore extends LedgerState {
         }
       }
       if (gen !== this.analyticsGen) return;
+      if (key !== this.analyticsKey() || this.activePage !== 'analytics') {
+        this.cancelAnalytics();
+        return;
+      }
+      if (version !== undefined && version !== this.snapshotVersion)
+        throw Error('STALE_SNAPSHOT Refresh analytics');
       batch(() => {
-        this.analyticsLoadedKey.set(tab, key);
+        if (version !== undefined) this.analyticsLoadedKey.set(tab, key);
         this.analyticsPendingKey = null;
         publish();
         this.analyticsLoading = false;
@@ -1814,36 +1730,69 @@ export class LedgerStore extends LedgerState {
     await this.refreshDashboardOverview();
   }
 
-  private async refreshDashboardOverview(): Promise<void> {
-    const months = this.dashboardRangeMonths;
-    const errGen = ++this.refreshErrGen;
-    const ovGen = ++this.overviewGen;
-    const targetAsOf = this.effectiveAsOfDate;
-    const targetMonth = currentMonthIso(targetAsOf);
-    const globalFilter = this.globalQueryFilter;
-    const overviewParams =
-      months === 6
-        ? { asOfDate: targetAsOf, month: targetMonth, filter: globalFilter }
-        : {
-            asOfDate: targetAsOf,
-            month: targetMonth,
-            filter: globalFilter,
-            rangeMonths: months,
-          };
-    try {
-      const overview = await this.api.getOverview(overviewParams);
-      if (ovGen === this.overviewGen) {
+  private ratesVisible = false;
+  setRatesVisible(visible: boolean) {
+    this.ratesVisible = visible;
+    if (visible && this.overviewStale) void this.refreshDashboardOverview();
+  }
+
+  async readAccountTree(asOfDate: IsoDate, version: number) {
+    const res = await this.api.readDashboard?.({ asOfDate, includeAccountTree: true });
+    if (!res) return this.api.getAccountTree({ asOfDate });
+    if (res.snapshotVersion !== version || !res.accountTree)
+      throw Error('STALE_SNAPSHOT Refresh accounts');
+    return res.accountTree;
+  }
+
+  private async readActiveDashboard() {
+    const gen = ++this.overviewGen;
+    const tree = this.activePage === 'accounts';
+    const wantOverview = this.ratesVisible || this.activePage === 'dashboard';
+    if (!tree && !wantOverview) return true;
+    const asOfDate = this.effectiveAsOfDate;
+    const version = this.snapshotVersion;
+    const params = {
+      asOfDate,
+      filter: this.globalQueryFilter,
+      ...(!wantOverview
+        ? {}
+        : { month: currentMonthIso(asOfDate), rangeMonths: this.dashboardRangeMonths }),
+    };
+    const response = await this.api.readDashboard?.({ ...params, includeAccountTree: tree });
+    const overview =
+      response?.overview ?? (wantOverview ? await this.api.getOverview(params) : null);
+    const accounts = response
+      ? response.accountTree
+      : tree
+        ? await this.api.getAccountTree(params)
+        : null;
+    if (gen !== this.overviewGen || version !== this.snapshotVersion) return false;
+    if (response && response.snapshotVersion !== version)
+      throw Error('STALE_SNAPSHOT Refresh dashboard');
+    if (tree && !accounts) throw Error('Missing account tree');
+    batch(() => {
+      if (tree && accounts) {
+        this.accountTree = accounts;
+        this.accountTreeStale = false;
+      }
+      if (wantOverview && overview) {
         this.overview = overview;
         this.overviewStale = false;
-        this.clearRefreshErrorGuarded(errGen);
       }
+    });
+    return !!response;
+  }
+
+  private async refreshDashboardOverview(): Promise<void> {
+    const errGen = ++this.refreshErrGen;
+    try {
+      await this.readActiveDashboard();
+      this.clearRefreshErrorGuarded(errGen);
     } catch (err) {
-      if (ovGen === this.overviewGen) {
-        this.setRefreshErrorGuarded(
-          errGen,
-          t('Failed to load overview window: {0}', this.errMsg(err)),
-        );
-      }
+      this.setRefreshErrorGuarded(
+        errGen,
+        t('Failed to load overview window: {0}', this.errMsg(err)),
+      );
     }
   }
 
@@ -2075,6 +2024,11 @@ export class LedgerStore extends LedgerState {
       if (page === 'analytics') return this.refreshActiveAnalytics();
       if (page === 'budgets') return this.ensureBudgetOverview();
       if (page === 'dashboard' && this.overviewStale) return this.refreshDashboardOverview();
+      if (page === 'accounts' && this.accountTreeStale)
+        return Promise.all([
+          this.refreshDashboardOverview(),
+          this.syncRegisterForActiveView(),
+        ]).then(() => {});
       // Keep a mounted register's rows and open month on pure tab switches.
       // Query changes and snapshot refreshes still invalidate both representations.
       if (this.isRegisterActive && (changed || (this.needsArchiveIndex && this.archiveIndexStale)))
@@ -2107,7 +2061,10 @@ export class LedgerStore extends LedgerState {
     if (this.filter.accountPrefix !== accountName) {
       await this.applyFilter({ ...this.filter, accountPrefix: accountName });
     } else if (prevPage !== 'accounts') {
-      await this.syncRegisterForActiveView();
+      await Promise.all([
+        this.syncRegisterForActiveView(),
+        this.accountTreeStale ? this.refreshDashboardOverview() : undefined,
+      ]);
     }
   }
 
@@ -2214,7 +2171,7 @@ export class LedgerStore extends LedgerState {
     return idx.totalCount <= ARCHIVE_AUTO_FLATTEN_MAX_ROWS || idx.months.length <= 1;
   }
 
-  async refreshArchiveState(preserveWindow = true): Promise<boolean> {
+  async refreshArchiveState(preserveWindow = true, expected?: number): Promise<boolean> {
     const idxGen = ++this.archiveIndexGen;
     const monthGen = ++this.archiveMonthGen;
     this.archiveMonthInflight.clear();
@@ -2267,6 +2224,8 @@ export class LedgerStore extends LedgerState {
         if (!valid()) return false;
       }
     }
+    if (expected !== undefined && index.snapshotVersion !== expected)
+      throw Error(t('Archive snapshot kept changing during refresh; please retry'));
     const keep =
       ym && !this.willIndexAutoFlatten(index) && index.months.some((m) => m.yearMonth === ym);
     if (keep && (!page || page.snapshotVersion !== index.snapshotVersion))
@@ -2280,6 +2239,9 @@ export class LedgerStore extends LedgerState {
         if (this.openArchiveMonth !== null) this.closeArchiveMonth();
         return;
       }
+      // A draft can close before the index contains the newly created year.
+      // Publish the year with its committed book and rows.
+      this.activeArchiveYear = Number(ym.slice(0, 4));
       this.archiveMonthRows = this.windowRows(page, selected);
       this.archiveMonthTotalCount = page.totalCount;
       this.archiveMonthLoadedVersion = page.snapshotVersion;
@@ -2363,6 +2325,9 @@ export class LedgerStore extends LedgerState {
         this.archiveMonthLoading = true;
         this.archiveMonthError = null;
       });
+    // A committed cross-month receipt can race the summary-triggered refresh.
+    // Publish its target before either request chooses the expanded month.
+    if (opening && this.snapshotVersion > this.archiveIndexLoadedVersion) loading();
     const frame = requestAnimationFrame(loading);
     const monthFilter = clampFilterToMonth(filter, ym);
 
@@ -2557,7 +2522,7 @@ export class LedgerStore extends LedgerState {
     }
   }
 
-  async reloadRegisterFromStart(resetPage = true): Promise<boolean> {
+  async reloadRegisterFromStart(resetPage = true, expected?: number): Promise<boolean> {
     const gen = ++this.registerGen;
     this.inflightPages.clear();
     this.visibleRange = null;
@@ -2596,6 +2561,8 @@ export class LedgerStore extends LedgerState {
       }
     }
 
+    if (expected !== undefined && res.snapshotVersion !== expected)
+      throw Error(t('Register snapshot kept changing during refresh; please retry'));
     const next = new Map<number, RegisterRowDto>();
     res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
     batch(() => {
@@ -2619,7 +2586,7 @@ export class LedgerStore extends LedgerState {
     return true;
   }
 
-  async reloadRegisterPreservingWindow(): Promise<boolean> {
+  async reloadRegisterPreservingWindow(expected?: number): Promise<boolean> {
     const gen = ++this.registerGen;
     this.inflightPages.clear();
     const { filter, sortDirection, current } = this.registerQuery();
@@ -2638,6 +2605,8 @@ export class LedgerStore extends LedgerState {
         })
       : { ...(await this.legacyRange(request, valid)), months: [] };
     if (!valid()) return false;
+    if (expected !== undefined && result.snapshotVersion !== expected)
+      throw Error(t('Register snapshot kept changing during refresh; please retry'));
     const { totalCount, selected } = result;
     const next =
       this.selectedRowIndex === cursor ? (selected?.index ?? cursor) : this.selectedRowIndex;
@@ -3053,6 +3022,7 @@ export class LedgerStore extends LedgerState {
     this.openGuardedModal((seq) => ({
       kind: 'balance',
       seq,
+      sourceVersion: this.mutationVersion(),
       defaultAccount: defaultAccount ?? this.filter.accountPrefix ?? null,
     }));
   }
@@ -3208,7 +3178,8 @@ export class LedgerStore extends LedgerState {
     } catch (err) {
       const message = describeError(err);
       if (message !== 'Change cancelled') this.pushToast('error', message);
-      if (/STALE_SNAPSHOT|SOURCE_CHANGED/.test(message)) void this.refreshBudgetOverview();
+      if (/STALE_SNAPSHOT|SOURCE_CHANGED/.test(message) && this.activePage === 'budgets')
+        void this.refreshAllSafe();
       this.busy = false;
       return false;
     }
@@ -3240,6 +3211,12 @@ export class LedgerStore extends LedgerState {
   private mutationVersion(snapshot: { snapshotVersion: number } | null = this.summary) {
     if (!snapshot) throw Error(t('STALE_SNAPSHOT Load the workspace before saving'));
     return snapshot.snapshotVersion;
+  }
+
+  private checkedVersion(version = this.mutationVersion(this.budgetOverview ?? this.summary)) {
+    if (version !== this.mutationVersion())
+      throw Error('STALE_SNAPSHOT ' + t('Refresh the budget to see the latest projections.'));
+    return version;
   }
 
   private async reviewBudgetChange(
@@ -3361,16 +3338,24 @@ export class LedgerStore extends LedgerState {
 
   saveBalanceAssertion(input: CreateBalanceAssertionInput): Promise<boolean> {
     return this.runMutation(
-      () => this.api.createBalanceAssertion(input),
+      () =>
+        this.api.createBalanceAssertion(
+          input,
+          this.checkedVersion(
+            this.activeModal.kind === 'balance'
+              ? this.activeModal.sourceVersion
+              : this.mutationVersion(),
+          ),
+        ),
       'success',
       () => t('Balance assertion recorded for {0} ({1})', input.account, input.date),
       t('Balance assertion was saved, but view refresh failed'),
     );
   }
 
-  async removeBalanceAssertion(id: EntityId): Promise<void> {
+  async removeBalanceAssertion(id: EntityId, version = this.mutationVersion()): Promise<void> {
     await this.runMutation(
-      () => this.api.deleteBalanceAssertion(id),
+      () => this.api.deleteBalanceAssertion(id, this.checkedVersion(version)),
       'info',
       () => t('Balance assertion deleted'),
       t('Balance assertion deleted, but view refresh failed'),
@@ -3459,23 +3444,7 @@ export class LedgerStore extends LedgerState {
 
   private resetWorkspace() {
     this.destroy();
-    this.finishBudgetImpact(false);
     clearAmountCache();
-    // Never reuse request generations. A late result from the old workspace
-    // may have a higher snapshot version than the new workspace.
-    this.summaryGen++;
-    this.healthGen++;
-    this.overviewGen++;
-    this.treeGen++;
-    this.catalogGen++;
-    this.optionsGen++;
-    this.archiveIndexGen++;
-    this.archiveMonthGen++;
-    this.gitBackupGen++;
-    this.refreshErrGen++;
-    this.markFlatRegisterStaleAndRelease();
-    this.archiveMonthInflight.clear();
-    this.inFlightRefreshTargets.clear();
     this.appliedRefreshVersion = 0;
     this.suppressSnapshotEvents = false;
     this.suppressedSnapshotVersion = 0;
@@ -3547,13 +3516,21 @@ export class LedgerStore extends LedgerState {
     }
     if (this.fxSyncing) return null;
     this.fxSyncing = true;
+    const life = this.lifecycle;
     const hGen = this.healthGen;
     try {
+      const before = this.snapshotVersion;
       const res = await this.api.syncLatestFxRates();
+      if (life !== this.lifecycle) return null;
       this.lastFxSync = res;
       this.applyMutationSummary(res.summary, hGen);
       this.fxSyncing = false;
 
+      if (this.snapshotVersion !== before)
+        this.requestRefreshForVersion(
+          res.snapshotVersion,
+          t('FX rates were saved, but view refresh failed'),
+        );
       if (res.syncedCount > 0) {
         const missingNote =
           res.missingCurrencies.length > 0
@@ -3569,10 +3546,6 @@ export class LedgerStore extends LedgerState {
             missingNote,
           ),
         );
-        this.requestRefreshForVersion(
-          res.snapshotVersion,
-          t('FX rates were saved, but view refresh failed'),
-        );
       } else if (res.missingCurrencies.length > 0) {
         this.pushToast(
           'warning',
@@ -3583,6 +3556,7 @@ export class LedgerStore extends LedgerState {
       }
       return res;
     } catch (err) {
+      if (life !== this.lifecycle) return null;
       this.pushToast('error', t('FX sync failed: {0}', this.errMsg(err)));
       this.fxSyncing = false;
       return null;
@@ -3887,6 +3861,11 @@ export class LedgerStore extends LedgerState {
           this.budgetLoadedVersion,
           this.budgetOverview?.snapshotVersion ?? 0,
         );
+        if (
+          res.asOfDate !== targetAsOf ||
+          (expectedVersion > 0 && res.snapshotVersion !== expectedVersion)
+        )
+          throw Error('STALE_SNAPSHOT Refresh budget');
         if (res.snapshotVersion < minVersion) {
           this.budgetStale = true;
           return;
@@ -3894,7 +3873,7 @@ export class LedgerStore extends LedgerState {
         this.budgetOverview = res;
         this.budgetLoadedVersion = res.snapshotVersion;
         this.budgetLoadedAsOf = res.asOfDate;
-        this.budgetStale = expectedVersion > 0 && res.snapshotVersion < expectedVersion;
+        this.budgetStale = false;
 
         if (
           this.selectedBudgetProject !== null &&
@@ -3974,7 +3953,7 @@ export class LedgerStore extends LedgerState {
     };
     const existed = this.catalog.projects.some((p) => p.name === cleanInput.name);
     return this.runMutation(
-      () => this.api.upsertProject(cleanInput),
+      () => this.api.upsertProject(cleanInput, this.checkedVersion()),
       'success',
       () =>
         successMessage ??
@@ -3988,6 +3967,7 @@ export class LedgerStore extends LedgerState {
   upsertProjectWithCaps(
     input: UpsertProjectWithCapsInputDto,
     successMessage?: string,
+    sourceVersion?: number,
   ): Promise<boolean> {
     const cleanName = input.project.name.trim();
     const cleanInput: UpsertProjectWithCapsInputDto = {
@@ -4006,7 +3986,7 @@ export class LedgerStore extends LedgerState {
     };
     const existed = this.catalog.projects.some((p) => p.name === cleanName);
     return this.runMutation(
-      () => this.api.upsertProjectWithCaps(cleanInput),
+      () => this.api.upsertProjectWithCaps(cleanInput, this.checkedVersion(sourceVersion)),
       'success',
       () =>
         successMessage ??
@@ -4015,7 +3995,29 @@ export class LedgerStore extends LedgerState {
     );
   }
 
-  closeProject(input: CloseProjectInputDto): Promise<boolean> {
+  async previewCloseProject(input: PreviewCloseProjectInputDto, version: number) {
+    const res = await this.api.readPreviewCloseProject?.(input);
+    if (res) {
+      if (res.snapshotVersion !== version)
+        throw Error(t('Refresh the budget to see the latest projections.'));
+      return res;
+    }
+    // Compatibility for injected clients without the atomic preview. Bracket
+    // the read so a concurrent change cannot relabel the preview.
+    const current = async () =>
+      this.api.getWorkspaceSnapshotVersion?.() ??
+      (await this.api.getWorkspaceSummary()).snapshotVersion;
+    this.checkedVersion(version);
+    if ((await current()) !== version)
+      throw Error(t('Refresh the budget to see the latest projections.'));
+    const data = await this.api.previewCloseProject(input);
+    const snapshotVersion = await current();
+    if (snapshotVersion !== version)
+      throw Error(t('Refresh the budget to see the latest projections.'));
+    return { data, snapshotVersion };
+  }
+
+  closeProject(input: CloseProjectInputDto, previewVersion: number): Promise<boolean> {
     const cleanInput: CloseProjectInputDto = {
       name: input.name.trim(),
       status: input.status,
@@ -4024,11 +4026,7 @@ export class LedgerStore extends LedgerState {
       sweepRemainingBalances: Boolean(input.sweepRemainingBalances),
     };
     return this.runMutation(
-      () =>
-        this.api.closeProject(
-          cleanInput,
-          this.mutationVersion(this.budgetOverview ?? this.summary),
-        ),
+      () => this.api.closeProject(cleanInput, this.checkedVersion(previewVersion)),
       'success',
       () =>
         cleanInput.status === 'archived'
@@ -4207,7 +4205,7 @@ export class LedgerStore extends LedgerState {
       target: input.target,
     };
     return this.runMutation(
-      () => this.api.upsertProjectBudgetCap(cleanInput),
+      () => this.api.upsertProjectBudgetCap(cleanInput, this.checkedVersion()),
       'success',
       () => t('Saved {0} cap for {1}', cleanInput.currency, cleanInput.project),
       t('Project budget cap saved, but view refresh failed'),
@@ -4216,7 +4214,7 @@ export class LedgerStore extends LedgerState {
 
   deleteProjectBudgetCap(project: string, currency: string): Promise<boolean> {
     return this.runMutation(
-      () => this.api.deleteProjectBudgetCap(project, currency),
+      () => this.api.deleteProjectBudgetCap(project, currency, this.checkedVersion()),
       'info',
       () => t('Removed {0} cap for {1}', currency, project),
       t('Project budget cap removed, but view refresh failed'),

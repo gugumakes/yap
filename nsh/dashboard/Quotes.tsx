@@ -172,7 +172,13 @@ function History(props: { currency: string; asOfDate: string }) {
       asOfDate: props.asOfDate,
       version: ledger.summary?.snapshotVersion,
     }),
-    ({ currency, asOfDate }) => ledger.api.getFxHistory({ currency, asOfDate, rangeMonths: 12 }),
+    async ({ currency, asOfDate, version }) => {
+      const req = { currency, asOfDate, rangeMonths: 12 };
+      const res = await ledger.api.readFxHistoryVersioned?.(req);
+      if (!res) return ledger.api.getFxHistory(req);
+      if (res.snapshotVersion !== version) throw Error('STALE_SNAPSHOT Refresh FX history');
+      return res.data;
+    },
   );
   const error = () => history.error();
   return (

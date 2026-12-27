@@ -61,7 +61,7 @@ export function mockSavingsRate(net: string | null, income: string | null) {
   return formatExactDecimal({ mantissa, scale: 1 });
 }
 
-function withRates(data: OverviewDto | CashflowAnalyticsDto) {
+function withRates<T extends OverviewDto | CashflowAnalyticsDto>(data: T) {
   const income = 'totalIncome' in data ? data.totalIncome : data.monthlyIncome;
   const net = 'netSavings' in data ? data.netSavings : data.monthlyNetSavings;
   data.savingsRatePctExact = mockSavingsRate(net.amount, income.amount);
@@ -550,6 +550,11 @@ export function createMockNativeBridge(): Required<NativeBridgeModule> {
   // Decode the wire keys independently of the client, including positional arguments.
   function dispatch(command: string, json: string) {
     const args = JSON.parse(json);
+    if (
+      args.expectedVersion != null &&
+      args.expectedVersion !== backend.getWorkspaceSummary().snapshotVersion
+    )
+      throw Error('STALE_SNAPSHOT refresh before saving');
     switch (command) {
       case 'get_workspace_summary':
         return backend.getWorkspaceSummary();
@@ -713,6 +718,84 @@ export function createMockLedgerApi(
   const api: LedgerStoreApi = createNativeLedgerClient(bridge, options);
   api.queryRegister = async (request) => register.queryRegister(request);
   api.readRegisterWindow = async (request) => register.readWindow(request);
+  const backend = sessions.get(bridge)!;
+  const version = () => backend().getWorkspaceSummary().snapshotVersion;
+  const checked = (expected?: number) => {
+    if (expected != null && expected !== version())
+      throw Error('STALE_SNAPSHOT refresh before saving');
+  };
+  api.getWorkspaceSnapshotVersion = async () => version();
+  api.getWorkspaceHealth = async () => backend().getWorkspaceSummary().health;
+  api.getWorkspaceWritable = async () =>
+    !backend().getWorkspaceSummary().health.mutationsLocked &&
+    !backend().getGitBackupStatus().mutationsLocked;
+  api.readDashboard = async (req) => ({
+    snapshotVersion: version(),
+    overview: withRates(backend().getOverview(req)),
+    ...(req?.includeAccountTree ? { accountTree: backend().getAccountTree(req) } : {}),
+  });
+  api.readCatalog = async (req) => ({
+    snapshotVersion: version(),
+    ...(req?.includeFilterOptions
+      ? {
+          filterOptions: backend().getRegisterFilterOptions(
+            req.filter ?? EMPTY_REGISTER_FILTER,
+            req.asOfDate ?? null,
+          ),
+        }
+      : {}),
+    ...(req?.includeAutocompleteCatalog
+      ? { autocompleteCatalog: backend().getAutocompleteCatalog() }
+      : {}),
+  });
+  api.readPreviewCloseProject = async (input) => ({
+    snapshotVersion: version(),
+    data: backend().previewCloseProject(input),
+  });
+  api.createBalanceAssertion = async (input, v) => {
+    checked(v);
+    return backend().createBalanceAssertion(input);
+  };
+  api.deleteBalanceAssertion = async (id, v) => {
+    checked(v);
+    return backend().deleteBalanceAssertion(id);
+  };
+  api.upsertProject = async (input, v) => {
+    checked(v);
+    return backend().upsertProject(input);
+  };
+  api.upsertProjectWithCaps = async (input, v) => {
+    checked(v);
+    return backend().upsertProjectWithCaps(input);
+  };
+  api.upsertProjectBudgetCap = async (input, v) => {
+    checked(v);
+    return backend().upsertProjectBudgetCap(input);
+  };
+  api.deleteProjectBudgetCap = async (project, currency, v) => {
+    checked(v);
+    return backend().deleteProjectBudgetCap(project, currency);
+  };
+  api.readActivityAnalyticsVersioned = async (req = { dimension: 'project' }) => ({
+    snapshotVersion: version(),
+    data: backend().getActivityAnalytics(req),
+  });
+  api.readNetWorthAnalyticsVersioned = async (req = { groupBy: 'category' }) => ({
+    snapshotVersion: version(),
+    data: backend().getNetWorthAnalytics(req),
+  });
+  api.readFxHistoryVersioned = async (req) => ({
+    snapshotVersion: version(),
+    data: backend().getFxHistory(req),
+  });
+  api.readCashflowAnalyticsVersioned = async (req) => ({
+    snapshotVersion: version(),
+    data: withRates(backend().getCashflowAnalytics(req)),
+  });
+  api.readHierarchyBreakdownVersioned = async (req) => ({
+    snapshotVersion: version(),
+    data: backend().getHierarchyBreakdown(req),
+  });
   return api;
 }
 
@@ -721,7 +804,7 @@ export function createMockLedgerApi(
 export function mockLedgerModule() {
   const bridge = createMockNativeBridge();
   const register = mockRegisterModule(bridge);
-  return {
+  const hooks = {
     'Register.queryRegister': register.queryRegister,
     'Register.readWindow': register.readWindow,
     'LedgerBridge.init': null,
@@ -733,4 +816,98 @@ export function mockLedgerModule() {
     'LedgerBridge.subscribe': 1,
     'LedgerBridge.unsubscribe': null,
   };
+
+  // Existing app tests override individual legacy hooks. Route the VM's typed
+  // exports to that same in-memory session; never fall through to a real host.
+  const call = (name: string, args: object = {}) =>
+    JSON.parse(hooks['LedgerBridge.callSync'](name, JSON.stringify(args)));
+  const version = () => sessions.get(bridge)!().getWorkspaceSummary().snapshotVersion;
+  const versioned =
+    (name: string) =>
+    (args: object = {}) => ({ snapshotVersion: version(), data: call(name, args) });
+  const input = (name: string) => (input: object, expectedVersion?: number) =>
+    call(name, { input, expectedVersion });
+  const command = (name: string) => (args?: object) => call(name, args);
+  return Object.assign(hooks, {
+    'Workspace.init': null,
+    'Workspace.takeRestoreWarning': null,
+    'Workspace.subscribe': 1,
+    'Workspace.unsubscribe': null,
+    'Workspace.getSummary': command('get_workspace_summary'),
+    'Workspace.getSnapshotVersion': version,
+    'Workspace.getHealth': () => call('get_workspace_summary').health,
+    'Workspace.getWritable': () =>
+      !call('get_workspace_summary').health.mutationsLocked &&
+      !call('get_git_backup_status').mutationsLocked,
+    'Workspace.reload': command('reload_workspace'),
+    'Workspace.switchOutcome': bridge.switchWorkspaceOutcome,
+    'Workspace.openInTerminal': command('open_workspace_in_terminal'),
+    'Workspace.openInFolder': command('open_workspace_in_folder'),
+    'Dashboard.read': (req: import('../api/bridge').DashboardReadRequestInput = {}) => ({
+      snapshotVersion: version(),
+      overview:
+        req.includeAccountTree && !req.month
+          ? withRates(
+              sessions.get(bridge)!().getOverview({
+                asOfDate: req.asOfDate ?? undefined,
+                filter: { ...EMPTY_REGISTER_FILTER, ...req.filter },
+              }),
+            )
+          : call('get_overview', req),
+      ...(req.includeAccountTree ? { accountTree: call('get_account_tree', req) } : {}),
+    }),
+    'Catalog.read': (req: import('../api/bridge').CatalogReadRequestInput = {}) => ({
+      snapshotVersion: version(),
+      ...(req.includeFilterOptions
+        ? { filterOptions: call('get_register_filter_options', req) }
+        : {}),
+      ...(req.includeAutocompleteCatalog
+        ? { autocompleteCatalog: call('get_autocomplete_catalog') }
+        : {}),
+    }),
+    'Analytics.readCashflow': versioned('get_cashflow_analytics'),
+    'Analytics.readHierarchy': versioned('get_hierarchy_breakdown'),
+    'Analytics.readNetWorth': versioned('get_net_worth_analytics'),
+    'Analytics.readActivity': versioned('get_activity_analytics'),
+    'Analytics.readFxHistory': versioned('get_fx_history'),
+    'Transactions.autoBalancePostings': (request: object) =>
+      call('auto_balance_postings', { request }),
+    'Transactions.upsert': command('upsert_transaction'),
+    'Transactions.createBatch': command('create_transactions_batch'),
+    'Transactions.delete': command('delete_transaction'),
+    'Transactions.createBalanceAssertion': input('create_balance_assertion'),
+    'Transactions.deleteBalanceAssertion': command('delete_balance_assertion'),
+    'History.undo': command('undo_last_action'),
+    'History.redo': command('redo_last_action'),
+    'GitBackup.getStatus': command('get_git_backup_status'),
+    'GitBackup.init': command('init_git_backup'),
+    'GitBackup.updateSettings': (settings: object) =>
+      call('update_git_backup_settings', { settings }),
+    'GitBackup.syncNow': command('sync_git_backup_now'),
+    'GitBackup.resolveConflict': command('resolve_git_conflict'),
+    'FX.syncLatestRates': command('sync_latest_fx_rates'),
+    'Budgets.getCashFlow': input('get_budget_cash_flow'),
+    'Budgets.getCashActivity': input('get_budget_cash_activity'),
+    'Budgets.getResolutionItems': input('get_budget_resolution_items'),
+    'Budgets.previewResolution': input('preview_budget_resolution'),
+    'Budgets.applyResolution': input('apply_budget_resolution'),
+    'Budgets.previewImpact': input('preview_budget_impact'),
+    'Budgets.readOverview': command('get_budget_overview'),
+    'Budgets.getAllocations': (filter: object) => call('get_budget_allocations', { filter }),
+    'Budgets.setAccountsOnBudget': command('set_accounts_on_budget'),
+    'Budgets.setStartDate': command('set_budget_start_date'),
+    'Budgets.upsertEnvelope': command('upsert_budget_envelope'),
+    'Budgets.deleteEnvelope': command('delete_budget_envelope'),
+    'Budgets.upsertAllocation': command('upsert_budget_allocation'),
+    'Budgets.deleteAllocation': command('delete_budget_allocation'),
+    'Budgets.createAllocationsBatch': command('create_budget_allocations_batch'),
+    'Projects.upsert': input('upsert_project'),
+    'Projects.upsertWithCaps': input('upsert_project_with_caps'),
+    'Projects.previewClose': input('preview_close_project'),
+    'Projects.readPreviewClose': (req: object) =>
+      versioned('preview_close_project')({ input: req }),
+    'Projects.close': command('close_project'),
+    'Projects.upsertBudgetCap': input('upsert_project_budget_cap'),
+    'Projects.deleteBudgetCap': command('delete_project_budget_cap'),
+  });
 }

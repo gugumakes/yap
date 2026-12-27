@@ -57,7 +57,7 @@ export function AccountsForm() {
   const toggled = signal(new Map<string, boolean>());
   const data = resource(
     () => ledger.budgetOverview,
-    (snapshot) => ledger.api.getAccountTree({ asOfDate: snapshot.asOfDate, filter: null }),
+    (snapshot) => ledger.readAccountTree(snapshot.asOfDate, snapshot.snapshotVersion),
   );
   const accounts = computed(() => {
     const result = new Map<string, Candidate>();

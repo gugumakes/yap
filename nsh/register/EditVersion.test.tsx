@@ -108,6 +108,8 @@ for (const view of ['days', 'books', 'refund'] as const) {
 
 async function mockApp(intercept: (cmd: string, json: string, run: () => string) => string) {
   const bridge = mockLedgerModule();
+  const call = bridge['LedgerBridge.callSync'];
+  bridge['LedgerBridge.callSync'] = (cmd, json) => intercept(cmd, json, () => call(cmd, json));
   const app = await open('../App.tsx', {
     width: 1360,
     height: 860,
@@ -115,12 +117,7 @@ async function mockApp(intercept: (cmd: string, json: string, run: () => string)
     reducedMotion: true,
     clock: { time: new Date('2026-12-26T12:00:00Z') },
     modules: {
-      'yap-native': {
-        ...bridge,
-        'LedgerBridge.callSync'(cmd: string, json: string) {
-          return intercept(cmd, json, () => bridge['LedgerBridge.callSync'](cmd, json));
-        },
-      },
+      'yap-native': bridge,
     },
   });
   await app.press('id:nav-transactions');
@@ -233,7 +230,7 @@ test('edit version double submit commits once even when the following read fails
       writes++;
       return save(payload, version);
     };
-    api.getOverview = async () => {
+    api.readCatalog = async () => {
       throw Error('Read unavailable');
     };
     const first = store.saveTransaction(input, store.transactionSource(tx));

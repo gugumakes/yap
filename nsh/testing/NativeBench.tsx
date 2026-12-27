@@ -2,7 +2,17 @@
 import { cleanup, mount, signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
 import { Window } from 'nsh/desktop';
-import { LedgerBridge } from 'yap-native';
+import process from 'process';
+import {
+  Workspace,
+  Catalog,
+  Transactions,
+  Analytics as NativeAnalytics,
+  Dashboard as NativeDashboard,
+  GitBackup,
+  LedgerBridge,
+  Register as NativeRegister,
+} from 'yap-native';
 import { createNativeLedgerClient } from '../api/nativeClient';
 import { Dashboard } from '../dashboard/Dashboard';
 import { ledger } from '../ledgerStore';
@@ -11,22 +21,84 @@ import { Analytics } from '../reports';
 
 const date = '2026-05-20';
 const wire: { command: string; input: string; output: string }[] = [];
+const legacy = process.env?.YAP_BENCH_PATH === 'legacy';
+const typed: { command: string; request: object }[] = [];
 let sync = 0;
-const client = createNativeLedgerClient({
-  ...LedgerBridge,
-  callSync(command, input) {
-    const start = performance.now();
-    const output = LedgerBridge.callSync(command, input);
-    sync += performance.now() - start;
-    wire.push({ command, input, output });
-    return output;
+function timed<T>(command: string, request: object, read: () => T): T {
+  const start = performance.now();
+  const result = read();
+  sync += performance.now() - start;
+  typed.push({ command, request });
+  return result;
+}
+const client = createNativeLedgerClient(
+  {
+    ...LedgerBridge,
+    callSync(command, input) {
+      const start = performance.now();
+      const output = LedgerBridge.callSync(command, input);
+      sync += performance.now() - start;
+      wire.push({ command, input, output });
+      return output;
+    },
+    async callAsync(command, input) {
+      const output = await LedgerBridge.callAsync(command, input);
+      wire.push({ command, input, output });
+      return output;
+    },
   },
-  async callAsync(command, input) {
-    const output = await LedgerBridge.callAsync(command, input);
-    wire.push({ command, input, output });
-    return output;
+  {
+    modules: legacy
+      ? undefined
+      : {
+          Workspace: {
+            ...Workspace,
+            getSummary: () => timed('Workspace.getSummary', {}, () => Workspace.getSummary()),
+          },
+          Catalog: {
+            ...Catalog,
+            read: (req) => timed('Catalog.read', req ?? {}, () => Catalog.read(req)),
+          },
+          Dashboard: {
+            ...NativeDashboard,
+            read: (req) => timed('Dashboard.read', req ?? {}, () => NativeDashboard.read(req)),
+          },
+          Analytics: {
+            ...NativeAnalytics,
+            readCashflow: (req) =>
+              timed('Analytics.readCashflow', req ?? {}, () => NativeAnalytics.readCashflow(req)),
+          },
+          Transactions: {
+            ...Transactions,
+            upsert: (req) => timed('Transactions.upsert', req, () => Transactions.upsert(req)),
+          },
+          GitBackup: {
+            ...GitBackup,
+            getStatus: () => {
+              typed.push({ command: 'GitBackup.getStatus', request: {} });
+              return GitBackup.getStatus();
+            },
+          },
+        },
+    useLegacyRegisterRead: legacy,
+    register: {
+      queryRegister(req) {
+        return timed('Register.queryRegister', req, () => NativeRegister.queryRegister(req));
+      },
+      readWindow(req) {
+        return timed('Register.readWindow', req, () => NativeRegister.readWindow(req));
+      },
+    },
   },
-});
+);
+if (legacy)
+  for (const key of [
+    'readRegisterWindow',
+    'readDashboard',
+    'readCatalog',
+    'readCashflowAnalyticsVersioned',
+  ])
+    Object.defineProperty(client, key, { value: undefined });
 
 // Each opened app gets a new Store in its own VM. Keep the real Rust host warm.
 Object.defineProperty(ledger, 'api', { value: client });
@@ -51,7 +123,23 @@ function counters() {
     if (reads.has(key)) retries++;
     reads.add(key);
   }
-  return JSON.stringify({ sync, calls: wire.length, retries, bytes, writes });
+  for (const { command, request } of typed) {
+    if (command === 'Transactions.upsert') {
+      writes++;
+      continue;
+    }
+    const key = command + JSON.stringify(request);
+    if (reads.has(key)) retries++;
+    reads.add(key);
+  }
+  return JSON.stringify({
+    legacy,
+    sync,
+    calls: wire.length + typed.length,
+    retries,
+    bytes,
+    writes,
+  });
 }
 
 async function edit() {
@@ -135,6 +223,7 @@ function Bench() {
   let step = 0;
   async function run(action: () => Promise<void>) {
     wire.length = 0;
+    typed.length = 0;
     sync = 0;
     await action();
     if (ledger.refreshError) throw Error(ledger.refreshError);

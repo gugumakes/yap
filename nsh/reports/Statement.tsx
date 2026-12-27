@@ -57,7 +57,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
             version: ledger.registerLoadedVersion,
           }
         : null,
-    ({ asOfDate }) => ledger.api.getAccountTree({ asOfDate }),
+    ({ asOfDate, version }) => ledger.readAccountTree(asOfDate, version),
   );
   const node = computed(() => {
     const tree = sliced() ? snapshot.state() === 'ready' && snapshot() : ledger.accountTree;

@@ -12,13 +12,14 @@ import { budget, type Project } from './session';
 
 export function ProjectForm(props: { project?: Project }) {
   const session = budget();
+  const source = ledger.budgetOverview!;
   const project = props.project;
   const name = signal(project?.name ?? '');
   const description = signal(project?.description ?? '');
   const start = signal(project?.startDate ?? '');
   const end = signal(project?.endDate ?? '');
   const original = project
-    ? ledger.budgetOverview!.projectCaps.filter((cap) => cap.project === project.name)
+    ? source.projectCaps.filter((cap) => cap.project === project.name)
     : null;
   const caps = signal<{ currency: string; target: string }[]>(
     original?.map(({ currency, target }) => ({ currency, target })) ?? [],
@@ -43,10 +44,11 @@ export function ProjectForm(props: { project?: Project }) {
       },
       caps(),
       original,
-      ledger.budgetOverview!,
+      source,
       ledger.catalog.projects,
     );
-    if (!(await ledger.upsertProjectWithCaps(input))) return false;
+    if (!(await ledger.upsertProjectWithCaps(input, undefined, source.snapshotVersion)))
+      return false;
     session.reveal(input.project.name);
     return true;
   }
@@ -146,8 +148,8 @@ export function CloseProject(props: { project: Project }) {
   });
   const preview = resource(request, async ({ input, version }) => {
     const next = addDaysIso(input.closeDate, 1);
-    const [envelopes, allocations, register] = await Promise.all([
-      ledger.api.previewCloseProject(input),
+    const [result, allocations, register] = await Promise.all([
+      ledger.previewCloseProject(input, version),
       next ? ledger.getBudgetAllocations({ project: input.name, dateFrom: next }) : [],
       next
         ? ledger.api.queryRegister({
@@ -158,7 +160,8 @@ export function CloseProject(props: { project: Project }) {
           })
         : null,
     ]);
-    if (register && register.snapshotVersion !== version)
+    const { snapshotVersion: actual, data: envelopes } = result;
+    if (register && register.snapshotVersion !== actual)
       throw Error(t('Refresh the budget to see the latest projections.'));
     const totals = new Map<string, string[]>();
     for (const env of envelopes) {
@@ -167,7 +170,7 @@ export function CloseProject(props: { project: Project }) {
     }
     return {
       input,
-      version,
+      version: actual,
       amounts: [...totals].map(([currency, values]) => money(sumWireDecimals(values), currency)),
       future: allocations.length + (register?.totalCount ?? 0),
     };
@@ -186,7 +189,10 @@ export function CloseProject(props: { project: Project }) {
       input.endDate ?? project.endDate,
       ledger.budgetOverview!,
     );
-    return ledger.closeProject({ ...input, status: status(), sweepRemainingBalances: sweep() });
+    return ledger.closeProject(
+      { ...input, status: status(), sweepRemainingBalances: sweep() },
+      preview()!.version,
+    );
   }
   return (
     <Editor

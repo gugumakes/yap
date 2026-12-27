@@ -14,7 +14,7 @@ import {
 } from '../features/accounts/accountAnalysis';
 import { LedgerStore } from '../ledgerStore';
 import { parseExactDecimal } from '../lib/decimal';
-import { createMockNativeBridge, mockLedgerModule } from '../testing/mockBridge';
+import { createMockLedgerApi, mockLedgerModule } from '../testing/mockBridge';
 
 const date = '2026-12-20';
 const food = 'Expenses:Food:Dining';
@@ -53,7 +53,7 @@ test('account stats original posting offsets survive hidden auto-trading legs', 
 });
 
 test('account stats mock intersects filters on a single posting and handles empty results', async () => {
-  const api = createNativeLedgerClient(createMockNativeBridge());
+  const api = createMockLedgerApi();
   const { snapshotVersion } = await api.getWorkspaceSummary();
   await api.upsertTransaction(split(), snapshotVersion);
   for (const tagScope of ['posting', 'transaction', 'effective'] as const) {
@@ -87,14 +87,12 @@ async function statement(transactions: UpsertTransactionInput[], payee: string) 
     'create_transactions_batch',
     JSON.stringify({ input: { transactions }, expectedVersion: 1 }),
   );
-  bridge['LedgerBridge.callSync'] = (command, json) => {
-    if (command === 'query_register') {
-      const args = JSON.parse(json);
-      args.request.filter.payee = payee;
-      json = JSON.stringify(args);
-    }
-    return call(command, json);
-  };
+  const query = bridge['Register.queryRegister'];
+  bridge['Register.queryRegister'] = (request) =>
+    query({ ...request, filter: { ...request.filter, payee } });
+  const window = bridge['Register.readWindow'];
+  bridge['Register.readWindow'] = (request) =>
+    window({ ...request, filter: { ...request.filter, payee } });
   const app = await open('../App.tsx', {
     width: 1360,
     height: 920,

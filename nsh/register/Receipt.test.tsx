@@ -136,20 +136,18 @@ test('the keyboard switches scroll regions without losing the active posting', a
 for (const fails of [false, true]) {
   test(`the focused posting stays above the keyboard when a delayed date preview ${fails ? 'fails' : 'succeeds'}`, async () => {
     const bridge = mockLedgerModule();
-    const call = bridge['LedgerBridge.callSync'];
+    const query = bridge['Register.queryRegister'];
     let previewRequested = false;
-    bridge['LedgerBridge.callSync'] = (command, json) => {
-      if (command === 'query_register') {
-        const { dateFrom, dateTo } = JSON.parse(json).request.filter;
-        if (dateFrom && dateFrom === dateTo) {
-          previewRequested = true;
-          if (fails)
-            throw new Error(
-              'The ledger could not load entries for this date. Please try again later.',
-            );
-        }
+    bridge['Register.queryRegister'] = (request) => {
+      const { dateFrom, dateTo } = request.filter;
+      if (dateFrom && dateFrom === dateTo) {
+        previewRequested = true;
+        if (fails)
+          throw new Error(
+            'The ledger could not load entries for this date. Please try again later.',
+          );
       }
-      return call(command, json);
+      return query(request);
     };
     const app = await printer(390, 560, 'dashboard', bridge);
     await app.press('id:posting-2-details');

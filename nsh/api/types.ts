@@ -950,7 +950,46 @@ export type WorkspaceSwitchOutcome = import('yap-native').WorkspaceSwitchOutcome
 
 // The picker outcome is a dedicated host operation. LedgerApi keys also
 // drive the exhaustive legacy native command table.
+type Versioned<T> = { snapshotVersion: number; data: T };
 export interface LedgerStoreApi extends LedgerApi {
+  readDashboard?(
+    req?: Parameters<LedgerApi['getOverview']>[0] & { includeAccountTree?: boolean },
+  ): Promise<{
+    snapshotVersion: number;
+    overview: OverviewDto;
+    accountTree?: AccountTreeNodeDto[];
+  }>;
+  readCatalog?(req?: {
+    filter?: RegisterFilter;
+    asOfDate?: IsoDate | null;
+    includeFilterOptions?: boolean;
+    includeAutocompleteCatalog?: boolean;
+  }): Promise<{
+    snapshotVersion: number;
+    autocompleteCatalog?: AutocompleteCatalogDto;
+    filterOptions?: RegisterFilterOptions;
+  }>;
+  getWorkspaceHealth?(): Promise<WorkspaceHealthDto>;
+  getWorkspaceSnapshotVersion?(): Promise<number>;
+  getWorkspaceWritable?(): Promise<boolean>;
+  readPreviewCloseProject?(
+    input: PreviewCloseProjectInputDto,
+  ): Promise<Versioned<BudgetEnvelopeEvaluationDto[]>>;
+  readCashflowAnalyticsVersioned?(
+    req?: Parameters<LedgerApi['getCashflowAnalytics']>[0],
+  ): Promise<Versioned<CashflowAnalyticsDto>>;
+  readHierarchyBreakdownVersioned?(
+    req: Parameters<LedgerApi['getHierarchyBreakdown']>[0],
+  ): Promise<Versioned<HierarchyBreakdownDto>>;
+  readNetWorthAnalyticsVersioned?(
+    req?: Parameters<LedgerApi['getNetWorthAnalytics']>[0],
+  ): Promise<Versioned<NetWorthAnalyticsDto>>;
+  readActivityAnalyticsVersioned?(
+    req?: Parameters<LedgerApi['getActivityAnalytics']>[0],
+  ): Promise<Versioned<ActivityAnalyticsDto>>;
+  readFxHistoryVersioned?(
+    req: Parameters<LedgerApi['getFxHistory']>[0],
+  ): Promise<Versioned<FxHistoryDto>>;
   readRegisterWindow?: (req: RegisterWindowRequest) => Promise<RegisterWindowResponse>;
   switchWorkspaceOutcome?: () => Promise<WorkspaceSwitchOutcome>;
 }
@@ -1013,8 +1052,11 @@ export interface LedgerApi {
     expectedVersion: number,
   ): Promise<BatchMutationResultDto>;
   deleteTransaction(id: EntityId, expectedVersion: number): Promise<MutationResultDto>;
-  createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto>;
-  deleteBalanceAssertion(id: EntityId): Promise<MutationResultDto>;
+  createBalanceAssertion(
+    input: CreateBalanceAssertionInput,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
+  deleteBalanceAssertion(id: EntityId, expectedVersion?: number): Promise<MutationResultDto>;
   undoLastAction(): Promise<UndoRedoResultDto>;
   redoLastAction(): Promise<UndoRedoResultDto>;
   reloadWorkspace(): Promise<WorkspaceSummaryDto>;
@@ -1039,8 +1081,11 @@ export interface LedgerApi {
   previewBudgetImpact(input: BudgetImpact): Promise<BudgetPreview>;
   getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto>;
   getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]>;
-  upsertProject(input: RawProjectDto): Promise<MutationResultDto>;
-  upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto>;
+  upsertProject(input: RawProjectDto, expectedVersion?: number): Promise<MutationResultDto>;
+  upsertProjectWithCaps(
+    input: UpsertProjectWithCapsInputDto,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
   previewCloseProject(input: PreviewCloseProjectInputDto): Promise<BudgetEnvelopeEvaluationDto[]>;
   closeProject(input: CloseProjectInputDto, expectedVersion: number): Promise<MutationResultDto>;
   setAccountsOnBudget(
@@ -1057,8 +1102,15 @@ export interface LedgerApi {
     expectedVersion: number,
   ): Promise<MutationResultDto>;
   deleteBudgetEnvelope(id: EntityId, expectedVersion: number): Promise<MutationResultDto>;
-  upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto>;
-  deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto>;
+  upsertProjectBudgetCap(
+    input: ProjectBudgetCapDto,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
+  deleteProjectBudgetCap(
+    project: string,
+    currency: string,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
   upsertBudgetAllocation(
     input: UpsertBudgetAllocationInput,
     expectedVersion: number,
