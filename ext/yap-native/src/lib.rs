@@ -7,7 +7,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, LazyLock, Mutex, RwLock,
@@ -41,6 +41,30 @@ static TOKIO_RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
         .expect("failed to build yap-native Tokio runtime")
 });
 
+/// Global monotonically increasing workspace activation generation.
+/// Zero means no active host. Incremented on every `init`, `openAt`,
+/// successful `switchWorkspace`, and `reset` so queued/in-flight events from
+/// a retired host or session are discarded before reaching JS listeners.
+static ACTIVE_HOST_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn next_host_generation() -> u64 {
+    ACTIVE_HOST_GENERATION
+        .fetch_add(1, Ordering::AcqRel)
+        .checked_add(1)
+        .expect("host generation counter overflow")
+}
+
+/// Aborts a spawned Tokio task if the awaiting Future is dropped before
+/// completion (preventing cancelled queued tasks from running once a worker
+/// becomes free).
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum InitKey {
     Default {
@@ -49,33 +73,56 @@ enum InitKey {
         env_yap_workspace: Option<String>,
         env_money_workspace: Option<String>,
     },
+    #[cfg(test)]
+    ExplicitOverride {
+        config_dir: PathBuf,
+        data_dir: PathBuf,
+        workspace_override: Option<PathBuf>,
+    },
     Direct {
         root: PathBuf,
         default_currency: String,
         preference_path: PathBuf,
+    },
+    Switched {
+        root: PathBuf,
     },
 }
 
 struct BridgeInstance {
     key: InitKey,
     host: Arc<WorkspaceHost>,
+    host_generation: Arc<AtomicU64>,
 }
 
-static BRIDGE: LazyLock<RwLock<Option<BridgeInstance>>> = LazyLock::new(|| RwLock::new(None));
+enum BridgeState {
+    Uninitialized,
+    Active(BridgeInstance),
+    Failed(String),
+}
+
+static BRIDGE: LazyLock<RwLock<BridgeState>> =
+    LazyLock::new(|| RwLock::new(BridgeState::Uninitialized));
 
 static NEXT_SUBSCRIPTION_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_HUB_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone)]
+struct QueuedEvent {
+    generation: u64,
+    json: String,
+}
 
 /// Thread-safe fan-out hub bridging background `EventSink::emit` calls (from
 /// filesystem watcher, Git worker, or command threads) to per-VM engine-thread
 /// event pumps.
 #[derive(Default)]
 struct EventHub {
-    senders: Mutex<HashMap<u64, UnboundedSender<String>>>,
+    senders: Mutex<HashMap<u64, UnboundedSender<QueuedEvent>>>,
 }
 
 impl EventHub {
-    fn register(&self) -> (u64, UnboundedReceiver<String>) {
+    fn register(&self) -> (u64, UnboundedReceiver<QueuedEvent>) {
         let id = NEXT_HUB_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::unbounded_channel();
         self.senders
@@ -92,17 +139,17 @@ impl EventHub {
             .remove(&id);
     }
 
-    fn publish_json(&self, json: String) {
+    fn publish(&self, event: QueuedEvent) {
         // Snapshot senders and release the hub lock before invoking `send`,
         // avoiding any lock-order inversion with the NSH executor's waker lock.
-        let targets: Vec<(u64, UnboundedSender<String>)> = {
+        let targets: Vec<(u64, UnboundedSender<QueuedEvent>)> = {
             let guard = self.senders.lock().unwrap_or_else(|e| e.into_inner());
             guard.iter().map(|(&id, tx)| (id, tx.clone())).collect()
         };
 
         let mut dead = Vec::new();
         for (id, tx) in targets {
-            if tx.send(json.clone()).is_err() {
+            if tx.send(event.clone()).is_err() {
                 dead.push(id);
             }
         }
@@ -118,12 +165,21 @@ impl EventHub {
 
 static EVENT_HUB: LazyLock<EventHub> = LazyLock::new(EventHub::default);
 
-struct BridgeEventSink;
+struct BridgeEventSink {
+    host_generation: Arc<AtomicU64>,
+}
 
 impl EventSink for BridgeEventSink {
     fn emit(&self, event: AppEvent) {
+        let generation = self.host_generation.load(Ordering::Acquire);
+        if generation == 0 || generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+            return;
+        }
         if let Ok(json) = serde_json::to_string(&event) {
-            EVENT_HUB.publish_json(json);
+            if generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+                return;
+            }
+            EVENT_HUB.publish(QueuedEvent { generation, json });
         }
     }
 }
@@ -183,7 +239,10 @@ impl VmSubscribers {
             }
             let weak_loop = Rc::downgrade(&subs);
             let task = spawn(async move {
-                while let Some(json) = rx.recv().await {
+                while let Some(event) = rx.recv().await {
+                    if event.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+                        continue;
+                    }
                     let Some(subs) = weak_loop.upgrade() else {
                         break;
                     };
@@ -199,7 +258,10 @@ impl VmSubscribers {
                         .map(|(_, cb)| cb.clone())
                         .collect();
                     for cb in callbacks {
-                        cb.post(json.clone());
+                        if event.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+                            break;
+                        }
+                        cb.post(event.json.clone());
                     }
                 }
             });
@@ -223,6 +285,10 @@ impl Local for VmSubscribers {
         self.stop_pump();
         self.listeners.borrow_mut().clear();
     }
+}
+
+fn canonical_or_raw(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn non_empty_path(value: Option<String>) -> Option<PathBuf> {
@@ -282,7 +348,7 @@ fn resolve_dirs(
     let explicit_data = non_empty_path(data_dir);
     let explicit_config = non_empty_path(config_dir);
 
-    let resolved_data = match explicit_data.clone() {
+    let resolved_data = match explicit_data {
         Some(dir) => dir,
         None => match sys_data_dir {
             Some(dir) => dir,
@@ -298,12 +364,34 @@ fn resolve_dirs(
     Ok((resolved_config, resolved_data))
 }
 
+/// Retire any active host: advance the global event generation, drain and
+/// silence the old host's event stream, and drop the old `WorkspaceHost` so
+/// its file lock and watcher are released before opening a replacement.
+fn retire_state(guard: &mut BridgeState) -> u64 {
+    let next_gen = next_host_generation();
+    let previous = std::mem::replace(guard, BridgeState::Uninitialized);
+    if let BridgeState::Active(old) = previous {
+        old.host_generation.store(0, Ordering::Release);
+        old.host.invalidate_events();
+        drop(old);
+    }
+    next_gen
+}
+
 fn init_with_dirs(
     data_dir: Option<String>,
     config_dir: Option<String>,
     sys_data_dir: Option<PathBuf>,
 ) -> Result<Arc<WorkspaceHost>, String> {
-    let (resolved_config, resolved_data) = resolve_dirs(data_dir, config_dir, sys_data_dir)?;
+    let (resolved_config, resolved_data) = match resolve_dirs(data_dir, config_dir, sys_data_dir) {
+        Ok(dirs) => dirs,
+        Err(err) => {
+            let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
+            retire_state(&mut guard);
+            *guard = BridgeState::Failed(err.clone());
+            return Err(err);
+        }
+    };
     let key = InitKey::Default {
         config_dir: resolved_config.clone(),
         data_dir: resolved_data.clone(),
@@ -313,7 +401,7 @@ fn init_with_dirs(
 
     {
         let guard = BRIDGE.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = guard.as_ref()
+        if let BridgeState::Active(existing) = &*guard
             && existing.key == key
         {
             return Ok(Arc::clone(&existing.host));
@@ -321,27 +409,92 @@ fn init_with_dirs(
     }
 
     let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = guard.as_ref()
+    if let BridgeState::Active(existing) = &*guard
         && existing.key == key
     {
         return Ok(Arc::clone(&existing.host));
     }
 
-    // Release any previous WorkspaceHost (and its flock/watcher) before opening
-    // the new one in case both resolve to the same underlying workspace folder.
-    *guard = None;
-
-    let sink: Arc<dyn EventSink> = Arc::new(BridgeEventSink);
-    let host = Arc::new(WorkspaceHost::open_default(
-        resolved_config,
-        resolved_data,
-        sink,
-    )?);
-    *guard = Some(BridgeInstance {
-        key,
-        host: Arc::clone(&host),
+    let generation = retire_state(&mut guard);
+    let host_generation = Arc::new(AtomicU64::new(generation));
+    let sink: Arc<dyn EventSink> = Arc::new(BridgeEventSink {
+        host_generation: Arc::clone(&host_generation),
     });
-    Ok(host)
+
+    match WorkspaceHost::open_default(resolved_config, resolved_data, sink) {
+        Ok(host) => {
+            let host = Arc::new(host);
+            *guard = BridgeState::Active(BridgeInstance {
+                key,
+                host: Arc::clone(&host),
+                host_generation,
+            });
+            Ok(host)
+        }
+        Err(err) => {
+            host_generation.store(0, Ordering::Release);
+            *guard = BridgeState::Failed(err.clone());
+            Err(err)
+        }
+    }
+}
+
+#[cfg(test)]
+fn init_with_explicit_override(
+    data_dir: PathBuf,
+    config_dir: Option<PathBuf>,
+    workspace_override: Option<PathBuf>,
+) -> Result<Arc<WorkspaceHost>, String> {
+    let resolved_config = config_dir.unwrap_or_else(|| data_dir.clone());
+    let key = InitKey::ExplicitOverride {
+        config_dir: resolved_config.clone(),
+        data_dir: data_dir.clone(),
+        workspace_override: workspace_override.clone(),
+    };
+
+    {
+        let guard = BRIDGE.read().unwrap_or_else(|e| e.into_inner());
+        if let BridgeState::Active(existing) = &*guard
+            && existing.key == key
+        {
+            return Ok(Arc::clone(&existing.host));
+        }
+    }
+
+    let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
+    if let BridgeState::Active(existing) = &*guard
+        && existing.key == key
+    {
+        return Ok(Arc::clone(&existing.host));
+    }
+
+    let generation = retire_state(&mut guard);
+    let host_generation = Arc::new(AtomicU64::new(generation));
+    let sink: Arc<dyn EventSink> = Arc::new(BridgeEventSink {
+        host_generation: Arc::clone(&host_generation),
+    });
+
+    match WorkspaceHost::open_default_with_override(
+        resolved_config,
+        data_dir,
+        workspace_override,
+        sink,
+    ) {
+        Ok(host) => {
+            let host = Arc::new(host);
+            *guard = BridgeState::Active(BridgeInstance {
+                key,
+                host: Arc::clone(&host),
+                host_generation,
+            });
+            Ok(host)
+        }
+        Err(err) => {
+            host_generation.store(0, Ordering::Release);
+            *guard = BridgeState::Failed(err.clone());
+            Err(err)
+        }
+    }
 }
 
 fn open_at_impl(
@@ -349,43 +502,132 @@ fn open_at_impl(
     default_currency: String,
     preference_path: PathBuf,
 ) -> Result<Arc<WorkspaceHost>, String> {
+    let canonical_target = canonical_or_raw(&root);
+    let canonical_pref = canonical_or_raw(&preference_path);
     let key = InitKey::Direct {
-        root: root.clone(),
+        root: canonical_target.clone(),
         default_currency: default_currency.clone(),
-        preference_path: preference_path.clone(),
+        preference_path: canonical_pref.clone(),
     };
 
     let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = guard.as_ref()
+    if let BridgeState::Active(existing) = &*guard
         && existing.key == key
+        && existing
+            .host
+            .current_root()
+            .ok()
+            .map(|p| canonical_or_raw(&p))
+            == Some(canonical_target.clone())
     {
         return Ok(Arc::clone(&existing.host));
     }
 
-    *guard = None;
+    if root.as_os_str().is_empty() {
+        let err = "workspace root path cannot be empty".to_owned();
+        retire_state(&mut guard);
+        *guard = BridgeState::Failed(err.clone());
+        return Err(err);
+    }
 
-    let sink: Arc<dyn EventSink> = Arc::new(BridgeEventSink);
-    let host = Arc::new(WorkspaceHost::open_at(
-        &root,
-        &default_currency,
-        preference_path,
-        sink,
-    )?);
-    *guard = Some(BridgeInstance {
-        key,
-        host: Arc::clone(&host),
+    let generation = retire_state(&mut guard);
+    let host_generation = Arc::new(AtomicU64::new(generation));
+    let sink: Arc<dyn EventSink> = Arc::new(BridgeEventSink {
+        host_generation: Arc::clone(&host_generation),
     });
-    Ok(host)
+
+    match WorkspaceHost::open_at(&root, &default_currency, preference_path, sink) {
+        Ok(host) => {
+            let actual_root = host
+                .current_root()
+                .map(|p| canonical_or_raw(&p))
+                .unwrap_or(canonical_target);
+            let host = Arc::new(host);
+            *guard = BridgeState::Active(BridgeInstance {
+                key: InitKey::Direct {
+                    root: actual_root,
+                    default_currency,
+                    preference_path: canonical_pref,
+                },
+                host: Arc::clone(&host),
+                host_generation,
+            });
+            Ok(host)
+        }
+        Err(err) => {
+            host_generation.store(0, Ordering::Release);
+            *guard = BridgeState::Failed(err.clone());
+            Err(err)
+        }
+    }
 }
 
 fn ensure_host(sys_data_dir: Option<PathBuf>) -> Result<Arc<WorkspaceHost>, String> {
     {
         let guard = BRIDGE.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = guard.as_ref() {
-            return Ok(Arc::clone(&existing.host));
+        match &*guard {
+            BridgeState::Active(existing) => return Ok(Arc::clone(&existing.host)),
+            BridgeState::Failed(err) => return Err(err.clone()),
+            BridgeState::Uninitialized => {}
         }
     }
     init_with_dirs(None, None, sys_data_dir)
+}
+
+/// Update cache key and advance event generation after an in-place workspace
+/// switch succeeds on `host`, provided `host` is still the active bridge host.
+fn record_workspace_switch(host: &Arc<WorkspaceHost>) {
+    let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
+    if let BridgeState::Active(existing) = &mut *guard
+        && Arc::ptr_eq(&existing.host, host)
+    {
+        let next_gen = next_host_generation();
+        existing.host_generation.store(next_gen, Ordering::Release);
+        if let Ok(root) = existing.host.current_root() {
+            existing.key = InitKey::Switched {
+                root: canonical_or_raw(&root),
+            };
+        }
+    }
+}
+
+async fn switch_workspace_on_host(
+    host: Arc<WorkspaceHost>,
+    target: PathBuf,
+) -> Result<bool, String> {
+    let host_for_task = Arc::clone(&host);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    TOKIO_RT.spawn_blocking(move || {
+        let result = host_for_task.switch_workspace_to(&target);
+        let _ = tx.send(result);
+    });
+    let switched = rx
+        .await
+        .map_err(|_| "switch workspace worker terminated unexpectedly".to_owned())??;
+    if switched {
+        record_workspace_switch(&host);
+    }
+    Ok(switched)
+}
+
+fn parse_switch_path(args_json: &str) -> Result<PathBuf, String> {
+    let trimmed = args_json.trim();
+    let trimmed = if trimmed.is_empty() { "{}" } else { trimmed };
+    let value: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("switch_workspace: {e}"))?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "switch_workspace: expected a JSON argument object".to_owned())?;
+    for key in obj.keys() {
+        if key != "path" && key != "locale" {
+            return Err(format!("switch_workspace: unknown field `{key}`"));
+        }
+    }
+    let path = obj
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "switch_workspace: missing string field `path`".to_owned())?;
+    Ok(PathBuf::from(path))
 }
 
 fn format_restore_warning(warning: RestoreWarning) -> String {
@@ -419,7 +661,7 @@ impl LedgerBridge {
         default_currency: Option<String>,
         preference_path: Option<String>,
     ) -> Result<(), String> {
-        let root_path = PathBuf::from(root);
+        let root_path = PathBuf::from(root.trim());
         let currency = default_currency
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "CNY".to_owned());
@@ -432,13 +674,17 @@ impl LedgerBridge {
     /// Close the active workspace host and release its file lock and watcher.
     pub fn reset() {
         let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
-        *guard = None;
+        retire_state(&mut guard);
     }
 
     /// Execute a synchronous ledger command with a JSON argument object.
     pub fn call_sync(command: String, args_json: String, sys: System) -> Result<String, String> {
         let host = ensure_host(sys.data_dir)?;
-        ledger_app::dispatch_sync(&host, &command, &args_json)
+        let result = ledger_app::dispatch_sync(&host, &command, &args_json)?;
+        if command == "switch_workspace" && result == "true" {
+            record_workspace_switch(&host);
+        }
+        Ok(result)
     }
 
     /// Execute an asynchronous ledger command on the dedicated Tokio runtime.
@@ -448,11 +694,22 @@ impl LedgerBridge {
         sys: System,
     ) -> Result<String, String> {
         let host = ensure_host(sys.data_dir)?;
+        if command == "switch_workspace" {
+            let target = parse_switch_path(&args_json)?;
+            let switched = switch_workspace_on_host(host, target).await?;
+            return serde_json::to_string(&switched).map_err(|e| e.to_string());
+        }
+
+        // Pin the active session synchronously BEFORE enqueueing on Tokio so a
+        // queued task atomically blocks workspace switches and can never touch
+        // a subsequently opened ledger.
+        let session = host.begin_async_op()?;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        TOKIO_RT.spawn(async move {
-            let result = ledger_app::dispatch_async(host, &command, &args_json).await;
+        let handle = TOKIO_RT.spawn(async move {
+            let result = ledger_app::dispatch_async_pinned(session, &command, &args_json).await;
             let _ = tx.send(result);
         });
+        let _abort_on_drop = AbortOnDrop(handle);
         rx.await
             .map_err(|_| "async command worker terminated unexpectedly".to_owned())?
     }
@@ -460,22 +717,18 @@ impl LedgerBridge {
     /// Switch the active workspace to `path` on a blocking worker thread.
     pub async fn switch_workspace(path: String, sys: System) -> Result<bool, String> {
         let host = ensure_host(sys.data_dir)?;
-        let target = PathBuf::from(path);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        TOKIO_RT.spawn_blocking(move || {
-            let result = host.switch_workspace_to(&target);
-            let _ = tx.send(result);
-        });
-        rx.await
-            .map_err(|_| "switch workspace worker terminated unexpectedly".to_owned())?
+        switch_workspace_on_host(host, PathBuf::from(path)).await
     }
 
     /// Consume the one-shot startup restore warning, or `null` when none occurred.
     pub fn take_restore_warning() -> Option<String> {
         let host = {
             let guard = BRIDGE.read().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().map(|inst| Arc::clone(&inst.host))
-        }?;
+            match &*guard {
+                BridgeState::Active(inst) => Arc::clone(&inst.host),
+                BridgeState::Uninitialized | BridgeState::Failed(_) => return None,
+            }
+        };
         host.take_restore_warning().map(format_restore_warning)
     }
 
@@ -499,7 +752,13 @@ impl LedgerBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, time::Duration};
+    use std::{
+        fs,
+        pin::Pin,
+        sync::Barrier,
+        task::{Context, Poll, Wake, Waker},
+        time::Duration,
+    };
 
     /// Serialize tests that share the process-wide `BRIDGE` singleton.
     static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -510,19 +769,87 @@ mod tests {
         guard
     }
 
+    /// Occupies both workers of `TOKIO_RT` deterministically until released (or dropped).
+    struct WorkerSaturation {
+        release: Option<Arc<Barrier>>,
+        handles: Vec<tokio::task::JoinHandle<()>>,
+    }
+
+    impl WorkerSaturation {
+        fn start() -> Self {
+            let entered = Arc::new(Barrier::new(3));
+            let release = Arc::new(Barrier::new(3));
+            let mut handles = Vec::with_capacity(2);
+            for _ in 0..2 {
+                let entered = Arc::clone(&entered);
+                let release = Arc::clone(&release);
+                handles.push(TOKIO_RT.spawn(async move {
+                    entered.wait();
+                    release.wait();
+                }));
+            }
+            entered.wait();
+            Self {
+                release: Some(release),
+                handles,
+            }
+        }
+
+        fn release_and_drain(mut self) {
+            if let Some(release) = self.release.take() {
+                release.wait();
+            }
+            let handles = std::mem::take(&mut self.handles);
+            TOKIO_RT.block_on(async move {
+                for handle in handles {
+                    let _ = handle.await;
+                }
+                // Let each worker turn once so any aborted tasks finish dropping.
+                for _ in 0..4 {
+                    let _ = TOKIO_RT.spawn(async {}).await;
+                }
+            });
+        }
+    }
+
+    impl Drop for WorkerSaturation {
+        fn drop(&mut self) {
+            if let Some(release) = self.release.take() {
+                release.wait();
+            }
+        }
+    }
+
+    fn poll_once<F: std::future::Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+        struct NoopWaker;
+        impl Wake for NoopWaker {
+            fn wake(self: Arc<Self>) {}
+        }
+        let waker = Waker::from(Arc::new(NoopWaker));
+        let mut cx = Context::from_waker(&waker);
+        future.poll(&mut cx)
+    }
+
     #[test]
     fn init_is_idempotent_and_retargets_between_temp_dirs() {
         let _test_guard = lock_bridge();
         let dir_a = tempfile::tempdir().unwrap();
         let dir_b = tempfile::tempdir().unwrap();
 
-        let host_a1 = init_with_dirs(Some(dir_a.path().display().to_string()), None, None).unwrap();
-        let host_a2 = init_with_dirs(Some(dir_a.path().display().to_string()), None, None).unwrap();
+        let host_a1 = init_with_explicit_override(dir_a.path().to_path_buf(), None, None).unwrap();
+        let host_a2 = init_with_explicit_override(dir_a.path().to_path_buf(), None, None).unwrap();
         assert!(Arc::ptr_eq(&host_a1, &host_a2));
 
-        let host_b = init_with_dirs(Some(dir_b.path().display().to_string()), None, None).unwrap();
+        let host_b = init_with_explicit_override(dir_b.path().to_path_buf(), None, None).unwrap();
         assert!(!Arc::ptr_eq(&host_a1, &host_b));
-        assert!(host_b.current_root().unwrap().starts_with(dir_b.path()));
+        assert!(
+            host_b
+                .current_root()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .starts_with(dir_b.path().canonicalize().unwrap())
+        );
 
         LedgerBridge::reset();
     }
@@ -635,6 +962,7 @@ mod tests {
             Some(pref.display().to_string()),
         )
         .unwrap();
+        let expected_gen = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
 
         let manifest = root.join("workspace.toml");
         let original = fs::read(&manifest).unwrap();
@@ -648,11 +976,14 @@ mod tests {
                     !remaining.is_zero(),
                     "timed out waiting for validityChanged event"
                 );
-                let json = tokio::time::timeout(remaining, rx.recv())
+                let event = tokio::time::timeout(remaining, rx.recv())
                     .await
                     .expect("event timeout")
                     .expect("event channel closed");
-                let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+                if event.generation != expected_gen {
+                    continue;
+                }
+                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
                 if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
                     break value;
                 }
@@ -661,7 +992,6 @@ mod tests {
         assert_eq!(received["type"], "validityChanged");
         assert_eq!(received["payload"]["isValid"], false);
 
-        // Restore valid manifest before cleanup.
         fs::write(&manifest, original).unwrap();
         EVENT_HUB.unregister(hub_id);
         LedgerBridge::reset();
@@ -734,12 +1064,7 @@ mod tests {
         fs::create_dir_all(&config_dir).unwrap();
         fs::write(config_dir.join("last-workspace.json"), "not valid json").unwrap();
 
-        LedgerBridge::init(
-            Some(data_dir.display().to_string()),
-            Some(config_dir.display().to_string()),
-            System::default(),
-        )
-        .unwrap();
+        init_with_explicit_override(data_dir, Some(config_dir), None).unwrap();
 
         let warning = LedgerBridge::take_restore_warning();
         assert!(warning.is_some());
@@ -753,13 +1078,317 @@ mod tests {
         LedgerBridge::reset();
     }
 
+    #[test]
+    fn b1_queued_async_command_blocks_switch_and_never_touches_second_ledger() {
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger_a = tmp.path().join("ledger-a");
+        let ledger_b = tmp.path().join("ledger-b");
+        fs::create_dir(&ledger_b).unwrap();
+        let pref = tmp.path().join("last-workspace.json");
+
+        LedgerBridge::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+
+        // Saturate both Tokio workers so the next spawned task stays queued.
+        let saturation = WorkerSaturation::start();
+
+        let mut queued_git_init = Box::pin(LedgerBridge::call_async(
+            "init_git_backup".to_owned(),
+            r#"{"allowNested":true}"#.to_owned(),
+            System::default(),
+        ));
+        assert!(
+            matches!(poll_once(queued_git_init.as_mut()), Poll::Pending),
+            "task should be queued behind saturated Tokio workers"
+        );
+
+        // Switching while the async command is queued MUST be rejected atomically.
+        let switch_err = futures_block_on(LedgerBridge::switch_workspace(
+            ledger_b.display().to_string(),
+            System::default(),
+        ))
+        .expect_err("switchWorkspace must reject while an async op is queued");
+        assert!(
+            switch_err.contains("Wait for the current workspace operation"),
+            "unexpected switch error: {switch_err}"
+        );
+        assert!(!ledger_b.join("workspace.toml").exists());
+        assert!(!ledger_b.join(".git").exists());
+
+        // Release workers and let the queued task finish on ledger A only.
+        saturation.release_and_drain();
+        let init_result = futures_block_on(queued_git_init);
+        assert!(!ledger_b.join(".git").exists());
+        assert!(!ledger_b.join("workspace.toml").exists());
+        if let Ok(json) = init_result {
+            let status: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(status["repoInitialized"], true);
+            assert!(ledger_a.join(".git").exists());
+        }
+
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn b2_dropping_queued_future_aborts_task_and_stale_events_cannot_reach_new_ledger() {
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger_a = tmp.path().join("ledger-a");
+        let ledger_b = tmp.path().join("ledger-b");
+        let pref_a = tmp.path().join("pref-a.json");
+        let pref_b = tmp.path().join("pref-b.json");
+
+        let (hub_id, mut rx) = EVENT_HUB.register();
+        LedgerBridge::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref_a.display().to_string()),
+        )
+        .unwrap();
+        let gen_a = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
+
+        let saturation = WorkerSaturation::start();
+
+        // Queue `init_git_backup` on A, then immediately drop the Future to cancel it.
+        let mut cancelled_init = Box::pin(LedgerBridge::call_async(
+            "init_git_backup".to_owned(),
+            r#"{"allowNested":true}"#.to_owned(),
+            System::default(),
+        ));
+        assert!(matches!(poll_once(cancelled_init.as_mut()), Poll::Pending));
+        drop(cancelled_init);
+
+        // Simulate a stale event from A already sitting in EVENT_HUB before reset.
+        EVENT_HUB.publish(QueuedEvent {
+            generation: gen_a,
+            json: r#"{"type":"snapshotPublished","payload":{"snapshotVersion":9999}}"#.to_owned(),
+        });
+
+        // Retire A and open B while workers are still blocked.
+        LedgerBridge::reset();
+        LedgerBridge::open_at(
+            ledger_b.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref_b.display().to_string()),
+        )
+        .unwrap();
+        let gen_b = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
+        assert!(gen_b > gen_a);
+
+        // Unblock workers so Tokio drops the aborted task.
+        saturation.release_and_drain();
+
+        // The aborted task must NEVER have run `init_git_backup` on A or B.
+        assert!(
+            !ledger_a.join(".git").exists(),
+            "aborted queued init_git_backup must not create .git in A"
+        );
+        assert!(!ledger_b.join(".git").exists());
+
+        // Drain already queued events and verify the generation filter drops every stale event from A.
+        let mut leaked = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if event.generation == ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+                let parsed: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                if parsed["payload"]["snapshotVersion"] == 9999 {
+                    leaked.push(event);
+                }
+            }
+        }
+        assert!(
+            leaked.is_empty(),
+            "stale events from A must be dropped by generation filter: {leaked:?}"
+        );
+
+        // New events on B still carry `gen_b` and pass the active generation check.
+        let manifest_b = ledger_b.join("workspace.toml");
+        let original_b = fs::read(&manifest_b).unwrap();
+        fs::write(&manifest_b, b"[").unwrap();
+        let b_event = TOKIO_RT.block_on(async {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                assert!(!remaining.is_zero(), "timed out waiting for B event");
+                let event = tokio::time::timeout(remaining, rx.recv())
+                    .await
+                    .expect("event timeout")
+                    .expect("channel closed");
+                if event.generation != gen_b {
+                    continue;
+                }
+                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
+                    break value;
+                }
+            }
+        });
+        assert_eq!(b_event["payload"]["isValid"], false);
+
+        fs::write(&manifest_b, original_b).unwrap();
+        EVENT_HUB.unregister(hub_id);
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn b3_open_at_reopens_after_switch_and_failed_open_blocks_default_fallback() {
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger_a = tmp.path().join("ledger-a");
+        let ledger_b = tmp.path().join("ledger-b");
+        fs::create_dir(&ledger_b).unwrap();
+        let pref = tmp.path().join("last-workspace.json");
+
+        // 1. openAt(A) -> switchWorkspace(B) -> openAt(A) must actually return to A.
+        LedgerBridge::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        assert!(
+            futures_block_on(LedgerBridge::switch_workspace(
+                ledger_b.display().to_string(),
+                System::default(),
+            ))
+            .unwrap()
+        );
+        let summary_b: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            PathBuf::from(summary_b["workspacePath"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            ledger_b.canonicalize().unwrap()
+        );
+
+        LedgerBridge::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let summary_a: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            PathBuf::from(summary_a["workspacePath"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            ledger_a.canonicalize().unwrap()
+        );
+
+        // 2. openAt(invalid_path) must enter Failed state and block implicit default fallback.
+        let invalid_file = tmp.path().join("not-a-directory");
+        fs::write(&invalid_file, "plain file").unwrap();
+
+        let err = LedgerBridge::open_at(invalid_file.display().to_string(), None, None)
+            .expect_err("openAt on a regular file must fail");
+        assert!(!err.is_empty());
+
+        assert!(
+            LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .is_err(),
+            "callSync must fail in Failed state instead of opening the default workspace"
+        );
+        assert!(
+            futures_block_on(LedgerBridge::call_async(
+                "get_git_backup_status".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            ))
+            .is_err(),
+            "callAsync must fail in Failed state instead of opening the default workspace"
+        );
+        assert!(
+            futures_block_on(LedgerBridge::switch_workspace(
+                ledger_b.display().to_string(),
+                System::default(),
+            ))
+            .is_err(),
+            "switchWorkspace must fail in Failed state instead of opening the default workspace"
+        );
+        assert!(LedgerBridge::take_restore_warning().is_none());
+
+        // 3. Explicit recovery via valid openAt succeeds.
+        LedgerBridge::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let recovered: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            PathBuf::from(recovered["workspacePath"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            ledger_a.canonicalize().unwrap()
+        );
+
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn b4_explicit_override_init_is_isolated_from_environment() {
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("data");
+        let override_dir = tmp.path().join("explicit-override");
+
+        let host_default = init_with_explicit_override(data_dir.clone(), None, None).unwrap();
+        assert_eq!(
+            host_default.current_root().unwrap().canonicalize().unwrap(),
+            data_dir.join("workspace").canonicalize().unwrap()
+        );
+
+        let host_override =
+            init_with_explicit_override(data_dir, None, Some(override_dir.clone())).unwrap();
+        assert_eq!(
+            host_override
+                .current_root()
+                .unwrap()
+                .canonicalize()
+                .unwrap(),
+            override_dir.canonicalize().unwrap()
+        );
+
+        LedgerBridge::reset();
+    }
+
     /// Minimal single-threaded future poller with NO Tokio context entered,
     /// verifying our async bridge methods work on any executor.
     fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
         use std::{
             pin::pin,
-            sync::Arc,
-            task::{Context, Poll, Wake, Waker},
             thread::{self, Thread},
         };
 
