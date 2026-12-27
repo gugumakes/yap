@@ -252,22 +252,88 @@ struct SwitchGuard<'a> {
     host: &'a WorkspaceHost,
     next_id: u64,
     previous_root: PathBuf,
+    before_ledger_generation: u64,
+    before_status: WorkspaceStatus,
+    before_git_status_version: u64,
 }
 
 impl Drop for SwitchGuard<'_> {
     fn drop(&mut self) {
-        let mut active = self.host.active.write().unwrap_or_else(|e| e.into_inner());
-        // Failed or same-root switch: restore the original event stream unless
-        // the host was explicitly invalidated in the meantime.
-        if active.session_id != self.next_id {
-            let _ = self.host.active_session_id.compare_exchange(
-                self.next_id,
-                active.session_id,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
+        let state_to_resync = {
+            let mut active = self.host.active.write().unwrap_or_else(|e| e.into_inner());
+            if active.session_id == self.next_id {
+                active.switching = false;
+                return;
+            }
+            if self.host.active_session_id.load(Ordering::Acquire) == self.next_id {
+                Some(Arc::clone(&active.current))
+            } else {
+                None
+            }
+        };
+
+        // Failed or same-root switch: flush any external disk edits that landed
+        // while the outgoing session was quiesced before unmuting and emitting
+        // the reconciled delta events.
+        if let Some(state) = state_to_resync {
+            let _ = state.manager.on_watcher_quiescent();
+            drop(state);
         }
-        active.switching = false;
+
+        // Lock order matches `switch_workspace_to`: `delivery` before `active`.
+        let rollback_events = {
+            let _delivery = self.host.delivery.write().unwrap_or_else(|e| e.into_inner());
+            let mut active = self.host.active.write().unwrap_or_else(|e| e.into_inner());
+            // Failed or same-root switch: restore the original event stream unless
+            // the host was explicitly invalidated in the meantime.
+            let restored_id = if active.session_id != self.next_id
+                && self
+                    .host
+                    .active_session_id
+                    .compare_exchange(
+                        self.next_id,
+                        active.session_id,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
+            {
+                Some(active.session_id)
+            } else {
+                None
+            };
+            let events = restored_id.map(|session_id| {
+                let (after_version, after_ledger_gen, after_status) = active
+                    .current
+                    .manager
+                    .with_state(|st| (st.version, st.ledger_generation, st.status.clone()));
+                let after_git = active.current.git_backup.cached_status();
+                let mut missed = Vec::new();
+                if after_ledger_gen != self.before_ledger_generation {
+                    missed.push(AppEvent::SnapshotPublished(SnapshotPublishedEvent {
+                        snapshot_version: after_version,
+                    }));
+                }
+                if after_status != self.before_status {
+                    missed.push(AppEvent::ValidityChanged(after_status));
+                }
+                if after_git.status_version != self.before_git_status_version {
+                    missed.push(AppEvent::GitBackupStatusChanged(after_git));
+                }
+                (session_id, missed)
+            });
+            active.switching = false;
+            events
+        };
+
+        if let Some((session_id, missed)) = rollback_events {
+            if !missed.is_empty() {
+                let sink = self.host.scoped_sink(session_id);
+                for event in missed {
+                    sink.emit(event);
+                }
+            }
+        }
     }
 }
 
@@ -434,6 +500,7 @@ impl WorkspaceHost {
     }
 
     fn begin_switch(&self) -> Result<SwitchGuard<'_>, String> {
+        let _delivery = self.delivery.write().unwrap_or_else(|e| e.into_inner());
         let mut active = self
             .active
             .write()
@@ -448,10 +515,18 @@ impl WorkspaceHost {
                 "Wait for the current workspace operation to finish before switching.".into(),
             );
         }
+        let (before_ledger_generation, before_status) = active
+            .current
+            .manager
+            .with_state(|st| (st.ledger_generation, st.status.clone()));
+        let before_git_status_version = active.current.git_backup.cached_status().status_version;
         let switch = SwitchGuard {
             host: self,
             next_id: next_session_id(),
             previous_root: active.current.manager.root().to_owned(),
+            before_ledger_generation,
+            before_status,
+            before_git_status_version,
         };
         active.switching = true;
         // Mute old callbacks before any disk work. Zero is terminal even if
@@ -809,5 +884,173 @@ mod tests {
         );
         assert!(host.take_restore_warning().is_none());
         assert!(WorkspaceManager::open(&legacy).is_ok());
+    }
+
+    #[test]
+    fn rollback_resyncs_quiesce_window_changes_and_successful_switch_drops_late_old_events() {
+        use std::sync::mpsc;
+
+        struct RecordingSink {
+            events: Mutex<Vec<AppEvent>>,
+            tx: mpsc::Sender<AppEvent>,
+        }
+        impl RecordingSink {
+            fn new() -> (Arc<Self>, mpsc::Receiver<AppEvent>) {
+                let (tx, rx) = mpsc::channel();
+                (
+                    Arc::new(Self {
+                        events: Mutex::new(Vec::new()),
+                        tx,
+                    }),
+                    rx,
+                )
+            }
+            fn take(&self) -> Vec<AppEvent> {
+                std::mem::take(&mut *self.events.lock().unwrap())
+            }
+        }
+        impl EventSink for RecordingSink {
+            fn emit(&self, event: AppEvent) {
+                self.events.lock().unwrap().push(event.clone());
+                let _ = self.tx.send(event);
+            }
+        }
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        fs::create_dir(&b).unwrap();
+        let pref = tmp.path().join("last-workspace.json");
+        let (sink, rx) = RecordingSink::new();
+        let host = WorkspaceHost::open_at(&a, "CNY", pref, Arc::clone(&sink) as Arc<dyn EventSink>)
+            .unwrap();
+        let old_id = host.begin_async_op().unwrap().session_id();
+        let old_sink = host.scoped_sink(old_id);
+        let initial_summary = host.get_workspace_summary().unwrap();
+        assert_eq!(initial_summary.tx_count, 0);
+        assert!(initial_summary.health.is_valid);
+        let initial_git_version = host.current().unwrap().git_backup.cached_status().status_version;
+        sink.take();
+
+        // 1. External edit processed by the manager WHILE quiesced (watcher event muted),
+        //    plus a Git backup status refresh during quiesce, then rollback.
+        let journals_dir = a.join("journals");
+        fs::create_dir_all(&journals_dir).unwrap();
+        let journal_path = journals_dir.join("2026-05.toml");
+        let tx_toml = r#"schema_version = 1
+
+[[tx]]
+id = 101
+date = 2026-05-14
+status = "cleared"
+memo = "Quiesced coffee"
+postings = [
+  { account = "Assets:Cash", amount = "-12.00", currency = "CNY" },
+  { account = "Expenses:Food", amount = "12.00", currency = "CNY" },
+]
+"#;
+        let git_version_after_refresh;
+        {
+            let _pending = host.begin_switch().unwrap();
+            fs::write(&journal_path, tx_toml).unwrap();
+            let active = host.active.read().unwrap();
+            let _ = active.current.manager.on_watcher_quiescent();
+            git_version_after_refresh = active.current.git_backup.refresh_status().status_version;
+            drop(active);
+            // Nothing leaked while quiesced.
+            assert!(
+                sink.take().is_empty(),
+                "events must remain muted while switch guard is held"
+            );
+        }
+        // Rollback must immediately emit the reconciled delta events and expose the updated state.
+        let summary_after_tx = host.get_workspace_summary().unwrap();
+        assert_eq!(summary_after_tx.tx_count, 1);
+        assert!(summary_after_tx.snapshot_version > initial_summary.snapshot_version);
+        assert!(summary_after_tx.health.is_valid);
+        let rollback_events = sink.take();
+        assert!(
+            rollback_events.iter().any(|ev| matches!(
+                ev,
+                AppEvent::SnapshotPublished(s)
+                    if s.snapshot_version == summary_after_tx.snapshot_version
+            )),
+            "expected reconciled SnapshotPublished on rollback, got {rollback_events:?}"
+        );
+        if git_version_after_refresh > initial_git_version {
+            assert!(
+                rollback_events.iter().any(|ev| matches!(
+                    ev,
+                    AppEvent::GitBackupStatusChanged(g)
+                        if g.status_version == git_version_after_refresh
+                )),
+                "expected reconciled GitBackupStatusChanged on rollback, got {rollback_events:?}"
+            );
+        }
+        assert_eq!(
+            host.current().unwrap().git_backup.cached_status().status_version,
+            git_version_after_refresh
+        );
+
+        // 2. External invalidation on disk during quiesce BEFORE the watcher fires, then rollback.
+        let manifest = a.join(WORKSPACE_TOML);
+        let valid_manifest = fs::read(&manifest).unwrap();
+        {
+            let _pending = host.begin_switch().unwrap();
+            fs::write(&manifest, b"[").unwrap();
+            assert!(sink.take().is_empty());
+        }
+        let invalid_summary = host.get_workspace_summary().unwrap();
+        assert!(!invalid_summary.health.is_valid);
+        let invalid_events = sink.take();
+        assert!(
+            invalid_events
+                .iter()
+                .any(|ev| matches!(ev, AppEvent::ValidityChanged(s) if !s.is_valid)),
+            "expected ValidityChanged(false) immediately after rollback, got {invalid_events:?}"
+        );
+
+        // 3. Restored session's live watcher continues delivering subsequent external edits.
+        while rx.try_recv().is_ok() {}
+        fs::write(&manifest, &valid_manifest).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut saw_valid_again = false;
+        while std::time::Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(remaining) {
+                Ok(AppEvent::ValidityChanged(status)) if status.is_valid => {
+                    saw_valid_again = true;
+                    break;
+                }
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        assert!(saw_valid_again, "watcher did not resume delivering events after rollback");
+        let recovered = host.get_workspace_summary().unwrap();
+        assert!(recovered.health.is_valid);
+        assert_eq!(recovered.tx_count, 1);
+
+        // 4. Successful A -> B switch isolates B from late A events while delivering B events.
+        assert!(host.switch_workspace_to(&b).unwrap());
+        let new_id = host.begin_async_op().unwrap().session_id();
+        assert!(new_id > old_id);
+        sink.take();
+        old_sink.emit(AppEvent::SnapshotPublished(SnapshotPublishedEvent {
+            snapshot_version: 9999,
+        }));
+        assert!(
+            sink.take().is_empty(),
+            "late A events must never leak after successful A -> B switch"
+        );
+        let new_sink = host.scoped_sink(new_id);
+        new_sink.emit(AppEvent::SnapshotPublished(SnapshotPublishedEvent {
+            snapshot_version: 42,
+        }));
+        let b_events = sink.take();
+        assert!(matches!(
+            b_events.as_slice(),
+            [AppEvent::SnapshotPublished(s)] if s.snapshot_version == 42
+        ));
     }
 }

@@ -21,11 +21,23 @@ use ledger_app::{AppEvent, EventSink, RestoreWarning, WorkspaceHost};
 use nsh_core::{
     element::Local,
     prelude::{
-        CallCx, Callback, Later, Registry, Spawned, System, after_answer, module, native_module,
-        spawn,
+        CallCx, Callback, Later, PropEnum, Registry, Spawned, System, after_answer, module,
+        native_module, spawn,
     },
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+/// Explicit outcome of attempting to switch the active workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum WorkspaceSwitchOutcome {
+    /// Switched the active host in place to the selected workspace.
+    Switched,
+    /// Directory selection was cancelled before touching the active workspace.
+    Cancelled,
+    /// Selected path resolves to the already-active workspace root.
+    #[prop(rename = "same_root")]
+    SameRoot,
+}
 
 /// Registers the `yap-native` module exported to TSX.
 #[native_module("yap-native")]
@@ -634,25 +646,47 @@ fn record_workspace_switch(host: &Arc<WorkspaceHost>) {
     }
 }
 
-fn start_switch_workspace_on_host(
+fn start_switch_workspace_outcome_on_host(
     host: Arc<WorkspaceHost>,
     target: PathBuf,
-) -> Pin<Box<dyn Future<Output = Result<bool, String>> + 'static>> {
+) -> Pin<Box<dyn Future<Output = Result<WorkspaceSwitchOutcome, String>> + 'static>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     TOKIO_RT.spawn_blocking(move || {
-        let result = host.switch_workspace_to(&target);
-        // Commit generation & cache updates INSIDE the blocking worker before
-        // sending the reply, so even if the caller drops the awaiting Future,
-        // a committed switch never leaves generation or InitKey stale.
-        if matches!(result, Ok(true)) {
-            record_workspace_switch(&host);
-        }
+        let result = host.switch_workspace_to(&target).map(|switched| {
+            if switched {
+                // Commit generation & cache updates INSIDE the blocking worker before
+                // sending the reply, so even if the caller drops the awaiting Future,
+                // a committed switch never leaves generation or InitKey stale.
+                record_workspace_switch(&host);
+                WorkspaceSwitchOutcome::Switched
+            } else {
+                WorkspaceSwitchOutcome::SameRoot
+            }
+        });
         let _ = tx.send(result);
     });
     Box::pin(async move {
         rx.await
             .map_err(|_| "switch workspace worker terminated unexpectedly".to_owned())?
     })
+}
+
+fn start_switch_workspace_outcome(
+    path: Option<String>,
+    sys_data_dir: Option<PathBuf>,
+) -> Result<Pin<Box<dyn Future<Output = Result<WorkspaceSwitchOutcome, String>> + 'static>>, String> {
+    let Some(path) = path else {
+        // Picker cancelled: do not initialize, quiesce, or perturb the active session.
+        return Ok(Box::pin(async { Ok(WorkspaceSwitchOutcome::Cancelled) }));
+    };
+    if path.trim().is_empty() {
+        return Err("switch_workspace_outcome: workspace path cannot be empty".to_owned());
+    }
+    let host = ensure_host(sys_data_dir)?;
+    Ok(start_switch_workspace_outcome_on_host(
+        host,
+        PathBuf::from(path),
+    ))
 }
 
 fn start_switch_workspace(
@@ -663,7 +697,10 @@ fn start_switch_workspace(
         return Err("switch_workspace: workspace path cannot be empty".to_owned());
     }
     let host = ensure_host(sys_data_dir)?;
-    Ok(start_switch_workspace_on_host(host, PathBuf::from(path)))
+    let fut = start_switch_workspace_outcome_on_host(host, PathBuf::from(path));
+    Ok(Box::pin(async move {
+        Ok(matches!(fut.await?, WorkspaceSwitchOutcome::Switched))
+    }))
 }
 
 fn start_call_async(
@@ -792,6 +829,20 @@ impl LedgerBridge {
     /// Switch the active workspace to `path` on a blocking worker thread.
     pub fn switch_workspace(path: String, sys: System) -> Result<Later<bool>, String> {
         Ok(Later::new(start_switch_workspace(path, sys.data_dir)?))
+    }
+
+    /// Switch the active workspace to `path` on a blocking worker thread,
+    /// returning `"switched"`, `"same_root"`, or `"cancelled"` (when `path` is
+    /// `null`/`undefined`). Rejects on switch failure after rolling back the
+    /// previous session.
+    pub fn switch_workspace_outcome(
+        path: Option<String>,
+        sys: System,
+    ) -> Result<Later<WorkspaceSwitchOutcome>, String> {
+        Ok(Later::new(start_switch_workspace_outcome(
+            path,
+            sys.data_dir,
+        )?))
     }
 
     /// Consume the one-shot startup restore warning, or `null` when none occurred.
@@ -1644,6 +1695,284 @@ mod tests {
             override_dir.canonicalize().unwrap()
         );
 
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn t02_switch_workspace_outcome_distinguishes_cancelled_same_root_switched_and_blank() {
+        use nsh_core::element::PropEnum;
+
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        fs::create_dir(&second).unwrap();
+        let pref = tmp.path().join("last-workspace.json");
+
+        // Verify the JS wire strings exported by PropEnum.
+        assert_eq!(WorkspaceSwitchOutcome::Switched.js_name(), "switched");
+        assert_eq!(WorkspaceSwitchOutcome::Cancelled.js_name(), "cancelled");
+        assert_eq!(WorkspaceSwitchOutcome::SameRoot.js_name(), "same_root");
+
+        // Cancelled (`None`) before any host is initialized must NOT initialize a host or bump generation.
+        let gen_uninit = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
+        let cancelled_uninit = start_switch_workspace_outcome(None, None).unwrap();
+        assert_eq!(
+            futures_block_on(cancelled_uninit).unwrap(),
+            WorkspaceSwitchOutcome::Cancelled
+        );
+        assert_eq!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire), gen_uninit);
+        assert!(matches!(
+            *BRIDGE.read().unwrap(),
+            BridgeState::Uninitialized
+        ));
+
+        LedgerBridge::open_at(
+            first.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let gen_a = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
+
+        // Cancelled (`None`) on an active host must NOT quiesce, bump generation, or write preference.
+        let cancelled = start_switch_workspace_outcome(None, None).unwrap();
+        assert_eq!(
+            futures_block_on(cancelled).unwrap(),
+            WorkspaceSwitchOutcome::Cancelled
+        );
+        assert_eq!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire), gen_a);
+        assert!(!pref.exists());
+
+        // Blank string is rejected explicitly (distinct from `None` / cancelled).
+        let blank_err = start_switch_workspace_outcome(Some("   ".to_owned()), None)
+            .err()
+            .expect("blank path must be rejected");
+        assert!(blank_err.contains("cannot be empty"));
+
+        // Same-root resolves to `same_root` without advancing generation.
+        let same = start_switch_workspace_outcome(Some(first.display().to_string()), None).unwrap();
+        assert_eq!(
+            futures_block_on(same).unwrap(),
+            WorkspaceSwitchOutcome::SameRoot
+        );
+        assert_eq!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire), gen_a);
+        assert!(pref.is_file());
+
+        // Different valid target resolves to `switched` and advances generation.
+        let switched =
+            start_switch_workspace_outcome(Some(second.display().to_string()), None).unwrap();
+        assert_eq!(
+            futures_block_on(switched).unwrap(),
+            WorkspaceSwitchOutcome::Switched
+        );
+        assert!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire) > gen_a);
+
+        // Legacy `switch_workspace` keeps returning `false` for same-root and `true` for switched.
+        let legacy_same = start_switch_workspace(second.display().to_string(), None).unwrap();
+        assert!(!futures_block_on(legacy_same).unwrap());
+        let legacy_switched = start_switch_workspace(first.display().to_string(), None).unwrap();
+        assert!(futures_block_on(legacy_switched).unwrap());
+
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn t02_switch_rollback_preserves_quiesce_changes_and_generation_isolation() {
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        let invalid = tmp.path().join("not-a-workspace");
+        fs::create_dir(&second).unwrap();
+        fs::create_dir(&invalid).unwrap();
+        fs::write(invalid.join("notes.txt"), "not a ledger").unwrap();
+        let pref = tmp.path().join("last-workspace.json");
+
+        let (hub_id, mut rx) = EVENT_HUB.register();
+        LedgerBridge::open_at(
+            first.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let gen_a = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
+        let initial: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let v0 = initial["snapshotVersion"].as_u64().unwrap();
+        while rx.try_recv().is_ok() {}
+
+        // 1. External edit lands around a FAILED switch attempt -> rollback must resync A and deliver event.
+        let journals_dir = first.join("journals");
+        fs::create_dir_all(&journals_dir).unwrap();
+        fs::write(
+            journals_dir.join("2026-05.toml"),
+            r#"schema_version = 1
+
+[[tx]]
+id = 201
+date = 2026-05-14
+status = "cleared"
+memo = "Rollback visible"
+postings = [
+  { account = "Assets:Cash", amount = "-15.00", currency = "CNY" },
+  { account = "Expenses:Food", amount = "15.00", currency = "CNY" },
+]
+"#,
+        )
+        .unwrap();
+        let failed =
+            start_switch_workspace_outcome(Some(invalid.display().to_string()), None).unwrap();
+        assert!(futures_block_on(failed).is_err());
+        assert_eq!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire), gen_a);
+
+        let after_fail: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let v1 = after_fail["snapshotVersion"].as_u64().unwrap();
+        assert_eq!(after_fail["txCount"], 1);
+        assert!(v1 > v0);
+
+        let mut saw_snapshot = false;
+        while let Ok(ev) = rx.try_recv() {
+            if ev.generation == gen_a {
+                let parsed: serde_json::Value = serde_json::from_str(&ev.json).unwrap();
+                if parsed["type"] == "snapshotPublished"
+                    && parsed["payload"]["snapshotVersion"].as_u64() == Some(v1)
+                {
+                    saw_snapshot = true;
+                }
+            }
+        }
+        assert!(
+            saw_snapshot,
+            "failed switch rollback must deliver reconciled snapshotPublished event"
+        );
+
+        // 2. External invalidation lands around a SAME-ROOT switch -> rollback must surface invalid health.
+        let manifest = first.join("workspace.toml");
+        let original_manifest = fs::read(&manifest).unwrap();
+        fs::write(&manifest, b"[").unwrap();
+        let same = start_switch_workspace_outcome(Some(first.display().to_string()), None).unwrap();
+        assert_eq!(
+            futures_block_on(same).unwrap(),
+            WorkspaceSwitchOutcome::SameRoot
+        );
+        assert_eq!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire), gen_a);
+
+        let invalid_summary: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(invalid_summary["health"]["isValid"], false);
+
+        let mut saw_invalid = false;
+        while let Ok(ev) = rx.try_recv() {
+            if ev.generation == gen_a {
+                let parsed: serde_json::Value = serde_json::from_str(&ev.json).unwrap();
+                if parsed["type"] == "validityChanged" && parsed["payload"]["isValid"] == false {
+                    saw_invalid = true;
+                }
+            }
+        }
+        assert!(
+            saw_invalid,
+            "same-root switch rollback must deliver reconciled validityChanged(false) event"
+        );
+
+        // 3. Restored A watcher still delivers subsequent external edits.
+        fs::write(&manifest, &original_manifest).unwrap();
+        let recovered_event = TOKIO_RT.block_on(async {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                assert!(
+                    !remaining.is_zero(),
+                    "timed out waiting for restored A watcher event"
+                );
+                let event = tokio::time::timeout(remaining, rx.recv())
+                    .await
+                    .expect("event timeout")
+                    .expect("channel closed");
+                if event.generation != gen_a {
+                    continue;
+                }
+                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                if value["type"] == "validityChanged" && value["payload"]["isValid"] == true {
+                    break value;
+                }
+            }
+        });
+        assert_eq!(recovered_event["payload"]["isValid"], true);
+
+        // 4. Successful A -> B switch advances generation so late A events are filtered out.
+        let switched =
+            start_switch_workspace_outcome(Some(second.display().to_string()), None).unwrap();
+        assert_eq!(
+            futures_block_on(switched).unwrap(),
+            WorkspaceSwitchOutcome::Switched
+        );
+        let gen_b = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
+        assert!(gen_b > gen_a);
+
+        EVENT_HUB.publish(QueuedEvent {
+            generation: gen_a,
+            json: r#"{"type":"snapshotPublished","payload":{"snapshotVersion":7777}}"#.to_owned(),
+        });
+        while let Ok(ev) = rx.try_recv() {
+            if ev.generation == ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+                let parsed: serde_json::Value = serde_json::from_str(&ev.json).unwrap();
+                assert_ne!(
+                    parsed["payload"]["snapshotVersion"].as_u64(),
+                    Some(7777),
+                    "late A event must not match B's active generation"
+                );
+            }
+        }
+
+        let manifest_b = second.join("workspace.toml");
+        let original_b = fs::read(&manifest_b).unwrap();
+        fs::write(&manifest_b, b"[").unwrap();
+        let b_event = TOKIO_RT.block_on(async {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                assert!(!remaining.is_zero(), "timed out waiting for B event");
+                let event = tokio::time::timeout(remaining, rx.recv())
+                    .await
+                    .expect("event timeout")
+                    .expect("channel closed");
+                if event.generation != gen_b {
+                    continue;
+                }
+                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
+                    break value;
+                }
+            }
+        });
+        assert_eq!(b_event["payload"]["isValid"], false);
+
+        fs::write(&manifest_b, original_b).unwrap();
+        EVENT_HUB.unregister(hub_id);
         LedgerBridge::reset();
     }
 
