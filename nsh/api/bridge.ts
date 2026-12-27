@@ -6,7 +6,6 @@ import type {
   FXModule,
   GitBackupModule,
   HistoryModule,
-  LedgerBridgeModule,
   ProjectsModule,
   RegisterModule,
   TransactionsModule,
@@ -212,13 +211,6 @@ export type AppEvent =
   | { type: 'snapshotPublished'; payload: SnapshotPublishedEvent }
   | { type: 'validityChanged'; payload: WorkspaceHealthDto }
   | { type: 'gitBackupStatusChanged'; payload: GitBackupStatusDto };
-
-export type NativeBridgeModule = Omit<
-  LedgerBridgeModule,
-  'openAt' | 'reset' | 'switchWorkspaceOutcome'
-> & {
-  switchWorkspaceOutcome?: LedgerBridgeModule['switchWorkspaceOutcome'];
-};
 
 export type NativeRegisterModule = RegisterModule;
 export type NativeDashboardModule = DashboardModule;

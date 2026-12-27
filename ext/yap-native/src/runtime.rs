@@ -181,9 +181,9 @@ where
 mod tests {
     use super::*;
     use crate::{
-        LedgerBridge, TOKIO_RT, ensure_host,
+        TOKIO_RT, ensure_host,
         tests::{futures_block_on, lock_bridge},
-        workspace::start_get_git_backup_status,
+        workspace::{Workspace, start_get_git_backup_status},
     };
     use std::{
         fs,
@@ -202,7 +202,7 @@ mod tests {
         let a = tmp.path().join("a");
         let b = tmp.path().join("b");
         fs::create_dir(&b).unwrap();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             a.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
@@ -263,7 +263,7 @@ mod tests {
         }
         assert!(b.join("workspace.toml").is_file());
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -273,7 +273,7 @@ mod tests {
         let a = tmp.path().join("a");
         let b = tmp.path().join("b");
         fs::create_dir(&b).unwrap();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             a.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
@@ -323,7 +323,7 @@ mod tests {
             }
         }
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -333,7 +333,7 @@ mod tests {
         let a = tmp.path().join("a");
         let b = tmp.path().join("b");
         fs::create_dir(&b).unwrap();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             a.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
@@ -395,7 +395,7 @@ mod tests {
             .unwrap();
         assert_eq!(futures_block_on(fb).unwrap(), session_b * 100);
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -405,7 +405,7 @@ mod tests {
         let a = tmp.path().join("a");
         let b = tmp.path().join("b");
         fs::create_dir(&b).unwrap();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             a.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
@@ -454,6 +454,6 @@ mod tests {
             }
         }
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 }

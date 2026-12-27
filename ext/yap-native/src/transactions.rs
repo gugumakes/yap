@@ -740,7 +740,7 @@ impl History {
 mod tests {
     use super::*;
     use crate::{
-        LedgerBridge, WorkspaceSwitchOutcome,
+        WorkspaceSwitchOutcome,
         tests::{futures_block_on, lock_bridge},
         workspace::Workspace,
     };
@@ -1043,6 +1043,5 @@ mod tests {
         assert!(Workspace::take_restore_warning().is_none());
 
         Workspace::reset();
-        LedgerBridge::reset();
     }
 }

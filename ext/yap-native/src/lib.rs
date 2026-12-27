@@ -1,8 +1,9 @@
 //! NSH mixed in-process native extension for YAP (`yap-native`).
 //!
-//! Exposes `ledger_app::WorkspaceHost`, synchronous/asynchronous JSON command
-//! dispatch, workspace switching, and cross-thread workspace events to QuickJS
-//! via `import { LedgerBridge } from 'yap-native'`.
+//! Exposes `ledger_app::WorkspaceHost` directly to QuickJS via typed native
+//! modules (`Workspace`, `Register`, `Dashboard`, `Catalog`, `Analytics`,
+//! `Transactions`, `History`, `Budgets`, `Projects`, `FX`, `GitBackup`) and
+//! typed cross-thread workspace events without JSON command strings.
 
 mod async_ops;
 mod budgets;
@@ -29,8 +30,7 @@ use ledger_app::{AppEvent, EventSink, RestoreWarning, WorkspaceHost};
 use nsh_core::{
     element::Local,
     prelude::{
-        CallCx, Callback, Later, PropEnum, Registry, Spawned, System, after_answer, module,
-        native_module, spawn,
+        CallCx, Callback, PropEnum, Registry, Spawned, after_answer, native_module, spawn,
     },
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -47,10 +47,9 @@ pub enum WorkspaceSwitchOutcome {
     SameRoot,
 }
 
-/// Registers the `yap-native` module exported to TSX.
+/// Registers the typed `yap-native` modules exported to TSX.
 #[native_module("yap-native")]
 fn native(registry: &mut Registry) {
-    registry.module::<LedgerBridge>();
     registry.module::<register::Register>();
     registry.module::<reads::Dashboard>();
     registry.module::<reads::Catalog>();
@@ -215,21 +214,15 @@ impl EventSink for BridgeEventSink {
     }
 }
 
-#[derive(Clone)]
-enum SubscriberCallback {
-    Typed(Callback<workspace::WorkspaceAppEvent>),
-    LegacyJson(Callback<String>),
-}
-
 /// Per-VM JS event listener registry stored in `System::locals`.
 ///
 /// `Callback<T>` is `!Send` and must remain on the engine thread. Each VM
 /// with active listeners owns one engine-thread pump task reading Rust
-/// `AppEvent` values from `EVENT_HUB` and converting them on the engine thread
-/// for typed JS listeners (or lazily to JSON only for legacy listeners).
+/// `AppEvent` values from `EVENT_HUB` and converting them directly on the
+/// engine thread to typed `WorkspaceAppEvent` JS objects.
 #[derive(Default)]
 pub(crate) struct VmSubscribers {
-    listeners: RefCell<Vec<(u32, SubscriberCallback)>>,
+    listeners: RefCell<Vec<(u32, Callback<workspace::WorkspaceAppEvent>)>>,
     hub_id: Cell<Option<u64>>,
     generation: Cell<u64>,
     pump_task: RefCell<Option<Spawned<()>>>,
@@ -242,18 +235,7 @@ impl VmSubscribers {
         cx: &CallCx<'_>,
     ) -> u32 {
         let id = NEXT_SUBSCRIPTION_ID.fetch_add(1, Ordering::Relaxed);
-        self.listeners
-            .borrow_mut()
-            .push((id, SubscriberCallback::Typed(listener)));
-        self.ensure_pump(cx);
-        id
-    }
-
-    fn add(self: &Rc<Self>, listener: Callback<String>, cx: &CallCx<'_>) -> u32 {
-        let id = NEXT_SUBSCRIPTION_ID.fetch_add(1, Ordering::Relaxed);
-        self.listeners
-            .borrow_mut()
-            .push((id, SubscriberCallback::LegacyJson(listener)));
+        self.listeners.borrow_mut().push((id, listener));
         self.ensure_pump(cx);
         id
     }
@@ -304,27 +286,15 @@ impl VmSubscribers {
                     }
                     // Snapshot `(id, Callback)` so we never hold a RefCell borrow
                     // across `.await` or JS re-entrancy.
-                    let listeners: Vec<(u32, SubscriberCallback)> = subs
+                    let listeners: Vec<(u32, Callback<workspace::WorkspaceAppEvent>)> = subs
                         .listeners
                         .borrow()
                         .iter()
                         .map(|(id, cb)| (*id, cb.clone()))
                         .collect();
-                    let typed_event = if listeners
-                        .iter()
-                        .any(|(_, cb)| matches!(cb, SubscriberCallback::Typed(_)))
-                    {
-                        workspace::WorkspaceAppEvent::try_from(queued.event.clone()).ok()
-                    } else {
-                        None
-                    };
-                    let legacy_json = if listeners
-                        .iter()
-                        .any(|(_, cb)| matches!(cb, SubscriberCallback::LegacyJson(_)))
-                    {
-                        serde_json::to_string(&queued.event).ok()
-                    } else {
-                        None
+                    let Ok(typed_event) = workspace::WorkspaceAppEvent::try_from(queued.event)
+                    else {
+                        continue;
                     };
                     for (id, cb) in listeners {
                         if queued.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
@@ -349,20 +319,7 @@ impl VmSubscribers {
                         // then wait one engine turn (`after_answer`) so the listener's
                         // synchronous body finishes before we re-check generation and
                         // subscription liveness for the next listener.
-                        match cb {
-                            SubscriberCallback::Typed(cb) => {
-                                let Some(ref ev) = typed_event else {
-                                    continue;
-                                };
-                                cb.post(ev.clone());
-                            }
-                            SubscriberCallback::LegacyJson(cb) => {
-                                let Some(ref json) = legacy_json else {
-                                    continue;
-                                };
-                                cb.post(json.clone());
-                            }
-                        }
+                        cb.post(typed_event.clone());
                         wait_for_js_turn().await;
                     }
                 }
@@ -751,76 +708,6 @@ pub(crate) fn start_switch_workspace_outcome(
     ))
 }
 
-fn start_switch_workspace(
-    path: String,
-    sys_data_dir: Option<PathBuf>,
-) -> Result<Pin<Box<dyn Future<Output = Result<bool, String>> + 'static>>, String> {
-    if path.trim().is_empty() {
-        return Err("switch_workspace: workspace path cannot be empty".to_owned());
-    }
-    let host = ensure_host(sys_data_dir)?;
-    let fut = start_switch_workspace_outcome_on_host(host, PathBuf::from(path));
-    Ok(Box::pin(async move {
-        Ok(matches!(fut.await?, WorkspaceSwitchOutcome::Switched))
-    }))
-}
-
-fn start_call_async(
-    command: String,
-    args_json: String,
-    sys_data_dir: Option<PathBuf>,
-) -> Result<Pin<Box<dyn Future<Output = Result<String, String>> + 'static>>, String> {
-    let host = ensure_host(sys_data_dir)?;
-    if command == "switch_workspace" {
-        // Delegate directly to `ledger_app::dispatch_async` so argument decoding
-        // uses the exact same `#[derive(Deserialize)] #[serde(deny_unknown_fields)]`
-        // `SwitchArgs` struct as `dispatch_sync` (rejecting duplicate JSON keys,
-        // non-string `locale`, and unknown fields with zero filesystem side effects).
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let host_for_task = Arc::clone(&host);
-        TOKIO_RT.spawn(async move {
-            let result = ledger_app::dispatch_async(
-                Arc::clone(&host_for_task),
-                "switch_workspace",
-                &args_json,
-            )
-            .await;
-            if matches!(result.as_deref(), Ok("true")) {
-                record_workspace_switch(&host_for_task);
-            }
-            let _ = tx.send(result);
-        });
-        return Ok(Box::pin(async move {
-            rx.await
-                .map_err(|_| "switch workspace worker terminated unexpectedly".to_owned())?
-        }));
-    }
-
-    if !ledger_app::is_async_command(&command) {
-        return Err(format!("Unknown async command: {command}"));
-    }
-
-    // Pin the active session synchronously BEFORE enqueueing on Tokio and
-    // BEFORE returning a Promise to JS so subsequent sync calls (`openAt`,
-    // `callSync('switch_workspace', ...)`, `reset`) cannot race ahead of
-    // `begin_async_op()`.
-    let session = host.begin_async_op()?;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let handle = TOKIO_RT.spawn(async move {
-        let result = match runtime::acquire_background_permit().await {
-            Ok(_permit) => ledger_app::dispatch_async_pinned(session, &command, &args_json).await,
-            Err(err) => Err(err),
-        };
-        let _ = tx.send(result);
-    });
-    let abort_on_drop = AbortOnDrop(handle);
-    Ok(Box::pin(async move {
-        let _abort_on_drop = abort_on_drop;
-        rx.await
-            .map_err(|_| "async command worker terminated unexpectedly".to_owned())?
-    }))
-}
-
 pub(crate) fn format_restore_warning(warning: RestoreWarning) -> String {
     format!(
         "Could not reopen the last workspace: {}\nOpened {} instead.",
@@ -828,120 +715,18 @@ pub(crate) fn format_restore_warning(warning: RestoreWarning) -> String {
     )
 }
 
-/// In-process native bridge to the YAP Rust ledger engine (`ledger-app`).
-#[module]
-pub struct LedgerBridge;
-
-#[module]
-impl LedgerBridge {
-    /// Initialize (or re-target) the in-process ledger workspace host.
-    /// Calling `init` again with the same directories and workspace overrides is a no-op;
-    /// passing different directories replaces the active host cleanly.
-    pub fn init(
-        data_dir: Option<String>,
-        config_dir: Option<String>,
-        sys: System,
-    ) -> Result<(), String> {
-        init_with_dirs(data_dir, config_dir, sys.data_dir)?;
-        Ok(())
-    }
-
-    /// Open a workspace directly at `root`, bypassing environment overrides.
-    pub fn open_at(
-        root: String,
-        default_currency: Option<String>,
-        preference_path: Option<String>,
-    ) -> Result<(), String> {
-        let root_path = PathBuf::from(&root);
-        let currency = default_currency
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "CNY".to_owned());
-        let pref = non_empty_path(preference_path)
-            .unwrap_or_else(|| root_path.join(".last-workspace.json"));
-        open_at_impl(root_path, currency, pref)?;
-        Ok(())
-    }
-
-    /// Close the active workspace host and release its file lock and watcher.
-    pub fn reset() {
-        let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
-        retire_state(&mut guard);
-    }
-
-    /// Execute a synchronous ledger command with a JSON argument object.
-    pub fn call_sync(command: String, args_json: String, sys: System) -> Result<String, String> {
-        let host = ensure_host(sys.data_dir)?;
-        let result = ledger_app::dispatch_sync(&host, &command, &args_json)?;
-        if command == "switch_workspace" && result == "true" {
-            record_workspace_switch(&host);
-        }
-        Ok(result)
-    }
-
-    /// Execute an asynchronous ledger command on the dedicated Tokio runtime.
-    pub fn call_async(
-        command: String,
-        args_json: String,
-        sys: System,
-    ) -> Result<Later<String>, String> {
-        Ok(Later::new(start_call_async(
-            command,
-            args_json,
-            sys.data_dir,
-        )?))
-    }
-
-    /// Switch the active workspace to `path` on a blocking worker thread.
-    pub fn switch_workspace(path: String, sys: System) -> Result<Later<bool>, String> {
-        Ok(Later::new(start_switch_workspace(path, sys.data_dir)?))
-    }
-
-    /// Switch the active workspace to `path` on a blocking worker thread,
-    /// returning `"switched"`, `"same_root"`, or `"cancelled"` (when `path` is
-    /// `null`/`undefined`). Rejects on switch failure after rolling back the
-    /// previous session.
-    pub fn switch_workspace_outcome(
-        path: Option<String>,
-        sys: System,
-    ) -> Result<Later<WorkspaceSwitchOutcome>, String> {
-        Ok(Later::new(start_switch_workspace_outcome(
-            path,
-            sys.data_dir,
-        )?))
-    }
-
-    /// Consume the one-shot startup restore warning, or `null` when none occurred.
-    pub fn take_restore_warning() -> Option<String> {
-        let host = {
-            let guard = BRIDGE.read().unwrap_or_else(|e| e.into_inner());
-            match &*guard {
-                BridgeState::Active(inst) => Arc::clone(&inst.host),
-                BridgeState::Uninitialized | BridgeState::Failed(_) => return None,
-            }
-        };
-        host.take_restore_warning().map(format_restore_warning)
-    }
-
-    /// Subscribe to workspace events serialized as JSON strings. Returns a subscription id.
-    pub fn subscribe(
-        #[args(event_json)] listener: Callback<String>,
-        sys: System,
-        cx: CallCx<'_>,
-    ) -> u32 {
-        let subs = sys.locals.get::<VmSubscribers>();
-        subs.add(listener, &cx)
-    }
-
-    /// Unsubscribe a previously registered workspace event listener by id.
-    pub fn unsubscribe(id: u32, sys: System) {
-        let subs = sys.locals.get::<VmSubscribers>();
-        subs.remove(id);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        async_ops::start_init_git_backup,
+        budgets::Budgets,
+        register::Register,
+        transactions::{History, Transactions},
+        workspace::{Workspace, WorkspaceAppEvent, start_get_git_backup_status},
+    };
+    use nsh_core::{element::from_json, prelude::System};
+    use serde_json::json;
     use std::{
         fs,
         sync::Barrier,
@@ -955,51 +740,63 @@ mod tests {
 
     pub(crate) fn lock_bridge() -> std::sync::MutexGuard<'static, ()> {
         let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        LedgerBridge::reset();
+        Workspace::reset();
         guard
     }
 
     include!("../../../tests/fixtures/nsh.rs");
 
     #[test]
-    fn baseline_native_dispatch_reads_the_same_ledger_and_switches_to_b() {
+    fn baseline_typed_modules_read_the_same_ledger_and_switch_to_b() {
         let _guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let (first, second) = baseline_roots(&tmp);
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
         )
         .unwrap();
-        let call = |command: &str, args: serde_json::Value| {
-            let result =
-                LedgerBridge::call_sync(command.into(), args.to_string(), System::default())
-                    .unwrap();
-            serde_json::from_str::<serde_json::Value>(&result).unwrap()
-        };
-        use serde_json::json;
-        let a = call("reload_workspace", json!({}));
-        assert_eq!(a["txCount"], 4);
-        let page = call(
-            "query_register",
-            json!({"request":{"filter":{},"sortDirection":"asc","offset":0,"limit":10}}),
+        let a = Workspace::reload(System::default()).unwrap();
+        assert_eq!(a.tx_count, 4);
+        let page = Register::query_register(
+            from_json(&json!({
+                "filter": {},
+                "sortDirection": "asc",
+                "offset": 0,
+                "limit": 10
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        assert_eq!(page.snapshot_version, a.snapshot_version);
+        let rows = &page.rows;
+        assert_eq!(
+            rows[0].transaction.as_ref().unwrap().postings[0].currency,
+            "USD"
         );
-        assert_eq!(page["snapshotVersion"], a["snapshotVersion"]);
-        let rows = &page["rows"];
-        assert_eq!(rows[0]["transaction"]["postings"][0]["currency"], "USD");
-        assert_eq!(rows[1]["transaction"]["id"], 2);
-        assert_eq!(rows[2]["transaction"]["id"], 1);
-        assert_eq!(rows[3]["balanceAssertion"]["passed"], true);
-        assert_eq!(rows[4]["transaction"]["postings"][1]["payee"], "B");
-        let allocations = call("get_budget_allocations", json!({}));
-        assert_eq!(allocations[0]["toEnvelopeName"], "Meals");
-        let switch = start_switch_workspace(second.display().to_string(), None).unwrap();
-        assert!(futures_block_on(switch).unwrap());
-        let b = call("get_workspace_summary", json!({}));
-        assert_eq!(b["txCount"], 0);
-        assert!(b["snapshotVersion"].as_u64().unwrap() < a["snapshotVersion"].as_u64().unwrap());
-        LedgerBridge::reset();
+        assert_eq!(rows[1].transaction.as_ref().unwrap().id.0, 2);
+        assert_eq!(rows[2].transaction.as_ref().unwrap().id.0, 1);
+        assert!(rows[3].balance_assertion.as_ref().unwrap().passed);
+        assert_eq!(
+            rows[4].transaction.as_ref().unwrap().postings[1]
+                .payee
+                .as_deref(),
+            Some("B")
+        );
+        let allocations = Budgets::get_allocations(None, System::default()).unwrap();
+        assert_eq!(allocations[0].to_envelope_name.as_deref(), Some("Meals"));
+        let switch =
+            start_switch_workspace_outcome(Some(second.display().to_string()), None).unwrap();
+        assert_eq!(
+            futures_block_on(switch).unwrap(),
+            WorkspaceSwitchOutcome::Switched
+        );
+        let b = Workspace::get_summary(System::default()).unwrap();
+        assert_eq!(b.tx_count, 0);
+        assert!(b.snapshot_version.0 < a.snapshot_version.0);
+        Workspace::reset();
     }
 
     /// Occupies both workers of `TOKIO_RT` deterministically until released (or dropped).
@@ -1074,101 +871,71 @@ mod tests {
                 .starts_with(dir_b.path().canonicalize().unwrap())
         );
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
-    fn dispatch_sync_read_write_and_undo_in_temp_workspace() {
+    fn typed_read_write_and_undo_in_temp_workspace() {
         let _test_guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("ledger");
         let pref = tmp.path().join("last-workspace.json");
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             root.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
         )
         .unwrap();
 
-        let summary_json = LedgerBridge::call_sync(
-            "get_workspace_summary".to_owned(),
-            "{}".to_owned(),
-            System::default(),
-        )
-        .unwrap();
-        let summary: serde_json::Value = serde_json::from_str(&summary_json).unwrap();
-        let v0 = summary["snapshotVersion"].as_u64().unwrap();
-        assert_eq!(summary["canUndo"], false);
+        let summary = Workspace::get_summary(System::default()).unwrap();
+        let v0 = summary.snapshot_version.0;
+        assert!(!summary.can_undo);
 
-        let tx_args = serde_json::json!({
-            "expectedVersion": v0,
-            "input": {
-                "id": null,
-                "date": "2026-12-20",
-                "kind": "standard",
-                "status": "cleared",
-                "project": null,
-                "tags": ["coffee"],
-                "memo": "Morning espresso",
-                "postings": [
-                    {
-                        "account": "Expenses:Food",
-                        "amount": "28.50",
-                        "currency": "CNY",
-                        "memo": null
-                    },
-                    {
-                        "account": "Assets:Cash",
-                        "amount": "-28.50",
-                        "currency": "CNY",
-                        "memo": null
-                    }
-                ]
-            }
-        });
-        let upsert_json = LedgerBridge::call_sync(
-            "upsert_transaction".to_owned(),
-            tx_args.to_string(),
-            System::default(),
-        )
-        .unwrap();
-        let upsert: serde_json::Value = serde_json::from_str(&upsert_json).unwrap();
-        assert!(upsert["snapshotVersion"].as_u64().unwrap() > v0);
-
-        let after_write: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
+        let upsert = Transactions::upsert(
+            from_json(&json!({
+                "expectedVersion": v0,
+                "input": {
+                    "id": null,
+                    "date": "2026-12-20",
+                    "kind": "standard",
+                    "status": "cleared",
+                    "project": null,
+                    "tags": ["coffee"],
+                    "memo": "Morning espresso",
+                    "postings": [
+                        {
+                            "account": "Expenses:Food",
+                            "amount": "28.50",
+                            "currency": "CNY",
+                            "memo": null
+                        },
+                        {
+                            "account": "Assets:Cash",
+                            "amount": "-28.50",
+                            "currency": "CNY",
+                            "memo": null
+                        }
+                    ]
+                }
+            }))
             .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(after_write["canUndo"], true);
-
-        let undo_json = LedgerBridge::call_sync(
-            "undo_last_action".to_owned(),
-            "{}".to_owned(),
             System::default(),
         )
         .unwrap();
-        let undo: serde_json::Value = serde_json::from_str(&undo_json).unwrap();
-        assert_eq!(undo["applied"], true);
+        assert!(upsert.snapshot_version.0 > v0);
 
-        let after_undo: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(after_undo["canUndo"], false);
-        assert_eq!(after_undo["canRedo"], true);
+        let after_write = Workspace::get_summary(System::default()).unwrap();
+        assert!(after_write.can_undo);
 
-        LedgerBridge::reset();
+        let undo = History::undo(System::default()).unwrap();
+        assert!(undo.applied);
+
+        let after_undo = Workspace::get_summary(System::default()).unwrap();
+        assert!(!after_undo.can_undo);
+        assert!(after_undo.can_redo);
+
+        Workspace::reset();
     }
 
     #[test]
@@ -1179,7 +946,7 @@ mod tests {
         let pref = tmp.path().join("last-workspace.json");
 
         let (hub_id, mut rx) = EVENT_HUB.register();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             root.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
@@ -1206,18 +973,19 @@ mod tests {
                 if event.generation != expected_gen {
                     continue;
                 }
-                let value = serde_json::to_value(&event.event).unwrap();
-                if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
-                    break value;
+                if let WorkspaceAppEvent::ValidityChanged(health) =
+                    WorkspaceAppEvent::try_from(event.event).unwrap()
+                    && !health.is_valid
+                {
+                    break health;
                 }
             }
         });
-        assert_eq!(received["type"], "validityChanged");
-        assert_eq!(received["payload"]["isValid"], false);
+        assert!(!received.is_valid);
 
         fs::write(&manifest, original).unwrap();
         EVENT_HUB.unregister(hub_id);
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1229,7 +997,7 @@ mod tests {
         fs::create_dir(&second).unwrap();
         let pref = tmp.path().join("last-workspace.json");
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
@@ -1238,35 +1006,33 @@ mod tests {
 
         // Drive the returned futures WITHOUT an ambient Tokio runtime to prove
         // TOKIO_RT supplies the reactor.
-        let status_fut =
-            start_call_async("get_git_backup_status".to_owned(), "{}".to_owned(), None).unwrap();
-        let status_json = futures_block_on(status_fut).unwrap();
-        let status: serde_json::Value = serde_json::from_str(&status_json).unwrap();
-        assert_eq!(status["repoInitialized"], false);
+        let status_fut = start_get_git_backup_status(None).unwrap();
+        let status = futures_block_on(status_fut).unwrap();
+        assert!(!status.repo_initialized);
 
-        let switch_fut = start_switch_workspace(second.display().to_string(), None).unwrap();
-        let switched = futures_block_on(switch_fut).unwrap();
-        assert!(switched);
-
-        let switch_again_fut = start_switch_workspace(second.display().to_string(), None).unwrap();
-        let switched_again = futures_block_on(switch_again_fut).unwrap();
-        assert!(!switched_again);
-
-        let summary_json = LedgerBridge::call_sync(
-            "get_workspace_summary".to_owned(),
-            "{}".to_owned(),
-            System::default(),
-        )
-        .unwrap();
-        let summary: serde_json::Value = serde_json::from_str(&summary_json).unwrap();
+        let switch_fut =
+            start_switch_workspace_outcome(Some(second.display().to_string()), None).unwrap();
         assert_eq!(
-            PathBuf::from(summary["workspacePath"].as_str().unwrap())
+            futures_block_on(switch_fut).unwrap(),
+            WorkspaceSwitchOutcome::Switched
+        );
+
+        let switch_again_fut =
+            start_switch_workspace_outcome(Some(second.display().to_string()), None).unwrap();
+        assert_eq!(
+            futures_block_on(switch_again_fut).unwrap(),
+            WorkspaceSwitchOutcome::SameRoot
+        );
+
+        let summary = Workspace::get_summary(System::default()).unwrap();
+        assert_eq!(
+            PathBuf::from(&summary.workspace_path)
                 .canonicalize()
                 .unwrap(),
             second.canonicalize().unwrap()
         );
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1280,16 +1046,16 @@ mod tests {
 
         init_with_explicit_override(data_dir, Some(config_dir), None).unwrap();
 
-        let warning = LedgerBridge::take_restore_warning();
+        let warning = Workspace::take_restore_warning();
         assert!(warning.is_some());
         assert!(
             warning
                 .unwrap()
                 .contains("Could not reopen the last workspace")
         );
-        assert!(LedgerBridge::take_restore_warning().is_none());
+        assert!(Workspace::take_restore_warning().is_none());
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1301,33 +1067,26 @@ mod tests {
         fs::create_dir(&ledger_b).unwrap();
         let pref = tmp.path().join("last-workspace.json");
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             ledger_a.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
         )
         .unwrap();
+        let host = ensure_host(None).unwrap();
 
         // Saturate both Tokio workers so the spawned task stays queued.
         let saturation = WorkerSaturation::start();
 
-        // NOTE: We DO NOT poll `queued_git_init` at all! `start_call_async`
-        // (called synchronously inside `LedgerBridge::call_async` before
-        // returning `Later<String>`) must already have pinned A.
-        let queued_git_init = start_call_async(
-            "init_git_backup".to_owned(),
-            r#"{"allowNested":true}"#.to_owned(),
-            None,
-        )
-        .unwrap();
+        // NOTE: We DO NOT poll `queued_git_init` at all! `start_init_git_backup`
+        // (called synchronously inside `GitBackup::init` before returning
+        // `Later<GitBackupStatus>`) must already have pinned A.
+        let queued_git_init = start_init_git_backup(true, None).unwrap();
 
-        // Immediate synchronous `switch_workspace` on the next line MUST fail!
-        let sync_switch_err = LedgerBridge::call_sync(
-            "switch_workspace".to_owned(),
-            serde_json::json!({ "path": ledger_b.display().to_string() }).to_string(),
-            System::default(),
-        )
-        .expect_err("sync switch_workspace must reject before async Future is even polled");
+        // Immediate synchronous `switch_workspace_to` on the next line MUST fail!
+        let sync_switch_err = host
+            .switch_workspace_to(&ledger_b)
+            .expect_err("switch_workspace_to must reject before async Future is even polled");
         assert!(
             sync_switch_err.contains("Wait for the current workspace operation"),
             "unexpected switch error: {sync_switch_err}"
@@ -1340,13 +1099,12 @@ mod tests {
         let init_result = futures_block_on(queued_git_init);
         assert!(!ledger_b.join(".git").exists());
         assert!(!ledger_b.join("workspace.toml").exists());
-        if let Ok(json) = init_result {
-            let status: serde_json::Value = serde_json::from_str(&json).unwrap();
-            assert_eq!(status["repoInitialized"], true);
+        if let Ok(status) = init_result {
+            assert!(status.repo_initialized);
             assert!(ledger_a.join(".git").exists());
         }
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1359,7 +1117,7 @@ mod tests {
         let pref_b = tmp.path().join("pref-b.json");
 
         let (hub_id, mut rx) = EVENT_HUB.register();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             ledger_a.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref_a.display().to_string()),
@@ -1369,13 +1127,8 @@ mod tests {
 
         let saturation = WorkerSaturation::start();
 
-        // Enqueue `init_git_backup` on A, then drop the unpolled Future immediately.
-        let cancelled_init = start_call_async(
-            "init_git_backup".to_owned(),
-            r#"{"allowNested":true}"#.to_owned(),
-            None,
-        )
-        .unwrap();
+        // Enqueue `GitBackup::init` on A, then drop the unpolled Future immediately.
+        let cancelled_init = start_init_git_backup(true, None).unwrap();
         drop(cancelled_init);
 
         // Simulate a stale event from A already sitting in EVENT_HUB before reset.
@@ -1387,8 +1140,8 @@ mod tests {
         });
 
         // Retire A and open B while workers are still blocked.
-        LedgerBridge::reset();
-        LedgerBridge::open_at(
+        Workspace::reset();
+        Workspace::open_at(
             ledger_b.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref_b.display().to_string()),
@@ -1411,8 +1164,10 @@ mod tests {
         let mut leaked = Vec::new();
         while let Ok(event) = rx.try_recv() {
             if event.generation == ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
-                let parsed = serde_json::to_value(&event.event).unwrap();
-                if parsed["payload"]["snapshotVersion"] == 9999 {
+                if let WorkspaceAppEvent::SnapshotPublished(ev) =
+                    WorkspaceAppEvent::try_from(event.event.clone()).unwrap()
+                    && ev.snapshot_version.0 == 9999
+                {
                     leaked.push(event);
                 }
             }
@@ -1438,17 +1193,19 @@ mod tests {
                 if event.generation != gen_b {
                     continue;
                 }
-                let value = serde_json::to_value(&event.event).unwrap();
-                if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
-                    break value;
+                if let WorkspaceAppEvent::ValidityChanged(health) =
+                    WorkspaceAppEvent::try_from(event.event).unwrap()
+                    && !health.is_valid
+                {
+                    break health;
                 }
             }
         });
-        assert_eq!(b_event["payload"]["isValid"], false);
+        assert!(!b_event.is_valid);
 
         fs::write(&manifest_b, original_b).unwrap();
         EVENT_HUB.unregister(hub_id);
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1460,7 +1217,7 @@ mod tests {
         fs::create_dir(&ledger_b).unwrap();
         let pref = tmp.path().join("last-workspace.json");
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             ledger_a.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
@@ -1468,8 +1225,9 @@ mod tests {
         .unwrap();
         let gen_before = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
 
-        // Start switchWorkspace(B) and immediately DROP the returned Future.
-        let switch_fut = start_switch_workspace(ledger_b.display().to_string(), None).unwrap();
+        // Start switchOutcome(B) and immediately DROP the returned Future.
+        let switch_fut =
+            start_switch_workspace_outcome(Some(ledger_b.display().to_string()), None).unwrap();
         drop(switch_fut);
 
         // Wait for the background blocking switch to commit B and advance generation.
@@ -1477,52 +1235,36 @@ mod tests {
         while ACTIVE_HOST_GENERATION.load(Ordering::Acquire) == gen_before {
             assert!(
                 Instant::now() < deadline,
-                "timed out waiting for detached switchWorkspace to advance generation"
+                "timed out waiting for detached switchOutcome to advance generation"
             );
             thread::sleep(Duration::from_millis(10));
         }
 
         // Verify the active workspace is now B and its cache key was updated so
         // calling `openAt(A)` actually switches back to A instead of staying on B.
-        let summary_b: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let summary_b = Workspace::get_summary(System::default()).unwrap();
         assert_eq!(
-            PathBuf::from(summary_b["workspacePath"].as_str().unwrap())
+            PathBuf::from(&summary_b.workspace_path)
                 .canonicalize()
                 .unwrap(),
             ledger_b.canonicalize().unwrap()
         );
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             ledger_a.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
         )
         .unwrap();
-        let summary_a: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let summary_a = Workspace::get_summary(System::default()).unwrap();
         assert_eq!(
-            PathBuf::from(summary_a["workspacePath"].as_str().unwrap())
+            PathBuf::from(&summary_a.workspace_path)
                 .canonicalize()
                 .unwrap(),
             ledger_a.canonicalize().unwrap()
         );
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1534,33 +1276,29 @@ mod tests {
         fs::create_dir(&ledger_b).unwrap();
         let pref = tmp.path().join("last-workspace.json");
 
-        // 1. openAt(A) -> switchWorkspace(B) -> openAt(A) must actually return to A.
-        LedgerBridge::open_at(
+        // 1. openAt(A) -> switchOutcome(B) -> openAt(A) must actually return to A.
+        Workspace::open_at(
             ledger_a.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
         )
         .unwrap();
-        let sw = start_switch_workspace(ledger_b.display().to_string(), None).unwrap();
-        assert!(futures_block_on(sw).unwrap());
-
-        LedgerBridge::open_at(
-            ledger_a.display().to_string(),
-            Some("CNY".to_owned()),
-            Some(pref.display().to_string()),
-        )
-        .unwrap();
-        let summary_a: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let sw =
+            start_switch_workspace_outcome(Some(ledger_b.display().to_string()), None).unwrap();
         assert_eq!(
-            PathBuf::from(summary_a["workspacePath"].as_str().unwrap())
+            futures_block_on(sw).unwrap(),
+            WorkspaceSwitchOutcome::Switched
+        );
+
+        Workspace::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let summary_a = Workspace::get_summary(System::default()).unwrap();
+        assert_eq!(
+            PathBuf::from(&summary_a.workspace_path)
                 .canonicalize()
                 .unwrap(),
             ledger_a.canonicalize().unwrap()
@@ -1570,7 +1308,7 @@ mod tests {
         let invalid_file = tmp.path().join("not-a-directory");
         fs::write(&invalid_file, "plain file").unwrap();
 
-        let err = LedgerBridge::open_at(
+        let err = Workspace::open_at(
             invalid_file.display().to_string(),
             None,
             Some(pref.display().to_string()),
@@ -1579,52 +1317,39 @@ mod tests {
         assert!(!err.is_empty());
 
         assert!(
-            LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .is_err(),
-            "callSync must fail in Failed state instead of opening the default workspace"
+            Workspace::get_summary(System::default()).is_err(),
+            "getSummary must fail in Failed state instead of opening the default workspace"
         );
         assert!(
-            start_call_async("get_git_backup_status".to_owned(), "{}".to_owned(), None).is_err(),
-            "callAsync must fail in Failed state instead of opening the default workspace"
+            start_get_git_backup_status(None).is_err(),
+            "getGitBackupStatus must fail in Failed state instead of opening the default workspace"
         );
         assert!(
-            start_switch_workspace(ledger_b.display().to_string(), None).is_err(),
-            "switchWorkspace must fail in Failed state instead of opening the default workspace"
+            start_switch_workspace_outcome(Some(ledger_b.display().to_string()), None).is_err(),
+            "switchOutcome must fail in Failed state instead of opening the default workspace"
         );
-        assert!(LedgerBridge::take_restore_warning().is_none());
+        assert!(Workspace::take_restore_warning().is_none());
 
         // 3. Explicit recovery via valid openAt succeeds.
-        LedgerBridge::open_at(
+        Workspace::open_at(
             ledger_a.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
         )
         .unwrap();
-        let recovered: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let recovered = Workspace::get_summary(System::default()).unwrap();
         assert_eq!(
-            PathBuf::from(recovered["workspacePath"].as_str().unwrap())
+            PathBuf::from(&recovered.workspace_path)
                 .canonicalize()
                 .unwrap(),
             ledger_a.canonicalize().unwrap()
         );
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
-    fn b3_preserves_trailing_spaces_in_paths_and_rejects_invalid_async_switch_locale() {
+    fn b3_preserves_trailing_spaces_in_paths_across_open_and_switch() {
         let _test_guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let spaced = tmp.path().join("book ");
@@ -1634,7 +1359,7 @@ mod tests {
         fs::create_dir(&second).unwrap();
         let pref = tmp.path().join("pref .json");
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             spaced.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
@@ -1645,97 +1370,30 @@ mod tests {
             !trimmed_sibling.exists(),
             "trailing space must not be stripped into sibling `book` directory"
         );
-        let summary: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let summary = Workspace::get_summary(System::default()).unwrap();
         assert_eq!(
-            PathBuf::from(summary["workspacePath"].as_str().unwrap())
+            PathBuf::from(&summary.workspace_path)
                 .canonicalize()
                 .unwrap(),
             spaced.canonicalize().unwrap()
         );
 
-        // Async `switch_workspace` must reject non-string `locale: 42` AND
-        // duplicate JSON fields (`{"path":"A","path":"B"}`,
-        // `{"path":"B","locale":42,"locale":null}`) just like `dispatch_sync`,
-        // with zero filesystem side effects in `second`.
-        let bad_cases = [
-            (
-                "numeric locale",
-                serde_json::json!({
-                    "path": second.display().to_string(),
-                    "locale": 42,
-                })
-                .to_string(),
-            ),
-            (
-                "duplicate path",
-                format!(
-                    r#"{{"path":{},"path":{}}}"#,
-                    serde_json::to_string(&spaced.display().to_string()).unwrap(),
-                    serde_json::to_string(&second.display().to_string()).unwrap(),
-                ),
-            ),
-            (
-                "duplicate locale with bad first value",
-                format!(
-                    r#"{{"path":{},"locale":42,"locale":null}}"#,
-                    serde_json::to_string(&second.display().to_string()).unwrap(),
-                ),
-            ),
-            (
-                "unknown extra field",
-                serde_json::json!({
-                    "path": second.display().to_string(),
-                    "extra": null,
-                })
-                .to_string(),
-            ),
-        ];
+        // Blank path is rejected cleanly without touching `second`.
+        assert!(start_switch_workspace_outcome(Some("   ".to_owned()), None).is_err());
+        assert!(fs::read_dir(&second).unwrap().next().is_none());
 
-        for (label, bad_args) in bad_cases {
-            assert!(
-                LedgerBridge::call_sync(
-                    "switch_workspace".to_owned(),
-                    bad_args.clone(),
-                    System::default()
-                )
-                .is_err(),
-                "callSync switch_workspace must reject {label}"
-            );
-            let async_fut =
-                start_call_async("switch_workspace".to_owned(), bad_args, None).unwrap();
-            let async_err = futures_block_on(async_fut)
-                .expect_err(&format!("callAsync switch_workspace must reject {label}"));
-            assert!(
-                async_err.starts_with("switch_workspace:"),
-                "unexpected async switch_workspace error for {label}: {async_err}"
-            );
-            assert!(
-                fs::read_dir(&second).unwrap().next().is_none(),
-                "rejected {label} must leave target folder completely untouched"
-            );
-        }
-
-        // Valid `locale: "zh-CN"` with trailing-space path succeeds on async switch_workspace.
-        let ok_args = serde_json::json!({
-            "path": second.display().to_string(),
-            "locale": "zh-CN",
-        })
-        .to_string();
-        let fut = start_call_async("switch_workspace".to_owned(), ok_args, None).unwrap();
-        assert_eq!(futures_block_on(fut).unwrap(), "true");
+        // Switching to a trailing-space path preserves it intact and persists prefs.
+        let fut =
+            start_switch_workspace_outcome(Some(second.display().to_string()), None).unwrap();
+        assert_eq!(
+            futures_block_on(fut).unwrap(),
+            WorkspaceSwitchOutcome::Switched
+        );
         assert!(second.join("workspace.toml").is_file());
         assert!(!tmp.path().join("second").exists());
         assert!(pref.is_file());
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1762,7 +1420,7 @@ mod tests {
             override_dir.canonicalize().unwrap()
         );
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1794,7 +1452,7 @@ mod tests {
             BridgeState::Uninitialized
         ));
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
@@ -1835,13 +1493,7 @@ mod tests {
         );
         assert!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire) > gen_a);
 
-        // Legacy `switch_workspace` keeps returning `false` for same-root and `true` for switched.
-        let legacy_same = start_switch_workspace(second.display().to_string(), None).unwrap();
-        assert!(!futures_block_on(legacy_same).unwrap());
-        let legacy_switched = start_switch_workspace(first.display().to_string(), None).unwrap();
-        assert!(futures_block_on(legacy_switched).unwrap());
-
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1857,23 +1509,16 @@ mod tests {
         let pref = tmp.path().join("last-workspace.json");
 
         let (hub_id, mut rx) = EVENT_HUB.register();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
         )
         .unwrap();
         let gen_a = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
-        let initial: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let v0 = initial["snapshotVersion"].as_u64().unwrap();
+        let v0 = Workspace::get_snapshot_version(System::default())
+            .unwrap()
+            .0;
         while rx.try_recv().is_ok() {}
 
         // 1. External edit lands around a FAILED switch attempt -> rollback must resync A and deliver event.
@@ -1900,28 +1545,19 @@ postings = [
         assert!(futures_block_on(failed).is_err());
         assert_eq!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire), gen_a);
 
-        let after_fail: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let v1 = after_fail["snapshotVersion"].as_u64().unwrap();
-        assert_eq!(after_fail["txCount"], 1);
+        let after_fail = Workspace::get_summary(System::default()).unwrap();
+        let v1 = after_fail.snapshot_version.0;
+        assert_eq!(after_fail.tx_count, 1);
         assert!(v1 > v0);
 
         let mut saw_snapshot = false;
         while let Ok(ev) = rx.try_recv() {
-            if ev.generation == gen_a {
-                let parsed = serde_json::to_value(&ev.event).unwrap();
-                if parsed["type"] == "snapshotPublished"
-                    && parsed["payload"]["snapshotVersion"].as_u64() == Some(v1)
-                {
-                    saw_snapshot = true;
-                }
+            if ev.generation == gen_a
+                && let WorkspaceAppEvent::SnapshotPublished(snap) =
+                    WorkspaceAppEvent::try_from(ev.event).unwrap()
+                && snap.snapshot_version.0 == v1
+            {
+                saw_snapshot = true;
             }
         }
         assert!(
@@ -1940,24 +1576,17 @@ postings = [
         );
         assert_eq!(ACTIVE_HOST_GENERATION.load(Ordering::Acquire), gen_a);
 
-        let invalid_summary: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "get_workspace_summary".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(invalid_summary["health"]["isValid"], false);
+        let invalid_health = Workspace::get_health(System::default()).unwrap();
+        assert!(!invalid_health.is_valid);
 
         let mut saw_invalid = false;
         while let Ok(ev) = rx.try_recv() {
-            if ev.generation == gen_a {
-                let parsed = serde_json::to_value(&ev.event).unwrap();
-                if parsed["type"] == "validityChanged" && parsed["payload"]["isValid"] == false {
-                    saw_invalid = true;
-                }
+            if ev.generation == gen_a
+                && let WorkspaceAppEvent::ValidityChanged(health) =
+                    WorkspaceAppEvent::try_from(ev.event).unwrap()
+                && !health.is_valid
+            {
+                saw_invalid = true;
             }
         }
         assert!(
@@ -1982,13 +1611,15 @@ postings = [
                 if event.generation != gen_a {
                     continue;
                 }
-                let value = serde_json::to_value(&event.event).unwrap();
-                if value["type"] == "validityChanged" && value["payload"]["isValid"] == true {
-                    break value;
+                if let WorkspaceAppEvent::ValidityChanged(health) =
+                    WorkspaceAppEvent::try_from(event.event).unwrap()
+                    && health.is_valid
+                {
+                    break health;
                 }
             }
         });
-        assert_eq!(recovered_event["payload"]["isValid"], true);
+        assert!(recovered_event.is_valid);
 
         // 4. Successful A -> B switch advances generation so late A events are filtered out.
         let switched =
@@ -2007,11 +1638,12 @@ postings = [
             }),
         });
         while let Ok(ev) = rx.try_recv() {
-            if ev.generation == ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
-                let parsed = serde_json::to_value(&ev.event).unwrap();
+            if ev.generation == ACTIVE_HOST_GENERATION.load(Ordering::Acquire)
+                && let WorkspaceAppEvent::SnapshotPublished(snap) =
+                    WorkspaceAppEvent::try_from(ev.event).unwrap()
+            {
                 assert_ne!(
-                    parsed["payload"]["snapshotVersion"].as_u64(),
-                    Some(7777),
+                    snap.snapshot_version.0, 7777,
                     "late A event must not match B's active generation"
                 );
             }
@@ -2032,17 +1664,19 @@ postings = [
                 if event.generation != gen_b {
                     continue;
                 }
-                let value = serde_json::to_value(&event.event).unwrap();
-                if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
-                    break value;
+                if let WorkspaceAppEvent::ValidityChanged(health) =
+                    WorkspaceAppEvent::try_from(event.event).unwrap()
+                    && !health.is_valid
+                {
+                    break health;
                 }
             }
         });
-        assert_eq!(b_event["payload"]["isValid"], false);
+        assert!(!b_event.is_valid);
 
         fs::write(&manifest_b, original_b).unwrap();
         EVENT_HUB.unregister(hub_id);
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     /// Minimal single-threaded future poller with NO Tokio context entered,

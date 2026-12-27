@@ -709,8 +709,8 @@ impl Workspace {
 mod tests {
     use super::*;
     use crate::{
-        ACTIVE_HOST_GENERATION, EVENT_HUB, LedgerBridge, QueuedEvent, TOKIO_RT,
-        WorkspaceSwitchOutcome, start_switch_workspace_outcome,
+        ACTIVE_HOST_GENERATION, EVENT_HUB, QueuedEvent, TOKIO_RT, WorkspaceSwitchOutcome,
+        start_switch_workspace_outcome,
         tests::{futures_block_on, lock_bridge},
     };
     use nsh_core::element::to_json;
@@ -724,7 +724,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (first, _) = baseline_roots(&tmp);
         let pref = tmp.path().join("prefs.json");
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".into()),
             Some(pref.display().to_string()),
@@ -754,8 +754,7 @@ mod tests {
         // Break workspace.toml -> health turns invalid with LKG and writable becomes false.
         let manifest = first.join("workspace.toml");
         fs::write(&manifest, b"[").unwrap();
-        let _ = LedgerBridge::call_sync("reload_workspace".into(), "{}".into(), System::default())
-            .unwrap();
+        let _ = Workspace::reload(System::default()).unwrap();
         let broken_health = Workspace::get_health(System::default()).unwrap();
         assert!(!broken_health.is_valid);
         assert!(broken_health.using_lkg);
@@ -766,7 +765,7 @@ mod tests {
         let broken_dir = tmp.path().join("broken-initial");
         fs::create_dir_all(&broken_dir).unwrap();
         fs::write(broken_dir.join("workspace.toml"), b"[").unwrap();
-        LedgerBridge::open_at(
+        Workspace::open_at(
             broken_dir.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs-broken.json").display().to_string()),
@@ -778,7 +777,7 @@ mod tests {
         assert!(!no_lkg_summary.health.diagnostics.is_empty());
         assert!(!Workspace::get_writable(System::default()).unwrap());
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -797,7 +796,7 @@ mod tests {
         let (vm1_id, mut vm1_rx) = EVENT_HUB.register();
         let (vm2_id, mut vm2_rx) = EVENT_HUB.register();
 
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".into()),
             Some(pref.display().to_string()),
@@ -926,6 +925,6 @@ mod tests {
         );
 
         EVENT_HUB.unregister(vm2_id);
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 }

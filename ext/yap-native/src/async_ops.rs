@@ -367,7 +367,7 @@ impl GitBackup {
 mod tests {
     use super::*;
     use crate::{
-        LedgerBridge, ensure_host,
+        ensure_host,
         runtime::MAX_BACKGROUND_OPS,
         tests::{futures_block_on, lock_bridge},
         workspace::{GitBackupPhase, Workspace},
@@ -490,7 +490,6 @@ mod tests {
         }
 
         Workspace::reset();
-        LedgerBridge::reset();
     }
 
     #[test]
@@ -608,7 +607,6 @@ mod tests {
         );
 
         Workspace::reset();
-        LedgerBridge::reset();
     }
 
     #[test]
@@ -663,6 +661,5 @@ mod tests {
         assert!(!status_b.repo_initialized);
 
         Workspace::reset();
-        LedgerBridge::reset();
     }
 }

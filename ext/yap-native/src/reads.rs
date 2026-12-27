@@ -2102,7 +2102,7 @@ fn _keep_read_required_imported<T: JsValue>(v: JsIn<'_>, k: &str) -> Result<T, P
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LedgerBridge, budgets::Budgets, tests::lock_bridge};
+    use crate::{budgets::Budgets, tests::lock_bridge, workspace::Workspace};
     use nsh_core::element::{from_json, to_json};
     use serde_json::json;
     use std::fs;
@@ -2183,7 +2183,7 @@ mod tests {
         let _guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let (first, _) = baseline_roots(&tmp);
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
@@ -2381,13 +2381,9 @@ mod tests {
         );
 
         fs::write(first.join("workspace.toml"), b"[").unwrap();
-        let lkg_summary: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync("reload_workspace".into(), "{}".into(), System::default())
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(lkg_summary["health"]["isValid"], false);
-        assert_eq!(lkg_summary["health"]["usingLkg"], true);
+        let lkg_summary = Workspace::reload(System::default()).unwrap();
+        assert!(!lkg_summary.health.is_valid);
+        assert!(lkg_summary.health.using_lkg);
 
         let lkg_dash = Dashboard::read(
             Some(from_json(&json!({ "asOfDate": "2026-05-20" })).unwrap()),
@@ -2397,6 +2393,6 @@ mod tests {
         assert_eq!(lkg_dash.overview.display_currency, "CNY");
         assert!(lkg_dash.snapshot_version.0 > typed_dash.snapshot_version.0);
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 }

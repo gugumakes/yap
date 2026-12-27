@@ -1252,7 +1252,7 @@ impl Register {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LedgerBridge, tests::lock_bridge};
+    use crate::{tests::lock_bridge, workspace::Workspace};
     use nsh_core::element::{from_json, to_json};
     use serde_json::json;
     use std::fs;
@@ -1574,16 +1574,17 @@ mod tests {
     }
 
     #[test]
-    fn t05_query_register_parity_with_json_dispatch_nested_assertions_matched_net_and_stats() {
+    fn t05_query_register_parity_with_host_nested_assertions_matched_net_and_stats() {
         let _guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let (first, second) = baseline_roots(&tmp);
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
         )
         .unwrap();
+        let host = crate::ensure_host(None).unwrap();
 
         // 1. Unfiltered ascending page: nested USD tx, same-day seq order, balance assertion, multi-payee tx.
         let req_json = json!({
@@ -1593,17 +1594,11 @@ mod tests {
             "sortDirection": "asc",
         });
         let typed_req: RegisterPageRequestInput = from_json(&req_json).unwrap();
+        let direct = host
+            .query_register(typed_req.clone().into_dto().unwrap())
+            .unwrap();
         let typed = Register::query_register(typed_req, System::default()).unwrap();
-        let legacy: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "query_register".into(),
-                json!({ "request": req_json }).to_string(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(to_json(&typed).unwrap(), legacy);
+        assert_eq!(to_json(&typed).unwrap(), serde_json::to_value(&direct).unwrap());
 
         // 2. Account + payee filter: verifies matchedPostingIndices, matchedNet, runningBalance, finalBalance, accountStats.
         let filtered_json = json!({
@@ -1615,19 +1610,15 @@ mod tests {
             "limit": 10,
             "sortDirection": "desc",
         });
-        let typed_filtered =
-            Register::query_register(from_json(&filtered_json).unwrap(), System::default())
-                .unwrap();
-        let legacy_filtered: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync(
-                "query_register".into(),
-                json!({ "request": filtered_json }).to_string(),
-                System::default(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(to_json(&typed_filtered).unwrap(), legacy_filtered);
+        let filtered_req: RegisterPageRequestInput = from_json(&filtered_json).unwrap();
+        let direct_filtered = host
+            .query_register(filtered_req.clone().into_dto().unwrap())
+            .unwrap();
+        let typed_filtered = Register::query_register(filtered_req, System::default()).unwrap();
+        assert_eq!(
+            to_json(&typed_filtered).unwrap(),
+            serde_json::to_value(&direct_filtered).unwrap()
+        );
         assert_eq!(typed_filtered.rows.len(), 1);
         assert_eq!(typed_filtered.rows[0].matched_posting_indices, Some(vec![0]));
         assert_eq!(
@@ -1655,7 +1646,7 @@ mod tests {
         assert!(empty_tx_ids.rows.is_empty());
 
         // 4. Empty workspace (B) returns empty page cleanly.
-        LedgerBridge::open_at(
+        Workspace::open_at(
             second.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs-b.json").display().to_string()),
@@ -1677,7 +1668,7 @@ mod tests {
         assert_eq!(empty_page.final_balance, None);
         assert_eq!(empty_page.account_stats, None);
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1686,7 +1677,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("huge");
         let pref = tmp.path().join("prefs.json");
-        LedgerBridge::open_at(
+        Workspace::open_at(
             root.display().to_string(),
             Some("CNY".into()),
             Some(pref.display().to_string()),
@@ -1715,14 +1706,8 @@ postings = [
 "#,
         )
         .unwrap();
-        let reloaded = LedgerBridge::call_sync(
-            "reload_workspace".into(),
-            "{}".into(),
-            System::default(),
-        )
-        .unwrap();
-        let reloaded_val: serde_json::Value = serde_json::from_str(&reloaded).unwrap();
-        assert_eq!(reloaded_val["health"]["isValid"], true);
+        let reloaded = Workspace::reload(System::default()).unwrap();
+        assert!(reloaded.health.is_valid);
 
         let page = Register::query_register(
             from_json(&json!({
@@ -1751,13 +1736,9 @@ postings = [
         // Break workspace.toml -> reload enters LKG read-only mode; typed query still reads LKG cleanly!
         let manifest = root.join("workspace.toml");
         fs::write(&manifest, b"[").unwrap();
-        let lkg_summary: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync("reload_workspace".into(), "{}".into(), System::default())
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(lkg_summary["health"]["isValid"], false);
-        assert_eq!(lkg_summary["health"]["usingLkg"], true);
+        let lkg_summary = Workspace::reload(System::default()).unwrap();
+        assert!(!lkg_summary.health.is_valid);
+        assert!(lkg_summary.health.using_lkg);
 
         let lkg_page = Register::query_register(
             from_json(&json!({
@@ -1776,7 +1757,7 @@ postings = [
             "Exact huge decimal"
         );
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1864,7 +1845,7 @@ postings = [
         let _guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let (first, _) = baseline_roots(&tmp);
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
@@ -1942,7 +1923,7 @@ postings = [
         assert_eq!(zero_flat.months.len(), 1);
         assert!(zero_flat.account_stats.is_some());
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 
     #[test]
@@ -1950,7 +1931,7 @@ postings = [
         let _guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let (first, _) = baseline_roots(&tmp);
-        LedgerBridge::open_at(
+        Workspace::open_at(
             first.display().to_string(),
             Some("CNY".into()),
             Some(tmp.path().join("prefs.json").display().to_string()),
@@ -2045,13 +2026,9 @@ postings = [
 
         // LKG fallback remains readable via `Register.readWindow` when workspace.toml is broken.
         fs::write(first.join("workspace.toml"), b"[").unwrap();
-        let lkg_summary: serde_json::Value = serde_json::from_str(
-            &LedgerBridge::call_sync("reload_workspace".into(), "{}".into(), System::default())
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(lkg_summary["health"]["isValid"], false);
-        assert_eq!(lkg_summary["health"]["usingLkg"], true);
+        let lkg_summary = Workspace::reload(System::default()).unwrap();
+        assert!(!lkg_summary.health.is_valid);
+        assert!(lkg_summary.health.using_lkg);
 
         let lkg_window = Register::read_window(
             from_json(&json!({
@@ -2067,6 +2044,6 @@ postings = [
         assert_eq!(lkg_window.total_count, 5);
         assert!(lkg_window.archive_index.is_some());
 
-        LedgerBridge::reset();
+        Workspace::reset();
     }
 }

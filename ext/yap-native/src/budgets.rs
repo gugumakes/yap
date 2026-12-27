@@ -1841,7 +1841,7 @@ impl Projects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LedgerBridge, tests::lock_bridge, workspace::Workspace};
+    use crate::{tests::lock_bridge, workspace::Workspace};
     use nsh_core::element::from_json;
     use serde_json::json;
 
@@ -2267,7 +2267,6 @@ mod tests {
         assert!(r_closed.snapshot_version.0 > v_before_close);
 
         Workspace::reset();
-        LedgerBridge::reset();
     }
 
     #[test]
@@ -2498,6 +2497,5 @@ mod tests {
         assert_eq!(versioned.data[0].sweepable, "200.00");
 
         Workspace::reset();
-        LedgerBridge::reset();
     }
 }
