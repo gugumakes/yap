@@ -1,0 +1,23 @@
+[package]
+name = "ledger-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "In-process workspace sessions and ledger commands for YAP"
+
+[features]
+default = []
+specta = ["dep:specta", "ledger-core/specta", "ledger-workspace/specta"]
+
+[dependencies]
+ledger-core.workspace = true
+ledger-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+specta = { workspace = true, optional = true }
+reqwest = { version = "0.13", features = ["json"] }
+tokio = { version = "1", features = ["rt"] }

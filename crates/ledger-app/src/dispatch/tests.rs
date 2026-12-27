@@ -1,0 +1,387 @@
+use super::*;
+use crate::{AppEvent, EventSink, NoopEventSink};
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use tempfile::TempDir;
+
+fn open(dir: &TempDir, sink: Arc<dyn EventSink>) -> WorkspaceHost {
+    WorkspaceHost::open_at(
+        &dir.path().join("ledger"),
+        "CNY",
+        dir.path().join("config/last-workspace.json"),
+        sink,
+    )
+    .unwrap()
+}
+
+fn invoke(host: &WorkspaceHost, cmd: &str, args: Value) -> Value {
+    assert!(!is_async_command(cmd), "{cmd}");
+    let json = dispatch_sync(host, cmd, &args.to_string()).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    serde_json::from_str(&json).unwrap()
+}
+
+#[test]
+fn command_names_are_unique_and_partitioned() {
+    use std::collections::HashSet;
+    assert_eq!(SYNC_COMMANDS.len(), 45);
+    assert_eq!(ASYNC_COMMANDS.len(), 6);
+    let names: HashSet<_> = SYNC_COMMANDS.iter().chain(ASYNC_COMMANDS).collect();
+    assert_eq!(names.len(), 51);
+    assert!(SYNC_COMMANDS.iter().all(|cmd| !is_async_command(cmd)));
+    assert!(ASYNC_COMMANDS.iter().all(|cmd| is_async_command(cmd)));
+}
+
+#[test]
+fn sync_reads_match_the_desktop_wire_contract_without_a_runtime() {
+    let dir = TempDir::new().unwrap();
+    let host = open(&dir, Arc::new(NoopEventSink));
+    let summary = host.get_workspace_summary().unwrap();
+    let v = summary.snapshot_version;
+    for args in ["", "{}", r#"{"locale":"zh-CN"}"#, r#"{"locale":null}"#] {
+        let json = dispatch_sync(&host, "get_workspace_summary", args).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&json).unwrap(),
+            json!(summary)
+        );
+    }
+
+    let date = "2026-05-14";
+    for (cmd, args, field) in [
+        (
+            "get_overview",
+            json!({"asOfDate":date,"month":"2026-05","filter":null,"rangeMonths":6}),
+            "netWorth",
+        ),
+        (
+            "get_cashflow_analytics",
+            json!({"asOfDate":date,"filter":{},"sankeyDepth":2,"rangeMonths":6}),
+            "matchedTxCount",
+        ),
+        (
+            "get_hierarchy_breakdown",
+            json!({"rootType":"expenses","asOfDate":date,"filter":null}),
+            "rootType",
+        ),
+        (
+            "get_net_worth_analytics",
+            json!({"groupBy":"currency","rangeMonths":3,"asOfDate":date,"filter":null}),
+            "groupBy",
+        ),
+        (
+            "get_activity_analytics",
+            json!({"asOfDate":date,"filter":null,"year":2026,"dimension":"project","selectedProject":null,"upcomingMonths":2}),
+            "dailyCalendar",
+        ),
+        (
+            "get_fx_history",
+            json!({"currency":"USD","asOfDate":date,"rangeMonths":6}),
+            "baseCurrency",
+        ),
+        (
+            "query_register",
+            json!({"request":{"filter":{},"offset":0,"limit":10,"sortDirection":"desc"}}),
+            "totalCount",
+        ),
+        (
+            "get_register_archive_index",
+            json!({"request":{"filter":{},"sortDirection":"asc"}}),
+            "months",
+        ),
+        (
+            "get_register_filter_options",
+            json!({"filter":{},"asOfDate":null}),
+            "payees",
+        ),
+        ("get_autocomplete_catalog", json!({}), "accounts"),
+        (
+            "auto_balance_postings",
+            json!({"request":{"postings":[],"targetIndex":0,"kind":"standard"}}),
+            "kind",
+        ),
+        ("get_budget_overview", json!({"asOfDate":date}), "envelopes"),
+        (
+            "get_budget_cash_flow",
+            json!({"input":{"asOfDate":date,"expectedVersion":v,"horizon":30}}),
+            "series",
+        ),
+        (
+            "get_budget_cash_activity",
+            json!({"input":{"asOfDate":date,"expectedVersion":v,"horizon":30,"currency":"CNY","offset":0,"limit":10}}),
+            "rows",
+        ),
+        (
+            "get_budget_resolution_items",
+            json!({"input":{"asOfDate":date}}),
+            "pendingCount",
+        ),
+        ("reload_workspace", json!({}), "snapshotVersion"),
+    ] {
+        let result = invoke(&host, cmd, args);
+        assert!(result.get(field).is_some(), "{cmd}: {result}");
+    }
+    assert!(invoke(
+        &host,
+        "get_account_tree",
+        json!({"asOfDate":date,"filter":null})
+    )
+    .is_array());
+    assert_eq!(
+        invoke(&host, "get_budget_allocations", json!({"filter":null})),
+        json!([])
+    );
+    assert_eq!(
+        dispatch_sync(&host, "get_overview", "").unwrap(),
+        dispatch_sync(&host, "get_overview", "{}").unwrap()
+    );
+}
+
+#[test]
+fn malformed_arguments_and_unknown_commands_fail_before_side_effects() {
+    let dir = TempDir::new().unwrap();
+    let host = open(&dir, Arc::new(NoopEventSink));
+    for (cmd, args) in [
+        ("get_overview", r#"{"as_of_date":"2026-01-01"}"#),
+        ("delete_transaction", r#"{"expected_version":1,"id":2}"#),
+        ("get_workspace_summary", r#"{"locale":2}"#),
+        ("query_register", "{}"),
+        ("get_budget_overview", "[]"),
+        ("undo_last_action", "{"),
+        ("switch_workspace", r#"{"locale":"en"}"#),
+        // These commands intentionally launch native programs on valid input.
+        ("open_workspace_in_folder", r#"{"path":"/"}"#),
+        ("open_workspace_in_terminal", r#"{"path":"/"}"#),
+    ] {
+        let error = dispatch_sync(&host, cmd, args).unwrap_err();
+        assert!(error.starts_with(&format!("{cmd}:")), "{error}");
+    }
+    assert!(dispatch_sync(&host, "getOverview", "")
+        .unwrap_err()
+        .contains("Unknown command"));
+    assert_eq!(encode(()).unwrap(), "null");
+}
+
+#[derive(Default)]
+struct Events(Mutex<Vec<AppEvent>>);
+impl EventSink for Events {
+    fn emit(&self, event: AppEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+#[test]
+fn mutations_round_trip_versions_amounts_and_host_events() {
+    let dir = TempDir::new().unwrap();
+    let events = Arc::new(Events::default());
+    let host = open(&dir, events.clone());
+    let v = host.get_workspace_summary().unwrap().snapshot_version;
+    let date = "2026-05-14";
+    let tx = json!({"id":null,"date":date,"kind":"standard","status":"cleared","memo":"Coffee","tags":[],
+    "postings":[
+        {"account":"Assets:Cash","amount":"-10.50","currency":"CNY","tags":[]},
+        {"account":"Expenses:Food","amount":"10.50","currency":"CNY","tags":[]}
+    ]});
+    let saved = invoke(
+        &host,
+        "upsert_transaction",
+        json!({"input":tx,"expectedVersion":v}),
+    );
+    let version = &saved["snapshotVersion"];
+    assert_eq!(saved["summary"]["txCount"], 1);
+    assert!(events
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|ev| json!(ev)
+            == json!({"type":"snapshotPublished","payload":{"snapshotVersion":version}})));
+    let page = invoke(
+        &host,
+        "query_register",
+        json!({"request":{"filter":{},"offset":0,"limit":10,"sortDirection":"desc"}}),
+    );
+    assert_eq!(
+        page["rows"][0]["transaction"]["postings"][1]["amount"],
+        "10.50"
+    );
+    let deleted = invoke(
+        &host,
+        "delete_transaction",
+        json!({"expectedVersion":version,"id":saved["entityId"]}),
+    );
+    assert_eq!(deleted["summary"]["txCount"], 0);
+    let batch = invoke(
+        &host,
+        "create_transactions_batch",
+        json!({"expectedVersion":deleted["snapshotVersion"],"input":{"transactions":[tx]}}),
+    );
+    assert_eq!(batch["entityIds"].as_array().unwrap().len(), 1);
+    let assertion = invoke(
+        &host,
+        "create_balance_assertion",
+        json!({"input":{"date":"2026-05-15","account":"Assets:Cash","currency":"CNY","amount":"-10.50"}}),
+    );
+    let deleted = invoke(
+        &host,
+        "delete_balance_assertion",
+        json!({"id":assertion["entityId"]}),
+    );
+    assert_eq!(deleted["summary"]["balanceAssertionCount"], 0);
+    for cmd in ["undo_last_action", "redo_last_action"] {
+        assert_eq!(invoke(&host, cmd, json!({}))["applied"], true);
+    }
+    let next = dir.path().join("next");
+    std::fs::create_dir(&next).unwrap();
+    assert_eq!(
+        invoke(&host, "switch_workspace", json!({"path":next})),
+        true
+    );
+    assert_eq!(
+        invoke(
+            &host,
+            "switch_workspace",
+            json!({"path":next,"locale":"zh-CN"})
+        ),
+        false
+    );
+    assert_eq!(host.current_root().unwrap(), next.canonicalize().unwrap());
+}
+
+#[test]
+fn project_and_budget_inputs_preserve_version_checks() {
+    let dir = TempDir::new().unwrap();
+    let host = open(&dir, Arc::new(NoopEventSink));
+    let date = "2026-05-14";
+    let project = json!({"name":"Trip","status":"active"});
+    let cap = json!({"project":"Trip","currency":"CNY","target":"100.00"});
+    for (cmd, args) in [
+        ("upsert_project", json!({"input":project})),
+        (
+            "upsert_project_with_caps",
+            json!({"input":{"project":project,"caps":[cap]}}),
+        ),
+        (
+            "delete_project_budget_cap",
+            json!({"project":"Trip","currency":"CNY"}),
+        ),
+        ("upsert_project_budget_cap", json!({"input":cap})),
+    ] {
+        assert!(invoke(&host, cmd, args)["snapshotVersion"].is_number());
+    }
+    assert!(invoke(
+        &host,
+        "preview_close_project",
+        json!({"input":{"name":"Trip","closeDate":date}})
+    )
+    .is_array());
+
+    // Well-formed writes with an obsolete version must reach the service and fail there.
+    let v = host.get_workspace_summary().unwrap().snapshot_version - 1;
+    let resolution = json!({"input":{"expectedVersion":v,"asOfDate":date,"changes":[]}});
+    let allocation = json!({"date":date,"currency":"CNY","amount":"1","toEnvelope":1});
+    for (cmd, args) in [
+        (
+            "close_project",
+            json!({"expectedVersion":v,"input":{"name":"Trip","status":"completed","closeDate":date}}),
+        ),
+        (
+            "set_accounts_on_budget",
+            json!({"expectedVersion":v,"updates":[{"name":"Assets:Cash","onBudget":true}],"budgetStartDate":date}),
+        ),
+        (
+            "set_budget_start_date",
+            json!({"expectedVersion":v,"startDate":null}),
+        ),
+        (
+            "upsert_budget_envelope",
+            json!({"expectedVersion":v,"input":{"name":"Food","currency":"CNY","categories":["Expenses:Food"],"cadence":{"kind":"total"},"target":"50"}}),
+        ),
+        (
+            "delete_budget_envelope",
+            json!({"expectedVersion":v,"id":1}),
+        ),
+        (
+            "upsert_budget_allocation",
+            json!({"expectedVersion":v,"input":allocation}),
+        ),
+        (
+            "delete_budget_allocation",
+            json!({"expectedVersion":v,"id":1}),
+        ),
+        (
+            "create_budget_allocations_batch",
+            json!({"expectedVersion":v,"allocations":[allocation],"description":null}),
+        ),
+        ("preview_budget_resolution", resolution.clone()),
+        ("apply_budget_resolution", resolution),
+        (
+            "preview_budget_impact",
+            json!({"input":{"expectedVersion":v,"asOfDate":date,"kind":"allocation","payload":{"allocation":allocation}}}),
+        ),
+    ] {
+        let error = dispatch_sync(&host, cmd, &args.to_string()).unwrap_err();
+        assert!(error.contains("STALE_SNAPSHOT"), "{cmd}: {error}");
+    }
+}
+
+#[test]
+fn async_commands_use_the_same_dtos_and_keep_switch_compatible() {
+    let dir = TempDir::new().unwrap();
+    let events = Arc::new(Events::default());
+    let host = Arc::new(open(&dir, events.clone()));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let call = |cmd: &str, args: &str| {
+        assert!(is_async_command(cmd));
+        assert!(dispatch_sync(&host, cmd, args)
+            .unwrap_err()
+            .contains("dispatch_async"));
+        runtime.block_on(dispatch_async(host.clone(), cmd, args))
+    };
+    // A new CNY-only ledger needs no external rate provider or remote repository.
+    let fx: SyncFxRatesResultDto =
+        serde_json::from_str(&call("sync_latest_fx_rates", "").unwrap()).unwrap();
+    assert_eq!(fx.synced_count, 0);
+    let status: GitBackupStatusDto =
+        serde_json::from_str(&call("get_git_backup_status", "{}").unwrap()).unwrap();
+    assert!(!status.repo_initialized);
+    assert!(call("init_git_backup", r#"{"allow_nested":false}"#)
+        .unwrap_err()
+        .contains("allow_nested"));
+    assert!(call("init_git_backup", "").is_err());
+    let init: GitBackupStatusDto =
+        serde_json::from_str(&call("init_git_backup", r#"{"allowNested":false}"#).unwrap())
+            .unwrap();
+    assert!(init.repo_initialized);
+    let settings = r#"{"settings":{"enabled":false,"autoCommitDebounceSeconds":5,"autoSyncIntervalMinutes":0}}"#;
+    let updated: GitBackupStatusDto =
+        serde_json::from_str(&call("update_git_backup_settings", settings).unwrap()).unwrap();
+    assert_eq!(updated.settings.auto_commit_debounce_seconds, 5);
+    assert!(events
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|ev| json!(ev)["type"] == "gitBackupStatusChanged"));
+    for (cmd, args) in [
+        ("sync_git_backup_now", ""),
+        ("resolve_git_conflict", r#"{"action":"keep-local"}"#),
+    ] {
+        match call(cmd, args) {
+            Ok(json) => {
+                serde_json::from_str::<GitBackupStatusDto>(&json).unwrap();
+            }
+            Err(e) => assert!(e.to_lowercase().contains("disabled"), "{cmd}: {e}"),
+        }
+    }
+    let args = json!({"path":host.current_root().unwrap()}).to_string();
+    assert_eq!(
+        runtime
+            .block_on(dispatch_async(host.clone(), "switch_workspace", &args))
+            .unwrap(),
+        "false"
+    );
+    assert!(runtime
+        .block_on(dispatch_async(host.clone(), "unknown", ""))
+        .is_err());
+}

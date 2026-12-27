@@ -17,16 +17,10 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-ledger-core = { workspace = true, features = ["specta"] }
-ledger-workspace = { workspace = true, features = ["specta"] }
+ledger-app = { workspace = true, features = ["specta"] }
 serde.workspace = true
-serde_json.workspace = true
-chrono.workspace = true
-thiserror.workspace = true
-reqwest = { version = "0.13", features = ["json"] }
 specta.workspace = true
 specta-typescript = "0.0.9"
 tauri = { version = "2", features = ["specta"] }
 tauri-plugin-dialog = "2"
 tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
-tempfile.workspace = true

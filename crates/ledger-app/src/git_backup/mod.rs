@@ -2526,7 +2526,7 @@ mod tests {
         RawPosting, RawTransaction, TransactionKind, TransactionStatus,
     };
 
-    use crate::commands;
+    use crate::service as commands;
     use crate::dto::CreateTransactionsBatchInputDto;
     use crate::AppState;
 
@@ -2589,6 +2589,8 @@ mod tests {
     }
 
     fn configure_test_identity(repo: &Path) {
+        // TempDir fixtures use a synthetic identity, never the developer's signing key.
+        git_cmd(repo, &["config", "commit.gpgsign", "false"]);
         git_cmd(repo, &["config", "user.name", "YAP Tester"]);
         git_cmd(repo, &["config", "user.email", "tester@yap.local"]);
     }
@@ -2848,7 +2850,11 @@ mod tests {
             LOCK_MSG_MERGEABLE
         );
         assert_eq!(
-            tauri::async_runtime::block_on(commands::sync_fx_rates_in_state(&state_a)).unwrap_err(),
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(commands::sync_fx_rates_in_state(&state_a))
+                .unwrap_err(),
             LOCK_MSG_MERGEABLE
         );
 

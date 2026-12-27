@@ -2202,6 +2202,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ledger-app"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "ledger-core",
+ "ledger-workspace",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "ledger-cli"
 version = "1.0.0"
 dependencies = [
@@ -5748,20 +5764,14 @@ dependencies = [
 name = "yap"
 version = "1.0.0"
 dependencies = [
- "chrono",
- "ledger-core",
- "ledger-workspace",
- "reqwest",
+ "ledger-app",
  "serde",
- "serde_json",
  "specta",
  "specta-typescript",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-specta",
- "tempfile",
- "thiserror 2.0.21",
 ]
 
 [[package]]

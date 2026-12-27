@@ -1,4 +1,4 @@
-//! Pure mapping functions between `ledger_core::Ledger` domain models and Tauri IPC DTOs.
+//! Pure mapping functions between `ledger_core::Ledger` domain models and ledger application DTOs.
 
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
