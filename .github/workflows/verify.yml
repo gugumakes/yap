@@ -13,10 +13,10 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      # verify includes check:nsh and the in-process test:nsh suite.
       - run: bun run verify
       - run: bun run build
       - run: bun run build:nsh
-      - run: bun run test:nsh:web
       - run: bun run test:layout
         env:
           CHROME_BIN: /usr/bin/google-chrome
@@ -29,3 +29,4 @@ jobs:
       - run: cargo test --locked --workspace
         env:
           YAP_WORKSPACE: ${{ runner.temp }}/ledger
+      - run: cargo test --locked --manifest-path ext/yap-native/Cargo.toml
