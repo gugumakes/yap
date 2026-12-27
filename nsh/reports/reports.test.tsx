@@ -33,7 +33,7 @@ test('Chinese reports translate totals and periods while keeping account names i
   for (const label of ['30 天', '90 天', '今年至今', '全部']) expect(app.texts()).toContain(label);
 });
 
-test('large trees only expand roots by default and search preserves manual choices', async () => {
+test('large trees expand every level by default and recycle offscreen accounts', async () => {
   const bridge = mockLedgerModule();
   const call = bridge['LedgerBridge.callSync'];
   bridge['LedgerBridge.callSync'] = (command, json) => {
@@ -42,13 +42,18 @@ test('large trees only expand roots by default and search preserves manual choic
     const roots: AccountTreeNodeDto[] = JSON.parse(response);
     const assets = roots.find((root) => root.name === 'Assets')!;
     const bank = assets.children.find((child) => child.name === 'Assets:Bank')!;
-    for (let i = 0; i < 50; i++) {
-      bank.children.push({
+    const name = bank.name + ':Reserve';
+    bank.children.push({
+      ...bank,
+      name,
+      segment: 'Reserve',
+      children: Array.from({ length: 96 }, (_, i) => ({
         ...bank.children[0]!,
-        name: 'Assets:Bank:Extra' + i,
+        name: name + ':Extra' + i,
         segment: 'Extra' + i,
-      });
-    }
+        latestAssertion: null,
+      })),
+    });
     return JSON.stringify(roots);
   };
   const app = await open('../App.tsx', {
@@ -62,10 +67,26 @@ test('large trees only expand roots by default and search preserves manual choic
   await app.press('id:nav-accounts');
   const toggle = 'id:account-toggle-Assets:Bank';
   const leaf = 'id:account-open-Assets:Bank:CMB';
-  await app.waitFor(toggle);
+  const first = 'id:account-open-Assets:Bank:Reserve:Extra0';
+  const last = 'id:account-open-Assets:Bank:Reserve:Extra95';
+  await app.waitFor(first);
+  for (const name of ['Assets', 'Assets:Bank', 'Assets:Bank:Reserve']) {
+    expect(app.accessibility('id:account-toggle-' + name)?.expanded).toBe(true);
+  }
+  expect(app.layout(last)).toBe(null);
+  await app.scroll('id:accounts-page', 10000);
+  await app.waitFor(last);
+  expect(app.accessibility(last)?.label).toBe('Assets:Bank:Reserve:Extra95');
+  expect(app.texts(last).join('')).toContain('Extra95');
+  expect(app.shows(first)).toBe(false);
+  await app.scroll('id:accounts-page', -10000);
+  await app.waitFor(first);
+  await app.press(toggle);
   expect(app.shows(leaf)).toBe(false);
+  expect(app.shows(first)).toBe(false);
   await app.type('id:accounts-search', 'cmb');
   await app.waitFor(leaf);
+  expect(app.enabled(toggle)).toBe(false);
   await app.press('id:accounts-clear');
   expect(app.shows(leaf)).toBe(false);
   await app.press(toggle);
@@ -76,6 +97,18 @@ test('large trees only expand roots by default and search preserves manual choic
   await app.press('id:account-assert-Assets:Bank:CMB');
   await app.waitFor('id:assertion-account');
   expect(app.value('id:assertion-account')).toBe('Assets:Bank:CMB');
+});
+
+test('compact accounts stack both columns and open the account bound after scrolling', async () => {
+  const app = await report('accounts', 390);
+  const salary = 'id:account-open-Income:Salary';
+  await app.scroll('id:accounts-page', 975);
+  await app.waitFor(salary);
+  expect(app.layout(salary)?.clipped).toBe(false);
+  await app.press(salary);
+  await app.waitFor('id:account-statement');
+  await app.waitFor('November payroll deposit');
+  expect(app.texts()).toContain('Salary');
 });
 
 test('amount display preserves exact signs, scale, invalid inputs and i128 limits', () => {

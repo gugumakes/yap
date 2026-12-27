@@ -1,6 +1,5 @@
 import { trackScroll } from '../runtime';
-import { computed, Scroll, signal, Text, View } from 'nsh';
-import { Button as Pressable } from 'nsh/base';
+import { computed, List, signal, Text, View } from 'nsh';
 import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import {
   buildOwnerTabs,
@@ -13,7 +12,7 @@ import {
 import { rootLabel } from '../lib/ledger/account';
 import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import { ledger, t } from '../store';
-import { Button, colors, compact, contentWidth, Empty, Field, Hint, Icon } from '../ui';
+import { Button, colors, compact, contentWidth, Empty, Field, Icon } from '../ui';
 import { Choices } from './parts';
 import { Statement } from './Statement';
 
@@ -25,13 +24,51 @@ const rootIcons = {
   expenses: 'arrow-up-right',
 };
 
-// Count virtual groups too, but stop walking as soon as the tree exceeds the limit.
-function largeTree(roots: AccountTreeNodeDto[]) {
-  let count = 0;
-  function visit(node: AccountTreeNodeDto): boolean {
-    return ++count > 40 || node.children.some(visit);
+type AccountRow = {
+  node: AccountTreeNodeDto;
+  depth: number;
+  expanded: boolean;
+  last: boolean;
+};
+
+function flattenAccounts(
+  roots: AccountTreeNodeDto[],
+  expanded: Readonly<Record<string, boolean>>,
+  searching: boolean,
+) {
+  const rows: AccountRow[] = [];
+  function visit(node: AccountTreeNodeDto, depth: number) {
+    const open = searching || (expanded[node.name] ?? true);
+    rows.push({ node, depth, expanded: open, last: false });
+    if (open) for (const child of node.children) visit(child, depth + 1);
   }
-  return roots.some(visit);
+  for (const root of roots) {
+    visit(root, 0);
+    rows[rows.length - 1]!.last = true;
+  }
+  return rows;
+}
+
+type ListRow = { key: string; left?: AccountRow; right?: AccountRow };
+
+// Share a single scroll position and measured row height across both columns.
+function accountRows(
+  roots: AccountTreeNodeDto[],
+  expanded: Readonly<Record<string, boolean>>,
+  searching: boolean,
+  wide: boolean,
+): ListRow[] {
+  const byType = new Map(roots.map((root) => [root.rootType, root]));
+  const select = (types: readonly AccountRootType[]) =>
+    types.map((type) => byType.get(type)).filter((root): root is AccountTreeNodeDto => !!root);
+  const left = flattenAccounts(select(LEFT_COLUMN_ROOTS), expanded, searching);
+  const right = flattenAccounts(select(RIGHT_COLUMN_ROOTS), expanded, searching);
+  if (!wide) return [...left, ...right].map((row) => ({ key: row.node.name, left: row }));
+  return Array.from({ length: Math.max(left.length, right.length) }, (_, i) => ({
+    key: (left[i] ?? right[i]!).node.name,
+    left: left[i],
+    right: right[i],
+  }));
 }
 
 export function Accounts() {
@@ -53,15 +90,12 @@ export function Accounts() {
       ? sliceAccountTreeForOwner(ledger.accountTree, active(), tabs.knownOwners)
       : ledger.accountTree;
   });
-  const foldDeep = computed(() => largeTree(ledger.accountTree));
   const visible = computed(() => filterAccountRootsByQuery(roots(), query()));
-  const wide = () => contentWidth() >= 900;
-  const columns = computed(() => {
-    const byType = new Map(visible().map((root) => [root.rootType, root]));
-    const select = (types: readonly AccountRootType[]) =>
-      types.map((type) => byType.get(type)).filter((root): root is AccountTreeNodeDto => !!root);
-    return [select(LEFT_COLUMN_ROOTS), select(RIGHT_COLUMN_ROOTS)];
-  });
+  const wide = computed(() => contentWidth() >= 900);
+  const searching = computed(() => !!query().trim());
+  const rows = computed(() =>
+    accountRows(visible(), ledger.accountTreeExpanded, searching(), wide()),
+  );
   function expandAll(expand: boolean) {
     const next = { ...ledger.accountTreeExpanded };
     function visit(nodes: AccountTreeNodeDto[]) {
@@ -79,129 +113,127 @@ export function Accounts() {
     <If
       when={ledger.filter.accountPrefix}
       else={
-        <Scroll class="flex-1" testID="accounts-page" ref={scroll.ref} onScroll={scroll.onScroll}>
-          <View
-            class="gap-4 pb-8"
-            style={{ paddingHorizontal: compact() ? 14 : 24, paddingTop: 18 }}
-          >
-            <View class="flex-row items-center gap-2">
-              <View class="flex-1 gap-1">
-                <Text class="text-[26px] font-semibold text-ink" role="header">
-                  {t('Accounts')}
-                </Text>
-                <Text class="text-muted text-sm">
-                  {ledger.filter.dateFrom
-                    ? ledger.filter.dateFrom + ' → ' + ledger.effectiveAsOfDate
-                    : t('As of {0}', ledger.effectiveAsOfDate)}
-                </Text>
+        <List
+          class="flex-1"
+          testID="accounts-page"
+          ref={scroll.ref}
+          onScroll={scroll.onScroll}
+          contentStyle={{
+            paddingHorizontal: compact() ? 14 : 24,
+            paddingTop: 18,
+            paddingBottom: 32,
+          }}
+          each={rows()}
+          keyExtractor={(row) => row.key}
+          estimatedItemSize={40}
+          empty={<Empty text={t('No accounts')} />}
+          header={
+            <View class="gap-4 pb-4">
+              <View class="flex-row items-center gap-2">
+                <View class="flex-1 gap-1">
+                  <Text class="text-[26px] font-semibold text-ink" role="header">
+                    {t('Accounts')}
+                  </Text>
+                  <Text class="text-muted text-sm">
+                    {ledger.filter.dateFrom
+                      ? ledger.filter.dateFrom + ' → ' + ledger.effectiveAsOfDate
+                      : t('As of {0}', ledger.effectiveAsOfDate)}
+                  </Text>
+                </View>
+                <Button
+                  label={t('Assert EOD')}
+                  icon="scale"
+                  small={compact()}
+                  testID="accounts-assert"
+                  disabled={ledger.isMutationsLocked}
+                  onPress={() => ledger.openNewBalanceAssertion()}
+                />
               </View>
-              <Button
-                label={t('Assert EOD')}
-                icon="scale"
-                small={compact()}
-                testID="accounts-assert"
-                disabled={ledger.isMutationsLocked}
-                onPress={() => ledger.openNewBalanceAssertion()}
-              />
-            </View>
-            <If when={owners()}>
-              {(info) => (
-                <Choices
-                  id="accounts-owner"
-                  label={t('Account owners')}
-                  tabs
-                  options={info().tabs.map(
-                    (item) =>
-                      [item.id, [item.emoji, item.label].filter(Boolean).join(' ')] as const,
-                  )}
-                  value={active()}
-                  onChange={(id) => {
-                    ledger.accountsOwnerTab = id;
-                  }}
-                />
-              )}
-            </If>
-            <View class={compact() ? 'gap-3' : 'flex-row gap-3 items-center'}>
-              <View
-                class={
-                  compact() ? 'flex-row gap-1 items-center' : 'flex-1 flex-row gap-1 items-center'
-                }
-              >
-                <Field
-                  class="flex-1"
-                  placeholder={t('Filter accounts...')}
-                  accessibilityLabel={t('Filter accounts')}
-                  value={query()}
-                  onChange={(value) => {
-                    ledger.accountTreeSearch = value;
-                  }}
-                  testID="accounts-search"
-                />
-                <If when={query()}>
-                  <Button
-                    label=""
-                    icon="x"
-                    tone="ghost"
-                    testID="accounts-clear"
-                    accessibilityLabel={t('Clear account filter')}
-                    onPress={() => {
-                      ledger.accountTreeSearch = '';
+              <If when={owners()}>
+                {(info) => (
+                  <Choices
+                    id="accounts-owner"
+                    label={t('Account owners')}
+                    tabs
+                    options={info().tabs.map(
+                      (item) =>
+                        [item.id, [item.emoji, item.label].filter(Boolean).join(' ')] as const,
+                    )}
+                    value={active()}
+                    onChange={(id) => {
+                      ledger.accountsOwnerTab = id;
                     }}
                   />
-                </If>
-              </View>
-              <View class="flex-row items-center gap-2 flex-wrap">
-                <Button
-                  small
-                  label={t('Expand')}
-                  icon="chevron-down"
-                  accessibilityLabel={t('Expand all')}
-                  testID="accounts-expand"
-                  onPress={() => expandAll(true)}
-                />
-                <Button
-                  small
-                  label={t('Collapse')}
-                  icon="chevron-up"
-                  accessibilityLabel={t('Collapse all')}
-                  testID="accounts-collapse"
-                  onPress={() => expandAll(false)}
-                />
-                <Button
-                  label={raw() ? t('Raw ±') : t('Display ±')}
-                  tone={raw() ? 'selected' : 'default'}
-                  small
-                  accessibilityLabel={t('Toggle Display Sign vs Raw Double-Entry Sign')}
-                  testID="accounts-sign"
-                  onPress={() => raw.update((v) => !v)}
-                />
+                )}
+              </If>
+              <View class={compact() ? 'gap-3' : 'flex-row gap-3 items-center'}>
+                <View
+                  class={
+                    compact() ? 'flex-row gap-1 items-center' : 'flex-1 flex-row gap-1 items-center'
+                  }
+                >
+                  <Field
+                    class="flex-1"
+                    placeholder={t('Filter accounts...')}
+                    accessibilityLabel={t('Filter accounts')}
+                    value={query()}
+                    onChange={(value) => {
+                      ledger.accountTreeSearch = value;
+                    }}
+                    testID="accounts-search"
+                  />
+                  <If when={query()}>
+                    <Button
+                      label=""
+                      icon="x"
+                      tone="ghost"
+                      testID="accounts-clear"
+                      accessibilityLabel={t('Clear account filter')}
+                      onPress={() => {
+                        ledger.accountTreeSearch = '';
+                      }}
+                    />
+                  </If>
+                </View>
+                <View class="flex-row items-center gap-2 flex-wrap">
+                  <Button
+                    small
+                    label={t('Expand')}
+                    icon="chevron-down"
+                    accessibilityLabel={t('Expand all')}
+                    testID="accounts-expand"
+                    onPress={() => expandAll(true)}
+                  />
+                  <Button
+                    small
+                    label={t('Collapse')}
+                    icon="chevron-up"
+                    accessibilityLabel={t('Collapse all')}
+                    testID="accounts-collapse"
+                    onPress={() => expandAll(false)}
+                  />
+                  <Button
+                    label={raw() ? t('Raw ±') : t('Display ±')}
+                    tone={raw() ? 'selected' : 'default'}
+                    small
+                    accessibilityLabel={t('Toggle Display Sign vs Raw Double-Entry Sign')}
+                    testID="accounts-sign"
+                    onPress={() => raw.update((v) => !v)}
+                  />
+                </View>
               </View>
             </View>
-            <If when={visible().length} else={<Empty text={t('No accounts')} />}>
-              <View class={wide() ? 'flex-row gap-4 items-start' : 'gap-4'}>
-                <Each of={columns()} key="index">
-                  {(column) => (
-                    <View class={wide() ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
-                      <Each of={column()} key={(root) => root.name}>
-                        {(root) => (
-                          <View class="rounded-[3px] bg-paper border border-line px-2 py-1.5">
-                            <Branch
-                              node={root()}
-                              depth={0}
-                              raw={raw()}
-                              searching={!!query().trim()}
-                              foldDeep={foldDeep()}
-                            />
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
-          </View>
-        </Scroll>
+          }
+        >
+          {(row) => (
+            <View class="flex-row gap-4">
+              <AccountCell row={row().left} raw={raw()} searching={searching()} />
+              <If when={wide()}>
+                <AccountCell row={row().right} raw={raw()} searching={searching()} />
+              </If>
+            </View>
+          )}
+        </List>
       }
     >
       {(prefix) => (
@@ -211,17 +243,28 @@ export function Accounts() {
   );
 }
 
-function Branch(props: {
-  node: AccountTreeNodeDto;
-  depth: number;
-  raw: boolean;
-  searching: boolean;
-  foldDeep: boolean;
-}) {
-  const node = () => props.node;
-  const root = () => props.depth === 0;
-  const expanded = () =>
-    props.searching || (ledger.accountTreeExpanded[node().name] ?? (root() || !props.foldDeep));
+function AccountCell(props: { row?: AccountRow; raw: boolean; searching: boolean }) {
+  return (
+    <If when={props.row} else={<View class="flex-1" />}>
+      {(row) => (
+        <View
+          class="min-w-0 flex-1 bg-paper border-x border-line px-2"
+          classList={{
+            'rounded-t-[3px] border-t pt-1.5': row().depth === 0,
+            'rounded-b-[3px] border-b pb-1.5 mb-4': row().last,
+          }}
+        >
+          <AccountEntry row={row()} raw={props.raw} searching={props.searching} />
+        </View>
+      )}
+    </If>
+  );
+}
+
+function AccountEntry(props: { row: AccountRow; raw: boolean; searching: boolean }) {
+  const node = () => props.row.node;
+  const root = () => props.row.depth === 0;
+  const expanded = () => props.row.expanded;
   const label = () => (root() ? rootLabel(node().rootType) : node().segment);
   const canAssert = () => !root() && !node().isVirtual;
   const balances = () => (props.raw ? node().rollupBalances : node().displayRollupBalances);
@@ -230,7 +273,7 @@ function Branch(props: {
       <View
         class="flex-row gap-1 items-center rounded-[3px] hover:bg-subtle pr-1"
         classList={{ 'py-1.5': root() }}
-        style={{ paddingLeft: Math.min(props.depth, 5) * (compact() ? 10 : 14) }}
+        style={{ paddingLeft: Math.min(props.row.depth, 5) * (compact() ? 10 : 14) }}
       >
         <If
           when={node().children.length}
@@ -240,9 +283,9 @@ function Branch(props: {
             </Text>
           }
         >
-          <View
+          <Text
             role="button"
-            class="size-7 items-center justify-center rounded-md hover:bg-selected focus-visible:outline-2 focus-visible:outline-accent"
+            class="size-7 text-center text-[15px] leading-7 text-muted rounded-md hover:bg-selected focus-visible:outline-2 focus-visible:outline-accent"
             testID={'account-toggle-' + node().name}
             disabled={props.searching}
             accessibilityLabel={
@@ -256,10 +299,8 @@ function Branch(props: {
               };
             }}
           >
-            <Text class="text-[15px] text-muted" accessibilityElementsHidden>
-              {expanded() ? '▾' : '▸'}
-            </Text>
-          </View>
+            {expanded() ? '▾' : '▸'}
+          </Text>
         </If>
         <View
           class="flex-1 min-w-0 flex-row items-center gap-2 py-2 rounded-md focus-visible:outline-2 focus-visible:outline-accent"
@@ -304,49 +345,51 @@ function Branch(props: {
           <AssertionButton name={node().name} />
         </If>
       </View>
-      <If when={(root() || node().children.length) && expanded()}>
-        <If when={root()}>
-          <View class="mx-2 h-px bg-line" />
-          <If when={!node().children.length}>
-            <View class="items-center py-4">
-              <Text class="text-xs text-muted">{t('No accounts')}</Text>
-            </View>
-          </If>
+      <If when={root() && expanded()}>
+        <View class="mx-2 h-px bg-line" />
+        <If when={!node().children.length}>
+          <View class="items-center py-4">
+            <Text class="text-xs text-muted">{t('No accounts')}</Text>
+          </View>
         </If>
-        <Each of={node().children} key={(child) => child.name}>
-          {(child) => (
-            <Branch
-              node={child()}
-              raw={props.raw}
-              depth={props.depth + 1}
-              searching={props.searching}
-              foldDeep={props.foldDeep}
-            />
-          )}
-        </Each>
       </If>
     </>
   );
 }
 
 function AssertionButton(props: { name: string }) {
-  const hovered = signal(false);
   const label = () => t('Add End-of-Day Balance Assertion for {0}', props.name);
   return (
-    <Pressable
-      class="size-6 items-center justify-center rounded-[3px] hover:bg-hover disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
+    <Text
+      role="button"
+      class="size-6 text-center text-[16px] leading-6 text-secondary rounded-[3px] hover:bg-hover disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
       disabled={ledger.isMutationsLocked}
       testID={'account-assert-' + props.name}
       accessibilityLabel={label()}
       onPress={() => ledger.openNewBalanceAssertion(props.name)}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      tooltip={hovered() ? <Hint text={label()} /> : undefined}
+      tooltip={
+        <Text class="px-2.5 py-1.5 max-w-[340px] rounded-md bg-ink text-xs text-paper">
+          {label()}
+        </Text>
+      }
     >
-      <Text class="text-[16px] text-secondary" accessibilityElementsHidden>
-        ⚖︎
-      </Text>
-    </Pressable>
+      ⚖︎
+    </Text>
+  );
+}
+
+function Balance(props: { item: CurrencyAmount; strong: boolean }) {
+  return (
+    <Text
+      class="text-sm tabular-nums text-right"
+      classList={{ 'font-semibold': props.strong }}
+      style={{ color: isNegativeWire(props.item.amount) ? colors().negative : colors().ink }}
+    >
+      {formatAmountDisplay(props.item.amount, {
+        minDecimals: defaultDisplayDecimals(props.item.currency),
+      })}
+      <Text class="text-[11px] font-medium text-muted">{'  ' + props.item.currency}</Text>
+    </Text>
   );
 }
 
@@ -357,20 +400,7 @@ function Balances(props: { items: CurrencyAmount[]; strong: boolean }) {
         <Text class="text-muted text-sm">—</Text>
       </If>
       <Each of={props.items} key={(item) => item.currency}>
-        {(item) => (
-          <View class="flex-row items-center gap-1.5">
-            <Text
-              class="text-sm tabular-nums"
-              classList={{ 'font-semibold': props.strong }}
-              style={{ color: isNegativeWire(item().amount) ? colors().negative : colors().ink }}
-            >
-              {formatAmountDisplay(item().amount, {
-                minDecimals: defaultDisplayDecimals(item().currency),
-              })}
-            </Text>
-            <Text class="text-[11px] font-medium text-muted">{item().currency}</Text>
-          </View>
-        )}
+        {(item) => <Balance item={item()} strong={props.strong} />}
       </Each>
     </View>
   );
