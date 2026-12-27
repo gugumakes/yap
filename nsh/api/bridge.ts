@@ -4,13 +4,17 @@ import type { GitBackupStatusDto, SnapshotPublishedEvent, WorkspaceHealthDto } f
 export { Register } from 'yap-native';
 export type {
   RegisterAccountStats,
+  RegisterArchiveIndex,
   RegisterBalanceAssertion,
   RegisterCurrencyAmount,
   RegisterCurrencyStats,
   RegisterDayStats,
   RegisterFilterInput,
   RegisterModule,
+  RegisterMonthBucket,
   RegisterMonthNet,
+  RegisterMonthRangeInput,
+  RegisterMonthWindow,
   RegisterPageRequestInput,
   RegisterPageResponse,
   RegisterPayeeStats,
@@ -22,6 +26,9 @@ export type {
   RegisterTransaction,
   RegisterTxKind,
   RegisterTxStatus,
+  RegisterWindowRequestInput,
+  RegisterWindowResponse,
+  RegisterWindowSelection,
   WorkspaceSwitchOutcome,
 } from 'yap-native';
 

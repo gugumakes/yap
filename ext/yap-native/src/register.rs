@@ -18,16 +18,22 @@
 //! - `nsh-core 0.11.1`'s `Option<T>::ts_type` always appends `| null` even with
 //!   `#[prop(skip_none)]`, and `#[prop(ts = "...")]` skips declaring referenced
 //!   named types in `TsTypes`. Output structs with `skip_none` named fields
-//!   (`RegisterRow`, `RegisterPageResponse`) implement `JsValue` explicitly so
-//!   omitted keys are absent at runtime AND typed as `field?: T` without `| null`.
+//!   (`RegisterRow`, `RegisterPageResponse`, `RegisterWindowResponse`) implement
+//!   `JsValue` explicitly so omitted keys are absent at runtime AND typed as
+//!   `field?: T` without `| null`.
+//! - `nsh-core 0.11.1` intentionally omits `JsValue` for `u8` (so `Vec<u8>` is
+//!   `Uint8Array`). `RegisterMonthBucket.month` adapts `u8` -> `u32` (TS `number`).
 
 use ledger_app::{
     dto::{
         BalanceAssertionResult, CurrencyAmountDto, JS_MAX_SAFE_INTEGER, RawPosting, RawTransaction,
-        RegisterAccountStatsDto, RegisterCurrencyStatsDto, RegisterDayDto, RegisterFilter,
-        RegisterMonthNetDto, RegisterPageRequestDto, RegisterPageResponseDto, RegisterPayeeDto,
-        RegisterRowDto, RegisterRowKindDto, SortDirectionDto, TagFilterScope, TxKindDto,
-        TxStatusDto, validate_safe_int,
+        RegisterAccountStatsDto, RegisterArchiveIndexDto, RegisterCurrencyStatsDto, RegisterDayDto,
+        RegisterFilter, RegisterMonthBucketDto, RegisterMonthNetDto, RegisterMonthRange,
+        RegisterMonthWindow as RegisterMonthWindowDto, RegisterPageRequestDto,
+        RegisterPageResponseDto, RegisterPayeeDto, RegisterRowDto, RegisterRowKindDto,
+        RegisterWindowRequest, RegisterWindowResponse as RegisterWindowResponseDto,
+        RegisterWindowSelection as RegisterWindowSelectionDto, SortDirectionDto, TagFilterScope,
+        TxKindDto, TxStatusDto, validate_safe_int,
     },
     mapper::{format_iso_date, parse_iso_date},
 };
@@ -152,7 +158,6 @@ pub(crate) fn read_defaulted_non_null_field<T: JsValue>(
 }
 
 /// Reads a required non-nullable field (`undefined` -> missing; `null` -> rejected by `T::from_js`).
-#[allow(dead_code)]
 pub(crate) fn read_required_field<T: JsValue>(value: JsIn<'_>, key: &str) -> Result<T, PropError> {
     let owned = value.field(key)?;
     let v = owned.get();
@@ -827,6 +832,391 @@ impl JsValue for RegisterPageResponse {
     }
 }
 
+/// Month slice range requested inside `RegisterWindowRequestInput.expandedMonths`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterMonthRangeInput {
+    pub year_month: String,
+    pub offset: u32,
+    pub limit: u32,
+}
+
+const MONTH_RANGE_KEYS: &[&str] = &["yearMonth", "offset", "limit"];
+
+impl JsValue for RegisterMonthRangeInput {
+    fn ts_type(types: &mut TsTypes) -> String {
+        if nsh_core::element::DECLARATIONS {
+            types.declare("RegisterMonthRangeInput", |_| {
+                "/** Month slice range requested inside `RegisterWindowRequestInput.expandedMonths`. */\n\
+                 export interface RegisterMonthRangeInput {\n\
+                 \x20 yearMonth: string;\n\
+                 \x20 offset?: number;\n\
+                 \x20 limit: number;\n\
+                 }"
+                .to_owned()
+            })
+        } else {
+            String::new()
+        }
+    }
+
+    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
+        if value.kind() != JsKind::Object {
+            return Err(value.expected("an object"));
+        }
+        reject_unknown_keys(value, MONTH_RANGE_KEYS)?;
+        Ok(Self {
+            year_month: read_required_field(value, "yearMonth")?,
+            offset: read_defaulted_non_null_field(value, "offset", || 0)?,
+            limit: read_required_field(value, "limit")?,
+        })
+    }
+
+    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        let owned = JsOwned::new(host, host.new_object()?);
+        let obj = owned.get().raw();
+        host.set_field(obj, "yearMonth", self.year_month.to_js(host)?.into_raw())?;
+        host.set_field(obj, "offset", self.offset.to_js(host)?.into_raw())?;
+        host.set_field(obj, "limit", self.limit.to_js(host)?.into_raw())?;
+        Ok(owned)
+    }
+}
+
+impl From<RegisterMonthRangeInput> for RegisterMonthRange {
+    fn from(range: RegisterMonthRangeInput) -> Self {
+        Self {
+            year_month: range.year_month,
+            offset: range.offset,
+            limit: range.limit,
+        }
+    }
+}
+
+/// Request payload for `Register.readWindow`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterWindowRequestInput {
+    pub filter: RegisterFilterInput,
+    pub sort_direction: RegisterSortDirection,
+    pub offset: u32,
+    pub limit: u32,
+    pub selected_id: Option<SafeU64>,
+    pub expanded_months: Vec<RegisterMonthRangeInput>,
+    pub include_archive_index: bool,
+    pub include_account_stats: bool,
+}
+
+const WINDOW_REQUEST_KEYS: &[&str] = &[
+    "filter",
+    "sortDirection",
+    "offset",
+    "limit",
+    "selectedId",
+    "expandedMonths",
+    "includeArchiveIndex",
+    "includeAccountStats",
+];
+
+impl JsValue for RegisterWindowRequestInput {
+    fn ts_type(types: &mut TsTypes) -> String {
+        if nsh_core::element::DECLARATIONS {
+            types.declare("RegisterWindowRequestInput", |types| {
+                let filter = RegisterFilterInput::ts_type(types);
+                let sort = RegisterSortDirection::ts_type(types);
+                let month_range = RegisterMonthRangeInput::ts_type(types);
+                format!(
+                    "/** Request payload for `Register.readWindow`. */\n\
+                     export interface RegisterWindowRequestInput {{\n\
+                     \x20 filter: {filter};\n\
+                     \x20 sortDirection: {sort};\n\
+                     \x20 offset?: number;\n\
+                     \x20 limit: number;\n\
+                     \x20 selectedId?: number | null;\n\
+                     \x20 expandedMonths?: {month_range}[];\n\
+                     \x20 includeArchiveIndex?: boolean;\n\
+                     \x20 includeAccountStats?: boolean;\n\
+                     }}"
+                )
+            })
+        } else {
+            String::new()
+        }
+    }
+
+    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
+        if value.kind() != JsKind::Object {
+            return Err(value.expected("an object"));
+        }
+        reject_unknown_keys(value, WINDOW_REQUEST_KEYS)?;
+        Ok(Self {
+            filter: read_required_field(value, "filter")?,
+            sort_direction: read_required_field(value, "sortDirection")?,
+            offset: read_defaulted_non_null_field(value, "offset", || 0)?,
+            limit: read_required_field(value, "limit")?,
+            selected_id: read_nullable_field(value, "selectedId")?,
+            expanded_months: read_defaulted_non_null_field(value, "expandedMonths", Vec::new)?,
+            include_archive_index: read_defaulted_non_null_field(
+                value,
+                "includeArchiveIndex",
+                || false,
+            )?,
+            include_account_stats: read_defaulted_non_null_field(
+                value,
+                "includeAccountStats",
+                || false,
+            )?,
+        })
+    }
+
+    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        let owned = JsOwned::new(host, host.new_object()?);
+        let obj = owned.get().raw();
+        host.set_field(obj, "filter", self.filter.to_js(host)?.into_raw())?;
+        host.set_field(
+            obj,
+            "sortDirection",
+            self.sort_direction.to_js(host)?.into_raw(),
+        )?;
+        host.set_field(obj, "offset", self.offset.to_js(host)?.into_raw())?;
+        host.set_field(obj, "limit", self.limit.to_js(host)?.into_raw())?;
+        if let Some(id) = self.selected_id {
+            host.set_field(obj, "selectedId", id.to_js(host)?.into_raw())?;
+        }
+        host.set_field(
+            obj,
+            "expandedMonths",
+            self.expanded_months.to_js(host)?.into_raw(),
+        )?;
+        host.set_field(
+            obj,
+            "includeArchiveIndex",
+            self.include_archive_index.to_js(host)?.into_raw(),
+        )?;
+        host.set_field(
+            obj,
+            "includeAccountStats",
+            self.include_account_stats.to_js(host)?.into_raw(),
+        )?;
+        Ok(owned)
+    }
+}
+
+impl RegisterWindowRequestInput {
+    fn into_dto(self) -> Result<RegisterWindowRequest, String> {
+        let selected_id = self
+            .selected_id
+            .map(|SafeU64(id)| validate_safe_int(id, "selectedId"))
+            .transpose()?;
+        Ok(RegisterWindowRequest {
+            filter: self.filter.into_core()?,
+            sort_direction: self.sort_direction.into(),
+            offset: self.offset,
+            limit: self.limit,
+            selected_id,
+            expanded_months: self.expanded_months.into_iter().map(Into::into).collect(),
+            include_archive_index: self.include_archive_index,
+            include_account_stats: self.include_account_stats,
+        })
+    }
+}
+
+/// Summary bucket for one calendar month inside `RegisterArchiveIndex`.
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct RegisterMonthBucket {
+    pub year: i32,
+    pub month: u32,
+    pub year_month: String,
+    pub tx_count: u32,
+    pub balance_count: u32,
+    pub day_count: u32,
+    pub pending_count: u32,
+    pub failed_assertion_count: u32,
+}
+
+impl From<RegisterMonthBucketDto> for RegisterMonthBucket {
+    fn from(dto: RegisterMonthBucketDto) -> Self {
+        Self {
+            year: dto.year,
+            month: u32::from(dto.month),
+            year_month: dto.year_month,
+            tx_count: dto.tx_count,
+            balance_count: dto.balance_count,
+            day_count: dto.day_count,
+            pending_count: dto.pending_count,
+            failed_assertion_count: dto.failed_assertion_count,
+        }
+    }
+}
+
+/// Snapshot-consistent month archive index returned by `Register.readWindow`.
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct RegisterArchiveIndex {
+    pub snapshot_version: SafeU64,
+    pub total_count: u32,
+    pub years: Vec<i32>,
+    pub months: Vec<RegisterMonthBucket>,
+}
+
+impl TryFrom<RegisterArchiveIndexDto> for RegisterArchiveIndex {
+    type Error = String;
+
+    fn try_from(dto: RegisterArchiveIndexDto) -> Result<Self, Self::Error> {
+        Ok(Self {
+            snapshot_version: SafeU64::new(dto.snapshot_version, "archiveIndex.snapshotVersion")?,
+            total_count: dto.total_count,
+            years: dto.years,
+            months: dto.months.into_iter().map(Into::into).collect(),
+        })
+    }
+}
+
+/// Resolved selected row and its zero-based position in the full filtered order.
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct RegisterWindowSelection {
+    pub index: u32,
+    pub row: RegisterRow,
+}
+
+impl TryFrom<RegisterWindowSelectionDto> for RegisterWindowSelection {
+    type Error = String;
+
+    fn try_from(dto: RegisterWindowSelectionDto) -> Result<Self, Self::Error> {
+        Ok(Self {
+            index: dto.index,
+            row: dto.row.try_into()?,
+        })
+    }
+}
+
+/// One expanded month page returned inside `RegisterWindowResponse.months`.
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct RegisterMonthWindow {
+    pub year_month: String,
+    pub page: RegisterPageResponse,
+}
+
+impl TryFrom<RegisterMonthWindowDto> for RegisterMonthWindow {
+    type Error = String;
+
+    fn try_from(dto: RegisterMonthWindowDto) -> Result<Self, Self::Error> {
+        Ok(Self {
+            year_month: dto.year_month,
+            page: dto.page.try_into()?,
+        })
+    }
+}
+
+/// Single-snapshot response returned by `Register.readWindow`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterWindowResponse {
+    pub snapshot_version: SafeU64,
+    pub total_count: u32,
+    pub offset: u32,
+    pub rows: Vec<RegisterRow>,
+    pub final_balance: Option<Vec<RegisterCurrencyAmount>>,
+    pub selected: Option<RegisterWindowSelection>,
+    pub archive_index: Option<RegisterArchiveIndex>,
+    pub months: Vec<RegisterMonthWindow>,
+    pub account_stats: Option<RegisterAccountStats>,
+}
+
+impl TryFrom<RegisterWindowResponseDto> for RegisterWindowResponse {
+    type Error = String;
+
+    fn try_from(dto: RegisterWindowResponseDto) -> Result<Self, Self::Error> {
+        let snapshot_version = SafeU64::new(dto.snapshot_version, "snapshotVersion")?;
+        let rows = dto
+            .rows
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<Vec<_>, _>>()?;
+        let selected = dto.selected.map(TryInto::try_into).transpose()?;
+        let archive_index = dto.archive_index.map(TryInto::try_into).transpose()?;
+        let months = dto
+            .months
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            snapshot_version,
+            total_count: dto.total_count,
+            offset: dto.offset,
+            rows,
+            final_balance: dto
+                .final_balance
+                .map(|items| items.into_iter().map(Into::into).collect()),
+            selected,
+            archive_index,
+            months,
+            account_stats: dto.account_stats.map(Into::into),
+        })
+    }
+}
+
+impl JsValue for RegisterWindowResponse {
+    fn ts_type(types: &mut TsTypes) -> String {
+        if nsh_core::element::DECLARATIONS {
+            types.declare("RegisterWindowResponse", |types| {
+                let row = RegisterRow::ts_type(types);
+                let amt = RegisterCurrencyAmount::ts_type(types);
+                let sel = RegisterWindowSelection::ts_type(types);
+                let idx = RegisterArchiveIndex::ts_type(types);
+                let month = RegisterMonthWindow::ts_type(types);
+                let stats = RegisterAccountStats::ts_type(types);
+                format!(
+                    "/** Single-snapshot response returned by `Register.readWindow`. */\n\
+                     export interface RegisterWindowResponse {{\n\
+                     \x20 snapshotVersion: number;\n\
+                     \x20 totalCount: number;\n\
+                     \x20 offset: number;\n\
+                     \x20 rows: {row}[];\n\
+                     \x20 finalBalance?: {amt}[];\n\
+                     \x20 selected?: {sel};\n\
+                     \x20 archiveIndex?: {idx};\n\
+                     \x20 months: {month}[];\n\
+                     \x20 accountStats?: {stats};\n\
+                     }}"
+                )
+            })
+        } else {
+            String::new()
+        }
+    }
+
+    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
+        Err(value.expected("RegisterWindowResponse is output-only"))
+    }
+
+    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        let owned = JsOwned::new(host, host.new_object()?);
+        let obj = owned.get().raw();
+        host.set_field(
+            obj,
+            "snapshotVersion",
+            self.snapshot_version.to_js(host)?.into_raw(),
+        )?;
+        host.set_field(obj, "totalCount", self.total_count.to_js(host)?.into_raw())?;
+        host.set_field(obj, "offset", self.offset.to_js(host)?.into_raw())?;
+        host.set_field(obj, "rows", self.rows.to_js(host)?.into_raw())?;
+        if let Some(ref balance) = self.final_balance {
+            host.set_field(obj, "finalBalance", balance.to_js(host)?.into_raw())?;
+        }
+        if let Some(ref selected) = self.selected {
+            host.set_field(obj, "selected", selected.to_js(host)?.into_raw())?;
+        }
+        if let Some(ref archive_index) = self.archive_index {
+            host.set_field(
+                obj,
+                "archiveIndex",
+                archive_index.to_js(host)?.into_raw(),
+            )?;
+        }
+        host.set_field(obj, "months", self.months.to_js(host)?.into_raw())?;
+        if let Some(ref stats) = self.account_stats {
+            host.set_field(obj, "accountStats", stats.to_js(host)?.into_raw())?;
+        }
+        Ok(owned)
+    }
+}
+
 /// Typed in-process register query module exported to TSX.
 #[module]
 pub struct Register;
@@ -842,6 +1232,20 @@ impl Register {
         let dto_request = request.into_dto()?;
         let response = host.query_register(dto_request)?;
         RegisterPageResponse::try_from(response)
+    }
+
+    /// Read a snapshot-consistent register window (flat page, selection, archive index,
+    /// expanded month pages, and account statistics) in one lock acquisition.
+    pub fn read_window(
+        request: RegisterWindowRequestInput,
+        sys: System,
+    ) -> Result<RegisterWindowResponse, String> {
+        let host = crate::ensure_host(sys.data_dir)?;
+        let dto_request = request.into_dto()?;
+        let response = host
+            .read_register_window(dto_request)
+            .map_err(|e| e.to_string())?;
+        RegisterWindowResponse::try_from(response)
     }
 }
 
@@ -1371,6 +1775,297 @@ postings = [
             lkg_page.rows[0].transaction.as_ref().unwrap().memo,
             "Exact huge decimal"
         );
+
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn t06_window_input_validation_enforces_exact_keys_defaults_and_non_null_fields() {
+        // Minimal request defaults offset=0, selectedId=None, expandedMonths=[], flags=false.
+        let minimal: RegisterWindowRequestInput = from_json(&json!({
+            "filter": {},
+            "sortDirection": "desc",
+            "limit": 20,
+        }))
+        .unwrap();
+        assert_eq!(minimal.offset, 0);
+        assert_eq!(minimal.selected_id, None);
+        assert!(minimal.expanded_months.is_empty());
+        assert!(!minimal.include_archive_index);
+        assert!(!minimal.include_account_stats);
+
+        // Month range defaults offset=0 when omitted.
+        let with_month: RegisterWindowRequestInput = from_json(&json!({
+            "filter": {},
+            "sortDirection": "asc",
+            "limit": 0,
+            "selectedId": null,
+            "expandedMonths": [{ "yearMonth": "2026-05", "limit": 10 }],
+            "includeArchiveIndex": true,
+            "includeAccountStats": true,
+        }))
+        .unwrap();
+        assert_eq!(with_month.expanded_months[0].offset, 0);
+        assert_eq!(with_month.expanded_months[0].limit, 10);
+        assert_eq!(with_month.selected_id, None);
+
+        // `null` on non-nullable defaulted fields must be rejected.
+        for bad in [
+            json!({ "filter": {}, "sortDirection": "asc", "offset": null, "limit": 10 }),
+            json!({ "filter": {}, "sortDirection": "asc", "limit": 10, "expandedMonths": null }),
+            json!({ "filter": {}, "sortDirection": "asc", "limit": 10, "includeArchiveIndex": null }),
+            json!({ "filter": {}, "sortDirection": "asc", "limit": 10, "includeAccountStats": null }),
+            json!({
+                "filter": {},
+                "sortDirection": "asc",
+                "limit": 10,
+                "expandedMonths": [{ "yearMonth": "2026-05", "offset": null, "limit": 10 }]
+            }),
+        ] {
+            assert!(
+                from_json::<RegisterWindowRequestInput>(&bad).is_err(),
+                "must reject null on non-nullable field in {bad}"
+            );
+        }
+
+        // Unknown fields on window request and month range must be rejected.
+        let unknown_window = from_json::<RegisterWindowRequestInput>(&json!({
+            "filter": {},
+            "sortDirection": "asc",
+            "limit": 10,
+            "surprise": 1,
+        }))
+        .unwrap_err();
+        assert!(unknown_window.0.contains("unknown field `surprise`"));
+
+        let unknown_month = from_json::<RegisterWindowRequestInput>(&json!({
+            "filter": {},
+            "sortDirection": "asc",
+            "limit": 10,
+            "expandedMonths": [{ "yearMonth": "2026-05", "limit": 10, "extra": true }],
+        }))
+        .unwrap_err();
+        assert!(unknown_month.0.contains("unknown field `extra`"));
+
+        // Safe-integer bound enforced on selectedId.
+        assert!(
+            from_json::<RegisterWindowRequestInput>(&json!({
+                "filter": {},
+                "sortDirection": "asc",
+                "limit": 10,
+                "selectedId": JS_MAX_SAFE_INTEGER + 1,
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn t06_read_window_returns_single_snapshot_flat_selected_archive_months_and_stats() {
+        let _guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let (first, _) = baseline_roots(&tmp);
+        LedgerBridge::open_at(
+            first.display().to_string(),
+            Some("CNY".into()),
+            Some(tmp.path().join("prefs.json").display().to_string()),
+        )
+        .unwrap();
+
+        let req_json = json!({
+            "filter": { "accountPrefix": "Assets:Cash" },
+            "sortDirection": "asc",
+            "offset": 0,
+            "limit": 2,
+            "selectedId": 7,
+            "expandedMonths": [
+                { "yearMonth": "2026-04", "offset": 0, "limit": 10 },
+                { "yearMonth": "2026-05", "offset": 0, "limit": 10 }
+            ],
+            "includeArchiveIndex": true,
+            "includeAccountStats": true,
+        });
+        let parsed: RegisterWindowRequestInput = from_json(&req_json).unwrap();
+        let expected_dto = parsed.clone().into_dto().unwrap();
+        let host = crate::ensure_host(None).unwrap();
+        let direct = host.read_register_window(expected_dto).unwrap();
+
+        let typed = Register::read_window(parsed, System::default()).unwrap();
+
+        // Single-snapshot consistency across flat window, archiveIndex, and every month page.
+        assert_eq!(typed.snapshot_version, SafeU64(direct.snapshot_version));
+        let archive = typed.archive_index.as_ref().expect("archiveIndex requested");
+        assert_eq!(archive.snapshot_version, typed.snapshot_version);
+        assert_eq!(archive.years, vec![2026]);
+        assert_eq!(archive.months.len(), 2);
+        assert_eq!(archive.months[0].year_month, "2026-04");
+        assert_eq!(archive.months[0].month, 4);
+        assert_eq!(archive.months[1].year_month, "2026-05");
+        assert_eq!(archive.months[1].month, 5);
+
+        assert_eq!(typed.months.len(), 2);
+        for m in &typed.months {
+            assert_eq!(m.page.snapshot_version, typed.snapshot_version);
+        }
+
+        // Selected row #7 is outside the first 2 rows, resolved with its exact index in full order.
+        let selected = typed.selected.as_ref().expect("selectedId 7 must resolve");
+        assert_eq!(selected.row.transaction.as_ref().unwrap().id, SafeU64(7));
+        assert!(selected.index >= 2);
+
+        // Final balance & accountStats populated consistently.
+        assert!(typed.final_balance.is_some());
+        assert!(typed.account_stats.is_some());
+
+        // Wire parity with serde_json output of `WorkspaceHost::read_register_window`.
+        assert_eq!(
+            to_json(&typed).unwrap(),
+            serde_json::to_value(&direct).unwrap()
+        );
+
+        // `limit: 0` omits flat rows while still delivering totalCount, archiveIndex, months, and stats.
+        let zero_flat = Register::read_window(
+            from_json(&json!({
+                "filter": { "accountPrefix": "Assets:Cash" },
+                "sortDirection": "desc",
+                "limit": 0,
+                "expandedMonths": [{ "yearMonth": "2026-05", "limit": 10 }],
+                "includeArchiveIndex": true,
+                "includeAccountStats": true,
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        assert!(zero_flat.rows.is_empty());
+        assert_eq!(zero_flat.total_count, direct.total_count);
+        assert!(zero_flat.archive_index.is_some());
+        assert_eq!(zero_flat.months.len(), 1);
+        assert!(zero_flat.account_stats.is_some());
+
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn t06_read_window_rejects_invalid_or_unbounded_requests_and_supports_lkg() {
+        let _guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let (first, _) = baseline_roots(&tmp);
+        LedgerBridge::open_at(
+            first.display().to_string(),
+            Some("CNY".into()),
+            Some(tmp.path().join("prefs.json").display().to_string()),
+        )
+        .unwrap();
+
+        let cases = [
+            (
+                "limit exceeds 600",
+                json!({ "filter": {}, "sortDirection": "desc", "limit": 601 }),
+                "combined limit exceeds 600 rows",
+            ),
+            (
+                "combined flat + month limit exceeds 600",
+                json!({
+                    "filter": {},
+                    "sortDirection": "desc",
+                    "limit": 400,
+                    "expandedMonths": [{ "yearMonth": "2026-05", "limit": 201 }]
+                }),
+                "combined limit exceeds 600 rows",
+            ),
+            (
+                "more than 3 expanded months",
+                json!({
+                    "filter": {},
+                    "sortDirection": "desc",
+                    "limit": 0,
+                    "expandedMonths": [
+                        { "yearMonth": "2026-01", "limit": 10 },
+                        { "yearMonth": "2026-02", "limit": 10 },
+                        { "yearMonth": "2026-03", "limit": 10 },
+                        { "yearMonth": "2026-04", "limit": 10 }
+                    ]
+                }),
+                "at most 3 expanded months",
+            ),
+            (
+                "duplicate expanded month",
+                json!({
+                    "filter": {},
+                    "sortDirection": "desc",
+                    "limit": 0,
+                    "expandedMonths": [
+                        { "yearMonth": "2026-05", "limit": 10 },
+                        { "yearMonth": "2026-05", "limit": 10 }
+                    ]
+                }),
+                "months must be distinct with positive limits",
+            ),
+            (
+                "zero month limit",
+                json!({
+                    "filter": {},
+                    "sortDirection": "desc",
+                    "limit": 0,
+                    "expandedMonths": [{ "yearMonth": "2026-05", "limit": 0 }]
+                }),
+                "months must be distinct with positive limits",
+            ),
+            (
+                "malformed yearMonth",
+                json!({
+                    "filter": {},
+                    "sortDirection": "desc",
+                    "limit": 0,
+                    "expandedMonths": [{ "yearMonth": "2026-5", "limit": 10 }]
+                }),
+                "expected YYYY-MM",
+            ),
+            (
+                "selectedId zero",
+                json!({
+                    "filter": {},
+                    "sortDirection": "desc",
+                    "limit": 10,
+                    "selectedId": 0
+                }),
+                "selectedId must be positive",
+            ),
+        ];
+
+        for (label, body, expected_msg) in cases {
+            let req: RegisterWindowRequestInput = from_json(&body).unwrap();
+            let err = Register::read_window(req, System::default())
+                .expect_err(&format!("read_window must reject {label}"));
+            assert!(
+                err.contains("invalid register window:") && err.contains(expected_msg),
+                "unexpected error for {label}: {err}"
+            );
+        }
+
+        // LKG fallback remains readable via `Register.readWindow` when workspace.toml is broken.
+        fs::write(first.join("workspace.toml"), b"[").unwrap();
+        let lkg_summary: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync("reload_workspace".into(), "{}".into(), System::default())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(lkg_summary["health"]["isValid"], false);
+        assert_eq!(lkg_summary["health"]["usingLkg"], true);
+
+        let lkg_window = Register::read_window(
+            from_json(&json!({
+                "filter": {},
+                "sortDirection": "asc",
+                "limit": 10,
+                "includeArchiveIndex": true,
+            }))
+            .unwrap(),
+            System::default(),
+        )
+        .unwrap();
+        assert_eq!(lkg_window.total_count, 5);
+        assert!(lkg_window.archive_index.is_some());
 
         LedgerBridge::reset();
     }
