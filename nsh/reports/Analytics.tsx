@@ -281,24 +281,25 @@ export function formatSankeyNodeLabel(
       : item.column === 'hub' && isCompact
         ? t('Total')
         : item.label;
-  if (isCompact) {
-    return raw.length > 11 ? raw.slice(0, 9) + '…' : raw;
-  }
+  const fontSize = isCompact ? 10.5 : 11.5;
+  const maxPx = isCompact ? 78 : 136;
   const amount = formatValuedCompact(item.total);
   const suffix = ' · ' + amount;
-  const maxPx = 136;
   const full = raw + suffix;
-  if (approxTextWidth(full) <= maxPx) return full;
-  const avail = Math.max(24, maxPx - approxTextWidth(suffix) - 8);
+  if (approxTextWidth(full, fontSize) <= maxPx) return full;
+  const avail = maxPx - approxTextWidth(suffix, fontSize) - fontSize * 0.7;
+  if (avail <= 0) {
+    return (raw.length > 0 ? raw[0] + '…' : '') + suffix;
+  }
   let out = '';
   let used = 0;
   for (const ch of raw) {
-    const cw = ch.charCodeAt(0) > 0x2e80 ? 11.5 : 11.5 * 0.62;
+    const cw = ch.charCodeAt(0) > 0x2e80 ? fontSize : fontSize * 0.62;
     if (used + cw > avail) break;
     out += ch;
     used += cw;
   }
-  return (out.length > 0 ? out.trimEnd() + '…' : '…') + suffix;
+  return (out.length > 0 ? out.trimEnd() + '…' : (raw[0] ?? '') + '…') + suffix;
 }
 
 function sankeyNodeColor(item: SankeyNodeDto): string {
@@ -502,7 +503,7 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
   });
   const node = () => nodes()[hovered() ?? -1];
   const width = signal(0);
-  const margin = () => (compact() ? 72 : 146);
+  const margin = () => (compact() ? 88 : 146);
   const nodeWidth = () => (compact() ? 8 : 13);
   const height = () =>
     Math.max(204, Math.min(540, nodes().filter((n) => n.column === 'expense').length * 29));
@@ -593,10 +594,10 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
                     nodeLabel={snap.nodeLabel}
                     nodeLabelClass={
                       compact()
-                        ? 'px-1 text-[11px] text-ink tabular-nums'
+                        ? 'px-1 text-[10.5px] text-ink tabular-nums'
                         : 'px-1.5 text-[11.5px] text-ink tabular-nums'
                     }
-                    nodeLabelStyle={{ maxWidth: compact() ? 72 : 140 }}
+                    nodeLabelStyle={{ maxWidth: compact() ? 86 : 140 }}
                   />
                 </Plot>
               );
