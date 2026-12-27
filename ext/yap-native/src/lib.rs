@@ -20,7 +20,10 @@ use std::{
 use ledger_app::{AppEvent, EventSink, RestoreWarning, WorkspaceHost};
 use nsh_core::{
     element::Local,
-    prelude::{CallCx, Callback, Later, Registry, Spawned, System, module, native_module, spawn},
+    prelude::{
+        CallCx, Callback, Later, Registry, Spawned, System, after_answer, module, native_module,
+        spawn,
+    },
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -277,12 +280,16 @@ impl VmSubscribers {
                         {
                             continue;
                         }
-                        // Await each listener turn sequentially (`Callback::call_async`
-                        // is the engine-thread async dispatch; `Callback::call` panics
-                        // outside a synchronous JS call) so if L1 switches or resets
-                        // the workspace (or unsubscribes L2), L2 never receives A's
-                        // stale event after B is active.
-                        let _ = cb.call_async(event.json.clone()).await;
+                        // Post the callback without awaiting any Promise it may return
+                        // (`Callback::post` sets `settles = false`, unlike `call_async`),
+                        // then wait one engine turn (`after_answer`) so the listener's
+                        // synchronous body finishes before we re-check generation and
+                        // subscription liveness for the next listener.
+                        // This prevents a hanging Promise returned by L1 from wedging
+                        // the pump (B2-R) while still blocking L2 if L1 synchronously
+                        // switched/reset the workspace (B2a).
+                        cb.post(event.json.clone());
+                        wait_for_js_turn().await;
                     }
                 }
             });
@@ -299,6 +306,17 @@ impl VmSubscribers {
             task.cancel();
         }
     }
+}
+
+/// Yields until the engine finishes handing posted callbacks to JS and
+/// applying their synchronous replies, without awaiting any JS Promises
+/// returned by those callbacks.
+async fn wait_for_js_turn() {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    after_answer(move || {
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
 }
 
 impl Local for VmSubscribers {
@@ -655,11 +673,27 @@ fn start_call_async(
 ) -> Result<Pin<Box<dyn Future<Output = Result<String, String>> + 'static>>, String> {
     let host = ensure_host(sys_data_dir)?;
     if command == "switch_workspace" {
-        let target = parse_switch_path(&args_json)?;
-        let fut = start_switch_workspace_on_host(host, target);
+        // Delegate directly to `ledger_app::dispatch_async` so argument decoding
+        // uses the exact same `#[derive(Deserialize)] #[serde(deny_unknown_fields)]`
+        // `SwitchArgs` struct as `dispatch_sync` (rejecting duplicate JSON keys,
+        // non-string `locale`, and unknown fields with zero filesystem side effects).
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let host_for_task = Arc::clone(&host);
+        TOKIO_RT.spawn(async move {
+            let result = ledger_app::dispatch_async(
+                Arc::clone(&host_for_task),
+                "switch_workspace",
+                &args_json,
+            )
+            .await;
+            if matches!(result.as_deref(), Ok("true")) {
+                record_workspace_switch(&host_for_task);
+            }
+            let _ = tx.send(result);
+        });
         return Ok(Box::pin(async move {
-            let switched = fut.await?;
-            serde_json::to_string(&switched).map_err(|e| e.to_string())
+            rx.await
+                .map_err(|_| "switch workspace worker terminated unexpectedly".to_owned())?
         }));
     }
 
@@ -683,50 +717,6 @@ fn start_call_async(
         rx.await
             .map_err(|_| "async command worker terminated unexpectedly".to_owned())?
     }))
-}
-
-/// Strictly validates `switch_workspace` JSON arguments matching `ledger-app`'s
-/// `#[serde(deny_unknown_fields)] struct SwitchArgs { path: PathBuf, locale: Option<String> }`.
-fn parse_switch_path(args_json: &str) -> Result<PathBuf, String> {
-    let trimmed = args_json.trim();
-    let trimmed = if trimmed.is_empty() { "{}" } else { trimmed };
-    if !trimmed.starts_with('{') {
-        return Err("switch_workspace: expected a JSON argument object".to_owned());
-    }
-    let value: serde_json::Value =
-        serde_json::from_str(trimmed).map_err(|e| format!("switch_workspace: {e}"))?;
-    let obj = value
-        .as_object()
-        .ok_or_else(|| "switch_workspace: expected a JSON argument object".to_owned())?;
-    for (key, val) in obj {
-        match key.as_str() {
-            "path" => {
-                if !val.is_string() {
-                    return Err(
-                        "switch_workspace: invalid type for `path`, expected a string".to_owned(),
-                    );
-                }
-            }
-            "locale" => {
-                if !val.is_null() && !val.is_string() {
-                    return Err(
-                        "switch_workspace: invalid type for `locale`, expected a string or null"
-                            .to_owned(),
-                    );
-                }
-            }
-            other => {
-                return Err(format!(
-                    "switch_workspace: unknown field `{other}`, expected `path` or `locale`"
-                ));
-            }
-        }
-    }
-    let path = obj
-        .get("path")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "switch_workspace: missing field `path`".to_owned())?;
-    Ok(PathBuf::from(path))
 }
 
 fn format_restore_warning(warning: RestoreWarning) -> String {
@@ -1506,28 +1496,67 @@ mod tests {
             spaced.canonicalize().unwrap()
         );
 
-        // Async `switch_workspace` must reject non-string `locale: 42` just like `dispatch_sync`.
-        let bad_args = serde_json::json!({
-            "path": second.display().to_string(),
-            "locale": 42,
-        })
-        .to_string();
-        assert!(
-            LedgerBridge::call_sync(
-                "switch_workspace".to_owned(),
-                bad_args.clone(),
-                System::default()
-            )
-            .is_err()
-        );
-        let async_err = start_call_async("switch_workspace".to_owned(), bad_args, None)
-            .err()
-            .expect("callAsync switch_workspace must reject numeric locale");
-        assert!(
-            async_err.contains("locale"),
-            "unexpected async switch_workspace error: {async_err}"
-        );
-        assert!(!second.join("workspace.toml").exists());
+        // Async `switch_workspace` must reject non-string `locale: 42` AND
+        // duplicate JSON fields (`{"path":"A","path":"B"}`,
+        // `{"path":"B","locale":42,"locale":null}`) just like `dispatch_sync`,
+        // with zero filesystem side effects in `second`.
+        let bad_cases = [
+            (
+                "numeric locale",
+                serde_json::json!({
+                    "path": second.display().to_string(),
+                    "locale": 42,
+                })
+                .to_string(),
+            ),
+            (
+                "duplicate path",
+                format!(
+                    r#"{{"path":{},"path":{}}}"#,
+                    serde_json::to_string(&spaced.display().to_string()).unwrap(),
+                    serde_json::to_string(&second.display().to_string()).unwrap(),
+                ),
+            ),
+            (
+                "duplicate locale with bad first value",
+                format!(
+                    r#"{{"path":{},"locale":42,"locale":null}}"#,
+                    serde_json::to_string(&second.display().to_string()).unwrap(),
+                ),
+            ),
+            (
+                "unknown extra field",
+                serde_json::json!({
+                    "path": second.display().to_string(),
+                    "extra": null,
+                })
+                .to_string(),
+            ),
+        ];
+
+        for (label, bad_args) in bad_cases {
+            assert!(
+                LedgerBridge::call_sync(
+                    "switch_workspace".to_owned(),
+                    bad_args.clone(),
+                    System::default()
+                )
+                .is_err(),
+                "callSync switch_workspace must reject {label}"
+            );
+            let async_fut =
+                start_call_async("switch_workspace".to_owned(), bad_args, None).unwrap();
+            let async_err = futures_block_on(async_fut)
+                .expect_err(&format!("callAsync switch_workspace must reject {label}"));
+            assert!(
+                async_err.starts_with("switch_workspace:"),
+                "unexpected async switch_workspace error for {label}: {async_err}"
+            );
+            assert!(
+                fs::read_dir(&second).unwrap().next().is_none(),
+                "rejected {label} must leave target folder completely untouched"
+            );
+        }
 
         // Valid `locale: "zh-CN"` with trailing-space path succeeds on async switch_workspace.
         let ok_args = serde_json::json!({
