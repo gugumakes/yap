@@ -4,6 +4,7 @@
 //! dispatch, workspace switching, and cross-thread workspace events to QuickJS
 //! via `import { LedgerBridge } from 'yap-native'`.
 
+mod async_ops;
 mod budgets;
 mod reads;
 mod register;
@@ -59,6 +60,8 @@ fn native(registry: &mut Registry) {
     registry.module::<workspace::Workspace>();
     registry.module::<transactions::Transactions>();
     registry.module::<transactions::History>();
+    registry.module::<async_ops::FX>();
+    registry.module::<async_ops::GitBackup>();
 }
 
 /// Dedicated multi-threaded Tokio runtime for async ledger commands (FX HTTP
