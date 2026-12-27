@@ -476,3 +476,50 @@ workspaceTest(
   },
   'baseline',
 );
+
+workspaceTest(
+  'native account register keeps original legs and chronological full-period totals',
+  async () => {
+    const food = await api.queryRegister({
+      ...page,
+      filter: { ...page.filter, accountPrefix: 'Expenses:Food', payee: 'A' },
+    });
+    const ten = [{ currency: 'CNY', amount: '10' }];
+    expect(food.rows[0]?.transaction?.postings).toHaveLength(3);
+    expect(food.rows[0]).toMatchObject({
+      matchedPostingIndices: [0],
+      matchedNet: ten,
+      runningBalance: ten,
+    });
+    expect(food.finalBalance).toEqual(ten);
+    expect(food).toMatchObject({
+      accountStats: {
+        txCount: 1,
+        postingCount: 1,
+        currencies: [{ currency: 'CNY', net: '10', months: [{ month: '2026-05', net: '10' }] }],
+      },
+    });
+
+    const date = '2026-05-14';
+    for (const sortDirection of ['asc', 'desc'] as const) {
+      const cash = await api.queryRegister({
+        ...page,
+        filter: { ...page.filter, accountPrefix: 'Assets:Cash', dateFrom: date, dateTo: date },
+        sortDirection,
+        limit: 1,
+      });
+      expect(cash.rows).toHaveLength(1);
+      expect(cash.rows[0]?.transaction).toMatchObject(
+        sortDirection === 'asc' ? { id: 2, seq: 10 } : { id: 1, seq: 20 },
+      );
+      expect(cash).toMatchObject({
+        totalCount: 2,
+        accountStats: {
+          txCount: 2,
+          currencies: [{ currency: 'CNY', net: '30', eod: [{ date, balance: '30' }] }],
+        },
+      });
+    }
+  },
+  'baseline',
+);

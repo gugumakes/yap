@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{Datelike, NaiveDate};
+use ledger_core::ledger::{PostingSliceMatcher, RegisterAccountBalances};
 use ledger_core::{
     balance_to_display_sign, compute_net_worth, evaluate_budgets,
     evaluate_project_close_sweep_snapshot, is_reserved_trading_account_name,
     is_valid_currency_code, month_end_date, reconcile_difference_valuation, to_display_sign,
     AccountBalance, AccountBalances, AccountId, AccountType, BalanceMap, EntityId,
-    EnvelopeEvaluation, ExactDecimal, FilteredPostingSummary, FxValuation, Ledger,
+    EnvelopeEvaluation, ExactDecimal, FilteredPostingSummary, FxValuation, KindOrder, Ledger,
     RawBudgetEnvelope, Transaction, TransactionStatus, ValuationConfig, ValuationStatus,
     ValuedAmount, YearMonth,
 };
@@ -24,10 +25,11 @@ use crate::dto::{
     FxHistoryPointDto, FxQuoteDisplayDto, HierarchyBreakdownDto, HierarchyBreakdownNodeDto,
     IsoDate, NetWorthAnalyticsDto, NetWorthGroupByDto, NetWorthSeriesPointDto, OverviewDto,
     ProjectBudgetCurrencySummaryDto, ProjectBudgetSummaryDto, ProjectDayPointDto,
-    ProjectDetailSeriesDto, RegisterArchiveIndexDto, RegisterArchiveIndexRequestDto,
-    RegisterFilter, RegisterFilterOptionsDto, RegisterMonthBucketDto, RegisterPageRequestDto,
-    RegisterPageResponseDto, RegisterRowDto, RegisterRowKindDto, SankeyColumnDto, SankeyLinkDto,
-    SankeyNodeDto, SeriesKeyDto, SeriesSliceDto, SortDirectionDto, TagFilterScope,
+    ProjectDetailSeriesDto, RegisterAccountStatsDto, RegisterArchiveIndexDto,
+    RegisterArchiveIndexRequestDto, RegisterCurrencyStatsDto, RegisterDayDto, RegisterFilter,
+    RegisterFilterOptionsDto, RegisterMonthBucketDto, RegisterMonthNetDto, RegisterPageRequestDto,
+    RegisterPageResponseDto, RegisterPayeeDto, RegisterRowDto, RegisterRowKindDto, SankeyColumnDto,
+    SankeyLinkDto, SankeyNodeDto, SeriesKeyDto, SeriesSliceDto, SortDirectionDto, TagFilterScope,
     UnbudgetedOutflowItemDto, UpcomingCommitmentMonthDto, UpcomingExpenseItemDto,
     UpcomingExpenseKindDto, ValuationStatusDto, ValuedTotalDto, WireDecimal,
 };
@@ -809,6 +811,95 @@ pub(crate) fn build_overview_with_aggregation(
     })
 }
 
+/// Average over all active months. Extend the quotient while representable,
+/// rounding only the derived display value (ties to even), never the totals.
+fn monthly_average(net: ExactDecimal, months: usize) -> Result<WireDecimal, String> {
+    if months == 0 {
+        return Ok(ExactDecimal::ZERO.to_wire());
+    }
+    let divisor = months as i128;
+    let mut scale = net.scale();
+    let mut quotient = net.mantissa() / divisor;
+    let mut remainder = net.mantissa() % divisor;
+    while remainder != 0 && scale < ledger_core::MAX_SCALE {
+        let shifted = remainder * 10;
+        let Some(next) = quotient
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(shifted / divisor))
+        else {
+            break;
+        };
+        quotient = next;
+        remainder = shifted % divisor;
+        scale += 1;
+    }
+    let twice = remainder.abs() * 2;
+    if twice > divisor || (twice == divisor && quotient % 2 != 0) {
+        quotient = quotient
+            .checked_add(remainder.signum())
+            .ok_or("monthly average overflow")?;
+    }
+    ExactDecimal::new(quotient, scale)
+        .map(|v| v.normalize().to_wire())
+        .map_err(|e| e.to_string())
+}
+
+fn register_stats(balances: RegisterAccountBalances) -> Result<RegisterAccountStatsDto, String> {
+    let mut currencies = Vec::with_capacity(balances.currencies.len());
+    for (currency, stats) in balances.currencies {
+        let monthly_average = monthly_average(stats.net, stats.months.len())?;
+        let months = stats
+            .months
+            .into_iter()
+            .map(|(key, net)| RegisterMonthNetDto {
+                month: format!("{:04}-{:02}", key.year, key.month),
+                net: net.to_wire(),
+            })
+            .collect();
+        let eod = stats
+            .eod
+            .into_iter()
+            .map(|(date, day)| RegisterDayDto {
+                date: format_iso_date(date),
+                balance: day.balance.to_wire(),
+                assertion_passed: day.assertion_passed,
+                assertion_only: day.assertion_only,
+            })
+            .collect();
+        // All payees in the ranking have positive natural amounts. The raw
+        // amounts for credit-normal accounts sort in the opposite direction.
+        let mut payees: Vec<_> = stats.payees.into_iter().collect();
+        payees
+            .sort_by(|(_, (a, _)), (_, (b, _))| if a.is_negative() { a.cmp(b) } else { b.cmp(a) });
+        let top_payees = payees
+            .into_iter()
+            .take(3)
+            .map(|(payee, (amount, count))| RegisterPayeeDto {
+                payee,
+                amount: amount.to_wire(),
+                count,
+            })
+            .collect();
+        currencies.push(RegisterCurrencyStatsDto {
+            currency,
+            posting_count: stats.posting_count,
+            net: stats.net.to_wire(),
+            inflow: stats.inflow.to_wire(),
+            outflow: stats.outflow.to_wire(),
+            refund: stats.refund.to_wire(),
+            months,
+            monthly_average,
+            eod,
+            top_payees,
+        });
+    }
+    Ok(RegisterAccountStatsDto {
+        tx_count: balances.tx_count,
+        posting_count: balances.posting_count,
+        currencies,
+    })
+}
+
 pub fn query_register_page(
     ledger: &Ledger,
     snapshot_version: u64,
@@ -832,33 +923,20 @@ pub fn query_register_page(
         }
     }
 
-    // Collect lightweight row references first (zero DTO string allocations until after pagination!).
-    // Sort key: (date, kind_order, seq.unwrap_or(0), id) matching canonical TOML order.
-    let mut rows: Vec<(NaiveDate, u8, i64, u64, RowRef)> =
-        Vec::with_capacity(tx_indices.len() + assertions.len());
-    for tx_idx in tx_indices {
-        if let Some(tx) = ledger.transaction(tx_idx) {
-            rows.push((
-                tx.date,
-                1, // Transaction KindOrder
-                tx.seq.unwrap_or(0),
-                tx.id.raw(),
-                RowRef::Tx(tx),
-            ));
-        }
-    }
-
-    for result in assertions {
-        rows.push((
-            result.date,
-            2, // End-of-day assertions follow same-day transactions in ascending order.
-            0,
-            result.id.raw(),
-            RowRef::Balance(result),
-        ));
-    }
-
-    rows.sort_unstable_by_key(|&(d, k, seq, id, _)| (d, k, seq, id));
+    // Compute the chronological sequence once. Page direction never changes
+    // which transaction closes a day, and assertions follow that transaction.
+    let mut rows = Vec::with_capacity(tx_indices.len() + assertions.len());
+    rows.extend(
+        tx_indices
+            .into_iter()
+            .filter_map(|id| ledger.transaction(id))
+            .map(RowRef::Tx),
+    );
+    rows.extend(assertions.iter().copied().map(RowRef::Balance));
+    rows.sort_unstable_by_key(|row| match row {
+        RowRef::Tx(tx) => (tx.date, KindOrder::Transaction, tx.seq.unwrap_or(0), tx.id),
+        RowRef::Balance(b) => (b.date, KindOrder::BalanceAssertion, 0, b.id),
+    });
     let total_count = rows.len() as u32;
     let offset = (req.offset as usize).min(rows.len());
     let limit = (req.limit as usize).min(rows.len() - offset);
@@ -871,30 +949,46 @@ pub fn query_register_page(
     let mut balances = ledger
         .register_account_balances(
             &req.filter,
-            rows.iter().filter_map(|row| row.4.transaction()),
+            rows.iter().filter_map(|row| row.transaction()),
             page.iter()
-                .filter_map(|row| row.4.transaction().map(|tx| tx.id)),
+                .filter_map(|row| row.transaction().map(|tx| tx.id)),
         )
         .map_err(|e| format!("failed to compute register balance: {e}"))?;
-    let mut page_rows: Vec<_> = page
-        .iter()
-        .map(|&(_, _, _, _, row_ref)| match row_ref {
-            RowRef::Tx(tx) => RegisterRowDto {
-                kind: RegisterRowKindDto::Transaction,
-                transaction: Some(ledger.transaction_to_raw(tx)),
-                balance_assertion: None,
-                running_balance: balances
-                    .as_mut()
-                    .and_then(|b| b.by_transaction.remove(&tx.id)),
-            },
+    if let Some(activity) = &mut balances {
+        for assertion in assertions {
+            activity.record_assertion(assertion);
+        }
+    }
+    let matcher = PostingSliceMatcher::new(ledger, Some(&req.filter));
+    let mut page_rows = Vec::with_capacity(page.len());
+    for &row_ref in page {
+        page_rows.push(match row_ref {
+            RowRef::Tx(tx) => {
+                let matched = match &mut balances {
+                    Some(b) => b.matches.remove(&tx.id).ok_or("missing register match")?,
+                    None => matcher.row_match(tx).map_err(|e| e.to_string())?,
+                };
+                RegisterRowDto {
+                    kind: RegisterRowKindDto::Transaction,
+                    transaction: Some(ledger.transaction_to_raw(tx)),
+                    balance_assertion: None,
+                    running_balance: balances
+                        .as_mut()
+                        .and_then(|b| b.by_transaction.remove(&tx.id)),
+                    matched_posting_indices: matched.indices,
+                    matched_net: matched.net,
+                }
+            }
             RowRef::Balance(res) => RegisterRowDto {
                 kind: RegisterRowKindDto::Balance,
                 transaction: None,
                 balance_assertion: Some(res.clone()),
                 running_balance: None,
+                matched_posting_indices: Vec::new(),
+                matched_net: Vec::new(),
             },
-        })
-        .collect();
+        });
+    }
 
     if req.sort_direction == SortDirectionDto::Desc {
         page_rows.reverse();
@@ -905,7 +999,10 @@ pub fn query_register_page(
         total_count,
         offset: req.offset,
         rows: page_rows,
-        final_balance: balances.map(|b| b.final_balance),
+        final_balance: balances
+            .as_mut()
+            .map(|b| std::mem::take(&mut b.final_balance)),
+        account_stats: balances.map(register_stats).transpose()?,
     })
 }
 
@@ -1437,130 +1534,6 @@ where
         })?;
     }
     Ok(())
-}
-
-struct PostingSliceMatcher<'a> {
-    ledger: &'a Ledger,
-    has_slice: bool,
-    impossible: bool,
-    account_node: Option<&'a ledger_core::AccountTreeNode>,
-    payee_id: Option<ledger_core::PayeeId>,
-    tag_id: Option<ledger_core::TagId>,
-    tag_scope: TagFilterScope,
-    link_id: Option<ledger_core::LinkId>,
-}
-
-impl<'a> PostingSliceMatcher<'a> {
-    fn new(ledger: &'a Ledger, filter: Option<&RegisterFilter>) -> Self {
-        let Some(filter) = filter.filter(|f| f.has_slice_predicates()) else {
-            return Self {
-                ledger,
-                has_slice: false,
-                impossible: false,
-                account_node: None,
-                payee_id: None,
-                tag_id: None,
-                tag_scope: TagFilterScope::Effective,
-                link_id: None,
-            };
-        };
-
-        let mut impossible = false;
-        let account_node = match filter.account_prefix.as_deref() {
-            Some(prefix) => match ledger.account_tree().node_by_name(prefix) {
-                Some(node) => Some(node),
-                None => {
-                    impossible = true;
-                    None
-                }
-            },
-            None => None,
-        };
-        let payee_id = match filter.payee.as_deref() {
-            Some(name) => match ledger.symbols.get_payee(name) {
-                Some(id) => Some(id),
-                None => {
-                    impossible = true;
-                    None
-                }
-            },
-            None => None,
-        };
-        let tag_id = match filter.tag.as_deref() {
-            Some(name) => match ledger.symbols.get_tag(name) {
-                Some(id) => Some(id),
-                None => {
-                    impossible = true;
-                    None
-                }
-            },
-            None => None,
-        };
-        let link_id = match filter
-            .link
-            .as_deref()
-            .map(|s| s.trim().trim_start_matches('^'))
-            .filter(|s| !s.is_empty())
-        {
-            Some(name) => match ledger.symbols.get_link(name) {
-                Some(id) => Some(id),
-                None => {
-                    impossible = true;
-                    None
-                }
-            },
-            None => None,
-        };
-
-        Self {
-            ledger,
-            has_slice: true,
-            impossible,
-            account_node,
-            payee_id,
-            tag_id,
-            tag_scope: filter.tag_scope,
-            link_id,
-        }
-    }
-
-    #[inline]
-    fn matches(&self, tx: &Transaction, posting: &ledger_core::Posting) -> bool {
-        if !self.has_slice {
-            return true;
-        }
-        if self.impossible {
-            return false;
-        }
-        if let Some(parent) = self.account_node {
-            if self
-                .ledger
-                .account_tree()
-                .node_by_account_id(posting.account_id)
-                .is_none_or(|node| !parent.contains(node))
-            {
-                return false;
-            }
-        }
-        if self.payee_id.is_some_and(|id| posting.payee_id != Some(id)) {
-            return false;
-        }
-        let required_tag = self.tag_id.filter(|id| match self.tag_scope {
-            TagFilterScope::Transaction => false,
-            TagFilterScope::Effective => !tx.tag_ids.contains(id),
-            TagFilterScope::Posting => true,
-        });
-        if required_tag.is_some_and(|id| !posting.tag_ids.contains(&id)) {
-            return false;
-        }
-        if self
-            .link_id
-            .is_some_and(|id| !posting.link_ids.contains(&id))
-        {
-            return false;
-        }
-        true
-    }
 }
 
 #[derive(Clone)]

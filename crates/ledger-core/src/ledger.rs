@@ -37,6 +37,10 @@ mod batch;
 mod preview;
 #[cfg(test)]
 mod query_tests;
+mod register;
+pub use register::{
+    PostingSliceMatcher, RegisterAccountBalances, RegisterCurrency, RegisterDay, RegisterMatch,
+};
 pub(crate) use activity::ActivityIndex;
 pub use activity::ActivityQuery;
 pub(crate) use preview::BudgetView;
@@ -300,13 +304,6 @@ impl Diagnostic {
         self.date = Some(date);
         self
     }
-}
-
-/// Native account-subtree balances in register order. Only requested transactions carry row totals.
-#[derive(Default)]
-pub struct RegisterAccountBalances {
-    pub by_transaction: HashMap<EntityId, Vec<CurrencyAmount>>,
-    pub final_balance: Vec<CurrencyAmount>,
 }
 
 /// Evaluation result of a single End-of-Day `BalanceAssertion`.
@@ -1757,36 +1754,7 @@ impl Ledger {
             return Ok(summary);
         }
 
-        let account_filter = filter
-            .account_prefix
-            .as_deref()
-            .and_then(|prefix| self.account_tree.node_by_name(prefix));
-        let payee_id = match filter.payee.as_deref() {
-            Some(name) => match self.symbols.get_payee(name) {
-                Some(id) => Some(id),
-                None => return Ok(summary),
-            },
-            None => None,
-        };
-        let tag_id = match filter.tag.as_deref() {
-            Some(name) => match self.symbols.get_tag(name) {
-                Some(id) => Some(id),
-                None => return Ok(summary),
-            },
-            None => None,
-        };
-        let link_id = match filter
-            .link
-            .as_deref()
-            .map(|s| s.trim().trim_start_matches('^'))
-        {
-            Some(name) if !name.is_empty() => match self.symbols.get_link(name) {
-                Some(id) => Some(id),
-                None => return Ok(summary),
-            },
-            _ => None,
-        };
-
+        let matcher = PostingSliceMatcher::new(self, Some(filter));
         summary.matched = tx_indices.len() as u32;
         let mut month_selection = months
             .iter()
@@ -1807,20 +1775,8 @@ impl Ledger {
                 .peek_mut()
                 .filter(|(month, _)| *month == tx_month && tx.date <= chart_through)
                 .map(|(_, result)| &mut **result);
-            let required_tag = tag_id.filter(|id| match filter.tag_scope {
-                TagFilterScope::Transaction => false,
-                TagFilterScope::Effective => !tx.tag_ids.contains(id),
-                TagFilterScope::Posting => true,
-            });
             for posting in &tx.postings {
-                if account_filter.is_some_and(|parent| {
-                    self.account_tree
-                        .node_by_account_id(posting.account_id)
-                        .is_none_or(|node| !parent.contains(node))
-                }) || payee_id.is_some_and(|id| posting.payee_id != Some(id))
-                    || required_tag.is_some_and(|id| !posting.tag_ids.contains(&id))
-                    || link_id.is_some_and(|id| !posting.link_ids.contains(&id))
-                {
+                if !matcher.matches(tx, posting) {
                     continue;
                 }
                 let amount = posting.amount.sum();
@@ -2295,89 +2251,6 @@ impl Ledger {
             }
         }
         Some(IndexedCandidates::Transactions(Cow::Owned(matches)))
-    }
-
-    /// Sum the register's filtered transactions in chronological (date, sequence, ID) order.
-    /// Posting-scoped filters also restrict which legs contribute within a split transaction.
-    pub fn register_account_balances<'a>(
-        &self,
-        filter: &RegisterFilter,
-        ordered_matches: impl Iterator<Item = &'a Transaction>,
-        page_ids: impl Iterator<Item = EntityId>,
-    ) -> Result<Option<RegisterAccountBalances>, DecimalError> {
-        let Some(account) = &filter.account_prefix else {
-            return Ok(None);
-        };
-        let page_ids: HashSet<_> = page_ids.collect();
-        let accounts: HashSet<_> = self
-            .account_tree
-            .subtree_account_ids(account)
-            .into_iter()
-            .collect();
-        let payee = filter
-            .payee
-            .as_deref()
-            .and_then(|name| self.symbols.get_payee(name));
-        let tag = filter
-            .tag
-            .as_deref()
-            .and_then(|name| self.symbols.get_tag(name));
-        let link = filter
-            .link
-            .as_deref()
-            .map(|name| name.trim().trim_start_matches('^'))
-            .and_then(|name| self.symbols.get_link(name));
-        let mut totals = BTreeMap::<&str, ExactDecimal>::new();
-        let mut balances = RegisterAccountBalances::default();
-        for tx in ordered_matches {
-            // Transaction tags have already been checked by the register query. An inherited
-            // effective tag qualifies every posting, while an explicit posting tag qualifies one leg.
-            let required_tag = tag.filter(|id| match filter.tag_scope {
-                TagFilterScope::Transaction => false,
-                TagFilterScope::Effective => !tx.tag_ids.contains(id),
-                TagFilterScope::Posting => true,
-            });
-            let on_page = page_ids.contains(&tx.id);
-            // Net same-currency legs before adding the transaction to the subtree balance.
-            let mut changes = BTreeMap::new();
-            for posting in &tx.postings {
-                if !accounts.contains(&posting.account_id)
-                    || payee.is_some_and(|id| posting.payee_id != Some(id))
-                    || required_tag.is_some_and(|id| !posting.tag_ids.contains(&id))
-                    || link.is_some_and(|id| !posting.link_ids.contains(&id))
-                {
-                    continue;
-                }
-                let code = self
-                    .symbols
-                    .currency_code(posting.currency_id)
-                    .expect("interned currency");
-                let delta = changes.entry(code).or_insert(ExactDecimal::ZERO);
-                *delta = delta.checked_add(posting.amount.sum())?;
-            }
-            let mut row = Vec::new();
-            for (code, delta) in changes {
-                let total = totals.entry(code).or_insert(ExactDecimal::ZERO);
-                *total = total.checked_add(delta)?;
-                if on_page {
-                    row.push(CurrencyAmount {
-                        currency: code.to_owned(),
-                        amount: total.to_wire(),
-                    });
-                }
-            }
-            if on_page {
-                balances.by_transaction.insert(tx.id, row);
-            }
-        }
-        balances.final_balance = totals
-            .into_iter()
-            .map(|(code, total)| CurrencyAmount {
-                currency: code.to_owned(),
-                amount: total.to_wire(),
-            })
-            .collect();
-        Ok(Some(balances))
     }
 
     /// Filter evaluated end-of-day assertions by date, account subtree, and fuzzy search.

@@ -99,6 +99,11 @@ pub struct RegisterRowDto {
     pub balance_assertion: Option<BalanceAssertionResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub running_balance: Option<Vec<CurrencyAmountDto>>,
+    /// Original transaction.postings offsets, before hiding auto-trading legs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_posting_indices: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_net: Vec<CurrencyAmountDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +116,65 @@ pub struct RegisterPageResponseDto {
     pub rows: Vec<RegisterRowDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub final_balance: Option<Vec<CurrencyAmountDto>>,
+    /// Present for account filters, even if no rows match. Counts span all pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_stats: Option<RegisterAccountStatsDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterAccountStatsDto {
+    pub tx_count: u32,
+    pub posting_count: u32,
+    pub currencies: Vec<RegisterCurrencyStatsDto>,
+}
+
+/// Values retain ledger signs. Flow classification uses the natural account sign.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterCurrencyStatsDto {
+    pub currency: String,
+    pub posting_count: u32,
+    pub net: WireDecimal,
+    pub inflow: WireDecimal,
+    pub outflow: WireDecimal,
+    pub refund: WireDecimal,
+    pub months: Vec<RegisterMonthNetDto>,
+    pub monthly_average: WireDecimal,
+    pub eod: Vec<RegisterDayDto>,
+    pub top_payees: Vec<RegisterPayeeDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterMonthNetDto {
+    pub month: String,
+    pub net: WireDecimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterDayDto {
+    pub date: IsoDate,
+    pub balance: WireDecimal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assertion_passed: Option<bool>,
+    /// Only assertion-only points are absolute. Other balances exclude opening.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assertion_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterPayeeDto {
+    pub payee: String,
+    pub amount: WireDecimal,
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
