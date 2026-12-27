@@ -28,7 +28,7 @@ import {
   type GitResolutionAction,
   type HierarchyBreakdownDto,
   type IsoDate,
-  type LedgerApi,
+  type LedgerStoreApi,
   type NetWorthAnalyticsDto,
   type NetWorthGroupBy,
   type OverviewDto,
@@ -51,6 +51,7 @@ import {
   type UpsertTransactionInput,
   type WorkspaceHealthDto,
   type WorkspaceSummaryDto,
+  type WorkspaceSwitchOutcome,
 } from './api/types';
 import { clampFilterToMonth } from './features/register/registerLayout';
 import { currentMonthIso, isValidIsoDate, monthDateRange, todayIso } from './lib/date';
@@ -105,6 +106,9 @@ export interface ToastNotice {
 
 export interface DraftDatePreviewState {
   date: IsoDate;
+  workspaceEpoch: number;
+  draftSeq: number | null;
+  snapshotVersion: number;
   totalCount: number;
   rows: RegisterRowDto[];
   loading: boolean;
@@ -279,8 +283,8 @@ export class LedgerStore extends LedgerState {
   get workspaceEpoch() {
     return this.workspaceGeneration.get();
   }
-  private client?: LedgerApi;
-  get api(): LedgerApi {
+  private client?: LedgerStoreApi;
+  get api(): LedgerStoreApi {
     return (this.client ??= createNativeLedgerClient());
   }
   get ownerMode() {
@@ -560,7 +564,7 @@ export class LedgerStore extends LedgerState {
     return !this.archiveMonthRows.has(edge);
   }
 
-  constructor(apiOverride?: LedgerApi) {
+  constructor(apiOverride?: LedgerStoreApi) {
     super();
     this.client = apiOverride;
   }
@@ -610,12 +614,14 @@ export class LedgerStore extends LedgerState {
 
   async init(): Promise<void> {
     this.loading = true;
+    const epoch = this.workspaceEpoch;
     this.appliedGitStatusVersion = 0;
     this.gitBackup = null;
     const errGen = ++this.refreshErrGen;
     try {
       this.unsubEvents = await this.api.subscribeEvents({
         onSnapshotPublished: (evt) => {
+          if (epoch !== this.workspaceEpoch) return;
           if (this.suppressSnapshotEvents) {
             this.suppressedSnapshotVersion = Math.max(
               this.suppressedSnapshotVersion,
@@ -629,6 +635,7 @@ export class LedgerStore extends LedgerState {
           );
         },
         onValidityChanged: (health) => {
+          if (epoch !== this.workspaceEpoch) return;
           const gen = ++this.healthGen;
           this.pendingHealthEvent = { gen, health };
           if (this.summary) {
@@ -636,6 +643,7 @@ export class LedgerStore extends LedgerState {
           }
         },
         onGitBackupStatusChanged: (status) => {
+          if (epoch !== this.workspaceEpoch) return;
           if (this.applyGitBackupStatus(status, true)) {
             this.gitBackupGen++;
           }
@@ -660,6 +668,7 @@ export class LedgerStore extends LedgerState {
     this.markBudgetStale();
     this.unsubEvents?.();
     this.unsubEvents = null;
+    this.previewGen++;
     this.cancelDraftPreviewTimer();
     if (this.tornGhostTimer !== null) {
       clearTimeout(this.tornGhostTimer);
@@ -948,42 +957,52 @@ export class LedgerStore extends LedgerState {
       }
     }
 
-    const outOfSpan = this.isDraftDateOutOfRegisterSpan(date);
-    const shouldFetchPreview = this.draftPreviewEnabled && (!onTransactions || outOfSpan);
-
-    if (!shouldFetchPreview) {
+    if (!this.needsDraftPreview(date)) {
       this.cancelDraftPreviewTimer();
       this.previewGen++;
       this.draftDatePreview = null;
       return;
     }
 
-    if (
-      this.draftDatePreview?.date === date &&
-      !this.draftDatePreview.loading &&
-      this.draftDatePreview.error === null
-    ) {
-      return;
-    }
-
-    if (this.draftDatePreview?.date === date && this.draftDatePreview.loading) {
-      return;
-    }
+    const cached = this.draftDatePreview;
+    if (cached && this.matchesDraftPreview(cached) && cached.error === null) return;
 
     this.cancelDraftPreviewTimer();
     const gen = ++this.previewGen;
-    this.draftDatePreview = {
+    const pending: DraftDatePreviewState = {
       date,
-      totalCount: this.draftDatePreview?.date === date ? this.draftDatePreview.totalCount : 0,
-      rows: this.draftDatePreview?.date === date ? this.draftDatePreview.rows : [],
+      workspaceEpoch: this.workspaceEpoch,
+      draftSeq: this.draftSyncSeq,
+      snapshotVersion: this.snapshotVersion,
+      totalCount: 0,
+      rows: [],
       loading: true,
       error: null,
     };
-
+    this.draftDatePreview = pending;
     this.previewDebounceTimer = setTimeout(() => {
       this.previewDebounceTimer = null;
-      void this.fetchDraftDatePreview(date, gen);
+      void this.fetchDraftDatePreview(pending, gen);
     }, 120);
+  }
+
+  private needsDraftPreview(date: IsoDate): boolean {
+    return (
+      this.draftPreviewEnabled &&
+      this.activeDraftDate === date &&
+      (this.draftSyncSeq === null ||
+        (this.activeModal.kind === 'transaction' && this.activeModal.seq === this.draftSyncSeq)) &&
+      (this.activePage !== 'transactions' || this.isDraftDateOutOfRegisterSpan(date))
+    );
+  }
+
+  private matchesDraftPreview(preview: DraftDatePreviewState): boolean {
+    return (
+      preview.workspaceEpoch === this.workspaceEpoch &&
+      preview.draftSeq === this.draftSyncSeq &&
+      preview.date === this.activeDraftDate &&
+      preview.snapshotVersion === this.snapshotVersion
+    );
   }
 
   setDraftSync(
@@ -1051,7 +1070,11 @@ export class LedgerStore extends LedgerState {
     this.discardConfirmOpen = false;
   }
 
-  private async fetchDraftDatePreview(date: IsoDate, gen: number): Promise<void> {
+  private async fetchDraftDatePreview(pending: DraftDatePreviewState, gen: number): Promise<void> {
+    const { date, snapshotVersion } = pending;
+    const current = () =>
+      gen === this.previewGen && this.matchesDraftPreview(pending) && this.needsDraftPreview(date);
+    if (!current()) return;
     try {
       const res = await this.readRegisterPage({
         filter: {
@@ -1063,23 +1086,26 @@ export class LedgerStore extends LedgerState {
         limit: 50,
         sortDirection: 'desc',
       });
-      if (gen !== this.previewGen || this.activeDraftDate !== date) return;
+      if (!current()) return;
+      if (res.snapshotVersion !== snapshotVersion) {
+        // A read can beat the watcher. Refresh the summary before showing
+        // rows from a newer ledger, never stamp them with the requested version.
+        if (res.snapshotVersion > snapshotVersion)
+          this.requestRefreshForVersion(
+            res.snapshotVersion,
+            t('Snapshot updated, but view refresh failed'),
+          );
+        throw Error(t('Register snapshot kept changing during refresh; please retry'));
+      }
       this.draftDatePreview = {
-        date,
+        ...pending,
         totalCount: res.totalCount,
         rows: res.rows,
         loading: false,
-        error: null,
       };
     } catch (err) {
-      if (gen !== this.previewGen || this.activeDraftDate !== date) return;
-      this.draftDatePreview = {
-        date,
-        totalCount: 0,
-        rows: [],
-        loading: false,
-        error: this.errMsg(err),
-      };
+      if (!current()) return;
+      this.draftDatePreview = { ...pending, loading: false, error: this.errMsg(err) };
     }
   }
 
@@ -1186,13 +1212,25 @@ export class LedgerStore extends LedgerState {
     if (nextSummary.snapshotVersion < latestKnownVersion) {
       return; // Never let a delayed mutation reply revert a newer snapshot summary or write lock
     }
-    if (this.pendingHealthEvent && this.pendingHealthEvent.gen > startedHealthGen) {
-      this.summary = { ...nextSummary, health: this.pendingHealthEvent.health };
-    } else if (startedHealthGen !== this.healthGen && this.summary) {
-      this.summary = { ...nextSummary, health: this.summary.health };
-    } else {
-      this.summary = nextSummary;
-    }
+    this.publishSummary(nextSummary, startedHealthGen);
+  }
+
+  private publishSummary(summary: WorkspaceSummaryDto, startedHealthGen: number): void {
+    // Health events can advance independently while this summary is in flight.
+    const health =
+      this.pendingHealthEvent && this.pendingHealthEvent.gen > startedHealthGen
+        ? this.pendingHealthEvent.health
+        : startedHealthGen !== this.healthGen && this.summary
+          ? this.summary.health
+          : summary.health;
+    batch(() => {
+      this.summary = health === summary.health ? summary : { ...summary, health };
+      // Off-register receipts don't observe registerRows. Invalidate both
+      // completed and debounced reads as soon as their snapshot is superseded.
+      const preview = this.draftDatePreview;
+      if (preview && preview.snapshotVersion !== this.snapshotVersion)
+        this.syncDraftPreviewForCurrentState(preview.date);
+    });
   }
 
   private requestRefreshForVersion(version: number | undefined, prefix: string): void {
@@ -1218,6 +1256,7 @@ export class LedgerStore extends LedgerState {
   }
 
   async refreshAll(passedErrGen?: number, targetVersion?: number): Promise<void> {
+    const epoch = this.workspaceEpoch;
     const errGen = passedErrGen ?? ++this.refreshErrGen;
     const sumGen = ++this.summaryGen;
     const hGen = this.healthGen;
@@ -1268,6 +1307,7 @@ export class LedgerStore extends LedgerState {
           this.activePage === 'budgets' ? this.refreshBudgetOverview() : Promise.resolve(),
         ]);
 
+      if (epoch !== this.workspaceEpoch) return;
       const errors: unknown[] = [];
 
       if (optionsRes.status === 'rejected') errors.push(optionsRes.reason);
@@ -1284,15 +1324,7 @@ export class LedgerStore extends LedgerState {
           sumGen === this.summaryGen &&
           (!this.summary || summary.snapshotVersion >= this.summary.snapshotVersion)
         ) {
-          // Never let a stale healthy summary overwrite a newer onValidityChanged event,
-          // including events received before summary finished initial load (P2)
-          if (this.pendingHealthEvent && this.pendingHealthEvent.gen > hGen) {
-            this.summary = { ...summary, health: this.pendingHealthEvent.health };
-          } else if (hGen !== this.healthGen && this.summary) {
-            this.summary = { ...summary, health: this.summary.health };
-          } else {
-            this.summary = summary;
-          }
+          this.publishSummary(summary, hGen);
         }
       } else {
         errors.push(summaryRes.reason);
@@ -3475,15 +3507,30 @@ export class LedgerStore extends LedgerState {
     );
   }
 
+  private async pickWorkspace(): Promise<WorkspaceSwitchOutcome> {
+    if (this.api.switchWorkspaceOutcome) return this.api.switchWorkspaceOutcome();
+    // Legacy false conflates same-root rollback with picker cancellation.
+    // Re-read in place so a muted update cannot be lost in either case.
+    return (await this.api.switchWorkspace()) ? 'switched' : 'same_root';
+  }
+
   async switchWorkspace(): Promise<void> {
     if (!this.canSwitchWorkspace) return;
     this.switchingWorkspace = true;
     try {
-      if (!(await this.api.switchWorkspace())) return;
+      const outcome = await this.pickWorkspace().catch((err) => {
+        this.pushToast('error', t('Could not switch workspace: {0}', this.errMsg(err)));
+        return null;
+      });
+      if (outcome === 'cancelled') return;
+      if (outcome !== 'switched') {
+        // The old session is live again. Health is part of the summary,
+        // while Git has an independent version even if no ledger rows changed.
+        await Promise.all([this.refreshAllSafe(), this.refreshGitBackupStatus()]);
+        return;
+      }
       batch(() => this.resetWorkspace());
       await this.init();
-    } catch (err) {
-      this.pushToast('error', t('Could not switch workspace: {0}', this.errMsg(err)));
     } finally {
       this.switchingWorkspace = false;
     }
@@ -3501,7 +3548,6 @@ export class LedgerStore extends LedgerState {
     this.treeGen++;
     this.catalogGen++;
     this.optionsGen++;
-    this.previewGen++;
     this.archiveIndexGen++;
     this.archiveMonthGen++;
     this.gitBackupGen++;

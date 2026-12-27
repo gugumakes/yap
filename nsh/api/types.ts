@@ -891,6 +891,14 @@ export interface BudgetAllocationDto {
   memo: string | null;
 }
 
+export type WorkspaceSwitchOutcome = import('yap-native').WorkspaceSwitchOutcome;
+
+// The picker outcome is a dedicated host operation. LedgerApi keys also
+// drive the exhaustive legacy native command table.
+export interface LedgerStoreApi extends LedgerApi {
+  switchWorkspaceOutcome?: () => Promise<WorkspaceSwitchOutcome>;
+}
+
 export interface LedgerApi {
   getWorkspaceSummary(): Promise<WorkspaceSummaryDto>;
   getOverview(params?: {

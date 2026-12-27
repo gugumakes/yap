@@ -1,8 +1,8 @@
-import type { AppEvent, NativeBridgeModule } from '../api/bridge';
+import type { AppEvent, NativeBridgeModule, WorkspaceSwitchOutcome } from '../api/bridge';
 import { DemoLedgerBackend } from './mockBackend';
 import { mockCashFlow, mockCashActivity } from './mockCash';
 
-export function createMockNativeBridge(): NativeBridgeModule {
+export function createMockNativeBridge(): Required<NativeBridgeModule> {
   let backend = new DemoLedgerBackend();
   let nextId = 0;
   const listeners = new Map<number, (json: string) => void>();
@@ -135,6 +135,18 @@ export function createMockNativeBridge(): NativeBridgeModule {
     }
   }
 
+  async function switchWorkspaceOutcome(path?: string | null): Promise<WorkspaceSwitchOutcome> {
+    if (path == null) return 'cancelled';
+    if (!path.trim()) throw Error('switch_workspace_outcome: workspace path cannot be empty');
+    if (backend.workspacePath === path) return 'same_root';
+    const next = new DemoLedgerBackend(path);
+    disconnect();
+    backend = next;
+    disconnect = connect();
+    if (path.endsWith('/locked')) backend.setDemoHealthMode('lkg-invalid');
+    return 'switched';
+  }
+
   return {
     init() {},
     callSync(command, json) {
@@ -143,13 +155,9 @@ export function createMockNativeBridge(): NativeBridgeModule {
     async callAsync(command, json) {
       return JSON.stringify(dispatch(command, json) ?? null);
     },
+    switchWorkspaceOutcome,
     async switchWorkspace(path) {
-      if (backend.workspacePath === path) return false;
-      disconnect();
-      backend = new DemoLedgerBackend(path);
-      disconnect = connect();
-      if (path.endsWith('/locked')) backend.setDemoHealthMode('lkg-invalid');
-      return true;
+      return (await switchWorkspaceOutcome(path)) === 'switched';
     },
     takeRestoreWarning: () => null,
     subscribe(listener) {
@@ -172,6 +180,7 @@ export function mockLedgerModule() {
     'LedgerBridge.callSync': bridge.callSync,
     'LedgerBridge.callAsync': bridge.callAsync,
     'LedgerBridge.switchWorkspace': bridge.switchWorkspace,
+    'LedgerBridge.switchWorkspaceOutcome': bridge.switchWorkspaceOutcome,
     'LedgerBridge.subscribe': 1,
     'LedgerBridge.unsubscribe': null,
   };
