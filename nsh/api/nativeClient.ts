@@ -500,13 +500,18 @@ export class NativeLedgerClient implements LedgerStoreApi {
     });
   }
 
-  async createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Transactions.createBalanceAssertion(input);
+  async createBalanceAssertion(
+    input: CreateBalanceAssertionInput,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
+    if (!this.legacy)
+      return this.modules.Transactions.createBalanceAssertion(input, expectedVersion);
     return this.invokeCmd(NATIVE_COMMANDS.createBalanceAssertion, { input });
   }
 
-  async deleteBalanceAssertion(id: EntityId): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Transactions.deleteBalanceAssertion({ id });
+  async deleteBalanceAssertion(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
+    if (!this.legacy)
+      return this.modules.Transactions.deleteBalanceAssertion({ id, expectedVersion });
     return this.invokeCmd(NATIVE_COMMANDS.deleteBalanceAssertion, { id });
   }
 
@@ -639,7 +644,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
     });
   }
 
-  async upsertProject(input: RawProjectDto): Promise<MutationResultDto> {
+  async upsertProject(input: RawProjectDto, expectedVersion?: number): Promise<MutationResultDto> {
     const cleanInput: RawProjectDto = {
       name: input.name,
       status: input.status,
@@ -647,11 +652,14 @@ export class NativeLedgerClient implements LedgerStoreApi {
       endDate: input.endDate ?? null,
       description: input.description ?? null,
     };
-    if (!this.legacy) return this.modules.Projects.upsert(cleanInput);
+    if (!this.legacy) return this.modules.Projects.upsert(cleanInput, expectedVersion);
     return this.invokeCmd(NATIVE_COMMANDS.upsertProject, { input: cleanInput });
   }
 
-  async upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto> {
+  async upsertProjectWithCaps(
+    input: UpsertProjectWithCapsInputDto,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
     const cleanInput: UpsertProjectWithCapsInputDto = {
       project: {
         name: input.project.name,
@@ -666,8 +674,16 @@ export class NativeLedgerClient implements LedgerStoreApi {
         target: c.target,
       })),
     };
-    if (!this.legacy) return this.modules.Projects.upsertWithCaps(cleanInput);
+    if (!this.legacy) return this.modules.Projects.upsertWithCaps(cleanInput, expectedVersion);
     return this.invokeCmd(NATIVE_COMMANDS.upsertProjectWithCaps, { input: cleanInput });
+  }
+
+  async readPreviewCloseProject(input: PreviewCloseProjectInputDto) {
+    return this.typed.Projects.readPreviewClose({
+      name: input.name,
+      closeDate: input.closeDate,
+      endDate: input.endDate ?? null,
+    });
   }
 
   async previewCloseProject(
@@ -782,18 +798,26 @@ export class NativeLedgerClient implements LedgerStoreApi {
     });
   }
 
-  async upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto> {
+  async upsertProjectBudgetCap(
+    input: ProjectBudgetCapDto,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
     const cleanInput: ProjectBudgetCapDto = {
       project: input.project,
       currency: input.currency,
       target: input.target,
     };
-    if (!this.legacy) return this.modules.Projects.upsertBudgetCap(cleanInput);
+    if (!this.legacy) return this.modules.Projects.upsertBudgetCap(cleanInput, expectedVersion);
     return this.invokeCmd(NATIVE_COMMANDS.upsertProjectBudgetCap, { input: cleanInput });
   }
 
-  async deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Projects.deleteBudgetCap({ project, currency });
+  async deleteProjectBudgetCap(
+    project: string,
+    currency: string,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto> {
+    if (!this.legacy)
+      return this.modules.Projects.deleteBudgetCap({ project, currency, expectedVersion });
     return this.invokeCmd(NATIVE_COMMANDS.deleteProjectBudgetCap, { project, currency });
   }
 

@@ -1,6 +1,10 @@
 import { expect, test } from 'nsh/test';
 import { LedgerStore } from '../ledgerStore';
-import { createMockNativeBridge, mockRegisterModule } from '../testing/mockBridge';
+import {
+  createMockTypedModules,
+  createMockNativeBridge,
+  mockRegisterModule,
+} from '../testing/mockBridge';
 import {
   Analytics,
   Budgets,
@@ -577,4 +581,29 @@ test('module overrides route reads, writes, background operations and typed even
   api.reset();
   expect(received).toEqual([snapshotVersion, false, true, status.phase]);
   expect(lifecycle).toEqual(['init', '/tmp/mock', 'off 9', 'reset']);
+});
+
+test('typed assertion and project writes use the supplied version, including the close preview', async () => {
+  const modules = createMockTypedModules();
+  const api = createNativeLedgerClient(undefined, { modules });
+  const name = 'Test version';
+  const project = { name, status: 'active' as const };
+  const cap = { project: name, currency: 'CNY', target: '120' };
+  const close = { name, closeDate: '2026-05-20', status: 'completed' as const };
+  const old = await api.getWorkspaceSnapshotVersion();
+  await api.upsertProject(project, old);
+  const preview = await api.readPreviewCloseProject(close);
+  expect(preview.data).toEqual(await api.previewCloseProject(close));
+  expect(preview.snapshotVersion).toBe(await api.getWorkspaceSnapshotVersion());
+  await api.upsertProjectBudgetCap(cap, preview.snapshotVersion);
+  const assertion = { account: 'Assets:Cash', date: '2026-05-20', currency: 'CNY', amount: '0' };
+  await expect(api.createBalanceAssertion(assertion, old)).rejects.toThrow('STALE_SNAPSHOT');
+  await expect(api.deleteBalanceAssertion(1, old)).rejects.toThrow('STALE_SNAPSHOT');
+  await expect(api.upsertProject(project, old)).rejects.toThrow('STALE_SNAPSHOT');
+  await expect(api.upsertProjectWithCaps({ project, caps: [] }, old)).rejects.toThrow(
+    'STALE_SNAPSHOT',
+  );
+  await expect(api.upsertProjectBudgetCap(cap, old)).rejects.toThrow('STALE_SNAPSHOT');
+  await expect(api.deleteProjectBudgetCap(name, 'CNY', old)).rejects.toThrow('STALE_SNAPSHOT');
+  await expect(api.closeProject(close, preview.snapshotVersion)).rejects.toThrow('STALE_SNAPSHOT');
 });

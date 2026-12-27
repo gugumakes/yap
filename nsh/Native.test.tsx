@@ -1011,9 +1011,8 @@ workspaceTest(
     expect((await api.getBudgetOverview({ asOfDate })).projectCaps).toHaveLength(2);
     await api.deleteProjectBudgetCap(project.name, 'USD');
     const close = { name: project.name, closeDate: asOfDate, status: 'completed' as const };
-    // The current export returns rows only. Pin the caller's version before preview.
-    const source = await api.getWorkspaceSnapshotVersion();
-    expect(await api.previewCloseProject(close)).toEqual([]);
+    const { snapshotVersion: source, data } = await api.readPreviewCloseProject(close);
+    expect(data).toEqual([]);
     expect((await api.closeProject(close, source)).snapshotVersion).toBeGreaterThan(source);
   },
   'baseline',
@@ -1153,6 +1152,106 @@ workspaceTest(
     await expect(save()).rejects.toThrow();
     expect(await readFile(path, 'utf8')).toBe(original.replace('Trip meals', 'Local edit'));
     expect(await readFile(bare + '/refs/heads/peer', 'utf8')).toBe(peer);
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'stale assertion create and delete cannot change the journal or undo history',
+  async (root) => {
+    const input = { account: 'Assets:Cash', date: '2026-05-20', currency: 'CNY', amount: '0' };
+    const old = await api.getWorkspaceSnapshotVersion();
+    const created = await api.createBalanceAssertion(input, old);
+    const file = await readFile(root + journal, 'utf8');
+    await expect(api.createBalanceAssertion({ ...input, date: '2026-05-21' }, old)).rejects.toThrow(
+      'STALE_SNAPSHOT',
+    );
+    await expect(api.deleteBalanceAssertion(created.entityId!, old)).rejects.toThrow(
+      'STALE_SNAPSHOT',
+    );
+    expect(await api.getWorkspaceSummary()).toEqual(created.summary);
+    expect(await readFile(root + journal, 'utf8')).toBe(file);
+    expect((await api.undoLastAction()).summary.balanceAssertionCount).toBe(0);
+    const redo = await api.redoLastAction();
+    expect(
+      (await api.deleteBalanceAssertion(created.entityId!, redo.summary.snapshotVersion)).summary
+        .balanceAssertionCount,
+    ).toBe(0);
+  },
+);
+
+workspaceTest(
+  'stale project drafts preserve concurrent metadata and every currency cap',
+  async (root) => {
+    const project = {
+      name: 'Trip',
+      status: 'active' as const,
+      startDate: '2026-04-01',
+      description: 'Original',
+    };
+    const cap = { project: project.name, currency: 'CNY', target: '100' };
+    const draft = { project, caps: [cap] };
+    const old = (await api.upsertProjectWithCaps(draft, await api.getWorkspaceSnapshotVersion()))
+      .snapshotVersion;
+    const edit = await api.upsertProject({ ...project, description: 'Another editor' }, old);
+    const latest = await api.upsertProjectBudgetCap(
+      { ...cap, currency: 'USD' },
+      edit.snapshotVersion,
+    );
+    const files = async () =>
+      Promise.all(
+        ['/metadata/projects.toml', '/budgets/envelopes.toml'].map((file) =>
+          readFile(root + file, 'utf8'),
+        ),
+      );
+    const before = await files();
+    expect(before[0]).toContain('Another editor');
+    await expect(api.upsertProject(project, old)).rejects.toThrow('STALE_SNAPSHOT');
+    await expect(api.upsertProjectWithCaps(draft, old)).rejects.toThrow('STALE_SNAPSHOT');
+    await expect(api.upsertProjectBudgetCap({ ...cap, target: '50' }, old)).rejects.toThrow(
+      'STALE_SNAPSHOT',
+    );
+    await expect(api.deleteProjectBudgetCap(project.name, 'USD', old)).rejects.toThrow(
+      'STALE_SNAPSHOT',
+    );
+    expect(await files()).toEqual(before);
+    expect(await api.getWorkspaceSummary()).toEqual(latest.summary);
+    expect((await api.getBudgetOverview({ asOfDate })).projectCaps).toEqual([
+      cap,
+      { ...cap, currency: 'USD' },
+    ]);
+    await api.deleteProjectBudgetCap(project.name, 'USD', latest.snapshotVersion);
+    expect((await api.getBudgetOverview({ asOfDate })).projectCaps).toEqual([cap]);
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'closing a project requires a fresh preview after external edits',
+  async (root) => {
+    const input = {
+      name: 'Trip',
+      closeDate: asOfDate,
+      status: 'completed' as const,
+      sweepRemainingBalances: true,
+    };
+    const preview = await api.readPreviewCloseProject(input);
+    expect(preview.snapshotVersion).toBe(await api.getWorkspaceSnapshotVersion());
+    expect(preview.data).toEqual(await api.previewCloseProject(input));
+    expect(preview.data.length).toBeGreaterThan(0);
+    const path = root + '/metadata/projects.toml';
+    const changed = (await readFile(path, 'utf8')) + '\ndescription = "External edit"\n';
+    await writeFile(path, changed);
+    await until(() => Workspace.getSnapshotVersion() > preview.snapshotVersion);
+    const fresh = await api.readPreviewCloseProject(input);
+    await expect(api.closeProject(input, preview.snapshotVersion)).rejects.toThrow(
+      'STALE_SNAPSHOT',
+    );
+    expect(await readFile(path, 'utf8')).toBe(changed);
+    expect(await api.getWorkspaceSnapshotVersion()).toBe(fresh.snapshotVersion);
+    expect((await api.closeProject(input, fresh.snapshotVersion)).snapshotVersion).toBeGreaterThan(
+      fresh.snapshotVersion,
+    );
   },
   'baseline',
 );
