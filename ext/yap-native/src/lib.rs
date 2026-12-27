@@ -4,6 +4,7 @@
 //! dispatch, workspace switching, and cross-thread workspace events to QuickJS
 //! via `import { LedgerBridge } from 'yap-native'`.
 
+mod reads;
 mod register;
 
 use std::{
@@ -46,6 +47,10 @@ pub enum WorkspaceSwitchOutcome {
 fn native(registry: &mut Registry) {
     registry.module::<LedgerBridge>();
     registry.module::<register::Register>();
+    registry.module::<reads::Dashboard>();
+    registry.module::<reads::Catalog>();
+    registry.module::<reads::Analytics>();
+    registry.module::<reads::Budgets>();
 }
 
 /// Dedicated multi-threaded Tokio runtime for async ledger commands (FX HTTP

@@ -1,8 +1,67 @@
-import type { LedgerBridgeModule, RegisterModule } from 'yap-native';
+import type {
+  AnalyticsModule,
+  BudgetsModule,
+  CatalogModule,
+  DashboardModule,
+  LedgerBridgeModule,
+  RegisterModule,
+} from 'yap-native';
 import type { GitBackupStatusDto, SnapshotPublishedEvent, WorkspaceHealthDto } from './types';
 
-export { Register } from 'yap-native';
+export { Analytics, Budgets, Catalog, Dashboard, Register } from 'yap-native';
 export type {
+  AccountRootType,
+  AccountTreeNode,
+  ActivityAnalytics,
+  ActivityAnalyticsRequestInput,
+  ActivityDimension,
+  AnalyticsModule,
+  AutoAllocateRuleOutput,
+  AutoAllocationOutput,
+  AutocompleteAccountItem,
+  AutocompleteCatalog,
+  AutocompletePayeeItem,
+  AutocompleteProjectItem,
+  AutocompleteTagItem,
+  BudgetCadenceOutput,
+  BudgetEnvelopeEvaluation,
+  BudgetOverview,
+  BudgetOverviewRequestInput,
+  BudgetsModule,
+  BudgetTrueBalance,
+  CashflowAnalytics,
+  CashflowAnalyticsRequestInput,
+  CashflowMonthPoint,
+  CatalogModule,
+  CatalogReadRequestInput,
+  CatalogReadResponse,
+  CurrencyBudgetPool,
+  CurrencyExposureItem,
+  DailyActivityCell,
+  DashboardCategoryItem,
+  DashboardModule,
+  DashboardMonthPoint,
+  DashboardReadRequestInput,
+  DashboardReadResponse,
+  DimensionBreakdownItem,
+  FxHistory,
+  FxHistoryPoint,
+  FxHistoryRequestInput,
+  FxQuoteDisplay,
+  HierarchyBreakdown,
+  HierarchyBreakdownNode,
+  HierarchyBreakdownRequestInput,
+  NetWorthAnalytics,
+  NetWorthAnalyticsRequestInput,
+  NetWorthGroupBy,
+  NetWorthSeriesPoint,
+  Overview,
+  ProjectBudgetCap,
+  ProjectBudgetCurrencySummary,
+  ProjectBudgetSummary,
+  ProjectDayPoint,
+  ProjectDetailSeries,
+  ProjectStatus,
   RegisterAccountStats,
   RegisterArchiveIndex,
   RegisterBalanceAssertion,
@@ -10,6 +69,7 @@ export type {
   RegisterCurrencyStats,
   RegisterDayStats,
   RegisterFilterInput,
+  RegisterFilterOptions,
   RegisterModule,
   RegisterMonthBucket,
   RegisterMonthNet,
@@ -29,6 +89,22 @@ export type {
   RegisterWindowRequestInput,
   RegisterWindowResponse,
   RegisterWindowSelection,
+  SankeyColumn,
+  SankeyLink,
+  SankeyNode,
+  SeriesKey,
+  SeriesSlice,
+  UnbudgetedOutflowItem,
+  UpcomingCommitmentMonth,
+  UpcomingExpenseItem,
+  UpcomingExpenseKind,
+  ValuationStatus,
+  ValuedTotal,
+  VersionedActivityAnalytics,
+  VersionedCashflowAnalytics,
+  VersionedFxHistory,
+  VersionedHierarchyBreakdown,
+  VersionedNetWorthAnalytics,
   WorkspaceSwitchOutcome,
 } from 'yap-native';
 
@@ -45,3 +121,7 @@ export type NativeBridgeModule = Omit<
 };
 
 export type NativeRegisterModule = RegisterModule;
+export type NativeDashboardModule = DashboardModule;
+export type NativeCatalogModule = CatalogModule;
+export type NativeAnalyticsModule = AnalyticsModule;
+export type NativeBudgetsModule = BudgetsModule;
