@@ -1,4 +1,4 @@
-import { Scroll, Text, View, token, windowSize, type JSX } from 'nsh';
+import { computed, Scroll, Text, View, token, windowSize, type JSX } from 'nsh';
 import { Button as Pressable, Dialog, Input, Tooltip } from 'nsh/base';
 import { Icon } from './icons';
 import { t } from './store';
@@ -13,35 +13,37 @@ export function compact() {
   return contentWidth() < 700;
 }
 
+const palette = computed(() => ({
+  slip: token('slip'),
+  hover: token('hover'),
+  bezel: token('bezel'),
+  bezelLine: token('bezel-line'),
+  bookCloth: token('book-cloth'),
+  bookClothHover: token('book-cloth-hover'),
+  bookOpenCover: token('book-open-cover'),
+  bookOpenInk: token('book-open-ink'),
+  strong: token('strong'),
+  ruled: token('ruled'),
+  margin: token('margin'),
+  ink: token('ink'),
+  secondary: token('secondary'),
+  positiveSoft: token('positive-soft'),
+  negativeSoft: token('negative-soft'),
+  warningSoft: token('warning-soft'),
+  muted: token('muted'),
+  canvas: token('canvas'),
+  paper: token('paper'),
+  line: token('line'),
+  subtle: token('subtle'),
+  selected: token('selected'),
+  accent: token('accent'),
+  positive: token('positive'),
+  negative: token('negative'),
+  warning: token('warning'),
+}));
+
 export function colors() {
-  return {
-    slip: token('slip'),
-    hover: token('hover'),
-    bezel: token('bezel'),
-    bezelLine: token('bezel-line'),
-    bookCloth: token('book-cloth'),
-    bookClothHover: token('book-cloth-hover'),
-    bookOpenCover: token('book-open-cover'),
-    bookOpenInk: token('book-open-ink'),
-    strong: token('strong'),
-    ruled: token('ruled'),
-    margin: token('margin'),
-    ink: token('ink'),
-    secondary: token('secondary'),
-    positiveSoft: token('positive-soft'),
-    negativeSoft: token('negative-soft'),
-    warningSoft: token('warning-soft'),
-    muted: token('muted'),
-    canvas: token('canvas'),
-    paper: token('paper'),
-    line: token('line'),
-    subtle: token('subtle'),
-    selected: token('selected'),
-    accent: token('accent'),
-    positive: token('positive'),
-    negative: token('negative'),
-    warning: token('warning'),
-  };
+  return palette();
 }
 
 export function Hint(props: { text: string }) {

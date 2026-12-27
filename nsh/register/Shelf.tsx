@@ -2,6 +2,7 @@ import {
   cleanup,
   computed,
   effect,
+  linkedSignal,
   Scroll,
   signal,
   Text,
@@ -29,6 +30,18 @@ import {
   shelfLayout,
   sidePad,
 } from './shelfLayout';
+
+// A store write can start another render. Skip stale work if the effect
+// reruns or the shelf is disposed before this turn finishes.
+function afterCommit(run: () => void) {
+  let cancelled = false;
+  queueMicrotask(() => {
+    if (!cancelled) run();
+  });
+  return () => {
+    cancelled = true;
+  };
+}
 
 function EmptyShelf() {
   return (
@@ -123,30 +136,59 @@ function Column(props: {
 export function Shelf(props: { density: DayColumnDensity; showAuto: boolean }) {
   const position = trackScroll('register');
   let scroller: ScrollRef | undefined;
-  const offset = signal(0);
   const viewport = signal(contentWidth());
   const height = signal(0);
   const items = computed(registerItems);
   const layout = computed(() => shelfLayout(items(), props.density, viewport()));
-  // A whole screen of spare columns on each side keeps ordinary wheel and key
-  // movement local, even in a page containing a thousand distinct days.
-  const visible = computed(() => {
-    const left = offset() - viewport(),
-      right = offset() + viewport() * 2;
-    return layout().columns.filter(
-      (c) =>
-        c.item.kind === 'closed-spine' ||
-        c.item.kind === 'opened-book-cover' ||
-        (c.x + c.width >= left && c.x <= right),
-    );
-  });
-  function scrollTo(x: number) {
-    const value = Math.round(Math.max(0, Math.min(layout().width - viewport(), x)));
-    scroller?.scrollTo({ x: value, animated: false });
-    offset.set(value);
+  function clamp(x: number) {
+    return Math.round(Math.max(0, Math.min(layout().width - viewport(), x)));
   }
+  // Manual scrolling overrides the navigation target until the selection or
+  // layout changes. Derive the window before mounting any new day columns.
+  let scrollX = 0;
+  const offset = linkedSignal(() => {
+    void ledger.selectionNavSeq;
+    void ledger.archiveMonthOpenSeq;
+    void ledger.sortDirection;
+    void ledger.activeArchiveYear;
+    void ledger.registerPage;
+    const { columns, dock, target, cover, reserve } = layout();
+    const focus = ledger.activeModal.kind === 'transaction' && columns[target];
+    if (focus) return clamp(focus.x - dock.targetLeftPx);
+    const column = columns[findHorizontalItemIndexForRow(items(), selectedIndex())];
+    if (!column) return clamp(cover ? cover.x - sidePad : 0);
+    const left = column.x - sidePad - (cover ? reserve : 0);
+    const right = column.x + column.width + sidePad - viewport();
+    return clamp(left < scrollX || right > scrollX ? left : scrollX);
+  });
+  effect(() => {
+    if (!height()) return;
+    const x = offset();
+    if (x === scrollX) return;
+    scrollX = x;
+    scroller?.scrollTo({ x, animated: false });
+  });
+  // Buffer one day on each side, independent of screen width. Keep the
+  // spines mounted for month navigation and the sticky cover.
+  const visible = computed(
+    () => {
+      const buffer = layout().dayWidth;
+      const left = offset() - buffer,
+        right = offset() + viewport() + buffer;
+      return layout().columns.filter(
+        (c) =>
+          c.item.kind === 'closed-spine' ||
+          c.item.kind === 'opened-book-cover' ||
+          (c.x + c.width >= left && c.x <= right),
+      );
+    },
+    {
+      // Keep keyed children untouched while the same columns remain in range.
+      equals: (a, b) => a.length === b.length && a.every((column, i) => column === b[i]),
+    },
+  );
   function pan(delta: number) {
-    scrollTo(offset() + delta);
+    offset.set(clamp(offset() + delta));
   }
   function wheel(event: WheelEvent) {
     const scale = event.deltaMode === 'lines' ? 36 : 1;
@@ -159,8 +201,13 @@ export function Shelf(props: { density: DayColumnDensity; showAuto: boolean }) {
     if (!reserve || !cover || !end) return x;
     return Math.max(x, Math.min(end.x - reserve, offset() + sidePad));
   }
+  const shift = computed(() => layout().dock.printerShiftFromCenterPx);
   effect(() => {
-    ledger.printerHorizontalShiftPx = layout().dock.printerShiftFromCenterPx;
+    const x = shift();
+    if (untracked(() => ledger.printerHorizontalShiftPx) === x) return;
+    return afterCommit(() => {
+      ledger.printerHorizontalShiftPx = x;
+    });
   });
   cleanup(() => {
     ledger.printerHorizontalShiftPx = 0;
@@ -176,44 +223,23 @@ export function Shelf(props: { density: DayColumnDensity; showAuto: boolean }) {
     const gaps = visible()
       .map((c) => c.item)
       .filter((item) => item.kind === 'skeleton');
-    untracked(() => {
-      for (const gap of gaps)
-        ensureRows(gap.startIndex, Math.min(gap.endIndex, gap.startIndex + 199));
-    });
+    if (gaps.length)
+      return afterCommit(() => {
+        for (const gap of gaps)
+          ensureRows(gap.startIndex, Math.min(gap.endIndex, gap.startIndex + 199));
+      });
   });
   effect(() => {
-    void ledger.selectionNavSeq;
-    void ledger.archiveMonthOpenSeq;
-    void ledger.sortDirection;
-    void ledger.activeArchiveYear;
-    void ledger.registerPage;
     const selected = selectedIndex();
-    const { columns, dock, target, cover, reserve } = layout();
-    const printing = ledger.activeModal.kind === 'transaction';
-    const width = viewport();
-    const index = findHorizontalItemIndexForRow(items(), selected);
-    const ready = height() > 0;
-    untracked(() => {
-      if (!ready) return;
-      if (
-        selected >= first() &&
-        selected < afterLast() &&
-        !ledger.getSelectedRow() &&
-        !ledger.archiveMonthLoading &&
-        !ledger.refreshError
-      )
-        ensureRows(selected, selected);
-      const column = columns[index];
-      const focus = printing ? columns[target] : null;
-      if (focus) scrollTo(focus.x - dock.targetLeftPx);
-      else if (!column) scrollTo(cover ? cover.x - sidePad : 0);
-      else {
-        const left = column.x - sidePad - (cover ? reserve : 0);
-        const right = column.x + column.width + sidePad - width;
-        if (left < offset() || right > offset()) scrollTo(left);
-        else if (offset() > layout().width - width) scrollTo(offset());
-      }
-    });
+    if (
+      height() &&
+      selected >= first() &&
+      selected < afterLast() &&
+      !ledger.getSelectedRow() &&
+      !ledger.archiveMonthLoading &&
+      !ledger.refreshError
+    )
+      return afterCommit(() => ensureRows(selected, selected));
   });
   return (
     <View
@@ -234,7 +260,8 @@ export function Shelf(props: { density: DayColumnDensity; showAuto: boolean }) {
         }}
         onScroll={(event) => {
           position.onScroll(event);
-          offset.set(event.offset.x);
+          scrollX = event.offset.x;
+          if (offset() !== scrollX) offset.set(scrollX);
         }}
       >
         <View

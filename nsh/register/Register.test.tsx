@@ -68,6 +68,8 @@ test('folio widths, the pinned cover and day navigation follow horizontal scroll
   const spine = 'id:month-2026-11';
   const origin = app.layout(spine)?.x;
   expect(app.layout(firstDay)?.width).toBe(324);
+  // The fifth day would still be mounted with a second viewport of overscan.
+  expect(app.shows('id:day-2026-11-22')).toBe(false);
   expect(app.texts(firstDay).join('')).toContain('2 TXS · 2 BALS');
   await app.press('id:folio-wide');
   expect(app.layout(firstDay)?.width).toBe(368);
@@ -81,6 +83,7 @@ test('folio widths, the pinned cover and day navigation follow horizontal scroll
   expect(app.layout('id:register-row-15')?.clipped).toBe(false);
   await app.keyboard.press('home');
   await app.waitFor(firstDay);
+  expect(app.shows('id:register-row-15')).toBe(false);
   await app.keyboard.press('right');
   expect(app.texts('id:entry-detail').join('')).toContain('2026-11-27');
   await app.keyboard.press('left');

@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, View, type ViewRef } from 'nsh';
+import { computed, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
 import type {
   BalanceAssertionStatusDto,
@@ -13,7 +13,7 @@ import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { colors, Icon, Hint } from '../ui';
 import { entryTitle, remove, writeLocked } from './Entry';
-import { selectRow, selectedIndex } from './shelfLayout';
+import { selectRow } from './shelfLayout';
 
 function Action(props: {
   id: string;
@@ -81,10 +81,10 @@ function Actions(props: { row: RegisterRowDto; selected: boolean }) {
   );
 }
 
-function Account(props: { account: string; small?: boolean }) {
-  const info = computed(() =>
-    parsePostingAccountDisplay(props.account, ledger.knownOwners, ledger.ownerEmojis),
-  );
+function Account(props: { account: string; small?: boolean; active: boolean }) {
+  // The parser caches by owner set, emoji map and account across all slips.
+  const info = () =>
+    parsePostingAccountDisplay(props.account, ledger.knownOwners, ledger.ownerEmojis);
   const dot = () => {
     const palette = colors();
     switch (info().rootType) {
@@ -100,14 +100,17 @@ function Account(props: { account: string; small?: boolean }) {
         return palette.muted;
     }
   };
-  const name = () =>
-    [info().ownerEmoji ?? info().ownerFallback, info().shortName].filter(Boolean).join(' ');
+  const name = () => {
+    const { ownerEmoji, ownerFallback, shortName } = info();
+    const owner = ownerEmoji ?? ownerFallback;
+    return owner ? owner + ' ' + shortName : shortName;
+  };
   return (
     <View class="max-w-[56%] min-w-0 shrink flex-row items-center gap-[5px]">
       <View class="size-[6px] rounded-[1px]" style={{ backgroundColor: dot() }} />
       <Pressable
         class="min-w-0 shrink rounded-[1.5px] hover:bg-selected focus-visible:ring-1 focus-visible:ring-accent"
-        tooltip={<Hint text={props.account} />}
+        tooltip={props.active ? <Hint text={props.account} /> : undefined}
         accessibilityLabel={t('Open Single Account view: {0}', props.account)}
         onPress={() => void ledger.openAccountView(props.account)}
       >
@@ -145,7 +148,7 @@ function Tag(props: { name: string; posting?: boolean }) {
   );
 }
 
-function Posting(props: { item: PostingDto; width: number }) {
+function Posting(props: { item: PostingDto; width: number; active: boolean }) {
   const amount = computed(() => formatHeroAmount(props.item.amount, props.item.currency));
   const color = () =>
     amount().tone === 'neutral'
@@ -158,7 +161,7 @@ function Posting(props: { item: PostingDto; width: number }) {
   return (
     <View class="min-w-0">
       <View class="flex-row items-center gap-1 min-h-[22px]">
-        <Account account={props.item.account} small={compact()} />
+        <Account account={props.item.account} small={compact()} active={props.active} />
         <If when={props.item.autoTrading}>
           <Text
             class="text-[11px] uppercase font-bold text-accent rounded-[1.5px] border border-accent/60 px-1 bg-selected"
@@ -298,7 +301,7 @@ function Balance(props: {
         </Text>
         <Pressable
           class="min-w-0 shrink hover:bg-selected focus-visible:ring-1 focus-visible:ring-accent"
-          tooltip={<Hint text={props.item.account} />}
+          tooltip={props.actions ? <Hint text={props.item.account} /> : undefined}
           accessibilityLabel={t('Open Single Account view: {0}', props.item.account)}
           onPress={() => void ledger.openAccountView(props.item.account)}
         >
@@ -334,13 +337,13 @@ function Balance(props: {
 export function Slip(props: {
   row: RegisterRowDto;
   index: number;
+  selected: boolean;
   showAuto: boolean;
   width: number;
   preview?: boolean;
 }) {
-  let node: ViewRef | undefined;
   const hover = signal(false);
-  const selected = () => !props.preview && selectedIndex() === props.index;
+  const selected = () => props.selected;
   const actions = () => !props.preview && (selected() || hover());
   const editing = () => !!props.row.transaction && props.row.transaction.id === ledger.editingTxId;
   const landed = () =>
@@ -354,18 +357,8 @@ export function Slip(props: {
       (tx.memo || tx.kind === 'exchange' || tx.status === 'pending' || hiddenTrading() > 0)
     );
   };
-  effect(() => {
-    if (!selected() || !ledger.selectionNavSeq || ledger.activeDraftDate) return;
-    const frame = requestAnimationFrame(() =>
-      node?.reveal({ horizontal: 'nearest', vertical: 'nearest', animated: false }),
-    );
-    return () => cancelAnimationFrame(frame);
-  });
   return (
     <View
-      ref={(view: ViewRef) => {
-        node = view;
-      }}
       role="option"
       accessibilityLabel={entryTitle(props.row)}
       accessibilityState={{ selected: selected() }}
@@ -445,7 +438,7 @@ export function Slip(props: {
                       <Text
                         class="min-w-0 flex-1 font-display text-[16px] text-ink"
                         style={{ numberOfLines: 2, lineHeight: 22 }}
-                        tooltip={<Hint text={tx().memo || ''} />}
+                        tooltip={actions() && tx().memo ? <Hint text={tx().memo} /> : undefined}
                       >
                         {tx().memo}
                       </Text>
@@ -469,7 +462,9 @@ export function Slip(props: {
                       of={tx().postings.filter((p) => !p.autoTrading || props.showAuto)}
                       key="index"
                     >
-                      {(posting) => <Posting item={posting()} width={props.width} />}
+                      {(posting) => (
+                        <Posting item={posting()} width={props.width} active={actions()} />
+                      )}
                     </Each>
                   </View>
                   <If when={tx().tags.length || tx().project}>

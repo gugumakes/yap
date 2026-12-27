@@ -215,10 +215,13 @@ export function Key(props: { color: string; label: string; line?: boolean }) {
   );
 }
 
-export const motion = {
-  appear: { duration: 340, easing: 'easeOut' },
+export const hoverMotion = {
   enter: { duration: 90 },
   exit: { duration: 120 },
+} as const;
+export const motion = {
+  ...hoverMotion,
+  appear: { duration: 340, easing: 'easeOut' },
 } as const;
 export const axisLabel = 'text-muted text-[11px] tabular-nums';
 export type Series = { key: string; color: string; label: string; stack?: string };

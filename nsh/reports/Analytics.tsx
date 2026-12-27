@@ -20,7 +20,7 @@ import {
   gold,
   Metrics,
   MonthChart,
-  motion,
+  hoverMotion,
   palette,
   Range,
   toggleMonth,
@@ -103,13 +103,28 @@ export function Analytics() {
 function Cashflow(props: { data: CashflowAnalyticsDto }) {
   const showRate = signal(true);
   const data = () => props.data;
-  const rows = computed(() =>
-    data().monthlySeries.map((point) => ({
-      month: point.month,
-      income: plotValue(point.income),
-      expenses: plotValue(point.expenses),
-      rate: point.savingsRatePct,
-    })),
+  // A depth change returns a fresh report even when every plotted value is unchanged.
+  const rows = computed(
+    () =>
+      data().monthlySeries.map((point) => ({
+        month: point.month,
+        income: plotValue(point.income),
+        expenses: plotValue(point.expenses),
+        rate: point.savingsRatePct,
+      })),
+    {
+      equals: (prev, next) =>
+        prev.length === next.length &&
+        prev.every((a, i) => {
+          const b = next[i]!;
+          return (
+            a.month === b.month &&
+            a.income === b.income &&
+            a.expenses === b.expenses &&
+            a.rate === b.rate
+          );
+        }),
+    },
   );
   function detail(index: number) {
     const point = data().monthlySeries[index];
@@ -199,7 +214,6 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
         : node.id.startsWith('expense-direct:')
           ? t('{0} (Direct)', node.label.replace(/ \(Direct\)$/, ''))
           : node.label,
-      value: formatValuedCompact(node.total),
     })),
   );
   // Mount nodes and their index-based links together so no render can mix
@@ -281,8 +295,7 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
                   text: node() && node()!.label + ' · ' + money(node()!.total),
                 }}
                 onHoverChange={({ index }) => hovered.set(index)}
-                motion={motion}
-                appearGeneration={ledger.analyticsSankeyDepth}
+                motion={hoverMotion}
                 style={{ height: height(), marginHorizontal: margin() }}
               >
                 <Sankey
@@ -292,13 +305,7 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
                   nodeCornerRadius={3}
                   hoverDim={0.68}
                   nodeClass={(_, index) => 'fill-' + flowColors[g().nodes[index]!.column]}
-                  linkBackgroundClass={(link) =>
-                    'bg-linear-to-r from-' +
-                    flowColors[g().nodes[link.source]!.column] +
-                    '/35 to-' +
-                    flowColors[g().nodes[link.target]!.column] +
-                    '/50'
-                  }
+                  linkClass={(link) => 'fill-' + flowColors[g().nodes[link.source]!.column] + '/40'}
                   nodeLabel={diagramLabel}
                   nodeLabelClass={
                     compact() ? 'px-1 text-[11px] text-muted' : 'px-1.5 text-[12px] text-muted'
@@ -307,7 +314,7 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
                   valueLabel={
                     compact() || g().nodes.length > 12
                       ? undefined
-                      : (_, _value, index) => g().nodes[index]?.value ?? ''
+                      : (item) => formatValuedCompact(item.total)
                   }
                   valueLabelClass="text-ink font-semibold tabular-nums"
                 />
