@@ -234,9 +234,28 @@ where
 {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let handle = TOKIO_RT.spawn(async move {
-        let result = match runtime::acquire_background_permit().await {
-            Ok(_permit) => inner.await.and_then(convert),
-            Err(err) => Err(err),
+        let permit = match runtime::acquire_background_permit().await {
+            Ok(permit) => permit,
+            Err(err) => {
+                let _ = tx.send(Err(err));
+                return;
+            }
+        };
+        // If the waiter already cancelled while waiting for a slot, skip work
+        // and drop both `permit` and `inner` (releasing its session pin).
+        if tx.is_closed() {
+            return;
+        }
+        // Detach the running work once a permit is acquired so aborting the
+        // outer waiter (`AbortOnDrop`) cannot release `permit` before `inner`
+        // (including any non-cancellable `spawn_blocking` Git worker) finishes.
+        let exec = TOKIO_RT.spawn(async move {
+            let _permit = permit;
+            inner.await.and_then(convert)
+        });
+        let result = match exec.await {
+            Ok(res) => res,
+            Err(_) => Err("async operation worker terminated unexpectedly".to_owned()),
         };
         let _ = tx.send(result);
     });
@@ -661,5 +680,84 @@ mod tests {
         assert!(!status_b.repo_initialized);
 
         Workspace::reset();
+    }
+
+    #[test]
+    fn t12_cancelling_waiter_during_blocking_worker_keeps_permit_held_until_worker_exits() {
+        use std::sync::{Arc, Barrier};
+
+        let _guard = lock_bridge();
+        assert_eq!(runtime::available_background_permits(), MAX_BACKGROUND_OPS);
+
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let entered_w = Arc::clone(&entered);
+        let release_w = Arc::clone(&release);
+
+        let waiter = spawn_pinned_op(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    entered_w.wait();
+                    release_w.wait();
+                    Ok::<u32, String>(7)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            Ok,
+        );
+
+        // Wait until the blocking worker is actively executing inside `spawn_blocking`.
+        entered.wait();
+        assert_eq!(
+            runtime::available_background_permits(),
+            MAX_BACKGROUND_OPS - 1
+        );
+
+        // Cancel the outer waiter while the blocking worker is still running.
+        drop(waiter);
+        // Let Tokio process the outer task abort; the permit MUST stay held!
+        TOKIO_RT.block_on(async {
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        });
+        assert_eq!(
+            runtime::available_background_permits(),
+            MAX_BACKGROUND_OPS - 1,
+            "dropping waiter must not release background permit while blocking worker is running"
+        );
+
+        // Let the blocking worker finish; permit must be released promptly.
+        release.wait();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while runtime::available_background_permits() != MAX_BACKGROUND_OPS {
+            assert!(
+                Instant::now() < deadline,
+                "background permit was not released after blocking worker exited"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        // Verify a panicking worker also releases its permit cleanly.
+        let panic_waiter = spawn_pinned_op(
+            async move {
+                panic!("simulated worker panic");
+                #[allow(unreachable_code)]
+                Ok::<u32, String>(0)
+            },
+            Ok,
+        );
+        let err = futures_block_on(panic_waiter).unwrap_err();
+        assert!(err.contains("terminated unexpectedly"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while runtime::available_background_permits() != MAX_BACKGROUND_OPS {
+            assert!(
+                Instant::now() < deadline,
+                "background permit was not released after worker panic"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }

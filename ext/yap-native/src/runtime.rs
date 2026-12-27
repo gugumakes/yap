@@ -40,6 +40,11 @@ pub(crate) async fn acquire_background_permit() -> Result<OwnedSemaphorePermit, 
         .map_err(|_| "background execution pool closed".to_owned())
 }
 
+#[cfg(test)]
+pub(crate) fn available_background_permits() -> usize {
+    BACKGROUND_SLOTS.available_permits()
+}
+
 /// Removes an in-flight coalescer entry on drop, including on task abort or panic,
 /// and guarantees waiters are notified if the leader exited without publishing.
 struct CoalesceGuard<K, V>

@@ -280,9 +280,11 @@ impl Drop for SwitchGuard<'_> {
             drop(state);
         }
 
-        // Lock order matches `switch_workspace_to`: `delivery` before `active`.
+        // Keep `delivery` strictly as a leaf lock (never nested with `active`).
+        // While `active.switching` is true, no `current()` or competing switch
+        // can run, and unmuting only enables future callbacks so no drain lock
+        // is required around restoring `active_session_id`.
         let rollback_events = {
-            let _delivery = self.host.delivery.write().unwrap_or_else(|e| e.into_inner());
             let mut active = self.host.active.write().unwrap_or_else(|e| e.into_inner());
             // Failed or same-root switch: restore the original event stream unless
             // the host was explicitly invalidated in the meantime.
@@ -471,6 +473,14 @@ impl WorkspaceHost {
         Ok(self.current()?.manager.root().to_owned())
     }
 
+    /// Return whether mutations are currently permitted by both ledger health
+    /// and the cached Git backup divergence/conflict lock.
+    pub fn is_writable(&self) -> Result<bool, String> {
+        let state = self.current()?;
+        Ok(!state.manager.status().mutations_locked
+            && !state.git_backup.cached_status().mutations_locked)
+    }
+
     // Never queue an outgoing view's command behind a switch and edit the next ledger.
     fn read_active(&self) -> Result<RwLockReadGuard<'_, HostState>, String> {
         let active = self
@@ -500,43 +510,50 @@ impl WorkspaceHost {
     }
 
     fn begin_switch(&self) -> Result<SwitchGuard<'_>, String> {
-        let _delivery = self.delivery.write().unwrap_or_else(|e| e.into_inner());
-        let mut active = self
-            .active
-            .write()
-            .map_err(|_| "Workspace lock poisoned".to_owned())?;
-        if active.switching {
-            return Err("Workspace is switching".into());
-        }
-        if active.in_flight_async.load(Ordering::Acquire) != 0
-            || Arc::strong_count(&active.current) != 1
-        {
-            return Err(
-                "Wait for the current workspace operation to finish before switching.".into(),
+        let switch = {
+            let mut active = self
+                .active
+                .write()
+                .map_err(|_| "Workspace lock poisoned".to_owned())?;
+            if active.switching {
+                return Err("Workspace is switching".into());
+            }
+            if active.in_flight_async.load(Ordering::Acquire) != 0
+                || Arc::strong_count(&active.current) != 1
+            {
+                return Err(
+                    "Wait for the current workspace operation to finish before switching.".into(),
+                );
+            }
+            let (before_ledger_generation, before_status) = active
+                .current
+                .manager
+                .with_state(|st| (st.ledger_generation, st.status.clone()));
+            let before_git_status_version =
+                active.current.git_backup.cached_status().status_version;
+            let switch = SwitchGuard {
+                host: self,
+                next_id: next_session_id(),
+                previous_root: active.current.manager.root().to_owned(),
+                before_ledger_generation,
+                before_status,
+                before_git_status_version,
+            };
+            active.switching = true;
+            // Mute old callbacks before any disk work. Zero is terminal even if
+            // invalidate_events races a switch or its rollback.
+            let _ = self.active_session_id.compare_exchange(
+                active.session_id,
+                switch.next_id,
+                Ordering::AcqRel,
+                Ordering::Acquire,
             );
-        }
-        let (before_ledger_generation, before_status) = active
-            .current
-            .manager
-            .with_state(|st| (st.ledger_generation, st.status.clone()));
-        let before_git_status_version = active.current.git_backup.cached_status().status_version;
-        let switch = SwitchGuard {
-            host: self,
-            next_id: next_session_id(),
-            previous_root: active.current.manager.root().to_owned(),
-            before_ledger_generation,
-            before_status,
-            before_git_status_version,
+            switch
         };
-        active.switching = true;
-        // Mute old callbacks before any disk work. Zero is terminal even if
-        // invalidate_events races a switch or its rollback.
-        let _ = self.active_session_id.compare_exchange(
-            active.session_id,
-            switch.next_id,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        // Drain any callback that passed the old session check BEFORE muting,
+        // without holding `active` (preventing ABBA deadlock with `current()`
+        // callers that emit synchronously while holding `active.read()`).
+        let _drain = self.delivery.write().unwrap_or_else(|e| e.into_inner());
         Ok(switch)
     }
 
@@ -573,10 +590,13 @@ impl WorkspaceHost {
         }
         candidate.start_watcher(WATCH_INTERVAL)?;
         remember_workspace(preference, &root)?;
-        // Drain already admitted events before publishing the replacement.
+        // Drain any already-admitted events before publishing the replacement,
+        // keeping `delivery` strictly as a leaf lock separate from `active`.
         let candidate = Arc::new(candidate);
+        {
+            let _drain = self.delivery.write().unwrap_or_else(|e| e.into_inner());
+        }
         let previous = {
-            let _delivery = self.delivery.write().unwrap_or_else(|e| e.into_inner());
             let mut active = self.active.write().unwrap_or_else(|e| e.into_inner());
             active.session_id = switch.next_id;
             std::mem::replace(&mut active.current, Arc::clone(&candidate))
@@ -1052,5 +1072,85 @@ postings = [
             b_events.as_slice(),
             [AppEvent::SnapshotPublished(s)] if s.snapshot_version == 42
         ));
+    }
+
+    #[test]
+    fn concurrent_reload_and_switch_never_deadlock() {
+        use std::sync::{mpsc, Barrier};
+        use std::thread;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let a = tmp.path().join("a");
+        let invalid = tmp.path().join("invalid");
+        fs::create_dir(&invalid).unwrap();
+        fs::write(invalid.join("notes.txt"), "not a workspace").unwrap();
+        let pref = tmp.path().join("last-workspace.json");
+        let host = Arc::new(
+            WorkspaceHost::open_at(&a, "CNY", pref, Arc::new(NoopEventSink)).unwrap(),
+        );
+
+        // 1. Deterministic lock-order check: a caller holding `active.read()`
+        //    emits through `SessionScopedSink` (`delivery.read()`) while another
+        //    thread calls `switch_workspace_to(&a)` (`begin_switch` + rollback).
+        let (done_tx, done_rx) = mpsc::channel();
+        let entered_read = Arc::new(Barrier::new(2));
+        let host_r = Arc::clone(&host);
+        let barrier_r = Arc::clone(&entered_read);
+        let t1 = thread::spawn(move || {
+            let sid = host_r.active.read().unwrap().session_id;
+            let sink = host_r.scoped_sink(sid);
+            let _guard = host_r.current().unwrap();
+            barrier_r.wait();
+            // Give the switching thread time to reach `begin_switch` if it
+            // wrongly grabs `delivery.write()` before `active.write()`.
+            thread::sleep(Duration::from_millis(25));
+            sink.emit(AppEvent::SnapshotPublished(SnapshotPublishedEvent {
+                snapshot_version: 1,
+            }));
+        });
+        let host_s = Arc::clone(&host);
+        let a_for_s = a.clone();
+        let barrier_s = Arc::clone(&entered_read);
+        let t2 = thread::spawn(move || {
+            barrier_s.wait();
+            let _ = host_s.switch_workspace_to(&a_for_s);
+        });
+        thread::spawn(move || {
+            t1.join().unwrap();
+            t2.join().unwrap();
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("ABBA deadlock between active.read()->delivery.read() and begin_switch()");
+
+        // 2. Concurrent stress loop: `reload_workspace()` racing same-root and failed switches.
+        let (stress_tx, stress_rx) = mpsc::channel();
+        let host_reload = Arc::clone(&host);
+        let host_switch = Arc::clone(&host);
+        let a_loop = a.clone();
+        let invalid_loop = invalid.clone();
+        let r_thread = thread::spawn(move || {
+            for _ in 0..30 {
+                let _ = host_reload.reload_workspace();
+            }
+        });
+        let s_thread = thread::spawn(move || {
+            for i in 0..30 {
+                if i % 2 == 0 {
+                    let _ = host_switch.switch_workspace_to(&a_loop);
+                } else {
+                    let _ = host_switch.switch_workspace_to(&invalid_loop);
+                }
+            }
+        });
+        thread::spawn(move || {
+            r_thread.join().unwrap();
+            s_thread.join().unwrap();
+            let _ = stress_tx.send(());
+        });
+        stress_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("concurrent reload_workspace and switch_workspace_to deadlocked");
     }
 }

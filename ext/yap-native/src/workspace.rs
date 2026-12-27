@@ -677,10 +677,10 @@ impl Workspace {
         )
     }
 
-    /// Return whether mutations are currently permitted (not read-only, invalid, or locked).
+    /// Return whether mutations are currently permitted (neither ledger-locked nor Git-divergence-locked).
     pub fn get_writable(sys: System) -> Result<bool, String> {
         let host = ensure_host(sys.data_dir)?;
-        Ok(!host.get_workspace_summary()?.health.mutations_locked)
+        host.is_writable()
     }
 
     /// Inspect Git backup status on the background runtime with pre-enqueue session pinning.
@@ -925,6 +925,121 @@ mod tests {
         );
 
         EVENT_HUB.unregister(vm2_id);
+        Workspace::reset();
+    }
+
+    #[test]
+    fn t08_get_writable_reflects_git_divergence_lock_and_resolution() {
+        use crate::async_ops::{
+            start_init_git_backup, start_resolve_git_conflict, start_sync_git_backup_now,
+            start_update_git_backup_settings,
+        };
+        use ledger_app::dto::GitResolutionActionDto;
+        use std::{path::Path, process::Command};
+
+        let run_git = |dir: &Path, args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .expect("git command should launch");
+            assert!(
+                output.status.success(),
+                "git {:?} in {} failed: {}",
+                args,
+                dir.display(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        let _guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        let remote = tmp.path().join("remote.git");
+        let peer = tmp.path().join("peer");
+        let pref = tmp.path().join("prefs.json");
+
+        fs::create_dir(&remote).unwrap();
+        run_git(&remote, &["init", "--bare"]);
+
+        Workspace::open_at(
+            ws.display().to_string(),
+            Some("CNY".into()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        assert!(Workspace::get_writable(System::default()).unwrap());
+
+        futures_block_on(start_init_git_backup(true, None).unwrap()).unwrap();
+        run_git(&ws, &["config", "user.name", "Yap Test"]);
+        run_git(&ws, &["config", "user.email", "yap-test@example.invalid"]);
+        run_git(&ws, &["config", "commit.gpgsign", "false"]);
+        run_git(&ws, &["config", "tag.gpgsign", "false"]);
+        run_git(
+            &ws,
+            &["remote", "add", "origin", &remote.display().to_string()],
+        );
+        futures_block_on(
+            start_update_git_backup_settings(
+                GitBackupSettingsDto {
+                    enabled: true,
+                    auto_commit_debounce_seconds: 15,
+                    auto_sync_interval_minutes: 5,
+                },
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        run_git(&ws, &["add", "-A"]);
+        run_git(&ws, &["commit", "-m", "initial"]);
+        run_git(&ws, &["push", "-u", "origin", "HEAD"]);
+
+        let synced = futures_block_on(start_sync_git_backup_now(None).unwrap()).unwrap();
+        assert_eq!(synced.phase, GitBackupPhase::Idle);
+        assert!(Workspace::get_writable(System::default()).unwrap());
+
+        // Diverge local and peer clones on the same file to trigger Git divergence lock.
+        run_git(
+            tmp.path(),
+            &[
+                "clone",
+                &remote.display().to_string(),
+                &peer.display().to_string(),
+            ],
+        );
+        run_git(&peer, &["config", "user.name", "Peer Test"]);
+        run_git(&peer, &["config", "user.email", "peer@example.invalid"]);
+        run_git(&peer, &["config", "commit.gpgsign", "false"]);
+        fs::write(peer.join("notes.txt"), "remote\n").unwrap();
+        run_git(&peer, &["add", "notes.txt"]);
+        run_git(&peer, &["commit", "-m", "remote edit"]);
+        run_git(&peer, &["push", "origin", "HEAD"]);
+
+        fs::write(ws.join("notes.txt"), "local\n").unwrap();
+        run_git(&ws, &["add", "notes.txt"]);
+        run_git(&ws, &["commit", "-m", "local edit"]);
+
+        let diverged = futures_block_on(start_sync_git_backup_now(None).unwrap()).unwrap();
+        assert_eq!(diverged.phase, GitBackupPhase::DivergedConflict);
+        assert!(diverged.mutations_locked);
+        assert!(Workspace::get_health(System::default()).unwrap().is_valid);
+        assert!(
+            !Workspace::get_writable(System::default()).unwrap(),
+            "Workspace.getWritable() must return false while Git divergence lock is active"
+        );
+
+        // Resolving the conflict clears the lock and restores writability.
+        let resolved = futures_block_on(
+            start_resolve_git_conflict(GitResolutionActionDto::KeepLocal, None).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resolved.phase, GitBackupPhase::Idle);
+        assert!(!resolved.mutations_locked);
+        assert!(Workspace::get_writable(System::default()).unwrap());
+
         Workspace::reset();
     }
 }
