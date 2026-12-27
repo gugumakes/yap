@@ -1,5 +1,5 @@
 import { expect, open, test } from 'nsh/test';
-import type { BudgetOverviewDto } from '../api/types';
+import type { BudgetCashActivityRequest, BudgetOverviewDto } from '../api/types';
 import { mockLedgerModule } from '../testing/mockBridge';
 
 // Each test gets its own demo ledger. Keep the clock after December's allocations
@@ -80,6 +80,26 @@ test('mounted envelope tracks follow the workspace theme', async () => {
   expect(color('track')).toBe('#49453fff');
   expect(color('spent')).toBe('#d67745ff');
   expect(color('target')).toBe('#ded5c2ff');
+});
+
+test('a tiny target keeps both pixels of the marker inside the left edge', async () => {
+  const bridge = mockLedgerModule();
+  const call = bridge['LedgerBridge.callSync'];
+  bridge['LedgerBridge.callSync'] = (command, json) => {
+    const response = call(command, json);
+    if (command !== 'get_budget_overview') return response;
+    const snapshot: BudgetOverviewDto = JSON.parse(response);
+    const envelope = snapshot.envelopes.find((e) => e.id === 2026090180000101)!;
+    envelope.periodAssigned = '1000';
+    envelope.target = '1';
+    return JSON.stringify(snapshot);
+  };
+  const app = await budgets(1360, bridge);
+  const track = app.layout('id:track-2026090180000101')!;
+  const marker = app.layout('id:target-2026090180000101')!;
+  expect(marker.width).toBe(2);
+  expect(marker.x).toBe(track.x);
+  expect(marker.x + marker.width <= track.x + track.width).toBe(true);
 });
 
 test('only the excess over assigned is hatched and the target stays inside the track', async () => {
@@ -264,6 +284,47 @@ test('a project can be created with a cap, closed after preview and reopened', a
   await app.waitFor('id:reopen-project-Garden');
   await app.press('id:reopen-project-Garden');
   await app.waitFor('id:close-project-Garden');
+});
+
+test('the cash summary shows the first five rows while full cash flow retains its page', async () => {
+  const bridge = mockLedgerModule();
+  const call = bridge['LedgerBridge.callSync'];
+  bridge['LedgerBridge.callSync'] = (command, json) => {
+    if (command !== 'get_budget_cash_activity') return call(command, json);
+    const { input }: { input: BudgetCashActivityRequest } = JSON.parse(json);
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      date: input.asOfDate,
+      name: 'Cash item ' + (i + 1),
+      amount: '10',
+      series: 0,
+      transactionId: null,
+    }));
+    return JSON.stringify({
+      snapshotVersion: input.expectedVersion,
+      asOfDate: input.asOfDate,
+      total: rows.length,
+      rows: rows.slice(input.offset, input.offset + input.limit),
+    });
+  };
+  const app = await budgets(1360, bridge);
+  await app.press('id:budget-cash');
+  await app.waitFor('Cash item 20');
+  await app.press('label:Next >> nth=0');
+  await app.waitFor('Cash item 21');
+  await app.press('id:budget-envelopes');
+  await app.waitFor('id:cash-mini-timeline');
+  const items = () => app.texts().filter((text) => text.startsWith('Cash item '));
+  await app.waitUntil(() => items().length === 5);
+  expect(items()).toEqual([
+    'Cash item 1',
+    'Cash item 2',
+    'Cash item 3',
+    'Cash item 4',
+    'Cash item 5',
+  ]);
+  await app.press('id:budget-cash');
+  await app.waitFor('Cash item 21');
+  expect(items()[0]).toBe('Cash item 21');
 });
 
 test('cash flow reconciles the selected currency and includes dated inflows and outflows', async () => {
