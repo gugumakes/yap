@@ -3999,3 +3999,31 @@ pub fn query_budget_allocations(
 
     Ok(out)
 }
+
+/// Catalog options depend on the filter and cutoff. Completion candidates
+/// always describe the entire ledger, including entries outside that slice.
+pub fn read_catalog(
+    ledger: &Ledger,
+    snapshot_version: u64,
+    display_currency: &str,
+    req: &crate::dto::CatalogReadRequest,
+) -> Result<crate::dto::CatalogReadResponse, String> {
+    validate_safe_int(snapshot_version, "snapshotVersion")?;
+    let filter_options = if req.include_filter_options {
+        let cutoff = req
+            .as_of_date
+            .as_deref()
+            .map(|s| parse_iso_date(s, "asOfDate"))
+            .transpose()?;
+        Some(register_filter_options(ledger, &req.filter, cutoff))
+    } else {
+        None
+    };
+    Ok(crate::dto::CatalogReadResponse {
+        snapshot_version,
+        filter_options,
+        autocomplete_catalog: req
+            .include_autocomplete_catalog
+            .then(|| build_autocomplete_catalog(ledger, display_currency)),
+    })
+}

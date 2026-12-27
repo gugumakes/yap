@@ -1273,3 +1273,58 @@ pub struct ImpactPayload {
     pub start_date: Option<IsoDate>,
     pub updates: Option<Vec<AccountOnBudgetUpdateDto>>,
 }
+
+/// The version is captured by the same read that supplied the payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct VersionedRead<T> {
+    pub snapshot_version: u64,
+    pub data: T,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DashboardReadRequest {
+    pub as_of_date: Option<IsoDate>,
+    pub month: Option<String>,
+    pub filter: Option<RegisterFilter>,
+    pub range_months: Option<u32>,
+    #[serde(default)]
+    pub include_account_tree: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardReadResponse {
+    pub snapshot_version: u64,
+    pub overview: OverviewDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_tree: Option<Vec<AccountTreeNodeDto>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CatalogReadRequest {
+    pub as_of_date: Option<IsoDate>,
+    #[serde(default)]
+    pub filter: RegisterFilter,
+    #[serde(default)]
+    pub include_filter_options: bool,
+    #[serde(default)]
+    pub include_autocomplete_catalog: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogReadResponse {
+    pub snapshot_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter_options: Option<RegisterFilterOptionsDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autocomplete_catalog: Option<AutocompleteCatalogDto>,
+}

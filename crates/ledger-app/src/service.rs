@@ -38,7 +38,11 @@ use crate::mapper::{
     compute_dashboard_aggregation, format_iso_date, parse_iso_date, query_budget_allocations,
     query_register_archive_index, query_register_page, DashboardAggregation,
 };
-use crate::{AppState, PinnedAsyncSession, WorkspaceHost};
+use crate::dto::{
+    CatalogReadRequest, CatalogReadResponse, DashboardReadRequest, DashboardReadResponse,
+    VersionedRead,
+};
+use crate::{AppError, AppState, PinnedAsyncSession, WorkspaceHost};
 
 fn default_as_of_date() -> NaiveDate {
     Local::now().date_naive()
@@ -506,10 +510,42 @@ pub(crate) fn overview_with_cache(
     cache: Option<&DashboardCache>,
 ) -> Result<OverviewDto, String> {
     with_readable_ledger(manager, |version, ledger, cfg| {
-        let date = match as_of_date.as_deref().map(str::trim) {
-            Some(s) if !s.is_empty() => parse_iso_date(s, "asOfDate")?,
-            _ => default_as_of_date(),
-        };
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        DashboardView {
+            version,
+            ledger,
+            cfg,
+            date,
+            filter,
+            cache,
+        }
+        .overview(month, range_months)
+    })
+}
+
+struct DashboardView<'a> {
+    version: u64,
+    ledger: &'a Ledger,
+    cfg: &'a WorkspaceConfig,
+    date: NaiveDate,
+    filter: Option<&'a RegisterFilter>,
+    cache: Option<&'a DashboardCache>,
+}
+
+impl DashboardView<'_> {
+    fn overview(
+        &self,
+        month: Option<String>,
+        range_months: Option<u32>,
+    ) -> Result<OverviewDto, String> {
+        let Self {
+            version,
+            ledger,
+            cfg,
+            date,
+            filter,
+            cache,
+        } = *self;
         let as_of = filter.and_then(|filter| filter.date_to).unwrap_or(date);
         let (aggregation, currencies) = match cache {
             Some(cache) => (
@@ -518,8 +554,7 @@ pub(crate) fn overview_with_cache(
             ),
             None => (None, None),
         };
-        let mut valuation = ValuationConfig::new(&cfg.display_currency, cfg.display_precision);
-        valuation.stale_after_days = cfg.fx_stale_days.unwrap_or(7);
+        let valuation = valuation_config_from_workspace(cfg);
         build_overview_with_aggregation(
             ledger,
             date,
@@ -532,7 +567,38 @@ pub(crate) fn overview_with_cache(
                 .map(CachedDashboardAggregation::summary),
             currencies.as_deref(),
         )
-    })
+    }
+
+    fn account_tree(&self) -> Result<Vec<AccountTreeNodeDto>, String> {
+        let Self {
+            version,
+            ledger,
+            date,
+            filter,
+            cache,
+            ..
+        } = *self;
+        let effective_as_of = filter.and_then(|f| f.date_to).unwrap_or(date);
+        let tree =
+            if let (Some(cache), Some(filter)) = (cache, filter) {
+                if let Some(aggregation) =
+                    cache.get(version, ledger, effective_as_of, Some(filter), None, false)?
+                {
+                    match aggregation.summary() {
+                        DashboardAggregation::Filtered(slice) => ledger
+                            .build_account_tree_for_slice(effective_as_of, filter, &slice.balances),
+                        DashboardAggregation::Period(activity) => {
+                            ledger.build_account_tree_for_period(effective_as_of, &activity.period)
+                        }
+                    }
+                } else {
+                    ledger.build_account_tree_filtered(effective_as_of, Some(filter))
+                }
+            } else {
+                ledger.build_account_tree_filtered(effective_as_of, filter)
+            };
+        tree.map_err(|e| format!("failed to build account tree at {effective_as_of}: {e}"))
+    }
 }
 
 pub fn account_tree(
@@ -556,31 +622,17 @@ fn account_tree_with_cache(
     filter: Option<&RegisterFilter>,
     cache: Option<&DashboardCache>,
 ) -> Result<Vec<AccountTreeNodeDto>, String> {
-    with_readable_ledger(manager, |version, ledger, _| {
-        let fallback = match as_of_date.as_deref().map(str::trim) {
-            Some(s) if !s.is_empty() => parse_iso_date(s, "asOfDate")?,
-            _ => default_as_of_date(),
-        };
-        let effective_as_of = filter.and_then(|f| f.date_to).unwrap_or(fallback);
-        let tree =
-            if let (Some(cache), Some(filter)) = (cache, filter) {
-                if let Some(aggregation) =
-                    cache.get(version, ledger, effective_as_of, Some(filter), None, false)?
-                {
-                    match aggregation.summary() {
-                        DashboardAggregation::Filtered(slice) => ledger
-                            .build_account_tree_for_slice(effective_as_of, filter, &slice.balances),
-                        DashboardAggregation::Period(activity) => {
-                            ledger.build_account_tree_for_period(effective_as_of, &activity.period)
-                        }
-                    }
-                } else {
-                    ledger.build_account_tree_filtered(effective_as_of, Some(filter))
-                }
-            } else {
-                ledger.build_account_tree_filtered(effective_as_of, filter)
-            };
-        tree.map_err(|e| format!("failed to build account tree at {effective_as_of}: {e}"))
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        let date = resolve_as_of_date(as_of_date.as_deref())?;
+        DashboardView {
+            version,
+            ledger,
+            cfg,
+            date,
+            filter,
+            cache,
+        }
+        .account_tree()
     })
 }
 
@@ -621,6 +673,17 @@ fn resolve_as_of_date(as_of_date: Option<&str>) -> Result<NaiveDate, String> {
     }
 }
 
+fn with_versioned_ledger<T>(
+    manager: &WorkspaceManager,
+    read: impl FnOnce(u64, &Ledger, &WorkspaceConfig) -> Result<T, String>,
+) -> Result<VersionedRead<T>, String> {
+    with_readable_ledger(manager, |snapshot_version, ledger, cfg| {
+        validate_safe_int(snapshot_version, "snapshotVersion")?;
+        let data = read(snapshot_version, ledger, cfg)?;
+        Ok(VersionedRead { snapshot_version, data })
+    })
+}
+
 pub(crate) fn cashflow_analytics_with_cache(
     manager: &WorkspaceManager,
     as_of_date: Option<IsoDate>,
@@ -628,8 +691,8 @@ pub(crate) fn cashflow_analytics_with_cache(
     range_months: Option<u32>,
     sankey_depth: Option<u8>,
     cache: Option<&AnalyticsCache>,
-) -> Result<CashflowAnalyticsDto, String> {
-    with_readable_ledger(manager, |version, ledger, cfg| {
+) -> Result<VersionedRead<CashflowAnalyticsDto>, String> {
+    with_versioned_ledger(manager, |version, ledger, cfg| {
         let date = resolve_as_of_date(as_of_date.as_deref())?;
         let valuation = valuation_config_from_workspace(cfg);
         let compute = || {
@@ -655,8 +718,8 @@ pub(crate) fn hierarchy_breakdown_with_cache(
     filter: Option<&RegisterFilter>,
     root_type: AccountRootTypeDto,
     cache: Option<&AnalyticsCache>,
-) -> Result<HierarchyBreakdownDto, String> {
-    with_readable_ledger(manager, |version, ledger, cfg| {
+) -> Result<VersionedRead<HierarchyBreakdownDto>, String> {
+    with_versioned_ledger(manager, |version, ledger, cfg| {
         let date = resolve_as_of_date(as_of_date.as_deref())?;
         let valuation = valuation_config_from_workspace(cfg);
         let compute = || build_hierarchy_breakdown(ledger, date, filter, root_type, &valuation);
@@ -680,8 +743,8 @@ pub(crate) fn net_worth_analytics_with_cache(
     range_months: Option<u32>,
     group_by: NetWorthGroupByDto,
     cache: Option<&AnalyticsCache>,
-) -> Result<NetWorthAnalyticsDto, String> {
-    with_readable_ledger(manager, |version, ledger, cfg| {
+) -> Result<VersionedRead<NetWorthAnalyticsDto>, String> {
+    with_versioned_ledger(manager, |version, ledger, cfg| {
         let date = resolve_as_of_date(as_of_date.as_deref())?;
         let valuation = valuation_config_from_workspace(cfg);
         let compute = || {
@@ -720,8 +783,8 @@ pub(crate) fn activity_analytics_with_cache(
     selected_project: Option<String>,
     upcoming_months: Option<u32>,
     cache: Option<&AnalyticsCache>,
-) -> Result<ActivityAnalyticsDto, String> {
-    with_readable_ledger(manager, |version, ledger, cfg| {
+) -> Result<VersionedRead<ActivityAnalyticsDto>, String> {
+    with_versioned_ledger(manager, |version, ledger, cfg| {
         let date = resolve_as_of_date(as_of_date.as_deref())?;
         let valuation = valuation_config_from_workspace(cfg);
         let norm_proj = selected_project
@@ -761,8 +824,8 @@ pub(crate) fn fx_history_with_cache(
     as_of_date: Option<IsoDate>,
     range_months: Option<u32>,
     cache: Option<&AnalyticsCache>,
-) -> Result<FxHistoryDto, String> {
-    with_readable_ledger(manager, |version, ledger, cfg| {
+) -> Result<VersionedRead<FxHistoryDto>, String> {
+    with_versioned_ledger(manager, |version, ledger, cfg| {
         let date = resolve_as_of_date(as_of_date.as_deref())?;
         let valuation = valuation_config_from_workspace(cfg);
         let norm_ccy = currency.trim().to_ascii_uppercase();
@@ -1700,6 +1763,46 @@ impl WorkspaceHost {
         Ok(workspace_summary(&self.current()?.manager))
     }
 
+    pub fn read_dashboard(
+        &self,
+        req: DashboardReadRequest,
+    ) -> Result<DashboardReadResponse, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
+        let date =
+            resolve_as_of_date(req.as_of_date.as_deref()).map_err(AppError::InvalidRequest)?;
+        with_readable_ledger(&state.manager, |version, ledger, cfg| {
+            validate_safe_int(version, "snapshotVersion")?;
+            let view = DashboardView {
+                version,
+                ledger,
+                cfg,
+                date,
+                filter: req.filter.as_ref(),
+                cache: Some(&state.dashboard_cache),
+            };
+            // The tree can consume the period aggregation populated by overview.
+            let overview = view.overview(req.month, req.range_months)?;
+            let account_tree = req
+                .include_account_tree
+                .then(|| view.account_tree())
+                .transpose()?;
+            Ok(DashboardReadResponse {
+                snapshot_version: version,
+                overview,
+                account_tree,
+            })
+        })
+        .map_err(AppError::Query)
+    }
+
+    pub fn read_catalog(&self, req: CatalogReadRequest) -> Result<CatalogReadResponse, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
+        with_readable_ledger(&state.manager, |version, ledger, cfg| {
+            crate::mapper::read_catalog(ledger, version, &cfg.display_currency, &req)
+        })
+        .map_err(AppError::Query)
+    }
+
     pub fn get_overview(
         &self,
         as_of_date: Option<IsoDate>,
@@ -1725,7 +1828,19 @@ impl WorkspaceHost {
         range_months: Option<u32>,
         sankey_depth: Option<u8>,
     ) -> Result<CashflowAnalyticsDto, String> {
-        let state = self.current()?;
+        self.read_analytics_cashflow(as_of_date, filter, range_months, sankey_depth)
+            .map(|result| result.data)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn read_analytics_cashflow(
+        &self,
+        as_of_date: Option<IsoDate>,
+        filter: Option<RegisterFilter>,
+        range_months: Option<u32>,
+        sankey_depth: Option<u8>,
+    ) -> Result<VersionedRead<CashflowAnalyticsDto>, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
         cashflow_analytics_with_cache(
             &state.manager,
             as_of_date,
@@ -1734,6 +1849,7 @@ impl WorkspaceHost {
             sankey_depth,
             Some(&state.analytics_cache),
         )
+        .map_err(AppError::Query)
     }
 
     pub fn get_hierarchy_breakdown(
@@ -1742,7 +1858,18 @@ impl WorkspaceHost {
         filter: Option<RegisterFilter>,
         root_type: AccountRootTypeDto,
     ) -> Result<HierarchyBreakdownDto, String> {
-        let state = self.current()?;
+        self.read_analytics_hierarchy(as_of_date, filter, root_type)
+            .map(|result| result.data)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn read_analytics_hierarchy(
+        &self,
+        as_of_date: Option<IsoDate>,
+        filter: Option<RegisterFilter>,
+        root_type: AccountRootTypeDto,
+    ) -> Result<VersionedRead<HierarchyBreakdownDto>, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
         hierarchy_breakdown_with_cache(
             &state.manager,
             as_of_date,
@@ -1750,6 +1877,7 @@ impl WorkspaceHost {
             root_type,
             Some(&state.analytics_cache),
         )
+        .map_err(AppError::Query)
     }
 
     pub fn get_net_worth_analytics(
@@ -1759,7 +1887,19 @@ impl WorkspaceHost {
         range_months: Option<u32>,
         group_by: NetWorthGroupByDto,
     ) -> Result<NetWorthAnalyticsDto, String> {
-        let state = self.current()?;
+        self.read_analytics_net_worth(as_of_date, filter, range_months, group_by)
+            .map(|result| result.data)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn read_analytics_net_worth(
+        &self,
+        as_of_date: Option<IsoDate>,
+        filter: Option<RegisterFilter>,
+        range_months: Option<u32>,
+        group_by: NetWorthGroupByDto,
+    ) -> Result<VersionedRead<NetWorthAnalyticsDto>, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
         net_worth_analytics_with_cache(
             &state.manager,
             as_of_date,
@@ -1768,6 +1908,7 @@ impl WorkspaceHost {
             group_by,
             Some(&state.analytics_cache),
         )
+        .map_err(AppError::Query)
     }
 
     pub fn get_activity_analytics(
@@ -1779,7 +1920,28 @@ impl WorkspaceHost {
         selected_project: Option<String>,
         upcoming_months: Option<u32>,
     ) -> Result<ActivityAnalyticsDto, String> {
-        let state = self.current()?;
+        self.read_analytics_activity(
+            as_of_date,
+            filter,
+            year,
+            dimension,
+            selected_project,
+            upcoming_months,
+        )
+        .map(|result| result.data)
+        .map_err(|error| error.to_string())
+    }
+
+    pub fn read_analytics_activity(
+        &self,
+        as_of_date: Option<IsoDate>,
+        filter: Option<RegisterFilter>,
+        year: Option<i32>,
+        dimension: ActivityDimensionDto,
+        selected_project: Option<String>,
+        upcoming_months: Option<u32>,
+    ) -> Result<VersionedRead<ActivityAnalyticsDto>, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
         activity_analytics_with_cache(
             &state.manager,
             as_of_date,
@@ -1790,6 +1952,7 @@ impl WorkspaceHost {
             upcoming_months,
             Some(&state.analytics_cache),
         )
+        .map_err(AppError::Query)
     }
 
     pub fn get_fx_history(
@@ -1798,7 +1961,18 @@ impl WorkspaceHost {
         as_of_date: Option<IsoDate>,
         range_months: Option<u32>,
     ) -> Result<FxHistoryDto, String> {
-        let state = self.current()?;
+        self.read_analytics_fx_history(currency, as_of_date, range_months)
+            .map(|result| result.data)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn read_analytics_fx_history(
+        &self,
+        currency: String,
+        as_of_date: Option<IsoDate>,
+        range_months: Option<u32>,
+    ) -> Result<VersionedRead<FxHistoryDto>, AppError> {
+        let state = self.current().map_err(AppError::Workspace)?;
         fx_history_with_cache(
             &state.manager,
             currency,
@@ -1806,6 +1980,7 @@ impl WorkspaceHost {
             range_months,
             Some(&state.analytics_cache),
         )
+        .map_err(AppError::Query)
     }
 
     pub fn get_account_tree(
@@ -1990,6 +2165,15 @@ impl WorkspaceHost {
     ) -> Result<BudgetOverviewDto, String> {
         let state = self.current()?;
         budget_overview_with_cache(&state.manager, as_of_date, Some(&state.dashboard_cache))
+    }
+
+    /// BudgetOverviewDto already carries the cache snapshot version.
+    pub fn read_budget_overview(
+        &self,
+        as_of_date: Option<IsoDate>,
+    ) -> Result<BudgetOverviewDto, AppError> {
+        self.get_budget_overview(as_of_date)
+            .map_err(AppError::Query)
     }
 
     pub fn get_budget_cash_flow(
@@ -2369,4 +2553,87 @@ impl PinnedAsyncSession {
     ) -> Result<GitBackupStatusDto, String> {
         self.git(move |git| git.resolve_conflict(action)).await
     }
+}
+
+#[cfg(test)]
+#[test]
+fn snapshot_reads_share_cache_cells_with_classic_reads_until_version_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = WorkspaceHost::open_at(
+        &dir.path().join("ledger"),
+        "CNY",
+        dir.path().join("prefs"),
+        Arc::new(crate::NoopEventSink),
+    )
+    .unwrap();
+    let date = || Some("2026-05-20".to_owned());
+    let query = DashboardReadRequest {
+        as_of_date: date(),
+        filter: Some(RegisterFilter {
+            account_prefix: Some("Assets".into()),
+            ..Default::default()
+        }),
+        include_account_tree: true,
+        ..Default::default()
+    };
+    let cells = || {
+        let state = host.current().unwrap();
+        let dashboard = state
+            .dashboard_cache
+            .aggregation
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap();
+        let cashflow = state.analytics_cache.store.lock().unwrap().cashflow.entries[0]
+            .1
+            .clone();
+        let budget = state
+            .dashboard_cache
+            .budget_overviews
+            .lock()
+            .unwrap()
+            .1
+            .entries[0]
+            .1
+            .clone();
+        (dashboard, cashflow, budget)
+    };
+    let read = || {
+        host.read_dashboard(query.clone()).unwrap();
+        host.read_analytics_cashflow(date(), None, Some(1), Some(1))
+            .unwrap();
+        host.read_budget_overview(date()).unwrap();
+    };
+    read();
+    let old = cells();
+    host.get_overview(date(), None, query.filter.clone(), None)
+        .unwrap();
+    host.get_cashflow_analytics(date(), None, Some(1), Some(1))
+        .unwrap();
+    host.get_budget_overview(date()).unwrap();
+    host.read_analytics_cashflow(date(), None, Some(1), Some(2))
+        .unwrap();
+    assert_eq!(
+        host.current()
+            .unwrap()
+            .analytics_cache
+            .store
+            .lock()
+            .unwrap()
+            .cashflow
+            .entries
+            .len(),
+        2
+    );
+    let same = cells();
+    assert!(Arc::ptr_eq(&old.0, &same.0));
+    assert!(Arc::ptr_eq(&old.1, &same.1));
+    assert!(Arc::ptr_eq(&old.2, &same.2));
+    host.reload_workspace().unwrap();
+    read();
+    let next = cells();
+    assert!(!Arc::ptr_eq(&old.0, &next.0));
+    assert!(!Arc::ptr_eq(&old.1, &next.1));
+    assert!(!Arc::ptr_eq(&old.2, &next.2));
 }

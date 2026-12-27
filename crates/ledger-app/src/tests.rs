@@ -17,6 +17,7 @@ use ledger_workspace::WorkspaceEvent;
 use std::time::Duration;
 
 mod register_window;
+mod snapshot_reads;
 
 fn d(y: i32, m: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, day).unwrap()
@@ -2454,7 +2455,8 @@ fn cashflow_analytics_balances_sankey_surplus_and_deficit() {
             Some(depth),
             Some(&state.analytics_cache),
         )
-        .unwrap();
+        .unwrap()
+        .data;
         assert_no_underscore_keys(&serde_json::to_value(&surplus).unwrap(), "$");
         verify_sankey_dag_conservation(&surplus);
         assert!(
@@ -2511,7 +2513,8 @@ fn cashflow_analytics_balances_sankey_surplus_and_deficit() {
         Some(2),
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     verify_sankey_dag_conservation(&deficit);
     let drawdown = deficit
         .sankey_nodes
@@ -2569,7 +2572,8 @@ fn hierarchy_breakdown_handles_direct_plus_child_postings_and_unvalued_fx() {
         AccountType::Expenses,
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_no_underscore_keys(&serde_json::to_value(&exp_bd).unwrap(), "$");
     assert_eq!(exp_bd.root.total.amount.as_ref().unwrap().0, "400.00");
     let food = exp_bd
@@ -2638,7 +2642,8 @@ fn hierarchy_breakdown_handles_direct_plus_child_postings_and_unvalued_fx() {
         AccountType::Assets,
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_eq!(assets_bd.root.total.status, ValuationStatusDto::Partial);
     assert_eq!(assets_bd.root.total.missing_currencies, vec!["GBP"]);
     let foreign = assets_bd
@@ -2715,7 +2720,8 @@ fn net_worth_analytics_respects_owner_mode_and_grouping() {
         crate::dto::NetWorthGroupByDto::Owner,
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_no_underscore_keys(&serde_json::to_value(&fallback).unwrap(), "$");
     assert!(!fallback.owner_mode_enabled);
     assert_eq!(fallback.group_by, crate::dto::NetWorthGroupByDto::Category);
@@ -2730,7 +2736,8 @@ fn net_worth_analytics_respects_owner_mode_and_grouping() {
         crate::dto::NetWorthGroupByDto::Currency,
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_eq!(by_ccy.group_by, crate::dto::NetWorthGroupByDto::Currency);
     assert!(by_ccy.asset_series_keys.iter().any(|k| k.key == "CNY"));
     assert!(by_ccy.asset_series_keys.iter().any(|k| k.key == "USD"));
@@ -2783,7 +2790,8 @@ fn net_worth_analytics_respects_owner_mode_and_grouping() {
         crate::dto::NetWorthGroupByDto::Category,
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     let keys: std::collections::HashSet<_> = grouped
         .asset_series_keys
         .iter()
@@ -2827,7 +2835,8 @@ fn net_worth_analytics_respects_owner_mode_and_grouping() {
         crate::dto::NetWorthGroupByDto::Owner,
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert!(by_owner.owner_mode_enabled);
     assert_eq!(by_owner.group_by, crate::dto::NetWorthGroupByDto::Owner);
     assert!(by_owner.asset_series_keys.iter().any(|k| k.key == "Bohan"));
@@ -2985,7 +2994,8 @@ fn activity_analytics_calendar_project_refund_and_upcoming_commitments() {
         Some(6),
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_no_underscore_keys(&serde_json::to_value(&act).unwrap(), "$");
     assert_eq!(act.daily_calendar.len(), 2);
     assert_eq!(act.daily_calendar[0].date, "2026-05-10");
@@ -3013,7 +3023,8 @@ fn activity_analytics_calendar_project_refund_and_upcoming_commitments() {
         Some(6),
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_eq!(sliced.upcoming_commitments.len(), 1);
     assert_eq!(sliced.upcoming_commitments[0].tx_count, 1);
     assert_eq!(
@@ -3102,7 +3113,8 @@ fn fx_history_handles_direct_and_inverse_quotes_without_lookahead() {
         Some(12),
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_no_underscore_keys(&serde_json::to_value(&hist).unwrap(), "$");
     assert_eq!(hist.base_currency, "EUR");
     assert_eq!(hist.display_currency, "CNY");
@@ -3307,7 +3319,8 @@ fn overview_upcoming_expenses_orders_classifies_and_honors_slice_filters() {
         Some(6),
         Some(&state.analytics_cache),
     )
-    .unwrap();
+    .unwrap()
+    .data;
     assert_eq!(act.upcoming_commitments.len(), 1);
     assert_eq!(act.upcoming_commitments[0].tx_count, 3);
     assert_eq!(
