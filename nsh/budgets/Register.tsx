@@ -102,11 +102,17 @@ function Track(props: { env: Envelope }) {
         />
       </If>
       <If when={lengths().target > 0}>
+        {/* Clamp the span to the marker width and align its trailing edge to the target. */}
         <View
-          testID={'target-' + props.env.id}
-          class="absolute -top-[3px] -bottom-[3px] w-0.5"
-          style={{ right: `${100 - lengths().target}%`, backgroundColor: colors().barMarker }}
-        />
+          class="absolute left-0 -top-[3px] -bottom-[3px] min-w-[2px] max-w-full items-end"
+          style={{ width: `${lengths().target}%` }}
+        >
+          <View
+            testID={'target-' + props.env.id}
+            class="h-full w-[2px]"
+            style={{ backgroundColor: colors().barMarker }}
+          />
+        </View>
       </If>
     </View>
   );

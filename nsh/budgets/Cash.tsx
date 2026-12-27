@@ -70,10 +70,11 @@ function Flow(props: {
   const last = () => props.flow.points.at(-1)!;
   const now = () => props.flow.points.find((p) => p.date === asOf())!;
   const highlight = signal<string | null>(null);
-  const offset = linkedSignal(() => {
+  const fullOffset = linkedSignal(() => {
     void props.flow;
     return 0;
   });
+  const offset = computed(() => (props.condensed ? 0 : fullOffset()));
   const limit = 20;
   const activity = resource(
     () => ({
@@ -171,7 +172,12 @@ function Flow(props: {
           {(page) => (
             <>
               <If when={!props.condensed}>
-                <Pager offset={offset()} total={page().total} size={limit} change={offset.set} />
+                <Pager
+                  offset={offset()}
+                  total={page().total}
+                  size={limit}
+                  change={fullOffset.set}
+                />
               </If>
               <If when={!page().rows.length}>
                 <Empty text={t('No activity in this range.')} />
@@ -213,7 +219,12 @@ function Flow(props: {
                 )}
               </Each>
               <If when={!props.condensed}>
-                <Pager offset={offset()} total={page().total} size={limit} change={offset.set} />
+                <Pager
+                  offset={offset()}
+                  total={page().total}
+                  size={limit}
+                  change={fullOffset.set}
+                />
               </If>
             </>
           )}
