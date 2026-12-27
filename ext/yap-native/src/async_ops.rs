@@ -216,13 +216,50 @@ pub struct ResolveGitConflictInput {
 // Bounded Pinned Async Execution Helpers
 // ---------------------------------------------------------------------------
 
-/// Runs an already-pinned `WorkspaceHost` async future on `TOKIO_RT` under the
-/// bounded `MAX_BACKGROUND_OPS` semaphore.
+/// Runs a **cancellable** already-pinned `WorkspaceHost` async future (e.g.
+/// FX HTTP sync) on `TOKIO_RT` under the bounded `MAX_BACKGROUND_OPS` semaphore.
 ///
 /// The caller MUST invoke `host.<op>(...)` (which calls `host.begin_async_op()`
 /// synchronously) BEFORE calling this helper so session pinning happens before
-/// returning any `Later` / `Promise` to JS.
-fn spawn_pinned_op<T, D, Fut, F>(
+/// returning any `Later` / `Promise` to JS. Dropping the returned Future aborts
+/// the Tokio task via `AbortOnDrop`, cancelling any pending `.await`, skipping
+/// post-await mutations, and immediately releasing both the semaphore permit
+/// and `PinnedAsyncSession`.
+fn spawn_cancellable_pinned_op<T, D, Fut, F>(
+    inner: Fut,
+    convert: F,
+) -> Pin<Box<dyn Future<Output = Result<T, String>> + 'static>>
+where
+    T: Send + 'static,
+    D: Send + 'static,
+    Fut: Future<Output = Result<D, String>> + Send + 'static,
+    F: FnOnce(D) -> Result<T, String> + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = TOKIO_RT.spawn(async move {
+        let result = match runtime::acquire_background_permit().await {
+            Ok(_permit) => inner.await.and_then(convert),
+            Err(err) => Err(err),
+        };
+        let _ = tx.send(result);
+    });
+    let abort_on_drop = AbortOnDrop(handle);
+    Box::pin(async move {
+        let _abort_on_drop = abort_on_drop;
+        rx.await
+            .map_err(|_| "async operation worker terminated unexpectedly".to_owned())?
+    })
+}
+
+/// Runs a **non-cancellable blocking** already-pinned `WorkspaceHost` operation
+/// (Git backup subprocess I/O on `spawn_blocking`) on `TOKIO_RT` under the
+/// bounded `MAX_BACKGROUND_OPS` semaphore.
+///
+/// Dropping the waiter while queued (waiting for a background slot) aborts the
+/// task before starting work and releases `PinnedAsyncSession`. Once a permit
+/// is acquired, execution is detached so aborting the outer waiter cannot
+/// release `permit` before the blocking Git thread actually exits.
+fn spawn_blocking_pinned_op<T, D, Fut, F>(
     inner: Fut,
     convert: F,
 ) -> Pin<Box<dyn Future<Output = Result<T, String>> + 'static>>
@@ -248,7 +285,7 @@ where
         }
         // Detach the running work once a permit is acquired so aborting the
         // outer waiter (`AbortOnDrop`) cannot release `permit` before `inner`
-        // (including any non-cancellable `spawn_blocking` Git worker) finishes.
+        // (and its non-cancellable `spawn_blocking` Git worker) finishes.
         let exec = TOKIO_RT.spawn(async move {
             let _permit = permit;
             inner.await.and_then(convert)
@@ -273,7 +310,10 @@ pub(crate) fn start_sync_latest_fx_rates(
     let host = ensure_host(sys_data_dir)?;
     // Pin active session synchronously BEFORE enqueueing on Tokio.
     let inner = host.sync_latest_fx_rates();
-    Ok(spawn_pinned_op(inner, SyncFxRatesResult::try_from))
+    Ok(spawn_cancellable_pinned_op(
+        inner,
+        SyncFxRatesResult::try_from,
+    ))
 }
 
 pub(crate) fn start_init_git_backup(
@@ -282,7 +322,7 @@ pub(crate) fn start_init_git_backup(
 ) -> Result<Pin<Box<dyn Future<Output = Result<GitBackupStatus, String>> + 'static>>, String> {
     let host = ensure_host(sys_data_dir)?;
     let inner = host.init_git_backup(allow_nested);
-    Ok(spawn_pinned_op(inner, GitBackupStatus::try_from))
+    Ok(spawn_blocking_pinned_op(inner, GitBackupStatus::try_from))
 }
 
 pub(crate) fn start_update_git_backup_settings(
@@ -291,7 +331,7 @@ pub(crate) fn start_update_git_backup_settings(
 ) -> Result<Pin<Box<dyn Future<Output = Result<GitBackupStatus, String>> + 'static>>, String> {
     let host = ensure_host(sys_data_dir)?;
     let inner = host.update_git_backup_settings(settings);
-    Ok(spawn_pinned_op(inner, GitBackupStatus::try_from))
+    Ok(spawn_blocking_pinned_op(inner, GitBackupStatus::try_from))
 }
 
 pub(crate) fn start_sync_git_backup_now(
@@ -299,7 +339,7 @@ pub(crate) fn start_sync_git_backup_now(
 ) -> Result<Pin<Box<dyn Future<Output = Result<GitBackupStatus, String>> + 'static>>, String> {
     let host = ensure_host(sys_data_dir)?;
     let inner = host.sync_git_backup_now();
-    Ok(spawn_pinned_op(inner, GitBackupStatus::try_from))
+    Ok(spawn_blocking_pinned_op(inner, GitBackupStatus::try_from))
 }
 
 pub(crate) fn start_resolve_git_conflict(
@@ -308,7 +348,7 @@ pub(crate) fn start_resolve_git_conflict(
 ) -> Result<Pin<Box<dyn Future<Output = Result<GitBackupStatus, String>> + 'static>>, String> {
     let host = ensure_host(sys_data_dir)?;
     let inner = host.resolve_git_conflict(action);
-    Ok(spawn_pinned_op(inner, GitBackupStatus::try_from))
+    Ok(spawn_blocking_pinned_op(inner, GitBackupStatus::try_from))
 }
 
 // ---------------------------------------------------------------------------
@@ -694,7 +734,7 @@ mod tests {
         let entered_w = Arc::clone(&entered);
         let release_w = Arc::clone(&release);
 
-        let waiter = spawn_pinned_op(
+        let waiter = spawn_blocking_pinned_op(
             async move {
                 tokio::task::spawn_blocking(move || {
                     entered_w.wait();
@@ -741,7 +781,7 @@ mod tests {
         }
 
         // Verify a panicking worker also releases its permit cleanly.
-        let panic_waiter = spawn_pinned_op(
+        let panic_waiter = spawn_blocking_pinned_op(
             async move {
                 panic!("simulated worker panic");
                 #[allow(unreachable_code)]
@@ -759,5 +799,105 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn t12_cancelling_cancellable_fx_op_aborts_pending_await_skips_mutation_and_releases_pin_and_permit()
+    {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        struct CancelFlag(Arc<AtomicBool>);
+        impl Drop for CancelFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let _guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("fx-cancel");
+        let pref = tmp.path().join("prefs.json");
+        Workspace::open_at(
+            ws.display().to_string(),
+            Some("CNY".into()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let host = ensure_host(None).unwrap();
+        assert_eq!(runtime::available_background_permits(), MAX_BACKGROUND_OPS);
+
+        let pinned = host.begin_async_op().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let post_await_mutated = Arc::new(AtomicBool::new(false));
+        let cancelled_w = Arc::clone(&cancelled);
+        let post_await_w = Arc::clone(&post_await_mutated);
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let waiter = spawn_cancellable_pinned_op(
+            async move {
+                let _pinned = pinned;
+                let _cancel_flag = CancelFlag(cancelled_w);
+                let _ = started_tx.send(());
+                // Simulate a pending network `.await` before the post-await price mutation.
+                let _ = resume_rx.await;
+                post_await_w.store(true, Ordering::SeqCst);
+                Ok::<u32, String>(1)
+            },
+            Ok,
+        );
+
+        // Wait until the FX future has acquired its permit and parked at its network `.await`.
+        TOKIO_RT
+            .block_on(async { tokio::time::timeout(Duration::from_secs(5), started_rx).await })
+            .expect("timed out waiting for cancellable FX op to start")
+            .unwrap();
+        assert_eq!(
+            runtime::available_background_permits(),
+            MAX_BACKGROUND_OPS - 1
+        );
+        assert!(
+            host.switch_workspace_to(&ws)
+                .unwrap_err()
+                .contains("Wait for the current workspace operation")
+        );
+
+        // Cancel the waiter while the network `.await` is pending.
+        drop(waiter);
+        let _ = resume_tx.send(());
+
+        // 1. Future is cancelled immediately and permit is restored.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cancelled.load(Ordering::SeqCst)
+            || runtime::available_background_permits() != MAX_BACKGROUND_OPS
+        {
+            assert!(
+                Instant::now() < deadline,
+                "cancelled FX future did not drop and release permit promptly"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        // 2. PinnedAsyncSession was released immediately: same-root switch succeeds!
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match host.switch_workspace_to(&ws) {
+                Ok(false) => break,
+                Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                other => panic!("same-root switch after FX cancellation failed: {other:?}"),
+            }
+        }
+
+        // 3. Post-await mutation step was NEVER reached.
+        assert!(
+            !post_await_mutated.load(Ordering::SeqCst),
+            "post-await price mutation must never execute after FX waiter cancellation"
+        );
+
+        Workspace::reset();
     }
 }
