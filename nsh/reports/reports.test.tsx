@@ -2,7 +2,7 @@ import { expect, open, test } from 'nsh/test';
 import { mockLedgerModule } from '../testing/mockBridge';
 import { formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import type { AccountTreeNodeDto, NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
-import { heatmapPalette } from './Activity';
+import { buildRunwaySeries, heatmapPalette } from './Activity';
 import { formatSankeyNodeLabel } from './Analytics';
 import { calendar, change, netWorthRows, ticks } from './model';
 
@@ -257,6 +257,128 @@ test('Sankey labels keep compact amounts and hovering a node reveals the pointer
   expect(tip).toMatch(/HUB|INCOME|EXPENSE|SAVINGS/);
   expect(tip).toMatch(/¥/);
   expect(tip).toMatch(/←|→/);
+});
+
+test('narrow 390px Sankey keeps compact amounts beside nodes across depths 1, 2, and 3', async () => {
+  const sampleTotal: ValuedTotalDto = {
+    displayCurrency: 'CNY',
+    amount: '77000.00',
+    status: 'complete',
+    missingCurrencies: [],
+    staleCurrencies: [],
+    nativeBreakdown: [],
+    oldestQuoteDate: null,
+  };
+  expect(
+    formatSankeyNodeLabel(
+      { id: 'income:salary', column: 'income', label: 'Salary', total: sampleTotal },
+      true,
+    ),
+  ).toMatch(/· ¥77k$/);
+  expect(
+    formatSankeyNodeLabel(
+      {
+        id: 'expense:very-long',
+        column: 'expense',
+        label: 'VeryLongCategoryNameHere',
+        total: sampleTotal,
+      },
+      true,
+    ),
+  ).toMatch(/… · ¥77k$/);
+
+  const app = await report('analytics', 390);
+  for (const depth of [1, 2, 3] as const) {
+    await app.press('id:sankey-depth-' + depth);
+    await app.waitUntil(() => app.texts('id:sankey-plot').length > 0);
+    const labels = app.texts('id:sankey-plot');
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect(label).toMatch(/· ¥/);
+    }
+  }
+});
+
+test('upcoming runway honors active date filters instead of reusing stale cashflow cache', async () => {
+  // Load Cashflow first so ledger.cashflowAnalytics caches the full unfiltered 2026 series.
+  const app = await report('analytics');
+  await app.press('id:analytics-tab-activity');
+  await app.waitFor('id:activity-weeks-0');
+
+  // Filter to 2026-11-01..2026-11-20 while on Activity tab; entries after 2026-11-20 populate runway.
+  await app.clear('id:filter-from');
+  await app.type('id:filter-from', '2026-11-01');
+  await app.submit('id:filter-from');
+  await app.clear('id:filter-to');
+  await app.type('id:filter-to', '2026-11-20');
+  await app.submit('id:filter-to');
+  await app.waitFor('id:analytics-filtered-stamp');
+  await app.waitFor('id:upcoming-plot');
+  await app.waitFor('2026-11-20');
+
+  const plotTexts = app.texts('id:upcoming-plot');
+  for (const forbidden of ['Aug', 'Sep', 'Oct']) {
+    expect(plotTexts).not.toContain(forbidden);
+  }
+  // Walk all rows in upcoming runway to verify no out-of-range historical months leaked.
+  const seenMonths: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const label = app.texts('id:upcoming-open').join('').trim();
+    const detail = app.texts('id:upcoming-detail').join('');
+    seenMonths.push(label);
+    expect(label).not.toMatch(/^(Aug|Sep|Oct) 2026$/);
+    expect(detail).not.toContain('¥3,219.76');
+    if (!app.enabled('id:upcoming-prev')) break;
+    await app.press('id:upcoming-prev');
+  }
+  expect(seenMonths.length).toBeGreaterThan(0);
+
+  // Unit check: buildRunwaySeries filters dailyCalendar strictly to [dateFrom, asOfDate].
+  const amt = (amount: string): ValuedTotalDto => ({
+    displayCurrency: 'CNY',
+    amount,
+    status: 'complete',
+    missingCurrencies: [],
+    staleCurrencies: [],
+    nativeBreakdown: [],
+    oldestQuoteDate: null,
+  });
+  const series = buildRunwaySeries(
+    {
+      asOfDate: '2026-11-20',
+      displayCurrency: 'CNY',
+      year: 2026,
+      dailyCalendar: [
+        {
+          date: '2026-10-15',
+          txCount: 1,
+          expenses: amt('3219.76'),
+          income: amt('0'),
+          net: amt('-3219.76'),
+        },
+        {
+          date: '2026-11-10',
+          txCount: 1,
+          expenses: amt('500.00'),
+          income: amt('0'),
+          net: amt('-500.00'),
+        },
+      ],
+      upcomingCommitments: [
+        {
+          month: '2026-12',
+          installment: amt('1000.00'),
+          recurring: amt('0'),
+          other: amt('0'),
+          total: amt('1000.00'),
+          txCount: 1,
+        },
+      ],
+    },
+    '2026-11-01',
+  );
+  expect(series.rows.map((r) => r.month)).toEqual(['2026-11', '2026-12']);
+  expect(series.rows[0]?.actual).toBe(500);
 });
 
 test('net worth grouping and hierarchical breakdown support drill-downs to account statements', async () => {

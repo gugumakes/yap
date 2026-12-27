@@ -4,10 +4,12 @@ import type {
   ActivityAnalyticsDto,
   DimensionBreakdownItemDto,
   ProjectDetailSeriesDto,
+  ValuedTotalDto,
 } from '../api/types';
 import { amountTick, monthTicks } from '../axes';
 import { formatValuedFull as money } from '../lib/charts/format';
 import { formatIsoWeekday, formatShortMonth, monthName } from '../lib/date';
+import { sumWireDecimals } from '../lib/decimal';
 import { ledger, t } from '../store';
 import { Button, colors, compact, Empty, Icon } from '../ui';
 import { calendar, plotValue, ticks } from './model';
@@ -499,52 +501,134 @@ type RunwayRow = {
   detailText: string;
 };
 
-function Upcoming(props: Report) {
-  const months = () => props.data.upcomingCommitments;
-  const asOfMonth = () => props.data.asOfDate.slice(0, 7);
-  const runway = computed(() => {
-    const future = months();
-    if (!future.length) return { rows: [] as RunwayRow[], boundary: -1, ceiling: 100 };
-    const firstFuture = future[0]!.month;
-    const historySource =
-      ledger.cashflowAnalytics?.monthlySeries ?? ledger.overview?.monthlySeries ?? [];
-    const past = historySource
-      .filter((item) => item.month <= asOfMonth() && item.month < firstFuture)
-      .slice(-3);
-    const rows: RunwayRow[] = past.map((item, idx) => {
-      const value = plotValue(item.expenses);
-      return {
-        month: item.month,
-        kind: 'actual',
-        actual: value,
-        forecast: idx === past.length - 1 ? value : null,
-        installment: null,
-        recurring: null,
-        other: null,
-        detailText: t('Expenses') + ' ' + money(item.expenses),
-      };
-    });
-    const boundary = past.length > 0 ? past.length - 1 : 0;
-    for (const point of future) {
-      rows.push({
-        month: point.month,
-        kind: 'future',
-        actual: null,
-        forecast: plotValue(point.total),
-        installment: plotValue(point.installment),
-        recurring: plotValue(point.recurring),
-        other: plotValue(point.other),
-        detailText: [
-          t('Installment') + ' ' + money(point.installment),
-          t('Recurring') + ' ' + money(point.recurring),
-          t('Other') + ' ' + money(point.other),
-          t('Total') + ' ' + money(point.total),
-        ].join('   ·   '),
-      });
+function aggregateCalendarExpensesByMonth(
+  data: Pick<ActivityAnalyticsDto, 'asOfDate' | 'displayCurrency' | 'year' | 'dailyCalendar'>,
+  filterDateFrom: string | null,
+): Map<string, ValuedTotalDto> {
+  const result = new Map<string, ValuedTotalDto>();
+  // Only derive recent actuals when dailyCalendar covers the asOfDate year;
+  // never reuse stale cross-tab Cashflow/Overview caches that may not match active filters.
+  if (data.year !== Number(data.asOfDate.slice(0, 4))) return result;
+  const buckets = new Map<
+    string,
+    {
+      amounts: string[];
+      unvaluedCount: number;
+      partialCount: number;
+      staleCount: number;
+      missing: Set<string>;
+      stale: Set<string>;
     }
-    const ceiling = Math.max(1, ...rows.map((r) => Math.max(r.actual ?? 0, r.forecast ?? 0)));
-    return { rows, boundary, ceiling };
+  >();
+  for (const day of data.dailyCalendar) {
+    if (day.date > data.asOfDate) continue;
+    if (filterDateFrom && day.date < filterDateFrom) continue;
+    const month = day.date.slice(0, 7);
+    let bucket = buckets.get(month);
+    if (!bucket) {
+      bucket = {
+        amounts: [],
+        unvaluedCount: 0,
+        partialCount: 0,
+        staleCount: 0,
+        missing: new Set(),
+        stale: new Set(),
+      };
+      buckets.set(month, bucket);
+    }
+    const exp = day.expenses;
+    for (const c of exp.missingCurrencies) bucket.missing.add(c);
+    for (const c of exp.staleCurrencies) bucket.stale.add(c);
+    if (exp.status === 'unvalued' || exp.amount === null) {
+      bucket.unvaluedCount += 1;
+    } else {
+      bucket.amounts.push(exp.amount);
+      if (exp.status === 'partial') bucket.partialCount += 1;
+      if (exp.status === 'stale') bucket.staleCount += 1;
+    }
+  }
+  for (const [month, bucket] of buckets.entries()) {
+    const status =
+      bucket.amounts.length === 0 && bucket.unvaluedCount > 0
+        ? 'unvalued'
+        : bucket.unvaluedCount > 0 || bucket.partialCount > 0
+          ? 'partial'
+          : bucket.staleCount > 0
+            ? 'stale'
+            : 'complete';
+    result.set(month, {
+      displayCurrency: data.displayCurrency,
+      amount: status === 'unvalued' ? null : sumWireDecimals(bucket.amounts),
+      status,
+      missingCurrencies: [...bucket.missing],
+      staleCurrencies: [...bucket.stale],
+      nativeBreakdown: [],
+      oldestQuoteDate: null,
+    });
+  }
+  return result;
+}
+
+export function buildRunwaySeries(
+  data: Pick<
+    ActivityAnalyticsDto,
+    'asOfDate' | 'displayCurrency' | 'year' | 'dailyCalendar' | 'upcomingCommitments'
+  >,
+  filterDateFrom: string | null,
+) {
+  const future = data.upcomingCommitments;
+  if (!future.length) return { rows: [] as RunwayRow[], boundary: -1, ceiling: 100 };
+  const asOfMonth = data.asOfDate.slice(0, 7);
+  const firstFuture = future[0]!.month;
+  const minMonth = filterDateFrom ? filterDateFrom.slice(0, 7) : null;
+  const byMonth = aggregateCalendarExpensesByMonth(data, filterDateFrom);
+  const pastMonths = [...byMonth.keys()]
+    .filter(
+      (month) => month <= asOfMonth && month < firstFuture && (!minMonth || month >= minMonth),
+    )
+    .sort()
+    .slice(-3);
+  const rows: RunwayRow[] = pastMonths.map((month, idx) => {
+    const total = byMonth.get(month)!;
+    const value = plotValue(total);
+    return {
+      month,
+      kind: 'actual',
+      actual: value,
+      forecast: idx === pastMonths.length - 1 ? value : null,
+      installment: null,
+      recurring: null,
+      other: null,
+      detailText: t('Expenses') + ' ' + money(total),
+    };
   });
+  const boundary = pastMonths.length > 0 ? pastMonths.length - 1 : 0;
+  for (const point of future) {
+    const sameMonthActual = point.month === asOfMonth ? byMonth.get(point.month) : undefined;
+    const detailParts = [
+      ...(sameMonthActual ? [t('Expenses') + ' ' + money(sameMonthActual)] : []),
+      t('Installment') + ' ' + money(point.installment),
+      t('Recurring') + ' ' + money(point.recurring),
+      t('Other') + ' ' + money(point.other),
+      t('Total') + ' ' + money(point.total),
+    ];
+    rows.push({
+      month: point.month,
+      kind: 'future',
+      actual: sameMonthActual ? plotValue(sameMonthActual) : null,
+      forecast: plotValue(point.total),
+      installment: plotValue(point.installment),
+      recurring: plotValue(point.recurring),
+      other: plotValue(point.other),
+      detailText: detailParts.join('   ·   '),
+    });
+  }
+  const ceiling = Math.max(1, ...rows.map((r) => Math.max(r.actual ?? 0, r.forecast ?? 0)));
+  return { rows, boundary, ceiling };
+}
+
+function Upcoming(props: Report) {
+  const runway = computed(() => buildRunwaySeries(props.data, ledger.filter.dateFrom));
   const hovered = signal<number | null>(null);
   const chosen = signal<string | undefined>(undefined);
   const selected = computed(() => {
