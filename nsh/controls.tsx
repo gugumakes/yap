@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, View, type InputRef } from 'nsh';
+import { computed, effect, keymap, linkedSignal, signal, Text, View, type InputRef } from 'nsh';
 import { Combobox, DatePicker, Input, Select, type CalendarEntry } from 'nsh/base';
 import {
   formatCalendarDate,
@@ -9,6 +9,7 @@ import {
   todayIso,
 } from './lib/date';
 import { rankFuzzyItems, type FuzzyItem } from './lib/fuzzy';
+import { PageScope } from './runtime';
 import { ledger, t } from './store';
 import { Button, colors, Icon } from './ui';
 
@@ -196,18 +197,11 @@ function calendarItem(item: CalendarEntry) {
 }
 
 export function DayInput(props: InputOptions & { filter?: boolean; max?: string | null }) {
-  const text = signal(props.value);
-  const focused = signal(false);
-  let previous = props.value;
-  let reset = ledger.filterResetSeq;
-  effect(() => {
-    const value = props.value;
-    if (value !== previous || (props.filter && reset !== ledger.filterResetSeq)) {
-      previous = value;
-      reset = ledger.filterResetSeq;
-      text.set(value);
-    }
+  const text = linkedSignal(() => {
+    if (props.filter) void ledger.filterResetSeq;
+    return props.value;
   });
+  const focused = signal(false);
   const valid = (value: string) => isValidIsoDate(value) && (!props.max || value <= props.max);
   function edit(raw: string) {
     const value = raw.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
@@ -293,7 +287,10 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
 }
 
 export function blocked() {
+  // Native visibility excludes focus and hits, but keymap bindings are global.
+  const page = PageScope();
   return (
+    (page !== null && page !== ledger.activePage) ||
     ledger.commandPaletteOpen ||
     ledger.shortcutsHelpOpen ||
     ledger.gitBackupModalOpen ||

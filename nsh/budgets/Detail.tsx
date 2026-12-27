@@ -281,11 +281,10 @@ function Activity(
     void rows();
     return 0;
   });
-  const draft = signal<Movement | null>(null);
-  effect(() => {
+  const draft = linkedSignal<Movement | null>(() => {
     // A period change can move the due date outside the newly selected range.
     void period();
-    draft.set(null);
+    return null;
   });
   effect(() => {
     if (!draft() || session.dialog() || blocked()) return;

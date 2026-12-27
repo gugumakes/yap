@@ -1,9 +1,9 @@
 import {
   cleanup,
+  computed,
+  type JSX,
   colorScheme,
-  effect,
   mount,
-  setColorScheme,
   signal,
   Text,
   untracked,
@@ -13,6 +13,8 @@ import '../public/fonts/courier-prime-latin-400.woff2';
 import '../public/fonts/courier-prime-latin-700.woff2';
 import '../public/fonts/special-elite-latin-400.woff2';
 import { Window } from 'nsh/desktop';
+import { PageScope } from './runtime';
+import type { AppPage } from './ledgerStore';
 import { initLanguage } from './i18n';
 import {
   loadPreferences,
@@ -37,7 +39,7 @@ function Root() {
   void loadPreferences().then(() => {
     const theme = readPreference(THEME_KEY);
     const view = readPreference(REGISTER_VIEW_STORAGE_KEY);
-    ledger.theme = theme === 'dark' || theme === 'light' ? theme : appearance;
+    ledger.applyTheme(theme === 'dark' || theme === 'light' ? theme : appearance);
     if (view === 'books' || view === 'days') ledger.registerViewPref = view;
     ready.set(true);
   });
@@ -50,11 +52,23 @@ function Root() {
 
 function App() {
   initLanguage();
-  effect(() => setColorScheme(ledger.theme));
   void untracked(() => ledger.init());
   cleanup(() => ledger.destroy());
 
   return <Each of={[ledger.workspaceEpoch]}>{() => <Workspace />}</Each>;
+}
+
+// Each workspace owns its visit history and all native page refs.
+function Page(props: { id: AppPage; render: () => JSX.Element }) {
+  const active = () => ledger.activePage === props.id;
+  const visited = computed<boolean>((previous) => previous || active());
+  return (
+    <If when={visited()}>
+      <PageScope.Provider value={props.id}>
+        <View class={active() ? 'min-h-0 flex-1' : 'hidden'}>{props.render()}</View>
+      </PageScope.Provider>
+    </If>
+  );
 }
 
 function Workspace() {
@@ -82,21 +96,19 @@ function Workspace() {
             />
           </View>
         </If>
-        <If when={ledger.activePage === 'dashboard'}>
-          <Dashboard showDate={() => overlay.set('date')} showRates={() => overlay.set('rates')} />
-        </If>
-        <If when={ledger.activePage === 'transactions'}>
-          <Register />
-        </If>
-        <If when={ledger.activePage === 'budgets'}>
-          <Budgets />
-        </If>
-        <If when={ledger.activePage === 'accounts'}>
-          <Accounts />
-        </If>
-        <If when={ledger.activePage === 'analytics'}>
-          <Analytics />
-        </If>
+        <Page
+          id="dashboard"
+          render={() => (
+            <Dashboard
+              showDate={() => overlay.set('date')}
+              showRates={() => overlay.set('rates')}
+            />
+          )}
+        />
+        <Page id="transactions" render={() => <Register />} />
+        <Page id="budgets" render={() => <Budgets />} />
+        <Page id="accounts" render={() => <Accounts />} />
+        <Page id="analytics" render={() => <Analytics />} />
       </View>
       <EntryDialogs />
       <BudgetImpact />

@@ -1,13 +1,4 @@
-import {
-  cleanup,
-  computed,
-  context,
-  effect,
-  linkedSignal,
-  signal,
-  untracked,
-  type ViewRef,
-} from 'nsh';
+import { computed, context, linkedSignal, signal, type ViewRef } from 'nsh';
 import type {
   BudgetAllocationDto,
   BudgetEnvelopeEvaluationDto,
@@ -58,35 +49,35 @@ export interface Group {
   catchAll?: string;
 }
 
-function registerGroups(
-  snap: Snapshot,
-  currency: string | null,
-  archived: boolean,
-  search: string,
-) {
+function registerGroups(snap: Snapshot, currency: string | null, archived: boolean) {
   const buckets = new Map<string | null, Envelope[]>();
+  const covered = new Map<string | null, Set<string>>();
   for (const env of snap.envelopes) {
     if ((env.archived && !archived) || (currency && currency !== env.currency)) continue;
-    if (!buckets.has(env.project)) buckets.set(env.project, []);
-    buckets.get(env.project)!.push(env);
+    const rows = buckets.get(env.project);
+    if (rows) rows.push(env);
+    else buckets.set(env.project, [env]);
+    if (!env.archived && env.matchAllOutflows) {
+      const codes = covered.get(env.project);
+      if (codes) codes.add(env.currency);
+      else covered.set(env.project, new Set([env.currency]));
+    }
+  }
+  // Keep the first eligible pool in snapshot order, independent of search.
+  const missing = new Map<string | null, string>();
+  for (const pool of snap.pools) {
+    if (currency && pool.currency !== currency) continue;
+    for (const { project } of pool.unbudgetedItems) {
+      if (!missing.has(project) && !covered.get(project)?.has(pool.currency))
+        missing.set(project, pool.currency);
+    }
   }
   const result: Group[] = [];
   for (const project of [null, ...snap.projects]) {
     const name = project?.name ?? null;
-    const matches = (name ?? t('General')).toLowerCase().includes(search);
-    const all = buckets.get(name) ?? [];
-    const rows = all.filter(
-      (env) =>
-        matches ||
-        [env.name, env.currency, ...env.categories].join(' ').toLowerCase().includes(search),
-    );
-    if (!rows.length && (!matches || currency)) continue;
-    const catchAll = snap.pools.find(
-      (p) =>
-        (!currency || p.currency === currency) &&
-        p.unbudgetedItems.some((item) => item.project === name) &&
-        !all.some((env) => !env.archived && env.matchAllOutflows && env.currency === p.currency),
-    )?.currency;
+    const rows = buckets.get(name) ?? [];
+    if (currency && !rows.length) continue;
+    const catchAll = missing.get(name);
     const closed = project && project.status !== 'active';
     const outside =
       project &&
@@ -100,23 +91,40 @@ function registerGroups(
 }
 
 export function createSession() {
-  const pane = signal<Pane>('envelopes');
-  const dialog = signal<BudgetDialog | null>(null);
+  const selectedPane = signal<Pane>('envelopes');
+  const dialog = ledger.budgetDialog;
   const opened = () => ledger.openBudgetEnvelope;
   const payments = signal<PaymentFilter>({});
   const historyEnvelope = signal<number | undefined>();
   const query = signal('');
   const archived = signal(false);
-  const groups = computed(() =>
+  const allGroups = computed(() =>
     ledger.budgetOverview
-      ? registerGroups(
-          ledger.budgetOverview,
-          ledger.selectedBudgetCurrency,
-          archived(),
-          query().trim().toLowerCase(),
-        )
+      ? registerGroups(ledger.budgetOverview, ledger.selectedBudgetCurrency, archived())
       : [],
   );
+  const keywords = new WeakMap<Envelope, string>();
+  const groups = computed(() => {
+    const search = query().trim().toLowerCase();
+    if (!search) return allGroups();
+    const result: Group[] = [];
+    for (const group of allGroups()) {
+      if ((group.name ?? t('General')).toLowerCase().includes(search)) {
+        result.push(group);
+        continue;
+      }
+      const rows = group.rows.filter((env) => {
+        let text = keywords.get(env);
+        if (text === undefined) {
+          text = [env.name, env.currency, ...env.categories].join(' ').toLowerCase();
+          keywords.set(env, text);
+        }
+        return text.includes(search);
+      });
+      if (rows.length) result.push({ ...group, rows });
+    }
+    return result;
+  });
   type Folds = Map<string | null, { section: number; hidden: boolean }>;
   const overrides = signal<Folds>(new Map());
   const matches = linkedSignal<Folds>(() => {
@@ -162,7 +170,7 @@ export function createSession() {
 
   function show(view: Pane) {
     returning = view === 'envelopes' && visible().some((e) => e.id === opened()) ? opened() : null;
-    pane.set(view);
+    selectedPane.set(view);
     ledger.openBudgetEnvelope = null;
     historyEnvelope.set(undefined);
     payments.set({});
@@ -178,7 +186,7 @@ export function createSession() {
   function details(env: Envelope) {
     ledger.selectedBudgetProject = env.project;
     ledger.openBudgetEnvelope = env.id;
-    pane.set('envelopes');
+    selectedPane.set('envelopes');
   }
   function reveal(project: string | null, code?: string) {
     show('envelopes');
@@ -199,31 +207,8 @@ export function createSession() {
     });
   }
 
-  effect(() => {
-    const id = opened();
-    const request = ledger.budgetProjectModalSignal;
-    const loaded = !!ledger.budgetOverview;
-    untracked(() => {
-      if (id != null) pane.set('envelopes');
-      if (loaded && request > 0) {
-        ledger.budgetProjectModalSignal = 0;
-        dialog.set({ kind: 'project' });
-      }
-    });
-  });
-  effect(() => {
-    const active = !!dialog();
-    untracked(() => {
-      ledger.budgetModalOpen = active;
-    });
-  });
-  cleanup(() => {
-    ledger.openBudgetEnvelope = null;
-    ledger.budgetModalOpen = false;
-  });
-
   return {
-    pane,
+    pane: () => (opened() == null ? selectedPane() : 'envelopes'),
     dialog,
     opened,
     payments,

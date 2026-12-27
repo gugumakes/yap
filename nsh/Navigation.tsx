@@ -1,4 +1,4 @@
-import { Image, Scroll, signal, Text, View } from 'nsh';
+import { computed, Image, Scroll, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
 import logo from '../assets/yap_black.svg';
 import type { AppPage } from './ledgerStore';
@@ -92,6 +92,8 @@ function WorkspaceButton() {
 export function Header() {
   const wrapped = () => contentWidth() <= 920;
   const showFilters = () => ledger.activePage !== 'budgets';
+  const visible = computed(() => showFilters() && (!compact() || filters()));
+  const mounted = computed<boolean>((previous) => previous || visible());
   return (
     <>
       <View
@@ -177,8 +179,10 @@ export function Header() {
           <Tabs />
         </If>
       </View>
-      <If when={showFilters() && (!compact() || filters())}>
-        <FilterBar />
+      <If when={mounted()}>
+        <View classList={{ hidden: !visible() }}>
+          <FilterBar visible={visible()} />
+        </View>
       </If>
     </>
   );

@@ -1,4 +1,4 @@
-import { effect, locale, signal } from 'nsh';
+import { computed, locale, signal } from 'nsh';
 import { LANGUAGE_KEY, readPreference, writePreference } from './lib/preferences';
 import base from './zh-CN.base.json';
 import native from './zh-CN.json';
@@ -26,7 +26,7 @@ export function resolveLocale(preference: string | null, system: string): Locale
 }
 
 export const languagePreference = signal<Preference>('system');
-export const currentLocale = signal<Locale>('en-US');
+export const currentLocale = computed(() => resolveLocale(languagePreference(), locale()));
 
 function preference(value: string | null): Preference {
   return value && Object.hasOwn(languages, value) ? (value as Locale) : 'system';
@@ -40,11 +40,6 @@ export function setLanguage(value: string) {
 
 export function initLanguage() {
   languagePreference.set(preference(readPreference(LANGUAGE_KEY)));
-  const update = () => currentLocale.set(resolveLocale(languagePreference(), locale()));
-  update();
-  effect(() => {
-    update();
-  });
 }
 
 // Numbered placeholders must be contiguous from {0}. Literal memo tokens

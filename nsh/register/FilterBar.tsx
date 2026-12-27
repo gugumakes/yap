@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Text, View, type InputRef } from 'nsh';
+import { cleanup, computed, effect, linkedSignal, Text, View, type InputRef } from 'nsh';
 import { Input } from 'nsh/base';
 import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { ledger, t } from '../store';
@@ -16,11 +16,14 @@ const gap = 5;
 const singleLine = () => contentWidth() > 1150;
 const barWidth = () => contentWidth() - 2 * barPadding;
 
-function RegisterSearch() {
+function RegisterSearch(props: { visible: boolean }) {
   let input: InputRef | undefined;
-  let committed = ledger.filter.search ?? '';
-  let reset = ledger.filterResetSeq;
-  const text = signal(committed);
+  const committed = computed(() => ledger.filter.search ?? '');
+  const text = linkedSignal(() => {
+    void props.visible;
+    void ledger.filterResetSeq;
+    return committed();
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function cancel() {
@@ -31,8 +34,7 @@ function RegisterSearch() {
     cancel();
     text.set(value);
     const trimmed = value.trim();
-    if (trimmed !== committed) {
-      committed = trimmed;
+    if (trimmed !== committed()) {
       void ledger.setFilter({ search: trimmed || null });
     }
   }
@@ -46,13 +48,10 @@ function RegisterSearch() {
     cancel();
   });
   effect(() => {
-    const value = ledger.filter.search ?? '';
-    if (value !== committed || reset !== ledger.filterResetSeq) {
-      reset = ledger.filterResetSeq;
-      cancel();
-      committed = value;
-      text.set(value);
-    }
+    void committed();
+    void props.visible;
+    void ledger.filterResetSeq;
+    return cancel;
   });
 
   return (
@@ -110,7 +109,7 @@ const filterInput = 'flex-1 min-w-0 text-[14px] text-secondary placeholder:text-
 const dateBox = 'flex-row items-center';
 const dateInput = 'min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted';
 
-export function FilterBar() {
+export function FilterBar(props: { visible: boolean }) {
   const accounts = computed(() => choices(ledger.filterCatalog.accounts));
   const projects = computed(() => choices(ledger.filterCatalog.projects));
   const payees = computed(() => choices(ledger.filterCatalog.payees, '@'));
@@ -128,7 +127,7 @@ export function FilterBar() {
       style={{ paddingHorizontal: barPadding }}
     >
       <View class="flex-row flex-wrap items-center" style={{ gap }}>
-        <RegisterSearch />
+        <RegisterSearch visible={props.visible} />
         <View
           class="h-[26px] flex-row items-center px-[4px] rounded-[2px] border border-line bg-slip focus-within:border-accent"
           style={{ width: compact() ? barWidth() : dateWidth }}

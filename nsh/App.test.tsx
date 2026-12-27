@@ -1,10 +1,15 @@
 import { expect, open, test, type App } from 'nsh/test';
 import { mockLedgerModule } from './testing/mockBridge';
 
-async function dashboard(width = 1360, height = 860, folder: string | null = null) {
+async function dashboard(
+  width = 1360,
+  height = 860,
+  folder: string | null = null,
+  bridge = mockLedgerModule(),
+) {
   const app = await open('./App.tsx', {
     modules: {
-      'yap-native': mockLedgerModule(),
+      'yap-native': bridge,
       'nsh/desktop': { 'FileDialog.openFolder': () => folder },
     },
     width,
@@ -257,4 +262,146 @@ test('saved preferences restore the theme, language and register view, including
   await app.waitUntil(() => app.storage()['ledger-register-view-mode'] === 'books');
   expect(app.storage()['ledger-theme']).toBe('light');
   expect(app.storage()['ledger-language']).toBe('system');
+});
+
+function countedBridge() {
+  const bridge = mockLedgerModule();
+  const call = bridge['LedgerBridge.callSync'];
+  const counts = new Map<string, number>();
+  const count = (command: string) => counts.get(command) ?? 0;
+  bridge['LedgerBridge.callSync'] = (command, json) => {
+    counts.set(command, count(command) + 1);
+    return call(command, json);
+  };
+  return { bridge, count };
+}
+
+test('warm page switches keep local state and reuse only matching snapshots and queries', async () => {
+  const { bridge, count } = countedBridge();
+  const app = await dashboard(1360, 860, '/tmp/second', bridge);
+  expect(count('get_budget_overview')).toBe(0);
+  expect(count('get_cashflow_analytics')).toBe(0);
+  await app.press('id:nav-budgets');
+  await app.waitFor('id:pool-CNY');
+  expect(app.layout('id:register-filter-bar')).toBe(null);
+  expect(app.shows('label:Global filter bar')).toBe(false);
+  expect(app.layout('id:budgets-page')?.y).toBe(app.layout('id:top-nav')?.height);
+  await app.type('id:budget-search', 'cloud');
+  await app.press('id:nav-analytics');
+  await app.waitFor('id:cashflow-plot');
+  expect(app.count('id:budget-search')).toBe(0);
+  await app.press('id:nav-budgets');
+  expect(app.value('id:budget-search')).toBe('cloud');
+  await app.press('id:nav-analytics');
+  expect(count('get_budget_overview')).toBe(1);
+  expect(count('get_cashflow_analytics')).toBe(1);
+  await app.press('id:cashflow-range-6');
+  await app.press('id:sankey-depth-1');
+  await app.press('id:analytics-tab-networth');
+  await app.press('id:analytics-tab-cashflow');
+  expect(count('get_cashflow_analytics')).toBe(3);
+  await app.press('id:nav-dashboard');
+  await app.press('id:dashboard-pending-attention');
+  await app.waitFor('id:register-row-0');
+  await app.press('id:nav-analytics');
+  await app.waitFor('id:cashflow-plot');
+  expect(count('get_cashflow_analytics')).toBe(4);
+  await app.press('id:nav-budgets');
+  expect(count('get_budget_overview')).toBe(1);
+  await app.press('id:workspace-menu-trigger');
+  await app.press('label:Switch workspace');
+  await app.waitFor('id:dashboard-total');
+  await app.press('id:nav-budgets');
+  await app.waitFor('id:pool-CNY');
+  expect(app.value('id:budget-search')).toBe('');
+  expect(count('get_budget_overview')).toBe(2);
+});
+
+test('back to accounts defers the changed overview until dashboard is shown', async () => {
+  const { bridge, count } = countedBridge();
+  const app = await dashboard(1360, 860, null, bridge);
+  await app.press('id:nav-accounts');
+  await app.press('id:account-open-Assets:Bank:CMB');
+  await app.waitFor('id:account-statement');
+  const before = count('get_overview');
+  await app.keyboard.press('ctrl+left');
+  await app.waitFor('id:accounts-page');
+  expect(count('get_overview')).toBe(before);
+  await app.press('id:nav-dashboard');
+  await app.waitFor('id:dashboard-total');
+  expect(count('get_overview')).toBe(before + 1);
+  expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
+});
+
+test('hidden register and budget detail ignore global navigation keys', async () => {
+  const app = await dashboard();
+  await app.press('id:nav-transactions');
+  await app.press('id:month-2026-11');
+  await app.waitFor('id:register-row-3');
+  await app.press('id:register-row-3');
+  await app.press('id:nav-budgets');
+  await app.press('Food & Dining');
+  await app.waitFor('id:envelope-detail');
+  await app.press('id:nav-dashboard');
+  await app.keyboard.press('end');
+  await app.keyboard.press('right');
+  await app.keyboard.press('escape');
+  expect(app.shows('id:envelope-detail')).toBe(false);
+  expect(app.shows('id:transaction-register')).toBe(false);
+  await app.press('id:nav-budgets');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+  await app.press('id:nav-transactions');
+  expect(app.accessibility('id:register-row-3')?.selected).toBe(true);
+});
+
+test('hiding the filter bar cancels pending search and leaves focus on the visible page', async () => {
+  const app = await dashboard();
+  await app.type('id:global-filter-search', 'draft');
+  await app.press('id:nav-budgets');
+  await app.waitFor('id:pool-CNY');
+  await app.wait(220);
+  await app.keyboard.press('g');
+  await app.keyboard.press('d');
+  await app.waitFor('id:dashboard-total');
+  expect(app.value('id:global-filter-search')).toBe('');
+  expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
+});
+
+test('a new budget date and a published snapshot invalidate cached reads once', async () => {
+  const { bridge, count } = countedBridge();
+  const app = await dashboard(1360, 860, null, bridge);
+  await app.press('id:nav-budgets');
+  await app.waitFor('id:pool-CNY');
+  await app.type('id:budget-as-of', '2026-11-30');
+  await app.press('id:apply-budget-date');
+  await app.waitFor('126,905.00');
+  await app.press('id:nav-analytics');
+  await app.waitFor('id:cashflow-plot');
+  await app.press('id:nav-budgets');
+  expect(count('get_budget_overview')).toBe(2);
+  await app.press('id:nav-dashboard');
+  await app.press('id:workspace-menu-trigger');
+  await app.press('label:Reload workspace');
+  await app.waitFor('Workspace reloaded');
+  await app.press('id:nav-budgets');
+  await app.waitFor('126,905.00');
+  await app.press('id:nav-analytics');
+  await app.waitFor('id:cashflow-plot');
+  expect(count('get_budget_overview')).toBe(3);
+  expect(count('get_cashflow_analytics')).toBe(2);
+});
+
+test('back preserves the scroll position of the retained page', async () => {
+  const app = await dashboard(960, 540);
+  const top = () => app.layout('id:dashboard-overview')!.y;
+  const initial = top();
+  await app.scroll('id:dashboard-page', 230);
+  const moved = top();
+  expect(moved < initial).toBe(true);
+  await app.press('id:nav-accounts');
+  await app.waitFor('id:accounts-page');
+  await app.scroll('id:accounts-page', 80);
+  await app.keyboard.press('ctrl+left');
+  await app.waitFor('id:dashboard-total');
+  expect(top()).toBe(moved);
 });

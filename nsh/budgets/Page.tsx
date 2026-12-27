@@ -98,13 +98,15 @@ function AsOfDate() {
 function Screen(props: { snapshot: Snapshot }) {
   const session = budget();
   const current = computed(() => props.snapshot.envelopes.find((e) => e.id === session.opened()));
-  const pending = () => Object.values(props.snapshot.pendingCounts).reduce((n, v) => n + v, 0);
-  const tabs = () => [
+  const pending = computed(() =>
+    Object.values(props.snapshot.pendingCounts).reduce((n, v) => n + v, 0),
+  );
+  const tabs = computed(() => [
     { key: 'envelopes', label: t('Envelopes') },
     { key: 'cash', label: t('Cash flow') },
     { key: 'payments', label: t('Payments{0}', pending() ? ' · ' + pending() : '') },
     { key: 'history', label: t('History') },
-  ];
+  ]);
   return (
     <>
       <Heading title={t('Budgets')}>
@@ -248,8 +250,6 @@ export function Budgets() {
     const pane = session.pane();
     scroll?.scrollTo({ y: pane === 'envelopes' && !id ? registerOffset : 0, animated: false });
   });
-  if (!ledger.budgetOverview && !ledger.budgetLoading && !ledger.budgetError)
-    void ledger.refreshBudgetOverview();
   return (
     <Session.Provider value={session}>
       <View class="flex-1" testID="budgets-page">

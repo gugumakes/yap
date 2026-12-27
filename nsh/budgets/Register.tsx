@@ -53,18 +53,32 @@ function EnvelopeRow(props: { env: Envelope }) {
   const session = budget();
   const id = props.env.id;
   cleanup(() => session.unregisterRow(id));
-  const badge = () =>
-    formatCadenceLabel(props.env.cadence, props.env.periodStart, props.env.periodEnd).badge;
-  const notice = () => autoAllocationNotice(props.env);
-  const pending = () => Object.values(props.env.pendingCounts).reduce((sum, n) => sum + n, 0);
-  const description = () =>
+  const amounts = computed(() => {
+    const env = props.env;
+    return {
+      available: money(env.available, env.currency),
+      negative: isNegativeWire(env.available ?? '0'),
+      target: fmt(env.target, env.currency),
+      spent: fmt(env.periodActivity, env.currency),
+      assigned: fmt(env.periodAssigned, env.currency),
+    };
+  });
+  const badge = computed(
+    () => formatCadenceLabel(props.env.cadence, props.env.periodStart, props.env.periodEnd).badge,
+  );
+  const notice = computed(() => autoAllocationNotice(props.env));
+  const pending = computed(() =>
+    Object.values(props.env.pendingCounts).reduce((sum, n) => sum + n, 0),
+  );
+  const description = computed(() =>
     [
       props.env.archived ? t('Archived') : badge(),
       pending() ? t('{0} pending', pending()) : '',
       notice()?.label ?? '',
     ]
       .filter(Boolean)
-      .join('  ·  ');
+      .join('  ·  '),
+  );
   return (
     <View class="flex-row items-center gap-2 border-t border-line py-1">
       <Pressable
@@ -74,9 +88,7 @@ function EnvelopeRow(props: { env: Envelope }) {
         onFocusOut={() => session.focused.set(null)}
         onPress={() => session.details(props.env)}
         testID={'envelope-row-' + props.env.id}
-        accessibilityLabel={
-          props.env.name + ', ' + t('Available {0}', money(props.env.available, props.env.currency))
-        }
+        accessibilityLabel={props.env.name + ', ' + t('Available {0}', amounts().available)}
       >
         <View class="flex-row items-center gap-3">
           <View class="flex-1 gap-1">
@@ -88,10 +100,10 @@ function EnvelopeRow(props: { env: Envelope }) {
               <Track env={props.env} />
               <View class="flex-row flex-wrap justify-between gap-1">
                 <Text class="text-xs text-muted tabular-nums">
-                  {t('Spent {0}', fmt(props.env.periodActivity, props.env.currency))}
+                  {t('Spent {0}', amounts().spent)}
                 </Text>
                 <Text class="text-xs text-muted tabular-nums">
-                  {t('Assigned {0}', fmt(props.env.periodAssigned, props.env.currency))}
+                  {t('Assigned {0}', amounts().assigned)}
                 </Text>
               </View>
             </View>
@@ -103,16 +115,12 @@ function EnvelopeRow(props: { env: Envelope }) {
             <Text
               class="text-sm font-semibold tabular-nums"
               style={{
-                color: isNegativeWire(props.env.available ?? '0')
-                  ? colors().negative
-                  : colors().ink,
+                color: amounts().negative ? colors().negative : colors().ink,
               }}
             >
-              {money(props.env.available, props.env.currency)}
+              {amounts().available}
             </Text>
-            <Text class="text-xs text-muted tabular-nums">
-              {t('Target {0}', fmt(props.env.target, props.env.currency))}
-            </Text>
+            <Text class="text-xs text-muted tabular-nums">{t('Target {0}', amounts().target)}</Text>
           </View>
           <Icon name="chevron-right" size={16} color={colors().muted} />
         </View>
@@ -120,8 +128,7 @@ function EnvelopeRow(props: { env: Envelope }) {
           <View class="gap-1 pt-2">
             <Track env={props.env} />
             <Text class="text-xs text-muted tabular-nums">
-              {t('Spent {0}', fmt(props.env.periodActivity, props.env.currency))} ·{' '}
-              {t('Assigned {0}', fmt(props.env.periodAssigned, props.env.currency))}
+              {t('Spent {0}', amounts().spent)} · {t('Assigned {0}', amounts().assigned)}
             </Text>
           </View>
         </If>
@@ -279,7 +286,7 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
 export function Register(props: { snapshot: Snapshot }) {
   const s = budget();
   const { groups, folded } = s;
-  const foldAll = () => groups().some((g) => !folded(g));
+  const foldAll = computed(() => groups().some((g) => !folded(g)));
   const toggleAll = () => s.setFolded(groups(), foldAll());
   effect(() => {
     const id = s.focused();
