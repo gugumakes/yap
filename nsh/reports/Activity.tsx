@@ -1,31 +1,48 @@
 import { computed, linkedSignal, signal, Text, View } from 'nsh';
-import { Area, Cell, Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
+import { Area, Bar, Cell, Grid, Line, Plot, PlotAxis, PlotLabel } from 'nsh/base/plot';
 import type {
   ActivityAnalyticsDto,
   DimensionBreakdownItemDto,
   ProjectDetailSeriesDto,
 } from '../api/types';
-import { amountTick } from '../axes';
+import { amountTick, monthTicks } from '../axes';
 import { formatValuedFull as money } from '../lib/charts/format';
-import { formatIsoWeekday, monthName } from '../lib/date';
+import { formatIsoWeekday, formatShortMonth, monthName } from '../lib/date';
 import { ledger, t } from '../store';
-import { Button, colors, compact, Empty, Icon, Panel, Section } from '../ui';
-import { calendar, plotValue } from './model';
-import { Arrow, axisLabel, Choices, coral, gold, MonthChart, Valuation } from './parts';
+import { Button, colors, compact, Empty, Icon } from '../ui';
+import { calendar, plotValue, ticks } from './model';
+import {
+  Arrow,
+  axisLabel,
+  ChartFrame,
+  Choices,
+  coral,
+  gold,
+  Key,
+  motion,
+  toggleMonth,
+  Valuation,
+} from './parts';
 
 type Report = { data: ActivityAnalyticsDto };
 type Calendar = ReturnType<typeof calendar>;
 const weekdays = Array.from({ length: 7 }, (_, i) => String(i));
 const levels = ['future', 'empty', 'income', 'unvalued', '1', '2', '3', '4'];
-const scale = () => [
-  colors().subtle,
-  colors().line,
-  gold,
-  coral,
-  ...(ledger.theme === 'dark'
-    ? ['#32795F', '#459D7C', '#75CFAC', '#B0F2D2']
-    : ['#B0DACA', '#70B499', '#348065', '#155340']),
-];
+
+/** Paper -> warm ochre -> deep ink for spending intensity, emerald for income-only days. */
+export function heatmapPalette(theme: string) {
+  const c = colors();
+  return [
+    theme === 'dark' ? '#1B1A18' : '#EFEBE0',
+    theme === 'dark' ? '#2A2723' : '#E2DCD0',
+    c.positive,
+    c.negative,
+    ...(theme === 'dark'
+      ? ['#473521', '#8A5A28', '#E2A050', '#EFE9DC']
+      : ['#ECD7B8', '#CE934E', '#9E5614', '#1C1916']),
+  ];
+}
+const scale = () => heatmapPalette(ledger.theme);
 
 function CalendarGrid(props: {
   calendar: Calendar;
@@ -44,7 +61,7 @@ function CalendarGrid(props: {
   );
   const activeCell = () => {
     const selected = props.calendar.days[props.current];
-    if (!selected?.activity || !width()) return null;
+    if (!selected || selected.level === 'future' || !width()) return null;
     const column = Number(selected.week) - props.firstWeek;
     if (column < 0 || column >= props.weeks) return null;
     const w = width() / props.weeks;
@@ -71,7 +88,7 @@ function CalendarGrid(props: {
   );
   return (
     <View
-      class="ml-9 mr-2 mt-6"
+      class="ml-9 mr-2 mt-5"
       testID={'activity-weeks-' + props.firstWeek}
       onLayout={({ bounds }) => width.set(bounds.size.width)}
       onPress={({ position, clickCount }) => {
@@ -94,8 +111,8 @@ function CalendarGrid(props: {
           x="week"
           y="day"
           color="level"
-          cornerRadii={3}
-          hoverCellStyle={{ outlineWidth: 1.5, outlineColor: colors().ink, borderRadius: 3 }}
+          cornerRadii={0}
+          hoverCellStyle={{ outlineWidth: 1.5, outlineColor: colors().accent, borderRadius: 0 }}
         />
         <PlotAxis
           placement="top"
@@ -113,7 +130,7 @@ function CalendarGrid(props: {
       <If when={activeCell()}>
         {(cell) => (
           <View
-            class="absolute rounded-[4px] border-2 border-ink pointer-events-none"
+            class="absolute rounded-[1px] border-2 border-ink pointer-events-none"
             style={cell()}
           />
         )}
@@ -150,13 +167,15 @@ function CalendarPanel(props: Report) {
   };
   function choose(index: number) {
     const selected = grid().days[index];
-    if (selected?.activity && selected.level !== 'future')
-      void ledger.drillToSingleDate(selected.date);
+    if (selected && selected.level !== 'future') void ledger.drillToSingleDate(selected.date);
   }
   const half = () => grid().monthTicks[6]!;
   return (
-    <Panel>
-      <Section title={t('Daily spending')}>
+    <ChartFrame
+      title={t('Annual Daily Spending Heatmap')}
+      subtitle={`${data().year} · ${t('{0} active days', active().length)}`}
+      bordered={false}
+      controls={
         <View class="flex-row items-center gap-1">
           <Arrow
             prev
@@ -164,22 +183,35 @@ function CalendarPanel(props: Report) {
             disabled={yearIndex() <= 0}
             onPress={() => ledger.setAnalyticsActivityYear(years()[yearIndex() - 1]!)}
           />
-          <Text class="text-[15px] text-ink font-semibold tabular-nums">{data().year}</Text>
+          <Text class="text-[14px] text-ink font-bold tabular-nums">{data().year}</Text>
           <Arrow
             label={t('Next year')}
             disabled={yearIndex() >= years().length - 1}
             onPress={() => ledger.setAnalyticsActivityYear(years()[yearIndex() + 1]!)}
           />
         </View>
-      </Section>
+      }
+    >
       <View class="flex-row flex-wrap items-center gap-2 justify-between">
-        <Text class="text-muted text-[13px]">{t('{0} active days', active().length)}</Text>
-        <View class="flex-row items-center gap-1">
-          <View class="size-2.5 rounded-sm" style={{ backgroundColor: gold }} />
+        <Text class="text-muted text-[12px]">{t('{0} active days', active().length)}</Text>
+        <View class="flex-row items-center gap-1" testID="activity-heatmap-legend">
+          <View
+            class="size-[9px] rounded-[1px] border border-positive"
+            style={{ backgroundColor: colors().positive }}
+          />
           <Text class="text-muted text-xs mr-3">{t('Income only')}</Text>
           <Text class="text-muted text-xs">{t('Less')}</Text>
+          <View
+            class="size-[9px] rounded-[1px] border border-line"
+            style={{ backgroundColor: scale()[1] }}
+          />
           <Each of={scale().slice(-4)}>
-            {(color) => <View class="size-2.5 rounded-sm" style={{ backgroundColor: color() }} />}
+            {(color) => (
+              <View
+                class="size-[9px] rounded-[1px] border border-line"
+                style={{ backgroundColor: color() }}
+              />
+            )}
           </Each>
           <Text class="text-muted text-xs">{t('More')}</Text>
         </View>
@@ -197,7 +229,7 @@ function CalendarPanel(props: Report) {
           />
         )}
       </Each>
-      <View class="flex-row items-center gap-2 flex-wrap justify-between border-t border-line pt-2">
+      <View class="flex-row items-center gap-2 flex-wrap justify-between border-t border-dashed border-line pt-2">
         <If when={active().length}>
           <View class="flex-row items-center">
             <Arrow
@@ -210,7 +242,7 @@ function CalendarPanel(props: Report) {
             <Button
               small
               label={day()?.date ?? ''}
-              disabled={!day()?.activity || day()?.level === 'future'}
+              disabled={!day() || day()?.level === 'future'}
               tone="ghost"
               icon="arrow-up-right"
               testID="activity-day-open"
@@ -226,7 +258,7 @@ function CalendarPanel(props: Report) {
         </If>
         <Text class="text-[13px] tabular-nums text-ink max-w-full">{label()}</Text>
       </View>
-    </Panel>
+    </ChartFrame>
   );
 }
 
@@ -244,10 +276,13 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
   const hover = signal<number | null>(null);
   const point = () => points()[hover() ?? -1] ?? points().at(-1);
   return (
-    <View class="p-4 bg-subtle rounded-[3px] gap-3" testID="activity-project-detail">
+    <View
+      class="p-3 bg-slip border border-dashed border-line rounded-[2px] gap-2.5"
+      testID="activity-project-detail"
+    >
       <View class="flex-row items-center flex-wrap gap-2">
-        <Text class="text-ink text-sm font-semibold grow">{detail().project}</Text>
-        <Text class="text-muted text-[13px]">
+        <Text class="text-ink text-sm font-bold grow">{detail().project}</Text>
+        <Text class="text-muted text-[12px] tabular-nums">
           {[detail().startDate, detail().endDate].filter(Boolean).join(' → ')}
         </Text>
         <Button
@@ -262,8 +297,13 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
         {(p) => (
           <>
             <View class="flex-row flex-wrap items-center justify-between gap-1">
-              <Text class="text-sm text-muted">{t('Cumulative Net Spend Curve')}</Text>
-              <Text class="tabular-nums text-[13px] text-ink max-w-full">
+              <Text
+                class="text-[11px] font-bold uppercase text-muted"
+                style={{ letterSpacing: 0.66 }}
+              >
+                {t('Cumulative Net Spend Curve')}
+              </Text>
+              <Text class="tabular-nums text-[12px] text-ink max-w-full">
                 {p().date} · {p().total} · {t('Daily Spend')} {p().daily}
               </Text>
             </View>
@@ -276,16 +316,16 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
               accessibilityValue={{ text: p().date + ' · ' + p().total }}
               onHoverChange={({ index }) => hover.set(index)}
               crossLineClass="w-px h-full bg-muted/40"
-              dotClass="size-2.5 rounded-full bg-accent border-2 border-paper"
+              dotClass="size-2 rounded-[1px] bg-accent border border-paper"
               class="h-32 ml-12 mt-1 mr-2"
             >
               <Grid ticks={3} class="stroke-line" />
-              <Area backgroundClass="bg-linear-to-b from-accent/20 to-transparent" curve="linear" />
+              <Area backgroundClass="bg-linear-to-b from-accent/15 to-transparent" curve="linear" />
               <Line
                 class="stroke-accent stroke-2"
                 curve="linear"
                 dot={points().length <= 12}
-                dotClass="size-[5px] rounded-full bg-accent"
+                dotClass="size-[5px] rounded-[0px] bg-paper border border-accent"
               />
               <PlotAxis
                 placement="left"
@@ -301,7 +341,7 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
         {(category) => (
           <View
             role="button"
-            class="flex-row items-center gap-2 py-1 rounded-md hover:bg-selected"
+            class="flex-row items-center gap-2 py-1 px-1 rounded-[1.5px] hover:bg-hover/60"
             onPress={() =>
               ledger.drillToTransactions({
                 project: detail().project,
@@ -309,8 +349,14 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
               })
             }
           >
+            <View
+              class="size-[5px] rounded-[1px] shrink-0"
+              style={{ backgroundColor: colors().warning }}
+            />
             <Text class="flex-1 text-sm text-ink">{category().label}</Text>
-            <Text class="tabular-nums text-sm text-ink font-medium">{money(category().total)}</Text>
+            <Text class="tabular-nums text-sm text-ink font-semibold">
+              {money(category().total)}
+            </Text>
             <Icon name="arrow-up-right" size={14} color={colors().accent} />
           </View>
         )}
@@ -340,8 +386,10 @@ function Dimensions(props: Report) {
   }
 
   return (
-    <Panel>
-      <Section title={t('Spending breakdown')}>
+    <ChartFrame
+      title={t('Spending breakdown')}
+      subtitle={`${t('as of {0}', data().asOfDate)} · ${data().displayCurrency}`}
+      controls={
         <Choices
           id="activity-dim"
           label={t('Activity breakdown dimension')}
@@ -355,109 +403,175 @@ function Dimensions(props: Report) {
           value={data().dimension}
           onChange={(key) => ledger.setAnalyticsActivityDimension(key)}
         />
-      </Section>
+      }
+    >
       <If when={!data().dimensionItems.length}>
         <Empty text={t('No {0} activity recorded in this scope.', t(data().dimension))} />
       </If>
-      <Each of={data().dimensionItems} key={(item) => item.key}>
-        {(item) => {
-          const net = () => Math.max(0, plotValue(item().netExpenses) ?? 0) / max();
-          const gross = () => Math.max(0, plotValue(item().grossExpenses) ?? 0) / max();
-          return (
-            <>
-              <View
-                role="button"
-                class="gap-2 rounded-[3px] hover:bg-subtle px-2 py-2.5 focus-visible:outline-2 focus-visible:outline-accent"
-                testID={'dimension-row-' + item().key}
-                accessibilityLabel={label(item())}
-                accessibilityState={project() ? { expanded: expanded(item()) } : undefined}
-                onPress={() => activate(item())}
-              >
-                <View class="flex-row items-center gap-2">
-                  <Text class="flex-1 text-sm text-ink font-semibold">{label(item())}</Text>
-                  <Text class="tabular-nums text-sm text-ink font-semibold">
-                    {money(item().netExpenses)}
-                  </Text>
-                  <Icon
-                    name={
-                      project()
-                        ? expanded(item())
-                          ? 'chevron-down'
-                          : 'chevron-right'
-                        : 'arrow-up-right'
-                    }
-                    size={15}
-                    color={colors().accent}
-                  />
-                </View>
-                <View class="h-2 bg-subtle rounded-full overflow-hidden">
-                  <View
-                    class="absolute left-0 h-2 rounded-full"
-                    style={{ backgroundColor: gold, width: (100 * gross() + '%') as `${number}%` }}
-                  />
-                  <View
-                    class="h-2 rounded-full bg-accent"
-                    style={{ width: (100 * net() + '%') as `${number}%` }}
-                  />
-                </View>
-                <View class="flex-row flex-wrap items-center gap-2">
-                  <Text class="tabular-nums text-muted text-xs grow">
-                    {t('{0} transactions', item().txCount)}
-                    {item().status ? ' · ' + t(item().status!) : ''}
-                  </Text>
-                  <If when={gross() > net()}>
-                    <Text class="tabular-nums text-warning text-xs">
-                      {t('Gross {0}', money(item().grossExpenses))}
+      <View class="gap-1">
+        <Each of={data().dimensionItems} key={(item) => item.key}>
+          {(item) => {
+            const net = () => Math.max(0, plotValue(item().netExpenses) ?? 0) / max();
+            const gross = () => Math.max(0, plotValue(item().grossExpenses) ?? 0) / max();
+            return (
+              <>
+                <View
+                  role="button"
+                  class="gap-1.5 rounded-[1.5px] hover:bg-hover/60 px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-accent"
+                  testID={'dimension-row-' + item().key}
+                  accessibilityLabel={label(item())}
+                  accessibilityState={project() ? { expanded: expanded(item()) } : undefined}
+                  onPress={() => activate(item())}
+                >
+                  <View class="flex-row items-center gap-2">
+                    <Text class="flex-1 text-sm text-ink font-bold">{label(item())}</Text>
+                    <Text class="tabular-nums text-sm text-ink font-bold">
+                      {money(item().netExpenses)}
                     </Text>
-                  </If>
-                  <If when={(plotValue(item().income) ?? 0) > 0}>
-                    <Text class="tabular-nums text-positive text-xs">
-                      {t('Income')} {money(item().income)}
+                    <Icon
+                      name={
+                        project()
+                          ? expanded(item())
+                            ? 'chevron-down'
+                            : 'chevron-right'
+                          : 'arrow-up-right'
+                      }
+                      size={14}
+                      color={colors().accent}
+                    />
+                  </View>
+                  <View class="h-[9px] bg-slip border border-line/80 overflow-hidden">
+                    <If when={gross() > net()}>
+                      <View
+                        class="absolute left-0 top-0 bottom-0 bg-selected border-r border-accent"
+                        style={{ width: (100 * gross() + '%') as `${number}%` }}
+                      />
+                    </If>
+                    <View
+                      class="h-full bg-ink"
+                      style={{ width: (100 * net() + '%') as `${number}%` }}
+                    />
+                  </View>
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Text class="tabular-nums text-muted text-xs grow">
+                      {t('{0} transactions', item().txCount)}
+                      {item().status ? ' · ' + t(item().status!) : ''}
                     </Text>
-                  </If>
-                  <Valuation total={item().netExpenses} />
+                    <If when={gross() > net()}>
+                      <Text class="tabular-nums text-accent text-xs font-bold">
+                        {t('Gross {0}', money(item().grossExpenses))}
+                      </Text>
+                    </If>
+                    <If when={(plotValue(item().income) ?? 0) > 0}>
+                      <Text class="tabular-nums text-positive text-xs">
+                        {t('Income')} {money(item().income)}
+                      </Text>
+                    </If>
+                    <Valuation total={item().netExpenses} />
+                  </View>
                 </View>
-              </View>
-              <If
-                when={
-                  expanded(item()) && data().projectDetail?.project === item().key
-                    ? data().projectDetail
-                    : null
-                }
-              >
-                {(detail) => <Project detail={detail()} />}
-              </If>
-            </>
-          );
-        }}
-      </Each>
-    </Panel>
+                <If
+                  when={
+                    expanded(item()) && data().projectDetail?.project === item().key
+                      ? data().projectDetail
+                      : null
+                  }
+                >
+                  {(detail) => <Project detail={detail()} />}
+                </If>
+              </>
+            );
+          }}
+        </Each>
+      </View>
+    </ChartFrame>
   );
 }
 
+type RunwayRow = {
+  month: string;
+  kind: 'actual' | 'future';
+  actual: number | null;
+  forecast: number | null;
+  installment: number | null;
+  recurring: number | null;
+  other: number | null;
+  detailText: string;
+};
+
 function Upcoming(props: Report) {
   const months = () => props.data.upcomingCommitments;
-  const rows = computed(() =>
-    months().map((month) => ({
-      month: month.month,
-      installment: plotValue(month.installment),
-      recurring: plotValue(month.recurring),
-      other: plotValue(month.other),
-    })),
-  );
-  function detail(index: number) {
-    const point = months()[index];
-    if (!point) return '';
-    return [
-      t('Installment') + ' ' + money(point.installment),
-      t('Recurring') + ' ' + money(point.recurring),
-      t('Other') + ' ' + money(point.other),
-      t('Total') + ' ' + money(point.total),
-    ].join('   ·   ');
-  }
+  const asOfMonth = () => props.data.asOfDate.slice(0, 7);
+  const runway = computed(() => {
+    const future = months();
+    if (!future.length) return { rows: [] as RunwayRow[], boundary: -1, ceiling: 100 };
+    const firstFuture = future[0]!.month;
+    const historySource =
+      ledger.cashflowAnalytics?.monthlySeries ?? ledger.overview?.monthlySeries ?? [];
+    const past = historySource
+      .filter((item) => item.month <= asOfMonth() && item.month < firstFuture)
+      .slice(-3);
+    const rows: RunwayRow[] = past.map((item, idx) => {
+      const value = plotValue(item.expenses);
+      return {
+        month: item.month,
+        kind: 'actual',
+        actual: value,
+        forecast: idx === past.length - 1 ? value : null,
+        installment: null,
+        recurring: null,
+        other: null,
+        detailText: t('Expenses') + ' ' + money(item.expenses),
+      };
+    });
+    const boundary = past.length > 0 ? past.length - 1 : 0;
+    for (const point of future) {
+      rows.push({
+        month: point.month,
+        kind: 'future',
+        actual: null,
+        forecast: plotValue(point.total),
+        installment: plotValue(point.installment),
+        recurring: plotValue(point.recurring),
+        other: plotValue(point.other),
+        detailText: [
+          t('Installment') + ' ' + money(point.installment),
+          t('Recurring') + ' ' + money(point.recurring),
+          t('Other') + ' ' + money(point.other),
+          t('Total') + ' ' + money(point.total),
+        ].join('   ·   '),
+      });
+    }
+    const ceiling = Math.max(1, ...rows.map((r) => Math.max(r.actual ?? 0, r.forecast ?? 0)));
+    return { rows, boundary, ceiling };
+  });
+  const hovered = signal<number | null>(null);
+  const chosen = signal<string | undefined>(undefined);
+  const selected = computed(() => {
+    const list = runway().rows;
+    const index = list.findIndex((item) => item.month === chosen());
+    return index === -1 ? list.length - 1 : index;
+  });
+  const current = () =>
+    Math.max(0, Math.min(hovered() ?? selected(), Math.max(0, runway().rows.length - 1)));
+  const currentRow = () => runway().rows[current()];
+  const tickLabel = computed(() => monthTicks(runway().rows));
+  const width = signal(0);
+  const openMonth = (row?: RunwayRow) => {
+    if (!row) return;
+    if (row.kind === 'future') void ledger.drillToFutureMonth(row.month);
+    else toggleMonth(row.month);
+  };
+
   return (
-    <Panel>
-      <Section title={t('Upcoming commitments')}>
+    <ChartFrame
+      title={t('Upcoming Commitments Runway')}
+      subtitle={t(
+        'Scheduled after {0} · {1}M horizon',
+        props.data.asOfDate,
+        ledger.analyticsUpcomingMonths,
+      )}
+      controls={
         <Choices
           id="upcoming-months"
           label={t('Upcoming runway horizon')}
@@ -468,36 +582,167 @@ function Upcoming(props: Report) {
               [12, t('{0}M', 12)],
             ] as const
           }
-          onChange={(months) => ledger.setAnalyticsUpcomingMonths(months)}
+          onChange={(count) => ledger.setAnalyticsUpcomingMonths(count)}
         />
-      </Section>
-      <Text class="text-[13px] text-muted">
-        {t(
-          'Scheduled after {0} · {1}M horizon',
-          props.data.asOfDate,
-          ledger.analyticsUpcomingMonths,
-        )}
-      </Text>
-      <If when={rows().length} else={<Empty text={t('No upcoming commitments in this period.')} />}>
-        <MonthChart
-          id="upcoming"
-          title={t('Upcoming scheduled commitments runway')}
-          rows={rows()}
-          bars={[
-            {
-              key: 'installment',
-              label: t('Installment'),
-              color: colors().accent,
-              stack: 'commitments',
-            },
-            { key: 'recurring', label: t('Recurring'), color: gold, stack: 'commitments' },
-            { key: 'other', label: t('Other'), color: coral, stack: 'commitments' },
-          ]}
-          onSelect={(month) => ledger.drillToFutureMonth(month)}
-          detail={detail}
-        />
+      }
+    >
+      <If
+        when={runway().rows.length}
+        else={<Empty text={t('No upcoming commitments in this period.')} />}
+      >
+        <View class="gap-2.5">
+          <View class="flex-row items-center flex-wrap gap-3">
+            <Key line color={colors().ink} label={t('Expenses')} />
+            <Key line dashed color={colors().accent} label={t('Scheduled Outflow')} />
+            <Key color={colors().accent} label={t('Installment')} />
+            <Key color={gold} label={t('Recurring')} />
+            <Key color={coral} label={t('Other')} />
+          </View>
+          <View
+            class="mt-2 mb-5 ml-[50px] mr-[22px]"
+            testID="upcoming-plot"
+            onLayout={({ bounds }) => width.set(bounds.size.width)}
+            onPress={({ position, clickCount }) => {
+              const rows = runway().rows;
+              const index =
+                clickCount && width() > 0
+                  ? Math.floor((position.x / width()) * rows.length)
+                  : current();
+              openMonth(rows[index]);
+            }}
+          >
+            <Plot
+              data={runway().rows}
+              accessibilityLabel={t('Upcoming scheduled commitments runway')}
+              accessibilityValue={{
+                text: (currentRow()?.month ?? '') + ' · ' + (currentRow()?.detailText ?? ''),
+              }}
+              xScale={{
+                type: 'band',
+                paddingInner: 0.3,
+                paddingOuter: 0.15,
+                groupPadding: 0.1,
+                maxBandWidth: 58,
+              }}
+              motion={motion}
+              appearGeneration="upcoming"
+              crossLineClass="bg-hover/50 w-full h-full"
+              dotClass="size-2 rounded-[1px] border border-ink bg-paper"
+              onHoverChange={({ index }) => hovered.set(index)}
+              class="focus-visible:outline-2 focus-visible:outline-accent"
+              style={{ height: compact() ? 165 : 205 }}
+            >
+              <Grid ticks={4} class="stroke-line" />
+              <Grid y={[0]} class="stroke-strong" />
+              <If when={runway().boundary >= 0}>
+                <Grid
+                  x={[runway().boundary]}
+                  class="stroke-strong"
+                  style={{ strokeDasharray: '4 3' }}
+                />
+                <PlotLabel
+                  texts={[
+                    {
+                      text: props.data.asOfDate,
+                      x: runway().boundary,
+                      y: runway().ceiling,
+                      align: 'center',
+                      class: 'text-[10px] font-bold uppercase text-muted bg-paper px-1',
+                    },
+                  ]}
+                />
+              </If>
+              <Bar
+                value="installment"
+                stack="commitments"
+                style={{ fill: colors().accent }}
+                inactiveOpacity={0.6}
+                cornerRadii={0}
+              />
+              <Bar
+                value="recurring"
+                stack="commitments"
+                style={{ fill: gold }}
+                inactiveOpacity={0.6}
+                cornerRadii={0}
+              />
+              <Bar
+                value="other"
+                stack="commitments"
+                style={{ fill: coral }}
+                inactiveOpacity={0.6}
+                cornerRadii={0}
+              />
+              <Line
+                y="actual"
+                curve="linear"
+                dot
+                dotStyle={{ width: 5, height: 5, borderRadius: 0, backgroundColor: colors().ink }}
+                style={{ stroke: colors().ink, strokeWidth: 2 }}
+              />
+              <Line
+                y="forecast"
+                curve="linear"
+                dot
+                dotStyle={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: 0,
+                  backgroundColor: colors().accent,
+                }}
+                style={{ stroke: colors().accent, strokeWidth: 2, strokeDasharray: '5 3' }}
+              />
+              <PlotAxis
+                placement="left"
+                ticks={4}
+                format={amountTick()}
+                labelClass={axisLabel + ' w-[50px] pr-2 text-right'}
+              />
+              <PlotAxis
+                tickValues={ticks(runway().rows.length, width())}
+                format={tickLabel()}
+                labelClass={axisLabel + ' pt-2'}
+              />
+            </Plot>
+          </View>
+          <View class="flex-row flex-wrap gap-2 items-center justify-between border-t border-dashed border-line pt-2">
+            <View class="flex-row items-center">
+              <Arrow
+                prev
+                label={t('Previous period')}
+                testID="upcoming-prev"
+                disabled={current() <= 0}
+                onPress={() => chosen.set(runway().rows[current() - 1]?.month)}
+              />
+              <View
+                role="button"
+                class="flex-row items-center gap-1 rounded-[2px] hover:bg-selected px-1.5 py-1"
+                accessibilityLabel={t('Filter journal to {0}', currentRow()?.month ?? '')}
+                testID="upcoming-open"
+                onPress={() => openMonth(currentRow())}
+              >
+                <Text class="text-accent text-[13px] font-bold tabular-nums">
+                  {formatShortMonth(currentRow()?.month ?? '')}
+                </Text>
+                <Icon name="arrow-up-right" size={13} color={colors().accent} />
+              </View>
+              <Arrow
+                label={t('Next period')}
+                testID="upcoming-next"
+                disabled={current() >= runway().rows.length - 1}
+                onPress={() => chosen.set(runway().rows[current() + 1]?.month)}
+              />
+            </View>
+            <Text
+              class="text-[13px] tabular-nums text-ink font-medium max-w-full"
+              testID="upcoming-detail"
+            >
+              {currentRow()?.detailText ?? ''}
+            </Text>
+          </View>
+        </View>
       </If>
-    </Panel>
+    </ChartFrame>
   );
 }
 

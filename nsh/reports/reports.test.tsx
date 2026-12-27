@@ -2,6 +2,8 @@ import { expect, open, test } from 'nsh/test';
 import { mockLedgerModule } from '../testing/mockBridge';
 import { formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import type { AccountTreeNodeDto, NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
+import { heatmapPalette } from './Activity';
+import { formatSankeyNodeLabel } from './Analytics';
 import { calendar, change, netWorthRows, ticks } from './model';
 
 async function report(page: 'analytics' | 'accounts', width = 1360, language = 'en-US') {
@@ -23,9 +25,10 @@ test('Chinese reports translate totals and periods while keeping account names i
   const app = await report('analytics', 1360, 'zh-CN');
   await app.press('id:sankey-details');
   await app.waitFor('Income:Salary');
-  expect(app.texts()).toContain('Expenses:Food:Dining');
-  expect(app.texts()).toContain('现金流总额');
-  expect(app.texts()).toContain('净储蓄');
+  const texts = app.texts();
+  expect(texts).toContain('Expenses:Food:Dining');
+  expect(texts.some((text) => text.startsWith('现金流总额 · '))).toBe(true);
+  expect(texts).toContain('净储蓄');
   await app.press('id:nav-accounts');
   await app.waitFor('id:account-open-Assets:Bank:CMB');
   await app.press('id:account-open-Assets:Bank:CMB');
@@ -70,6 +73,8 @@ test('large trees expand every level by default and recycle offscreen accounts',
   const first = 'id:account-open-Assets:Bank:Reserve:Extra0';
   const last = 'id:account-open-Assets:Bank:Reserve:Extra95';
   await app.waitFor(first);
+  expect(app.shows('id:accounts-toolbar')).toBe(true);
+  expect(app.shows('As of 2026-12-20')).toBe(false);
   for (const name of ['Assets', 'Assets:Bank', 'Assets:Bank:Reserve']) {
     expect(app.accessibility('id:account-toggle-' + name)?.expanded).toBe(true);
   }
@@ -149,10 +154,18 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
   await app.press('id:account-open-Assets:Bank:CMB');
   await app.waitFor('id:transaction-register');
   await app.waitFor('228,005.00 CNY');
+  expect(app.shows('id:statement-kpi')).toBe(true);
   await app.press('id:statement-chart-toggle');
   expect(app.shows('id:statement-chart')).toBe(false);
+  expect(app.shows('id:statement-kpi')).toBe(true);
+  expect(app.texts('id:statement-kpi').join('')).toContain('228,005.00 CNY');
   await app.press('id:statement-chart-toggle');
   expect(app.shows('id:statement-chart')).toBe(true);
+  await app.setViewport(1360, 520);
+  expect(app.shows('id:statement-chart')).toBe(false);
+  expect(app.shows('id:statement-kpi')).toBe(true);
+  expect(app.texts('id:statement-kpi').join('')).toContain('228,005.00 CNY');
+  await app.setViewport(1360, 920);
   await app.press('id:account-period-30d');
   await app.waitFor('3 entries');
   await app.press('id:statement-details');
@@ -171,7 +184,7 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
   await app.press('id:statement-cumulative-all');
   await app.press('id:statement-sign');
   await app.waitFor('38,500.00 CNY');
-  expect(app.shows('Top Payees')).toBe(true);
+  expect(app.shows('TOP PAYEES')).toBe(true);
   await app.press('id:statement-days');
   await app.waitFor('Statement view');
   expect(app.shows('id:account-statement')).toBe(false);
@@ -182,6 +195,9 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
 test('cashflow windows, Sankey depth, and monthly filters update the active report', async () => {
   const app = await report('analytics');
   expect(app.texts()).toContain('+¥71,250.00');
+  // Every Sankey node label includes its compact amount even when >12 nodes are shown.
+  expect(app.texts('id:sankey-plot').some((text) => text.includes('Salary · ¥'))).toBe(true);
+  expect(app.texts('id:sankey-plot').some((text) => text.includes('Dining · ¥'))).toBe(true);
   await app.press('id:cashflow-range-6');
   await app.press('id:cashflow-prev');
   await app.waitFor('Nov 2026');
@@ -195,13 +211,53 @@ test('cashflow windows, Sankey depth, and monthly filters update the active repo
   await app.waitFor('Expenses:Food:Dining');
   const inspected = app.texts('id:cashflow-detail');
   await app.press('id:sankey-depth-3');
+  expect(app.texts('id:sankey-plot').some((text) => text.includes('Dining · ¥'))).toBe(true);
   await app.press('id:sankey-depth-2');
   expect(app.texts('id:cashflow-detail')).toEqual(inspected);
   await app.press('id:cashflow-open');
-  await app.waitFor('Clear Global Filters');
+  await app.waitFor('id:analytics-filtered-stamp');
+  expect(app.texts('id:analytics-filtered-stamp').join('')).toContain('FILTERED SCOPE');
   expect(app.shows('id:cashflow-range-6')).toBe(false);
   expect(app.texts('id:cashflow-open').join('')).toContain('Nov 2026');
 }, 60_000);
+
+test('Sankey labels keep compact amounts and hovering a node reveals the pointer tooltip with related flows', async () => {
+  const sampleTotal: ValuedTotalDto = {
+    displayCurrency: 'CNY',
+    amount: '77000.00',
+    status: 'complete',
+    missingCurrencies: [],
+    staleCurrencies: [],
+    nativeBreakdown: [],
+    oldestQuoteDate: null,
+  };
+  expect(
+    formatSankeyNodeLabel(
+      { id: 'income:salary', column: 'income', label: 'Salary', total: sampleTotal },
+      false,
+    ),
+  ).toBe('Salary · ¥77k');
+  expect(
+    formatSankeyNodeLabel(
+      {
+        id: 'expense:very-long',
+        column: 'expense',
+        label: 'VeryLongCategoryNameHere',
+        total: sampleTotal,
+      },
+      false,
+    ),
+  ).toMatch(/… · ¥77k$/);
+
+  const app = await report('analytics');
+  await app.press('id:sankey-depth-1');
+  await app.hover('label:Cashflow Sankey diagram');
+  await app.waitFor('id:sankey-tooltip');
+  const tip = app.texts('id:sankey-tooltip').join(' ');
+  expect(tip).toMatch(/HUB|INCOME|EXPENSE|SAVINGS/);
+  expect(tip).toMatch(/¥/);
+  expect(tip).toMatch(/←|→/);
+});
 
 test('net worth grouping and hierarchical breakdown support drill-downs to account statements', async () => {
   const app = await report('analytics');
@@ -212,10 +268,12 @@ test('net worth grouping and hierarchical breakdown support drill-downs to accou
   await app.waitUntil(() => app.texts('id:networth-asset0').join('').includes('CNY'));
   await app.press('id:analytics-tab-breakdown');
   await app.waitFor('id:breakdown-map');
+  expect(app.shows('id:currency-exposure-panel')).toBe(true);
   // A touch press has no preceding hover event.
   await app.press('id:breakdown-map', { position: { x: 30, y: 70 } });
   await app.waitFor('id:breakdown-path-Expenses:Housing');
-  await app.press('id:breakdown-path-Expenses');
+  await app.press('id:breakdown-back');
+  expect(app.shows('id:breakdown-path-Expenses:Housing')).toBe(false);
   await app.press('id:breakdown-item-Expenses:Food');
   await app.waitFor('id:breakdown-item-Expenses:Food:Dining');
   await app.press('id:breakdown-path-Expenses');
@@ -248,6 +306,23 @@ test('compact activity view shows both half-years and filters by project', async
   await app.waitFor('3 entries');
 });
 
+test('activity heatmap uses warm ochre-to-ink spending ramp, emerald income, and drills empty past dates', async () => {
+  const light = heatmapPalette('light');
+  // Index 2 is income-only (emerald), indices 4..7 are spending ramp (pale ochre -> ochre -> amber -> deep ink).
+  expect(light[2]?.toLowerCase().startsWith('#186246')).toBe(true);
+  expect(light.slice(4)).toEqual(['#ECD7B8', '#CE934E', '#9E5614', '#1C1916']);
+
+  const app = await report('analytics');
+  await app.press('id:analytics-tab-activity');
+  await app.waitFor('id:activity-weeks-0');
+  // Click an empty historical date in January 2026 (first column, row 4 -> 2026-01-02).
+  const grid = app.layout('id:activity-weeks-0')!;
+  await app.press('id:activity-weeks-0', {
+    position: { x: 4, y: grid.height * 0.65 },
+  });
+  await app.waitFor('id:transaction-register');
+});
+
 test('pressing a cashflow band narrows the window and tapping an income node opens its entries', async () => {
   const app = await report('analytics');
   const bars = app.layout('id:cashflow-plot')!;
@@ -258,7 +333,7 @@ test('pressing a cashflow band narrows the window and tapping an income node ope
   await app.press('id:cashflow-open');
   await app.waitFor('id:cashflow-range-12');
   const flows = app.layout('id:sankey-plot')!;
-  await app.press('id:sankey-plot', { position: { x: 124, y: flows.height * 0.4 } });
+  await app.press('id:sankey-plot', { position: { x: 152, y: flows.height * 0.4 } });
   await app.waitFor('id:transaction-register');
   await app.waitFor('2 entries');
   expect(app.shows('November payroll deposit')).toBe(true);
