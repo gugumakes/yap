@@ -1,30 +1,43 @@
 import { computed, linkedSignal, signal, Text, View } from 'nsh';
+import { Button as Pressable } from 'nsh/base';
 import { Plot, Treemap } from 'nsh/base/plot';
 import type { HierarchyBreakdownDto, HierarchyBreakdownNodeDto } from '../api/types';
 import { formatPct, formatValuedCompact, formatValuedFull as money } from '../lib/charts/format';
 import { rootLabel } from '../lib/ledger/account';
 import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { ledger, t } from '../store';
-import { colors, compact, contentWidth, Empty, Icon, Panel, Section } from '../ui';
-import { Choices, motion, palette, Valuation } from './parts';
+import { colors, compact, contentWidth, Empty, Icon } from '../ui';
+import { ChartFrame, Choices, motion, palette, Valuation } from './parts';
 import { tileIndex, tileSpacing } from './hit';
 import { branchPath, plotValue } from './model';
 
 function Exposure(props: { data: HierarchyBreakdownDto }) {
   const rows = () => props.data.currencyExposure;
   return (
-    <Panel>
-      <Section title={t('Currency exposure')} />
-      <Text class="text-[13px] text-muted">
-        {t('{0} base', props.data.displayCurrency)} · {rootLabel(props.data.rootType)}
-      </Text>
+    <View
+      testID="currency-exposure-panel"
+      class="rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-3 gap-2.5 shadow-sm"
+    >
+      <View class="flex-row items-baseline justify-between gap-2 border-b border-dashed border-line pb-1.5">
+        <Text
+          role="header"
+          class="text-[12px] font-bold uppercase text-ink"
+          style={{ letterSpacing: 0.96 }}
+        >
+          {t('CURRENCY EXPOSURE')}
+        </Text>
+        <Text class="text-[11px] text-muted tabular-nums">
+          {t('{0} base', props.data.displayCurrency)}
+        </Text>
+      </View>
       <If when={rows().length} else={<Empty text={t('No currency exposure in scope.')} />}>
         <If when={rows().some((row) => (row.sharePct ?? 0) > 0)}>
-          <View class="flex-row h-3 overflow-hidden rounded-full gap-0.5">
+          <View class="flex-row h-[12px] overflow-hidden border border-ink bg-paper">
             <Each of={rows()}>
               {(item, i) => (
                 <If when={(item().sharePct ?? 0) > 0}>
                   <View
+                    classList={{ 'border-l border-paper': i() > 0 }}
                     style={{
                       flexGrow: item().sharePct ?? 0,
                       backgroundColor: palette()[i() % palette().length],
@@ -35,33 +48,46 @@ function Exposure(props: { data: HierarchyBreakdownDto }) {
             </Each>
           </View>
         </If>
-        <Each of={rows()} key={(item) => item.currency}>
-          {(item, i) => (
-            <View class="gap-1 border-t border-line pt-3">
-              <View class="flex-row items-center gap-2">
-                <View
-                  class="size-2.5 rounded-sm"
-                  style={{ backgroundColor: palette()[i() % palette().length] }}
-                />
-                <Text class="text-sm font-semibold text-ink flex-1">{item().currency}</Text>
-                <Text class="text-sm font-semibold text-ink tabular-nums">
-                  {formatPct(item().sharePct)}
-                </Text>
+        <View class="gap-2">
+          <Each of={rows()} key={(item) => item.currency}>
+            {(item, i) => (
+              <View
+                class="gap-1 pt-2"
+                classList={{ 'border-t border-dashed border-line': i() > 0 }}
+              >
+                <View class="flex-row items-center gap-1.5">
+                  <View
+                    class="size-[5px] rounded-[1px] shrink-0"
+                    style={{ backgroundColor: palette()[i() % palette().length] }}
+                  />
+                  <Text class="text-[13px] font-bold text-ink flex-1 tabular-nums">
+                    {item().currency}
+                  </Text>
+                  <Text class="text-[13px] font-bold text-ink tabular-nums">
+                    {formatPct(item().sharePct)}
+                  </Text>
+                </View>
+                <View class="flex-row items-baseline gap-1.5">
+                  <Text class="text-[12px] text-muted tabular-nums">
+                    {formatCompactCurrencyList([
+                      { amount: item().nativeAmount, currency: item().currency },
+                    ])}
+                  </Text>
+                  <View
+                    class="flex-1 min-w-[8px] border-b border-line"
+                    style={{ borderStyle: 'dotted' }}
+                  />
+                  <Text class="text-[12px] text-secondary tabular-nums">
+                    {money(item().valuedTotal)}
+                  </Text>
+                </View>
+                <Valuation total={item().valuedTotal} />
               </View>
-              <View class="flex-row items-center flex-wrap justify-between gap-2">
-                <Text class="text-[13px] text-muted tabular-nums">
-                  {formatCompactCurrencyList([
-                    { amount: item().nativeAmount, currency: item().currency },
-                  ])}
-                </Text>
-                <Text class="text-[13px] text-ink tabular-nums">{money(item().valuedTotal)}</Text>
-              </View>
-              <Valuation total={item().valuedTotal} />
-            </View>
-          )}
-        </Each>
+            )}
+          </Each>
+        </View>
       </If>
-    </Panel>
+    </View>
   );
 }
 
@@ -75,6 +101,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
   const zoom = signal<string | null>(null);
   const path = computed(() => branchPath(data().root, zoom()));
   const branch = () => path().at(-1)!;
+  const parentBranch = () => (path().length > 1 ? path()[path().length - 2]! : null);
   const tiles = computed(() =>
     branch().children.map((node, i) => ({
       node,
@@ -86,6 +113,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
     })),
   );
   const valued = computed(() => tiles().filter((tile) => (tile.value ?? 0) > 0));
+  const unvaluedCount = computed(() => tiles().length - valued().length);
   const hover = linkedSignal<number | null>(() => {
     valued();
     return null;
@@ -94,57 +122,92 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
   const height = () => (compact() ? 218 : 270);
   const shown = () => valued()[hover() ?? -1]?.node ?? branch();
   const wide = () => contentWidth() >= 930;
+  function drill(account: string) {
+    if (stock()) void ledger.openAccountView(account);
+    else void ledger.drillToTransactions({ accountPrefix: account });
+  }
   function open(node?: HierarchyBreakdownNodeDto) {
     if (!node) return;
     if (node.children.length) zoom.set(node.account);
-    else if (stock()) void ledger.openAccountView(node.account);
-    else void ledger.drillToTransactions({ accountPrefix: node.account });
+    else drill(node.account);
   }
 
   return (
-    <View class="gap-4">
-      <View class="flex-row flex-wrap items-center justify-between gap-3">
-        <Choices
-          id="breakdown-root"
-          label={t('Breakdown root category')}
-          options={
-            [
-              ['expenses', t('Expenses')],
-              ['assets', t('Assets')],
-              ['liabilities', t('Liabilities')],
-              ['income', t('Income')],
-            ] as const
-          }
-          value={ledger.analyticsBreakdownRoot}
-          onChange={(root) => {
-            zoom.set(null);
-            void ledger.setAnalyticsBreakdownRoot(root);
-          }}
-        />
-        <Text class="text-muted text-[13px] tabular-nums">{period()}</Text>
+    <View class="gap-3">
+      <View class="gap-2.5">
+        <View class="flex-row flex-wrap items-center justify-between gap-2.5">
+          <Choices
+            id="breakdown-root"
+            label={t('Breakdown root category')}
+            options={
+              [
+                ['expenses', t('Expenses')],
+                ['assets', t('Assets')],
+                ['liabilities', t('Liabilities')],
+                ['income', t('Income')],
+              ] as const
+            }
+            value={ledger.analyticsBreakdownRoot}
+            onChange={(root) => {
+              zoom.set(null);
+              void ledger.setAnalyticsBreakdownRoot(root);
+            }}
+          />
+          <View class="flex-row flex-wrap items-baseline gap-2.5">
+            <Text
+              class="text-muted text-[12px] uppercase tabular-nums"
+              style={{ letterSpacing: 0.66 }}
+            >
+              {period()}
+            </Text>
+            <Text class="font-display text-[22px] text-ink tabular-nums">
+              {money(data().root.total)}
+            </Text>
+          </View>
+        </View>
+        <View class="h-[3px] border-t border-b border-line" />
       </View>
       <View class={wide() ? 'flex-row gap-4 items-start' : 'gap-4'}>
         <View class={wide() ? 'flex-1 min-w-0' : ''}>
-          <Panel>
-            <View class="flex-row flex-wrap justify-between items-center gap-2">
-              <View class="flex-row items-center gap-1 flex-wrap">
+          <ChartFrame
+            title={t('{0} Hierarchy Treemap', rootLabel(data().rootType))}
+            bordered={false}
+            total={branch().total}
+          >
+            <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-[1.5px] border border-dashed border-line bg-slip px-2.5 py-1.5">
+              <View class="flex-row items-center gap-1 flex-wrap min-w-0 shrink">
+                <If when={parentBranch()}>
+                  {(parent) => (
+                    <Pressable
+                      testID="breakdown-back"
+                      accessibilityLabel={t('Open {0}', parent().account)}
+                      onPress={() => zoom.set(parent().account)}
+                      class="flex-row items-center gap-1 rounded-[1.5px] border border-line bg-paper px-1.5 py-0.5 mr-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <Icon name="arrow-left" size={12} color={colors().accent} />
+                      <Text class="text-[12px] font-bold text-accent">
+                        {path().length === 2 ? rootLabel(data().rootType) : parent().segment}
+                      </Text>
+                    </Pressable>
+                  )}
+                </If>
                 <Each of={path()} key={(node) => node.account}>
                   {(node, index) => (
                     <>
                       <If when={index() > 0}>
-                        <Icon name="chevron-right" size={14} color={colors().muted} />
+                        <Text class="text-[12px] text-muted">/</Text>
                       </If>
                       <View
                         role="button"
                         testID={'breakdown-path-' + node().account}
                         onPress={() => zoom.set(node().account)}
-                        class="py-1.5 hover:bg-selected rounded-md"
+                        class="px-1 py-0.5 hover:bg-hover rounded-[1.5px]"
                       >
                         <Text
                           class={
                             node() === branch()
-                              ? 'text-[17px] font-semibold text-ink'
-                              : 'text-sm font-medium text-accent'
+                              ? 'text-[13px] font-bold text-ink'
+                              : 'text-[13px] font-medium text-accent'
                           }
                         >
                           {index() === 0 ? rootLabel(data().rootType) : node().segment}
@@ -154,11 +217,31 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                   )}
                 </Each>
               </View>
-              <Text class="text-[20px] tabular-nums text-ink font-semibold">
-                {money(branch().total)}
-              </Text>
+              <View class="flex-row items-center gap-2">
+                <Text class="text-[13px] tabular-nums text-ink font-bold">
+                  {formatValuedCompact(branch().total)}
+                </Text>
+                <If when={path().length > 1}>
+                  <Pressable
+                    testID="breakdown-drill-branch"
+                    onPress={() => drill(branch().account)}
+                    class="rounded-[1.5px] border border-line bg-paper px-1.5 py-0.5 hover:border-accent"
+                  >
+                    <Text class="text-[11px] font-bold text-accent">{t('Drill branch →')}</Text>
+                  </Pressable>
+                </If>
+              </View>
             </View>
-            <Valuation total={branch().total} />
+            <If when={unvaluedCount() > 0}>
+              <View
+                testID="breakdown-unvalued-note"
+                class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1"
+              >
+                <Text class="text-[12px] font-bold text-negative tabular-nums">
+                  {t('Unvalued')}: {unvaluedCount()}
+                </Text>
+              </View>
+            </If>
             <If
               when={tiles().length}
               else={
@@ -210,13 +293,13 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                       sort="value"
                       color="id"
                       paddingInner={tileSpacing}
-                      cornerRadii={6}
+                      cornerRadii={0}
                       inactiveOpacity={0.62}
                       label="label"
                       valueLabel={(_, _total, i) => valued()[i]?.formatted ?? ''}
                       labelClass="p-2 text-[#17241f] data-dark:text-white font-semibold text-[13px]"
                       valueLabelClass="font-medium text-[12px] tabular-nums"
-                      hoverStyle={{ outlineWidth: 2, outlineColor: colors().ink, borderRadius: 6 }}
+                      hoverStyle={{ outlineWidth: 2, outlineColor: colors().ink, borderRadius: 0 }}
                     />
                   </Plot>
                 </View>
@@ -232,14 +315,18 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                       role="button"
                       accessibilityLabel={t('Open {0}', tile().node.account)}
                       testID={'breakdown-item-' + tile().id}
-                      class="flex-row items-center border-t border-line hover:bg-subtle gap-2 px-1 py-3 focus-visible:outline-2 focus-visible:outline-accent"
+                      class="flex-row items-center border-t border-dashed border-line hover:bg-hover/60 gap-2 px-1 py-2 focus-visible:outline-2 focus-visible:outline-accent"
                       onPress={() => open(tile().node)}
                     >
-                      <View class="size-2.5 rounded-sm" style={{ backgroundColor: tile().color }} />
-                      <View class="flex-1 gap-0.5">
+                      <View
+                        class="size-[5px] rounded-[1px] shrink-0"
+                        style={{ backgroundColor: tile().color }}
+                      />
+                      <View class="flex-1 gap-0.5 min-w-0">
                         <Text class="text-ink font-medium text-sm">{tile().label}</Text>
                         <If when={tile().node.total.status === 'unvalued'}>
-                          <Text class="text-muted text-xs">
+                          <Text class="text-negative text-xs">
+                            {t('Unvalued')} ·{' '}
                             {formatCompactCurrencyList(tile().node.total.nativeBreakdown)}
                           </Text>
                         </If>
@@ -260,9 +347,9 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                 </Each>
               </View>
             </If>
-          </Panel>
+          </ChartFrame>
         </View>
-        <View style={{ width: wide() ? 298 : '100%' }}>
+        <View style={{ width: wide() ? 292 : '100%' }}>
           <Exposure data={data()} />
         </View>
       </View>
