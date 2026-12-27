@@ -1,7 +1,29 @@
-import type { LedgerBridgeModule, WorkspaceSwitchOutcome } from 'yap-native';
+import type { LedgerBridgeModule, RegisterModule } from 'yap-native';
 import type { GitBackupStatusDto, SnapshotPublishedEvent, WorkspaceHealthDto } from './types';
 
-export type { WorkspaceSwitchOutcome };
+export { Register } from 'yap-native';
+export type {
+  RegisterAccountStats,
+  RegisterBalanceAssertion,
+  RegisterCurrencyAmount,
+  RegisterCurrencyStats,
+  RegisterDayStats,
+  RegisterFilterInput,
+  RegisterModule,
+  RegisterMonthNet,
+  RegisterPageRequestInput,
+  RegisterPageResponse,
+  RegisterPayeeStats,
+  RegisterPosting,
+  RegisterRow,
+  RegisterRowKind,
+  RegisterSortDirection,
+  RegisterTagFilterScope,
+  RegisterTransaction,
+  RegisterTxKind,
+  RegisterTxStatus,
+  WorkspaceSwitchOutcome,
+} from 'yap-native';
 
 export type AppEvent =
   | { type: 'snapshotPublished'; payload: SnapshotPublishedEvent }
@@ -14,3 +36,5 @@ export type NativeBridgeModule = Omit<
 > & {
   switchWorkspaceOutcome?: LedgerBridgeModule['switchWorkspaceOutcome'];
 };
+
+export type NativeRegisterModule = RegisterModule;

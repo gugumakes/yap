@@ -4,6 +4,8 @@
 //! dispatch, workspace switching, and cross-thread workspace events to QuickJS
 //! via `import { LedgerBridge } from 'yap-native'`.
 
+mod register;
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -43,6 +45,7 @@ pub enum WorkspaceSwitchOutcome {
 #[native_module("yap-native")]
 fn native(registry: &mut Registry) {
     registry.module::<LedgerBridge>();
+    registry.module::<register::Register>();
 }
 
 /// Dedicated multi-threaded Tokio runtime for async ledger commands (FX HTTP
@@ -617,7 +620,7 @@ fn open_at_impl(
     }
 }
 
-fn ensure_host(sys_data_dir: Option<PathBuf>) -> Result<Arc<WorkspaceHost>, String> {
+pub(crate) fn ensure_host(sys_data_dir: Option<PathBuf>) -> Result<Arc<WorkspaceHost>, String> {
     {
         let guard = BRIDGE.read().unwrap_or_else(|e| e.into_inner());
         match &*guard {
@@ -888,7 +891,7 @@ mod tests {
     /// Serialize tests that share the process-wide `BRIDGE` singleton.
     static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
-    fn lock_bridge() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn lock_bridge() -> std::sync::MutexGuard<'static, ()> {
         let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         LedgerBridge::reset();
         guard
