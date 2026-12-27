@@ -1,0 +1,42 @@
+schema_version = 1
+
+[[tx]]
+id = 2
+seq = 10
+date = 2026-05-14
+status = "cleared"
+memo = "First deposit"
+postings = [
+  { account = "Assets:Cash", amount = "10", currency = "CNY" },
+  { account = "Income:Salary", amount = "-10", currency = "CNY", payee = "Alpha" },
+]
+
+[[tx]]
+id = 1
+seq = 20
+date = 2026-05-14
+status = "cleared"
+memo = "Second deposit"
+postings = [
+  { account = "Assets:Cash", amount = "20", currency = "CNY" },
+  { account = "Income:Salary", amount = "-20", currency = "CNY", payee = "Beta" },
+]
+
+[[balance]]
+id = 4
+date = 2026-05-15
+account = "Assets:Cash"
+amount = "30"
+currency = "CNY"
+
+[[tx]]
+id = 7
+date = 2026-05-16
+status = "cleared"
+memo = "Trip meals"
+project = "Trip"
+postings = [
+  { account = "Expenses:Food", amount = "10", currency = "CNY", payee = "A" },
+  { account = "Expenses:Food", amount = "20", currency = "CNY", payee = "B" },
+  { account = "Assets:Cash", amount = "-30", currency = "CNY" },
+]

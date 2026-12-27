@@ -1,0 +1,17 @@
+schema_version = 1
+
+[[account]]
+name = "Assets:Cash"
+type = "assets"
+open = 2020-01-01
+on_budget = true
+
+[[account]]
+name = "Income:Salary"
+type = "income"
+open = 2020-01-01
+
+[[account]]
+name = "Expenses:Food"
+type = "expenses"
+open = 2020-01-01

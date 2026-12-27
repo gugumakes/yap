@@ -1,0 +1,11 @@
+schema_version = 1
+start_date = 2026-04-01
+
+[[envelope]]
+id = 5
+name = "Meals"
+project = "Trip"
+currency = "CNY"
+categories = ["Expenses:Food"]
+cadence = { kind = "total", start = 2026-04-01 }
+target = "30"

@@ -466,3 +466,50 @@ fn direct_awaitable_calls_pin_at_construction_too() {
     assert!(host.switch_workspace_to(&b).unwrap());
     drop(switching);
 }
+
+include!("../../../../tests/fixtures/nsh.rs");
+
+#[test]
+fn baseline_direct_queries_follow_sequence_and_isolate_workspaces() {
+    let dir = TempDir::new().unwrap();
+    let (_, second) = baseline_roots(&dir);
+    let host = open(&dir, Arc::new(NoopEventSink));
+    let a = host.reload_workspace().unwrap();
+    assert!(a.health.is_valid, "{:?}", a.health);
+    let page = host
+        .query_register(RegisterPageRequestDto {
+            filter: Default::default(),
+            offset: 0,
+            limit: 10,
+            sort_direction: SortDirectionDto::Asc,
+        })
+        .unwrap();
+    assert_eq!(page.snapshot_version, a.snapshot_version);
+    assert_eq!(page.total_count, 5);
+    let transactions: Vec<_> = page
+        .rows
+        .iter()
+        .filter_map(|r| r.transaction.as_ref())
+        .collect();
+    assert_eq!(
+        transactions
+            .iter()
+            .map(|tx| (tx.id.raw(), tx.seq))
+            .collect::<Vec<_>>(),
+        [(3, None), (2, Some(10)), (1, Some(20)), (7, None)]
+    );
+    assert_eq!(transactions[0].postings[0].currency, "USD");
+    assert_eq!(transactions[3].postings[1].payee.as_deref(), Some("B"));
+    let assertion = page.rows[3].balance_assertion.as_ref().unwrap();
+    assert!(assertion.passed);
+    assert_eq!(assertion.actual.to_string(), "30");
+    let budget = host.get_budget_overview(Some("2026-05-20".into())).unwrap();
+    assert_eq!(budget.projects.len(), 1);
+    assert_eq!(budget.envelopes.len(), 1);
+    let allocations = host.get_budget_allocations(None).unwrap();
+    assert_eq!(allocations[0].to_envelope_name.as_deref(), Some("Meals"));
+    assert!(host.switch_workspace_to(&second).unwrap());
+    let b = host.get_workspace_summary().unwrap();
+    assert!(b.snapshot_version < a.snapshot_version);
+    assert_eq!(b.tx_count, 0);
+}

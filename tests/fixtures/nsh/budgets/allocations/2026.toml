@@ -1,0 +1,8 @@
+schema_version = 1
+
+[[allocation]]
+id = 6
+date = 2026-05-15
+currency = "CNY"
+to_envelope = 5
+amount = "30"

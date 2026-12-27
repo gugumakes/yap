@@ -24,7 +24,21 @@ async function removeTree(path: string) {
   await rmdir(path);
 }
 
-function workspaceTest(name: string, run: (root: string, dir: string) => Promise<void>) {
+async function copyFixture(source: string, target: string) {
+  await mkdir(target);
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    const from = source + '/' + entry.name;
+    const to = target + '/' + entry.name;
+    if (entry.isDirectory()) await copyFixture(from, to);
+    else await writeFile(to, await readFile(from));
+  }
+}
+
+function workspaceTest(
+  name: string,
+  run: (root: string, dir: string) => Promise<void>,
+  fixture?: 'baseline',
+) {
   test(name, async () => {
     const dir = process.env.YAP_TEST_DIR;
     if (!dir) throw Error('Run with bun run test:nsh to create an isolated ledger');
@@ -33,6 +47,7 @@ function workspaceTest(name: string, run: (root: string, dir: string) => Promise
     await mkdir(dir);
     try {
       await mkdir(data);
+      if (fixture === 'baseline') await copyFixture(dir + '-fixture', root);
       LedgerBridge.openAt(root, 'CNY', data + '/last-workspace.json');
       await run(root, data);
     } finally {
@@ -199,4 +214,54 @@ workspaceTest(
     expect((await client.queryRegister(page)).rows).toEqual([]);
     expect(JSON.parse(await readFile(pref, 'utf8'))).toBe(second);
   },
+);
+
+workspaceTest(
+  'baseline QuickJS reads, TSX month and lower-version workspace B',
+  async (root, data) => {
+    const a = await api.reloadWorkspace();
+    expect(a).toMatchObject({ txCount: 4, health: { isValid: true } });
+    const result = await api.queryRegister({ ...page, sortDirection: 'asc' });
+    expect(result.snapshotVersion).toBe(a.snapshotVersion);
+    expect(result.rows.map((r) => r.transaction?.id ?? null)).toEqual([3, 2, 1, null, 7]);
+    expect(result.rows[0]?.transaction?.postings[0]?.currency).toBe('USD');
+    expect(result.rows[1]?.transaction).toMatchObject({ seq: 10, memo: 'First deposit' });
+    expect(result.rows[2]?.transaction).toMatchObject({ seq: 20, memo: 'Second deposit' });
+    expect(result.rows[3]?.balanceAssertion).toMatchObject({ actual: '30', passed: true });
+    expect(result.rows[4]?.transaction?.postings.map((p) => p.payee)).toEqual(['A', 'B', null]);
+    const budget = await api.getBudgetOverview({ asOfDate: '2026-05-20' });
+    expect(budget.envelopes[0]).toMatchObject({ name: 'Meals', project: 'Trip' });
+    expect((await api.getBudgetAllocations())[0]).toMatchObject({ toEnvelope: 5, amount: '30' });
+
+    const app = await open('./App.tsx', {
+      width: 1360,
+      height: 860,
+      platform: 'linux',
+      reducedMotion: true,
+      clock: { time: new Date('2026-05-20T12:00:00Z') },
+      modules: { process: { default: { dataDir: data } } },
+    });
+    try {
+      await app.waitFor('id:dashboard-total');
+      await app.press('id:nav-transactions');
+      await app.press('id:month-2026-05');
+      await app.waitFor('First deposit');
+      await app.waitFor('Second deposit');
+    } finally {
+      app.dispose();
+    }
+
+    // App.init can re-open the same root. Compare versions within the new session.
+    const second = data + '/second';
+    await mkdir(second);
+    const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => second });
+    const before = await client.reloadWorkspace();
+    expect(await client.switchWorkspace()).toBe(true);
+    const b = await client.getWorkspaceSummary();
+    expect(b.workspacePath).toBe(second);
+    expect(b.snapshotVersion).toBeLessThan(before.snapshotVersion);
+    expect((await client.queryRegister(page)).rows).toEqual([]);
+    expect(await readFile(root + journal, 'utf8')).toContain('Second deposit');
+  },
+  'baseline',
 );

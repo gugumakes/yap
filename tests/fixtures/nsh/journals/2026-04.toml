@@ -1,0 +1,11 @@
+schema_version = 1
+
+[[tx]]
+id = 3
+date = 2026-04-30
+status = "cleared"
+memo = "April USD"
+postings = [
+  { account = "Assets:Cash", amount = "5", currency = "USD" },
+  { account = "Income:Salary", amount = "-5", currency = "USD", payee = "Remote" },
+]

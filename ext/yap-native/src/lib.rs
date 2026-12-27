@@ -843,6 +843,49 @@ mod tests {
         guard
     }
 
+    include!("../../../tests/fixtures/nsh.rs");
+
+    #[test]
+    fn baseline_native_dispatch_reads_the_same_ledger_and_switches_to_b() {
+        let _guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let (first, second) = baseline_roots(&tmp);
+        LedgerBridge::open_at(
+            first.display().to_string(),
+            Some("CNY".into()),
+            Some(tmp.path().join("prefs.json").display().to_string()),
+        )
+        .unwrap();
+        let call = |command: &str, args: serde_json::Value| {
+            let result =
+                LedgerBridge::call_sync(command.into(), args.to_string(), System::default())
+                    .unwrap();
+            serde_json::from_str::<serde_json::Value>(&result).unwrap()
+        };
+        use serde_json::json;
+        let a = call("reload_workspace", json!({}));
+        assert_eq!(a["txCount"], 4);
+        let page = call(
+            "query_register",
+            json!({"request":{"filter":{},"sortDirection":"asc","offset":0,"limit":10}}),
+        );
+        assert_eq!(page["snapshotVersion"], a["snapshotVersion"]);
+        let rows = &page["rows"];
+        assert_eq!(rows[0]["transaction"]["postings"][0]["currency"], "USD");
+        assert_eq!(rows[1]["transaction"]["id"], 2);
+        assert_eq!(rows[2]["transaction"]["id"], 1);
+        assert_eq!(rows[3]["balanceAssertion"]["passed"], true);
+        assert_eq!(rows[4]["transaction"]["postings"][1]["payee"], "B");
+        let allocations = call("get_budget_allocations", json!({}));
+        assert_eq!(allocations[0]["toEnvelopeName"], "Meals");
+        let switch = start_switch_workspace(second.display().to_string(), None).unwrap();
+        assert!(futures_block_on(switch).unwrap());
+        let b = call("get_workspace_summary", json!({}));
+        assert_eq!(b["txCount"], 0);
+        assert!(b["snapshotVersion"].as_u64().unwrap() < a["snapshotVersion"].as_u64().unwrap());
+        LedgerBridge::reset();
+    }
+
     /// Occupies both workers of `TOKIO_RT` deterministically until released (or dropped).
     struct WorkerSaturation {
         release: Option<Arc<Barrier>>,
@@ -1409,8 +1452,12 @@ mod tests {
         let invalid_file = tmp.path().join("not-a-directory");
         fs::write(&invalid_file, "plain file").unwrap();
 
-        let err = LedgerBridge::open_at(invalid_file.display().to_string(), None, None)
-            .expect_err("openAt on a regular file must fail");
+        let err = LedgerBridge::open_at(
+            invalid_file.display().to_string(),
+            None,
+            Some(pref.display().to_string()),
+        )
+        .expect_err("openAt on a regular file must fail");
         assert!(!err.is_empty());
 
         assert!(

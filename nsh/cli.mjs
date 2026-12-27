@@ -8,11 +8,13 @@ const root = resolve(import.meta.dir, '..');
 const suite = join(root, 'nsh');
 const args = process.argv;
 const path = args[3] && resolve(args[3]);
-if (args[2] === 'test' && (path === suite || path === join(suite, 'Native.test.tsx'))) {
+const bench = args[2] === 'bench';
+if (bench || (args[2] === 'test' && (path === suite || path === join(suite, 'Native.test.tsx')))) {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'yap-nsh-')));
   try {
     const files = join(temp, 'files');
     await mkdir(files);
+    await cp(join(root, 'tests/fixtures/nsh'), join(files, 'ledger-fixture'), { recursive: true });
     const app = await Bun.file(join(root, 'nsh.json')).json();
     app.capabilities = {
       windows: true,
@@ -36,8 +38,19 @@ if (args[2] === 'test' && (path === suite || path === join(suite, 'Native.test.t
     process.env.YAP_TEST_DIR = join(files, 'ledger');
     process.env.YAP_WORKSPACE = join(files, 'ledger', 'first');
     delete process.env.MONEY_WORKSPACE;
-    args[3] = path === suite ? join(temp, 'nsh') : join(temp, 'nsh', 'Native.test.tsx');
+    if (bench) {
+      const driver = join(temp, 'nsh/testing/measureNative.test.ts');
+      await cp(join(suite, 'testing/measureNative.ts'), driver);
+      args.splice(2, 1, 'test', driver);
+    } else {
+      args[3] = path === suite ? join(temp, 'nsh') : join(temp, 'nsh', 'Native.test.tsx');
+    }
     await import('../scripts/nsh.mjs');
+    if (bench && !process.exitCode) {
+      for (const size of [1000, 10000]) {
+        console.log(await Bun.file(join(files, 'ledger', size + '.json')).text());
+      }
+    }
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

@@ -290,3 +290,42 @@ test('workspace changes discard stale Git results, drafts and previous subscript
   store.destroy();
   expect(removed).toEqual([1, 2]);
 });
+
+test('mock bridge delivers the higher-version A page after the first B page', async () => {
+  const api = createNativeLedgerClient(createMockNativeBridge(), {
+    pickFolder: async () => '/tmp/second',
+  });
+  const store = new LedgerStore(api);
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await store.init();
+    await store.reload();
+    expect(store.summary?.snapshotVersion).toBe(2);
+    // Delay delivery after the mock has read A. The native sync export stays synchronous.
+    const read = api.queryRegister.bind(api);
+    api.queryRegister = async (request) => {
+      const page = await read(request);
+      expect(page.snapshotVersion).toBe(2);
+      await delayed;
+      return page;
+    };
+    const previous = store.reloadRegisterFromStart();
+    api.queryRegister = read;
+    await store.switchWorkspace();
+    expect(store.summary?.workspacePath).toBe('/tmp/second');
+    expect(await store.reloadRegisterFromStart()).toBe(true);
+    const rows = store.registerRows;
+    expect(rows.size).toBeGreaterThan(0);
+    expect(store.registerLoadedVersion).toBe(1);
+    release();
+    expect(await previous).toBe(false);
+    expect(store.registerRows).toBe(rows);
+    expect(store.registerLoadedVersion).toBe(1);
+  } finally {
+    release();
+    store.destroy();
+  }
+});
