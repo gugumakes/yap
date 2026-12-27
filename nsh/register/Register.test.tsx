@@ -248,6 +248,11 @@ test('exchange editing shows generated trading legs without turning them into ed
   expect(app.value('id:posting-2-currency')).toBe('CNY');
   expect(app.shows('id:posting-3-account')).toBe(false);
   expect(app.texts('id:tx-balance-status').join('')).toContain('Trading');
+  expect(app.texts('id:tx-postings').join('')).toContain('Equity:Trading:USD');
+  await app.press('id:tx-trading-toggle');
+  expect(app.texts('id:tx-postings').join('')).not.toContain('Equity:Trading:USD');
+  await app.press('id:tx-trading-toggle');
+  expect(app.texts('id:tx-postings').join('')).toContain('Equity:Trading:USD');
   await app.press('Cancel');
   await app.waitFor('id:transaction-form', { state: 'gone' });
 });

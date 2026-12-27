@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, View } from 'nsh';
+import { computed, signal, Text, View } from 'nsh';
 import type { GitBackupStatusDto, GitResolutionAction } from './api/types';
 import { Choices } from './reports/parts';
 import { ledger, t } from './store';
@@ -66,7 +66,7 @@ function Repository(props: Status & { decide: (action: Decision) => void }) {
   );
   return (
     <>
-      <View class="rounded-[3px] p-4 gap-2 bg-subtle">
+      <View class="rounded-[2px] border border-line p-[10px] gap-[5px] bg-paper">
         <Section title={t('Repository')}>
           <Text
             testID="git-phase-pill"
@@ -108,14 +108,17 @@ function Repository(props: Status & { decide: (action: Decision) => void }) {
         <WorkspaceTools />
       </View>
       <If when={status().lastError || ledger.gitBackupError}>
-        <Text role="alert" class="text-negative text-sm select-text">
+        <Text
+          role="alert"
+          class="border-t-2 border-warning bg-warning-soft px-2 py-1 text-warning text-[13px] select-text"
+        >
           {ledger.gitBackupError || status().lastError}
         </Text>
       </If>
       <If when={status().divergence}>
         {(conflict) => (
-          <View class="gap-2">
-            <Text class="text-negative font-semibold">{t('Git divergence')}</Text>
+          <View class="gap-[6px] bg-negative-soft border-t-2 border-negative p-[10px]">
+            <Text class="text-negative font-bold">{t('Git divergence')}</Text>
             <If when={conflict().conflictKind}>
               <Text class="text-warning text-sm">{conflict().conflictKind}</Text>
             </If>
@@ -131,10 +134,12 @@ function Repository(props: Status & { decide: (action: Decision) => void }) {
               }
             >
               {(side) => (
-                <View class="gap-1">
-                  <Text class="text-xs font-semibold text-muted">{side()[0]}</Text>
+                <View class="gap-[2px] border-t border-dashed border-strong pt-[5px]">
+                  <Text class="text-[11px] uppercase font-bold text-muted">{side()[0]}</Text>
                   <Each of={side()[1]}>
-                    {(line) => <Text class="text-sm text-ink select-text">{line()}</Text>}
+                    {(line) => (
+                      <Text class="text-[12px] tabular-nums text-ink select-text">{line()}</Text>
+                    )}
                   </Each>
                 </View>
               )}
@@ -162,10 +167,21 @@ function Repository(props: Status & { decide: (action: Decision) => void }) {
 
 function BackupPanel(props: Status) {
   const status = () => props.status;
-  const dirty = signal(false);
-  const enabled = signal(false);
-  const delay = signal('');
-  const interval = signal('');
+  const draft = signal<{ enabled: boolean; delay: string; interval: string } | null>(null);
+  const settings = computed(() => {
+    const saved = status().settings;
+    return (
+      draft() ?? {
+        enabled: saved.enabled,
+        delay: String(saved.autoCommitDebounceSeconds),
+        interval: String(saved.autoSyncIntervalMinutes),
+      }
+    );
+  });
+  const dirty = () => draft() !== null;
+  const enabled = () => settings().enabled;
+  const delay = () => settings().delay;
+  const interval = () => settings().interval;
   const decision = signal<{ key: Decision; version: number } | null>(null);
   const busy = () => ledger.gitBackupBusy || ledger.busy;
   const validation = computed(() => {
@@ -180,13 +196,6 @@ function BackupPanel(props: Status) {
     }
     return '';
   });
-  effect(() => {
-    if (dirty()) return;
-    const settings = status().settings;
-    enabled.set(settings.enabled);
-    delay.set(String(settings.autoCommitDebounceSeconds));
-    interval.set(String(settings.autoSyncIntervalMinutes));
-  });
   async function save() {
     if (validation() || busy()) return;
     const saved = await ledger.updateGitBackupSettings({
@@ -194,7 +203,7 @@ function BackupPanel(props: Status) {
       autoCommitDebounceSeconds: Number(delay()),
       autoSyncIntervalMinutes: Number(interval()),
     });
-    if (saved) dirty.set(false);
+    if (saved) draft.set(null);
   }
   function decide(action: Decision) {
     decision.set({ key: action, version: status().statusVersion });
@@ -256,8 +265,7 @@ function BackupPanel(props: Status) {
             }
             onChange={(value) => {
               if (!busy()) {
-                dirty.set(true);
-                enabled.set(value === 'on');
+                draft.set({ ...settings(), enabled: value === 'on' });
               }
             }}
           />
@@ -270,8 +278,7 @@ function BackupPanel(props: Status) {
             disabled={busy()}
             class={compact() ? '' : 'flex-1'}
             onChange={(v) => {
-              dirty.set(true);
-              delay.set(v);
+              draft.set({ ...settings(), delay: v });
             }}
           />
           <Field
@@ -281,8 +288,7 @@ function BackupPanel(props: Status) {
             disabled={busy()}
             class={compact() ? '' : 'flex-1'}
             onChange={(v) => {
-              dirty.set(true);
-              interval.set(v);
+              draft.set({ ...settings(), interval: v });
             }}
           />
         </View>

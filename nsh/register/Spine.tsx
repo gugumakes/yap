@@ -39,6 +39,7 @@ export function BookSpine(props: { item: Spine }) {
     <Pressable
       class="flex-1 rounded-[3px] border py-[9px] focus-visible:ring-2 focus-visible:ring-accent"
       classList={{
+        'hover:-translate-y-[6px] transition-transform duration-150': !open(),
         'bg-book-open-cover border-book-open-cover px-[6px]': open(),
         'border-strong bg-book-cloth hover:border-secondary hover:bg-book-cloth-hover pl-[8px] pr-[11px]':
           !open() && !target(),
@@ -79,10 +80,14 @@ export function BookSpine(props: { item: Spine }) {
         }}
         style={{ borderStyle: draft() ? 'dashed' : 'solid' }}
       >
+        <If when={!open()}>
+          <View class="absolute inset-x-0 top-0 h-[2px] bg-ink/10" />
+          <View class="absolute inset-y-0 left-0 w-px bg-ink/10" />
+        </If>
         <Text class="text-[11px]" style={{ color: secondary(), opacity: open() ? 0.7 : 1 }}>
           {bucket().year}
         </Text>
-        <Text class="font-display text-[27px]" style={{ color: open() ? ink() : colors().ink }}>
+        <Text class="font-display text-[26px]" style={{ color: open() ? ink() : colors().ink }}>
           {String(bucket().month).padStart(2, '0')}
         </Text>
         <Text

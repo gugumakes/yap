@@ -64,6 +64,21 @@ test('the printer keys and validation stay in view on a long narrow receipt', as
     await app.wait(5);
   }
   await app.waitFor('id:posting-9-account');
+  const memo = app.layout('id:transaction-memo')!;
+  const postings = app.layout('id:tx-postings')!;
+  expect(memo.clipped).toBe(false);
+  expect(app.layout('id:transaction-date')!.clipped).toBe(false);
+  expect(app.layout('id:transaction-project')!.y < postings.y).toBe(true);
+  expect(postings.height > 0).toBe(true);
+  expect(postings.y + postings.height <= app.layout('id:tx-balance-status')!.y).toBe(true);
+  const checksum = app.layout('id:tx-balance-status')!;
+  expect(app.layout('id:posting-9-account')!.clipped).toBe(false);
+  await app.scroll('id:tx-postings', -10000);
+  const first = app.layout('id:posting-1-account')!.y;
+  await app.scroll('id:tx-postings', 10000);
+  expect(app.layout('id:posting-1-account')!.y < first).toBe(true);
+  expect(app.layout('id:transaction-memo')!.y).toBe(memo.y);
+  expect(app.layout('id:tx-balance-status')!.y).toBe(checksum.y);
   await app.keyboard.press('ctrl+enter');
   await app.waitFor('At least 2 postings are required.');
   expect(app.layout('id:tx-balance-status')?.clipped).toBe(false);

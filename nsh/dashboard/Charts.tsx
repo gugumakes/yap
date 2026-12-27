@@ -8,13 +8,17 @@ import {
   type CanvasRenderingContext2D,
 } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import type { DashboardMonthPointDto, OverviewDto } from '../api/types';
-import { formatAxisTick, formatValuedFull as money } from '../lib/charts/format';
+import type { DashboardMonthPointDto, OverviewDto, ValuedTotalDto } from '../api/types';
+import {
+  formatAxisTick,
+  formatValuedFull as money,
+  valuationStampInfo,
+} from '../lib/charts/format';
 import { formatShortMonthTick } from '../lib/date';
 import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { toggleMonth } from '../reports/parts';
 import { ledger, t } from '../store';
-import { colors, contentWidth, Hint } from '../ui';
+import { colors, contentWidth } from '../ui';
 import {
   breakdownRows,
   chartLayout,
@@ -22,7 +26,7 @@ import {
   type BreakdownMode,
   type ChartMode,
 } from './model';
-import { Link, Tabs } from './Paper';
+import { axisFont, ChartTooltip, Link, Tabs } from './Paper';
 
 // Preserve chart choices across drill-downs but reset them with the workspace.
 function chartPreference<T>(initial: T) {
@@ -85,7 +89,7 @@ function bar(
 function draw(cx: Context, geo: Geometry, active: number | null) {
   const c = colors();
   const { width, left, right, ticks, rateTicks, columns, worth, gap, barWidth } = geo;
-  cx.font = '12px "Courier Prime"';
+  cx.font = axisFont;
   cx.textBaseline = 'middle';
   cx.textAlign = 'right';
   for (const tick of ticks) {
@@ -151,6 +155,59 @@ function draw(cx: Context, geo: Geometry, active: number | null) {
     cx.fillRect(col.x - 3, y - 3, 6, 6);
     cx.strokeRect(col.x - 3, y - 3, 6, 6);
   });
+}
+
+function ValuationLine(props: { label: string; total: ValuedTotalDto; plus?: boolean }) {
+  const stamp = () =>
+    valuationStampInfo(
+      props.total.status,
+      props.total.missingCurrencies,
+      props.total.staleCurrencies,
+    );
+  return (
+    <View class="gap-[2px]">
+      <View class="flex-row items-center justify-between gap-[14px]">
+        <Text class="text-[13px] text-secondary">{props.label}</Text>
+        <Text class="text-[13px] tabular-nums text-right font-bold text-ink">
+          {money(props.total, { showPlus: props.plus })}
+        </Text>
+      </View>
+      <If when={stamp()}>
+        {(mark) => (
+          <Text
+            class={
+              mark().tone === 'negative' ? 'text-[12px] text-negative' : 'text-[12px] text-warning'
+            }
+          >
+            {mark().detail ?? mark().label}
+          </Text>
+        )}
+      </If>
+    </View>
+  );
+}
+
+function MonthTooltip(props: { point: DashboardMonthPointDto; cash: boolean }) {
+  const rate = () => savingsRate(props.point.netSavings.amount, props.point.income.amount);
+  return (
+    <ChartTooltip title={props.point.month}>
+      <If
+        when={props.cash}
+        else={<ValuationLine label={t('Net Worth')} total={props.point.netWorth} />}
+      >
+        <ValuationLine label={t('Income')} total={props.point.income} plus />
+        <ValuationLine label={t('Expenses')} total={props.point.expenses} />
+        <View class="h-[3px] border-y border-line" />
+        <ValuationLine label={t('Net Savings')} total={props.point.netSavings} plus />
+        <If when={rate()}>
+          <View class="flex-row justify-between gap-[14px]">
+            <Text class="text-[13px] text-secondary">{t('Savings Rate')}</Text>
+            <Text class="text-[13px] text-accent font-bold tabular-nums">{rate()}</Text>
+          </View>
+        </If>
+      </If>
+    </ChartTooltip>
+  );
 }
 
 function legendText(point: DashboardMonthPointDto, worth: boolean) {
@@ -292,7 +349,7 @@ export function Trends(props: { data: OverviewDto }) {
               testID={'dashboard-month-' + col().point.month}
               class="absolute top-0 bottom-0 focus-visible:outline-1 focus-visible:outline-accent"
               style={{ left: col().left, width: Math.max(0, col().right - col().left) }}
-              tooltip={<Hint text={legendText(col().point, !cash())} />}
+              tooltip={<MonthTooltip point={col().point} cash={cash()} />}
               accessibilityLabel={
                 cash()
                   ? t('Filter cashflow month {0}', col().point.month)
@@ -373,11 +430,12 @@ export function Breakdown(props: { data: OverviewDto; title: string }) {
                 classList={{ 'pb-[18px]': small(), 'pb-[3px]': !small() }}
                 testID={'dashboard-category-' + row().account}
                 tooltip={
-                  <Hint
-                    text={
-                      row().account + ' · ' + formatCompactCurrencyList(row().total.nativeBreakdown)
-                    }
-                  />
+                  <ChartTooltip title={row().account}>
+                    <ValuationLine label={t('Total')} total={row().total} />
+                    <Text class="text-[12px] text-muted tabular-nums">
+                      {formatCompactCurrencyList(row().total.nativeBreakdown)}
+                    </Text>
+                  </ChartTooltip>
                 }
                 onPress={() =>
                   expenses()

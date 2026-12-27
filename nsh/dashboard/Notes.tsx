@@ -169,7 +169,7 @@ function Upcoming(props: Data) {
               </If>
               <Text
                 testID="upcoming-expenses-total"
-                class="font-display text-[18px]"
+                class="font-display text-[19px] tabular-nums"
                 style={{
                   lineHeight: 18,
                   color: total().status === 'unvalued' ? colors().muted : colors().ink,

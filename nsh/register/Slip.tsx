@@ -1,4 +1,4 @@
-import { computed, signal, Text, View } from 'nsh';
+import { computed, inputModality, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
 import type {
   BalanceAssertionStatusDto,
@@ -107,7 +107,7 @@ function Account(props: { account: string; small?: boolean; active: boolean }) {
   };
   return (
     <View class="max-w-[56%] min-w-0 shrink flex-row items-center gap-[5px]">
-      <View class="size-[6px] rounded-[1px]" style={{ backgroundColor: dot() }} />
+      <View class="size-[5px] rounded-[1px]" style={{ backgroundColor: dot() }} />
       <Pressable
         class="min-w-0 shrink rounded-[1.5px] hover:bg-selected focus-visible:ring-1 focus-visible:ring-accent"
         tooltip={props.active ? <Hint text={props.account} /> : undefined}
@@ -216,7 +216,7 @@ function Posting(props: { item: PostingDto; width: number; active: boolean }) {
           <Each of={props.item.links ?? []}>
             {(link) => (
               <Pressable
-                class="px-[3px] rounded-[1.5px] border border-accent/60 hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
+                class="px-[3px] rounded-[1.5px] border border-dashed border-accent/60 hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
                 classList={{ 'bg-selected': ledger.filter.link === link() }}
                 accessibilityLabel={'^' + link()}
                 onPress={() => void ledger.filterByLink(link())}
@@ -343,6 +343,7 @@ export function Slip(props: {
   preview?: boolean;
 }) {
   const hover = signal(false);
+  const focused = signal(false);
   const selected = () => props.selected;
   const actions = () => !props.preview && (selected() || hover());
   const editing = () => !!props.row.transaction && props.row.transaction.id === ledger.editingTxId;
@@ -388,6 +389,8 @@ export function Slip(props: {
             ? '0 0 0 1px ' + colors().positive
             : '0 1px 2px rgba(28,25,22,0.06)',
       }}
+      onFocusIn={() => focused.set(true)}
+      onFocusOut={() => focused.set(false)}
       onMouseEnter={() => hover.set(true)}
       onMouseLeave={() => hover.set(false)}
       onPress={(event) => {
@@ -483,7 +486,14 @@ export function Slip(props: {
                 />
               )}
             </If>
-            <If when={!header() && actions() && props.row.transaction}>
+            <If
+              when={
+                !props.preview &&
+                !header() &&
+                (hover() || (focused() && inputModality() === 'keyboard')) &&
+                props.row.transaction
+              }
+            >
               <View class="absolute top-0 right-0 border-b border-l border-line bg-slip px-1">
                 <Actions row={props.row} selected={selected()} />
               </View>

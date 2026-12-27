@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, View, type InputRef } from 'nsh';
+import { computed, effect, keymap, signal, Text, View, type InputRef, type ViewRef } from 'nsh';
 import { Button, Input } from 'nsh/base';
 import type { CatalogFuzzyItems } from '../features/entry-form/catalogItems';
 import {
@@ -53,6 +53,11 @@ export function ReceiptPosting(props: {
   remove: () => void;
   balance: () => void;
 }) {
+  let row: ViewRef | undefined;
+  function activate() {
+    props.onFocus();
+    row?.reveal({ vertical: 'nearest', animated: false });
+  }
   const editing = signal<'amount' | 'memo' | null>(null);
   const id = (field: string) => 'posting-' + props.number + '-' + field;
   const account = computed(() => {
@@ -98,7 +103,10 @@ export function ReceiptPosting(props: {
   return (
     <View
       class={`border-b border-dashed border-line px-[9px] py-[6px] ${props.active ? 'bg-selected/45' : 'hover:bg-paper/65'}`}
-      onFocusIn={() => props.onFocus()}
+      ref={(node) => {
+        row = node;
+      }}
+      onFocusIn={activate}
       testID={'posting-' + props.number}
     >
       <View class="flex-row items-center gap-[5px]">
@@ -108,7 +116,7 @@ export function ReceiptPosting(props: {
           expanded={props.active}
           hitSlop={{ left: 8, right: 4 }}
           accessibilityLabel={t('Posting {0}', props.number) + ' · ' + t('Details')}
-          onPress={() => props.onFocus()}
+          onPress={activate}
         >
           <View class={`size-[5px] rounded-[1px] ${dot()}`} />
           <If when={ledger.knownOwners.size > 0}>
@@ -135,7 +143,7 @@ export function ReceiptPosting(props: {
         <View class="h-[30px] w-[152px] max-w-[46%] flex-row items-center rounded-[2px] border border-line bg-paper/60 focus-within:border-accent focus-within:bg-slip">
           <Input
             ref={(node: InputRef) => props.onRef('amount', node)}
-            class={`h-[28px] min-w-0 flex-1 px-[5px] font-display text-right text-[17px] placeholder:text-muted/45 ${amountToneClass(props.item.amount)}`}
+            class={`h-[28px] min-w-0 flex-1 px-[5px] font-display text-right tabular-nums text-[17px] placeholder:text-muted/45 ${amountToneClass(props.item.amount)}`}
             placeholder="0.00"
             testID={id('amount')}
             accessibilityLabel={t('Posting {0} amount', props.number)}
@@ -192,7 +200,7 @@ export function ReceiptPosting(props: {
         <Button
           class="mt-[2px] pl-[10px]"
           testID={'posting-collapsed-summary-' + props.number}
-          onPress={() => props.onFocus()}
+          onPress={activate}
         >
           <Text class="truncate text-[13px] text-muted">{summary()}</Text>
         </Button>

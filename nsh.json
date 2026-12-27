@@ -6,7 +6,11 @@
   "entry": "nsh/App.tsx",
   "locales": ["zh-CN"],
   "theme": "nsh/theme.json",
-  "tailwind": { "fontFamily": { "display": "Special Elite, Courier Prime, serif" } },
+  "tailwind": {
+    "fontFamily": {
+      "display": "Special Elite, Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, STSong, serif"
+    }
+  },
   "icon": "src-tauri/icons/icon.png",
   "window": { "title": "YAP — Yet Another Penny", "defaultSize": { "width": 1360, "height": 860 } },
   "dependencies": {

@@ -36,6 +36,16 @@ test('selecting a chart month scopes the flow and expense rows, and reselecting 
   expect(app.accessibility('id:analytics-tab-networth')?.selected).toBe(true);
 });
 
+test('hovering a cashflow month shows separate amounts without filtering', async () => {
+  const app = await dashboard();
+  await app.hover('id:dashboard-month-2026-11');
+  await app.waitFor('2026-11');
+  expect(app.texts()).toContain('+¥56,193.59');
+  expect(app.texts()).toContain('¥20,263.91');
+  expect(app.texts()).toContain('+¥35,929.68');
+  expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
+});
+
 test('the asset breakdown opens the selected statement and survives a trip back', async () => {
   const app = await dashboard();
   await app.press('id:dashboard-breakdown-assets');

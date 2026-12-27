@@ -46,7 +46,7 @@ function Paper() {
         ctx.fillStyle = colors().ruled;
         for (let y = 23; y < size.height; y += 24) ctx.fillRect(0, y, size.width, 1);
         ctx.fillStyle = colors().margin;
-        ctx.fillRect(12, 0, 1, size.height);
+        ctx.fillRect(14, 0, 1, size.height);
       }}
     />
   );

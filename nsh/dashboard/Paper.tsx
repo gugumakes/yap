@@ -1,6 +1,20 @@
 import { Text, View, type JSX } from 'nsh';
-import { Button as Pressable } from 'nsh/base';
+import { Button as Pressable, Tooltip } from 'nsh/base';
 import { colors } from '../ui';
+
+export const axisFont =
+  '12px "Courier Prime", STFangsong, FangSong, FangSong_GB2312, "Noto Serif SC", "Songti SC", STSong, serif';
+
+export function ChartTooltip(props: { title: string; children: JSX.Element }) {
+  return (
+    <Tooltip class="min-w-[180px] max-w-[320px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip px-[9px] py-[6px] gap-[4px] shadow-md">
+      <Text class="text-[13px] font-bold text-ink tabular-nums border-b border-dashed border-line pb-[4px]">
+        {props.title}
+      </Text>
+      {props.children}
+    </Tooltip>
+  );
+}
 
 export function Stamp(props: {
   children: JSX.Element;

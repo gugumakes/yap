@@ -95,14 +95,14 @@ export function Suggest(
         offset={4}
         margin={8}
         clearButtonAccessibilityLabel={t('Clear filter')}
-        clearButton={<Icon name="x" size={14} color={colors().muted} />}
+        clearButton={<Icon name="x" size={12} color={colors().muted} />}
         clearButtonClass="p-1"
         triggerButton={
           props.hideChevron ? undefined : (
-            <Icon name="chevron-down" size={14} color={colors().muted} />
+            <Icon name="chevron-down" size={12} color={colors().muted} />
           )
         }
-        popupClass="min-w-[110px] rounded-[3px] border border-line bg-paper p-1 shadow-md transition-opacity duration-150"
+        popupClass="min-w-[110px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-1 shadow-md transition-opacity duration-150"
         popupStartingClass="opacity-0"
         popupEndingClass="opacity-0"
         listClass="max-h-72"
@@ -142,7 +142,7 @@ export function Choice(props: InputOptions & { items: { value: string; title: st
         value={props.value}
         items={props.items}
         onChange={({ value }) => props.onChange(value ?? '')}
-        popupClass="min-w-[110px] rounded-[3px] border border-line bg-paper p-1 shadow-md transition-opacity duration-150"
+        popupClass="min-w-[110px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-1 shadow-md transition-opacity duration-150"
         popupStartingClass="opacity-0"
         popupEndingClass="opacity-0"
         backdropClass="bg-black/30"
@@ -157,7 +157,7 @@ export function Choice(props: InputOptions & { items: { value: string; title: st
             <Text class={props.inputClass ?? 'min-w-0 flex-1 truncate text-sm text-ink'}>
               {props.items.find((item) => item.value === props.value)?.title ?? props.placeholder}
             </Text>
-            <Icon name="chevron-down" size={14} color={colors().muted} />
+            <Icon name="chevron-down" size={12} color={colors().muted} />
           </View>
         }
       />
@@ -256,6 +256,17 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
             if (props.filter) text.set(props.value);
           }}
         />
+        <If when={props.filter && props.value}>
+          <Button
+            small
+            tone="ghost"
+            label=""
+            icon="x"
+            class="w-[16px] h-[20px]"
+            accessibilityLabel={t('Clear {0}', props.accessibilityLabel)}
+            onPress={() => edit('')}
+          />
+        </If>
         <DatePicker
           testID={props.testID ? props.testID + '-picker' : undefined}
           value={valid(text()) ? text() : null}
@@ -267,7 +278,7 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
           accessibilityLabel={props.accessibilityLabel}
           offset={4}
           margin={8}
-          popupClass="min-w-[110px] rounded-[3px] border border-line bg-paper p-3 text-ink shadow-md"
+          popupClass="min-w-[110px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-3 text-ink shadow-md"
           backdropClass="bg-black/30"
           headerClass="flex-row items-center justify-between text-ink"
           rowClass="flex-row justify-between"
@@ -276,7 +287,7 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
             if (typeof value === 'string') edit(value);
           }}
           trigger={
-            <View class="size-5 items-center justify-center rounded-md hover:bg-subtle focus-visible:bg-selected">
+            <View class="size-5 items-center justify-center rounded-[1.5px] hover:bg-subtle focus-visible:bg-selected">
               <Icon name="calendar" size={12} color={colors().muted} />
             </View>
           }

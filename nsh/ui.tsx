@@ -37,6 +37,11 @@ const palette = computed(() => ({
   subtle: token('subtle'),
   selected: token('selected'),
   accent: token('accent'),
+  barSpent: token('bar-spent'),
+  barAssigned: token('bar-assigned'),
+  barOpen: token('bar-open'),
+  barMarker: token('bar-marker'),
+  spentInk: token('spent-ink'),
   positive: token('positive'),
   negative: token('negative'),
   warning: token('warning'),
@@ -48,7 +53,7 @@ export function colors() {
 
 export function Hint(props: { text: string }) {
   return (
-    <Tooltip class="px-2.5 py-1.5 max-w-[340px] rounded-md bg-ink shadow-lg">
+    <Tooltip class="px-2.5 py-1.5 max-w-[340px] rounded-[3px] bg-ink shadow-lg">
       <Text class="text-xs text-paper">{props.text}</Text>
     </Tooltip>
   );
@@ -60,6 +65,7 @@ const buttonClasses = {
   ghost: 'hover:bg-subtle',
   danger: 'bg-negative hover:opacity-90',
   selected: 'bg-selected',
+  stamp: 'border border-dashed border-ink/55 bg-subtle hover:bg-hover',
 };
 
 export function Button(props: {
@@ -93,7 +99,7 @@ export function Button(props: {
       class={`flex-row items-center justify-center gap-2 rounded-[3px] active:opacity-70 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent ${buttonClasses[props.tone ?? 'default']} ${props.small ? 'h-6 px-2' : 'h-8 px-3'} ${props.label ? '' : props.small ? 'w-6 px-0' : 'w-8 px-0'} ${props.class ?? ''}`}
     >
       <If when={props.icon}>
-        {(name) => <Icon name={name()} size={props.small ? 15 : 17} color={foreground()} />}
+        {(name) => <Icon name={name()} size={props.small ? 12 : 16} color={foreground()} />}
       </If>
       <If when={props.label}>
         <Text
@@ -113,6 +119,7 @@ export function Field(props: {
   label?: string;
   placeholder?: string;
   class?: string;
+  inputClass?: string;
   onSubmit?: () => void;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -126,7 +133,7 @@ export function Field(props: {
       </If>
       <Input
         testID={props.testID}
-        class="h-8 rounded-[2px] border border-line bg-slip px-3 text-sm text-ink placeholder:text-muted focus:border-accent"
+        class={`h-8 rounded-[2px] border border-line bg-slip px-3 text-sm text-ink placeholder:text-muted focus:border-accent ${props.inputClass ?? ''}`}
         accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
         autoFocus={props.autoFocus}
         value={props.value}
@@ -194,7 +201,7 @@ export function Modal(
       accessibilityLabel={props.title}
       animation="fade"
       backdropClass="bg-black/40"
-      class="m-auto bg-paper rounded-[3px] border border-strong border-t-2 border-t-ink shadow-xl"
+      class="m-auto bg-slip rounded-[3px] border border-strong border-t-2 border-t-ink shadow-xl"
       style={{
         width: Math.min(props.width ?? 520, windowSize().width - 24),
         maxHeight: windowSize().height - 40,
@@ -204,8 +211,8 @@ export function Modal(
       closeOnSwipe={false}
       onCancel={() => props.onClose()}
     >
-      <View class="flex-row items-center pl-5 pr-3 py-3 border-b border-line shrink-0">
-        <Text role="header" class="flex-1 text-lg font-display text-ink">
+      <View class="flex-row items-center pl-[12px] pr-[6px] py-[4px] border-b border-dashed border-line shrink-0">
+        <Text role="header" class="flex-1 text-[17px] font-display text-ink">
           {props.title}
         </Text>
         <Button
@@ -216,11 +223,11 @@ export function Modal(
           onPress={props.onClose}
         />
       </View>
-      <Scroll class="shrink" contentClass="gap-4 p-5" keyboardShouldPersistTaps="handled">
+      <Scroll class="shrink" contentClass="gap-[10px] p-[12px]" keyboardShouldPersistTaps="handled">
         {props.children}
       </Scroll>
       <If when={'footer' in props}>
-        <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-2 px-5 py-4 border-t border-line">
+        <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-2 px-[12px] py-[8px] border-t border-line">
           {props.footer}
         </View>
       </If>

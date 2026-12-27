@@ -18,11 +18,13 @@ export function WorkspaceTools() {
   return (
     <>
       <Button
+        small
         icon="folder"
         label={t('Open folder')}
         onPress={() => ledger.openWorkspaceInFolder()}
       />
       <Button
+        small
         icon="terminal"
         label={t('Open terminal')}
         onPress={() => ledger.openWorkspaceInTerminal()}
@@ -34,30 +36,33 @@ export function WorkspaceTools() {
 function Settings() {
   const locked = () => ledger.isMutationsLocked || ledger.busy || ledger.loading;
   return (
-    <Modal title={t('Settings')} onClose={close} width={560}>
+    <Modal title={t('Settings')} onClose={close} width={480}>
       <View class="flex-row gap-3 items-center">
-        <View class="size-11 items-center justify-center rounded-[3px] bg-selected">
-          <Icon name="book-open" color={colors().accent} size={22} />
+        <View class="size-[30px] items-center justify-center rounded-[3px] bg-selected">
+          <Icon name="book-open" color={colors().accent} size={16} />
         </View>
         <View class="flex-1 gap-1">
-          <Text class="text-lg font-semibold text-ink">{workspaceName()}</Text>
+          <Text class="text-[16px] font-display text-ink">{workspaceName()}</Text>
           <Text class="text-xs text-muted select-text">{ledger.summary?.workspacePath}</Text>
         </View>
       </View>
-      <View class="flex-row flex-wrap items-center gap-2">
+      <View class="flex-row flex-wrap items-center gap-[5px]">
         <Button
+          small
           icon="arrow-left-right"
           label={t('Switch workspace')}
           disabled={!ledger.canSwitchWorkspace}
           onPress={() => launch(() => ledger.switchWorkspace())}
         />
         <Button
+          small
           icon="refresh"
           disabled={ledger.busy}
           label={t('Reload workspace')}
           onPress={() => launch(() => ledger.reload())}
         />
         <Button
+          small
           icon="circle-check"
           label={t('Workspace Diagnostics')}
           onPress={() => overlay.set('health')}
@@ -91,14 +96,16 @@ function Settings() {
         />
       </Section>
       <View class="h-px bg-line" />
-      <View class="flex-row flex-wrap items-center gap-2">
+      <View class="flex-row flex-wrap items-center gap-[5px]">
         <Button
+          small
           icon="scale"
           label={t('New Balance Assertion')}
           disabled={locked()}
           onPress={() => launch(() => ledger.openNewBalanceAssertion(ledger.filter.accountPrefix))}
         />
         <Button
+          small
           icon="calendar"
           label={
             t('As of') +
@@ -108,30 +115,40 @@ function Settings() {
           testID="workspace-as-of"
           onPress={() => overlay.set('date')}
         />
-        <Button icon="globe" label={t('Exchange rates')} onPress={() => overlay.set('rates')} />
         <Button
+          small
+          icon="globe"
+          label={t('Exchange rates')}
+          onPress={() => overlay.set('rates')}
+        />
+        <Button
+          small
           icon="git-branch"
           testID="workspace-menu-git-backup"
           label={t('Git backup')}
           onPress={() => launch(() => ledger.openGitBackupModal())}
         />
         <Button
+          small
           icon="command"
           label={t('Commands')}
           onPress={() => launch(() => ledger.openCommandPalette())}
         />
         <Button
+          small
           icon="help"
           label={t('Shortcuts')}
           onPress={() => launch(() => ledger.openShortcutsHelp())}
         />
         <Button
+          small
           icon="undo"
           label={t('Undo')}
           disabled={locked() || !ledger.summary?.canUndo}
           onPress={() => launch(() => ledger.undo())}
         />
         <Button
+          small
           icon="redo"
           label={t('Redo')}
           disabled={locked() || !ledger.summary?.canRedo}
@@ -308,23 +325,14 @@ export function ToastStack() {
           {(notice) => (
             <View
               role="alert"
-              class="bg-paper shadow-lg flex-row items-center gap-2 rounded-[3px] border border-line pl-4 pr-2 py-2"
+              class="shadow-lg flex-row items-center gap-2 rounded-[3px] border border-line border-t-2 pl-[10px] pr-[5px] py-[5px]"
+              classList={{
+                'bg-negative-soft border-t-negative': notice().tone === 'error',
+                'bg-warning-soft border-t-warning': notice().tone === 'warning',
+                'bg-positive-soft border-t-positive': notice().tone === 'success',
+                'bg-slip border-t-ink': notice().tone === 'info',
+              }}
             >
-              <Icon
-                name={
-                  notice().tone === 'error' || notice().tone === 'warning'
-                    ? 'circle-alert'
-                    : 'circle-check'
-                }
-                size={18}
-                color={
-                  notice().tone === 'error'
-                    ? colors().negative
-                    : notice().tone === 'warning'
-                      ? colors().warning
-                      : colors().accent
-                }
-              />
               <Text class="text-sm text-ink flex-1">{notice().message}</Text>
               <Button
                 class="pointer-events-auto"

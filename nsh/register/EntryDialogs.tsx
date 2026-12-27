@@ -111,6 +111,7 @@ function BalanceAssertion(props: { modal: Extract<ActiveModal, { kind: 'balance'
           label={t('Expected Exact Balance (Raw Sign)')}
           placeholder="0.00"
           testID="assertion-amount"
+          inputClass="tabular-nums text-right font-bold"
           value={amount()}
           onChange={amount.set}
           disabled={saving()}
@@ -141,14 +142,37 @@ function PostingActions(props: { modal: Extract<ActiveModal, { kind: 'posting-ac
     <Modal title={t('Posting Actions')} width={620} onClose={() => ledger.closeModal(seq)}>
       <View class="gap-1" testID="posting-actions-modal">
         <Text class="text-xs tabular-nums text-muted">{tx.date}</Text>
-        <Text class="text-[17px] font-semibold text-ink">{tx.memo || t('Journal Entry')}</Text>
+        <Text class="text-[17px] font-display text-ink">{tx.memo || t('Journal Entry')}</Text>
       </View>
       <Each of={postings} key="index">
         {(p, index) => (
-          <View class="gap-2 border-t border-line pt-4">
-            <View class="flex-row flex-wrap items-center justify-between gap-2">
-              <Text class="min-w-0 flex-1 text-sm font-medium text-ink">{p().account}</Text>
+          <View class="gap-[3px] border-t border-dashed border-line pt-[6px]">
+            <View class="flex-row flex-wrap items-center gap-[6px]">
+              <Text class="min-w-[110px] flex-1 text-[13px] font-bold text-ink">{p().account}</Text>
               <Amount posting={p()} />
+              <View class="flex-row flex-wrap gap-[3px]">
+                <Button
+                  small
+                  label={t('Refund')}
+                  testID={'posting-refund-btn-' + index()}
+                  disabled={ledger.isMutationsLocked}
+                  onPress={() => ledger.openRefundTransaction(tx, index())}
+                />
+                <Button
+                  small
+                  label={t('Installment')}
+                  testID={'posting-installment-btn-' + index()}
+                  disabled={ledger.isMutationsLocked}
+                  onPress={() => ledger.openInstallmentPlan(tx, index())}
+                />
+                <Button
+                  small
+                  label={t('Repeat')}
+                  testID={'posting-repeat-btn-' + index()}
+                  disabled={ledger.isMutationsLocked}
+                  onPress={() => ledger.openRepeatTransaction(tx, index())}
+                />
+              </View>
             </View>
             <If when={p().payee || p().memo || p().tags.length || p().links?.length}>
               <Text class="text-sm text-muted">
@@ -162,29 +186,6 @@ function PostingActions(props: { modal: Extract<ActiveModal, { kind: 'posting-ac
                   .join(' · ')}
               </Text>
             </If>
-            <View class="flex-row flex-wrap gap-2">
-              <Button
-                small
-                label={t('Refund')}
-                testID={'posting-refund-btn-' + index()}
-                disabled={ledger.isMutationsLocked}
-                onPress={() => ledger.openRefundTransaction(tx, index())}
-              />
-              <Button
-                small
-                label={t('Installment')}
-                testID={'posting-installment-btn-' + index()}
-                disabled={ledger.isMutationsLocked}
-                onPress={() => ledger.openInstallmentPlan(tx, index())}
-              />
-              <Button
-                small
-                label={t('Repeat')}
-                testID={'posting-repeat-btn-' + index()}
-                disabled={ledger.isMutationsLocked}
-                onPress={() => ledger.openRepeatTransaction(tx, index())}
-              />
-            </View>
           </View>
         )}
       </Each>

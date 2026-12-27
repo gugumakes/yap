@@ -33,6 +33,9 @@ test('the desktop header keeps the tabs above a full-width filter row', async ()
   const tabs = app.layout('id:nav-transactions')!;
   const bar = app.layout('id:register-filter-bar')!;
   expect(header.width).toBe(1360);
+  const active = app.layout('id:nav-dashboard')!;
+  expect(active.clipped).toBe(false);
+  expect(active.y + active.height).toBe(header.height);
   expect(tabs.y + tabs.height <= header.height + 1).toBe(true);
   expect(bar.width).toBe(header.width);
   expect(bar.y).toBe(header.height);
@@ -42,6 +45,17 @@ test('the desktop header keeps the tabs above a full-width filter row', async ()
   const notes = app.layout('id:upcoming-expenses-note')!;
   expect(sheet.x + sheet.width < notes.x).toBe(true);
   expect(Math.abs(sheet.y - notes.y) <= 1).toBe(true);
+});
+
+test('each date filter can be cleared independently', async () => {
+  const app = await dashboard();
+  await app.type('id:filter-from', '2026-10-01');
+  await app.type('id:filter-to', '2026-11-30');
+  await app.press('label:Clear Date from');
+  expect(app.value('id:filter-from')).toBe('');
+  expect(app.value('id:filter-to')).toBe('2026-11-30');
+  await app.press('label:Clear Date to');
+  expect(app.value('id:filter-to')).toBe('');
 });
 
 test('the dashboard reports actual ledger totals, native balances and pending entries', async () => {
@@ -118,6 +132,34 @@ test('commands support fuzzy catalog search and page chords, with no draft loss'
   await app.waitFor('id:statement-details');
 });
 
+test('the palette scrolls through commands with the search field fixed', async () => {
+  const app = await dashboard(760, 560);
+  await app.press('id:command-palette-trigger');
+  const top = app.layout('id:command-search')!.y;
+  const list = app.layout('id:command-results')!;
+  for (let i = 0; i < 11; i++) await app.keyboard.press('down');
+  const command = app.layout('label:Filter: Exchange Transactions')!;
+  expect(command.y >= list.y && command.y + command.height <= list.y + list.height).toBe(true);
+  expect(app.layout('id:command-search')!.y).toBe(top);
+  await app.submit('id:command-search');
+  await app.waitFor('id:register-filter-bar');
+  expect(app.shows('id:command-search')).toBe(false);
+});
+
+test('the healthy workspace has no diagnostics stamp', async () => {
+  const bridge = mockLedgerModule();
+  const call = bridge['LedgerBridge.callSync'];
+  bridge['LedgerBridge.callSync'] = (command, json) => {
+    const result = call(command, json);
+    if (command !== 'get_workspace_summary') return result;
+    const summary = JSON.parse(result);
+    summary.health.diagnostics = [];
+    return JSON.stringify(summary);
+  };
+  const app = await dashboard(1360, 860, null, bridge);
+  expect(app.layout('id:toolbar-diagnostics-trigger')).toBe(null);
+});
+
 test('switching workspaces resets navigation and locks writes until a healthy reload', async () => {
   const app = await dashboard(1360, 860, '/tmp/locked');
   await app.press('id:dashboard-pending-attention');
@@ -127,6 +169,9 @@ test('switching workspaces resets navigation and locks writes until a healthy re
   expect(app.shows('label:Open terminal')).toBe(true);
   await app.press('label:Switch workspace');
   await app.waitFor('Workspace locked');
+  const stamp = app.layout('id:toolbar-diagnostics-trigger')!;
+  expect(stamp.y + stamp.height <= app.layout('id:top-nav')!.height).toBe(true);
+  expect(stamp.x + stamp.width <= app.layout('id:command-palette-trigger')!.x).toBe(true);
   await app.waitFor('id:dashboard-total');
   expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
   expect(app.enabled('id:new-transaction')).toBe(false);

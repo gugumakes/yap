@@ -6,7 +6,6 @@ import {
   keyboardFrame,
   keymap,
   safeArea,
-  Scroll,
   Text,
   View,
   windowSize,
@@ -330,12 +329,10 @@ export function Receipt(
               class="shrink border-x border-strong bg-slip"
               style={{
                 boxShadow: '0 -4px 18px rgba(28,25,22,0.14)',
-                maxHeight: Math.max(220, available() - 184),
+                maxHeight: Math.min(available() - 100, Math.max(320, available() - 184)),
               }}
             >
-              <Scroll class="shrink" keyboardShouldPersistTaps="handled">
-                {props.children}
-              </Scroll>
+              {props.children}
               {props.footer}
             </View>
           </View>

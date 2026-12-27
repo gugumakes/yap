@@ -340,9 +340,7 @@ export function Transaction(props: { modal: TransactionModal }) {
       return t('Row #{0}: {1}', missingCurrency() + 1, t('Please select a valid currency.'));
     if (kind() === 'exchange')
       return info.isValidExchange
-        ? [t('Exchange'), info.referenceRatio, t('{0} trading', info.tradingLegs.length)]
-            .filter(Boolean)
-            .join(' · ')
+        ? [t('Exchange'), info.referenceRatio].filter(Boolean).join(' · ')
         : t('Exchange needs +/- currencies');
     if (info.isBalancedStandard) return t('Balanced');
     if (!info.entries.length) return t('Enter amounts');
@@ -361,7 +359,8 @@ export function Transaction(props: { modal: TransactionModal }) {
             ? 'Refund — add memo...'
             : 'New Transaction — add memo...',
     );
-  const warning = () =>
+  const invalidBalance = () =>
+    !!analysis().overflowMessage ||
     missingCurrency() >= 0 ||
     analysis().entries.length > 0 ||
     analysis().invalidRows.length > 0 ||
@@ -403,9 +402,10 @@ export function Transaction(props: { modal: TransactionModal }) {
     };
   });
 
+  const tradingExpanded = signal(true);
   function BalanceStamp() {
     return (
-      <View>
+      <View class="shrink-0">
         <If when={formError()}>
           <Text
             class="px-[9px] py-1 text-[13px] text-negative bg-negative-soft"
@@ -414,21 +414,28 @@ export function Transaction(props: { modal: TransactionModal }) {
             {formError()}
           </Text>
         </If>
-        <View testID="tx-balance-status" class="mt-px border-t border-line bg-paper">
+        <View testID="tx-balance-status" class="bg-paper">
+          <View class="h-[3px] border-y border-strong" />
           <If when={kind() === 'exchange' && analysis().tradingLegs.length > 0}>
-            <Scroll class="max-h-[50px]" keyboardShouldPersistTaps="handled">
-              <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
-                {(leg) => (
-                  <Text class="text-xs tabular-nums text-muted px-[9px] pt-1">
-                    {leg().account} {leg().amount} {leg().currency}
-                  </Text>
-                )}
-              </Each>
-            </Scroll>
+            <Button
+              testID="tx-trading-toggle"
+              expanded={tradingExpanded()}
+              class="h-[21px] flex-row items-center gap-[4px] px-[9px] bg-accent-soft hover:bg-hover"
+              onPress={() => tradingExpanded.update((value) => !value)}
+            >
+              <Icon
+                name={tradingExpanded() ? 'chevron-down' : 'chevron-right'}
+                size={11}
+                color={colors().accent}
+              />
+              <Text class="text-[12px] text-accent font-bold">
+                {t('Auto trading')} · Equity:Trading · {analysis().tradingLegs.length}
+              </Text>
+            </Button>
           </If>
           <View class="min-h-[33px] flex-row items-center justify-between gap-[6px] px-[9px] py-[5px]">
             <View
-              class={`min-h-[22px] min-w-0 shrink flex-row items-center gap-[4px] rounded-[2px] border border-dashed px-[6px] ${valid() ? (kind() === 'exchange' ? 'border-accent/55 bg-selected' : 'border-positive/55 bg-positive-soft') : warning() ? 'border-warning/60 bg-warning-soft' : 'border-strong bg-slip'}`}
+              class={`min-h-[22px] min-w-0 shrink flex-row items-center gap-[4px] rounded-[2px] border border-dashed px-[6px] ${valid() ? (kind() === 'exchange' ? 'border-accent/55 bg-selected' : 'border-positive/55 bg-positive-soft') : invalidBalance() ? 'border-negative/60 bg-negative-soft' : 'border-strong bg-slip'}`}
             >
               <If when={valid()}>
                 <Icon
@@ -438,7 +445,7 @@ export function Transaction(props: { modal: TransactionModal }) {
                 />
               </If>
               <Text
-                class={`min-w-0 shrink ${valid() ? (kind() === 'exchange' ? 'text-[13px] font-bold text-accent' : 'text-[13px] font-bold text-positive') : warning() ? 'text-[13px] font-bold text-warning' : 'text-[12px] text-muted'}`}
+                class={`min-w-0 shrink ${valid() ? (kind() === 'exchange' ? 'text-[13px] font-bold text-accent' : 'text-[13px] font-bold text-positive') : invalidBalance() ? 'text-[13px] font-bold text-negative' : 'text-[12px] text-muted'}`}
               >
                 {balanceText()}
               </Text>
@@ -573,52 +580,66 @@ export function Transaction(props: { modal: TransactionModal }) {
           />
         </View>
       </View>
-      <Each of={rows()} key={(row) => row.uid}>
-        {(row, index) => (
-          <ReceiptPosting
-            item={row()}
-            number={index() + 1}
-            active={current() === index()}
-            canRemove={rows().length > 2}
-            balanceOnTab={
-              index() === rows().length - 1 &&
-              !row().amount.trim() &&
-              rows().some((p) => p.amount.trim())
-            }
-            disabled={disabled()}
-            catalog={catalog()}
-            preview={analysis().expressionPreviews.get(row().uid)}
-            autoFocus={
-              platform.desktop && index() === 0 && mode() === 'create'
-                ? 'account'
-                : index() === 0 && mode() === 'refund'
-                  ? 'amount'
-                  : undefined
-            }
-            change={(patch) => update(index(), patch)}
-            onFocus={() => current.set(index())}
-            onRef={(field, target) => {
-              const id = row().uid;
-              const fields = targets.get(id) ?? {};
-              fields[field] = target;
-              targets.set(id, fields);
-            }}
-            focusAdjacent={(delta, field) => focus(index() + delta, field)}
-            duplicate={() => insert(index())}
-            remove={() => remove(index())}
-            balance={() => void balance(index())}
-          />
-        )}
-      </Each>
-      <Button
-        class="h-[29px] flex-row items-center justify-center gap-[3px] border-b border-dashed border-line bg-paper/45 hover:bg-subtle focus-visible:bg-selected disabled:opacity-50"
-        testID="add-posting"
-        onPress={() => insert()}
-        disabled={disabled()}
-      >
-        <Icon name="plus" color={colors().muted} size={11} />
-        <Text class="text-[13px] font-bold text-muted">{t('Add Row')}</Text>
-      </Button>
+      <Scroll testID="tx-postings" class="min-h-0 shrink" keyboardShouldPersistTaps="handled">
+        <Each of={rows()} key={(row) => row.uid}>
+          {(row, index) => (
+            <ReceiptPosting
+              item={row()}
+              number={index() + 1}
+              active={current() === index()}
+              canRemove={rows().length > 2}
+              balanceOnTab={
+                index() === rows().length - 1 &&
+                !row().amount.trim() &&
+                rows().some((p) => p.amount.trim())
+              }
+              disabled={disabled()}
+              catalog={catalog()}
+              preview={analysis().expressionPreviews.get(row().uid)}
+              autoFocus={
+                platform.desktop && index() === 0 && mode() === 'create'
+                  ? 'account'
+                  : index() === 0 && mode() === 'refund'
+                    ? 'amount'
+                    : undefined
+              }
+              change={(patch) => update(index(), patch)}
+              onFocus={() => current.set(index())}
+              onRef={(field, target) => {
+                const id = row().uid;
+                const fields = targets.get(id) ?? {};
+                fields[field] = target;
+                targets.set(id, fields);
+              }}
+              focusAdjacent={(delta, field) => focus(index() + delta, field)}
+              duplicate={() => insert(index())}
+              remove={() => remove(index())}
+              balance={() => void balance(index())}
+            />
+          )}
+        </Each>
+        <Button
+          class="h-[29px] flex-row items-center justify-center gap-[3px] border-b border-dashed border-line bg-paper/45 hover:bg-subtle focus-visible:bg-selected disabled:opacity-50"
+          testID="add-posting"
+          onPress={() => insert()}
+          disabled={disabled()}
+        >
+          <Icon name="plus" color={colors().muted} size={11} />
+          <Text class="text-[13px] font-bold text-muted">{t('Add Row')}</Text>
+        </Button>
+        <If when={kind() === 'exchange' && tradingExpanded()}>
+          <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
+            {(leg) => (
+              <View class="flex-row items-center gap-[6px] bg-accent-soft px-[9px] pb-[2px]">
+                <Text class="text-[12px] text-secondary flex-1 truncate">{leg().account}</Text>
+                <Text class="text-[12px] text-accent text-right tabular-nums">
+                  {leg().amount} {leg().currency}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </If>
+      </Scroll>
     </Receipt>
   );
 }

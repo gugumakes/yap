@@ -1,11 +1,23 @@
-import { computed, effect, Keyboard, keymap, signal, Text, View, windowSize } from 'nsh';
-import { Button as Pressable } from 'nsh/base';
+import {
+  computed,
+  effect,
+  Keyboard,
+  keymap,
+  List,
+  type ListRef,
+  signal,
+  Text,
+  View,
+  windowSize,
+} from 'nsh';
+import { Button as Pressable, Dialog, Input } from 'nsh/base';
+import { accountRootType, rootDotClass } from './lib/ledger/account';
 import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
 import { DOUBLE_ESC_WINDOW_MS, isMacPlatform } from './lib/shortcuts';
 import { filters, navigate, overlay, pages } from './Navigation';
 import { focusSearch } from './register';
 import { ledger, t } from './store';
-import { Button, colors, compact, Empty, Field, Icon, Modal, Section } from './ui';
+import { colors, compact, Empty, Icon, Modal, Section } from './ui';
 
 const primary = isMacPlatform() ? '⌘' : 'Ctrl+';
 const blocked = () =>
@@ -156,7 +168,7 @@ export function bindCommands() {
   });
 }
 
-type Command = FuzzyItem & { icon: string; hint?: string; run: () => void };
+type Command = FuzzyItem & { icon: string; category?: string; hint?: string; run: () => void };
 
 function commands(): Command[] {
   const actions: Command[] = [
@@ -164,6 +176,7 @@ function commands(): Command[] {
       value: t(page.name),
       sublabel: t('Go to {0}', t(page.name)),
       icon: page.icon,
+      category: t('Page'),
       hint: 'G ' + page.chord.toUpperCase(),
       run: () => navigate(page.id),
     })),
@@ -234,7 +247,7 @@ function commands(): Command[] {
       actions.push({
         value: item.name,
         sublabel: category,
-        hint: category,
+        category,
         icon,
         usageCount: item.usageCount,
         lastUsedDate: item.lastUsedDate,
@@ -252,6 +265,14 @@ function commands(): Command[] {
   return actions;
 }
 
+function Keycap(props: { keys: string }) {
+  return (
+    <Text class="rounded-[1.5px] border border-strong bg-subtle px-[5px] py-px text-[12px] font-bold text-secondary">
+      {props.keys}
+    </Text>
+  );
+}
+
 export function Palette() {
   const term = signal('');
   const index = signal(0);
@@ -259,13 +280,20 @@ export function Palette() {
   const matches = computed(() =>
     term().trim() ? rankFuzzyItems(all(), term(), 100).map((hit) => hit.item) : all(),
   );
-  const limit = () => Math.max(2, Math.min(9, Math.floor((windowSize().height - 270) / 48)));
+  const rowHeight = 32;
+  const height = () => Math.min(320, windowSize().height * 0.55, matches().length * rowHeight);
   const selected = () => Math.max(0, Math.min(matches().length - 1, index()));
-  const start = () => Math.floor(selected() / limit()) * limit();
-  const visible = computed(() => matches().slice(start(), start() + limit()));
+  let list: ListRef | undefined;
+  let scrollY = 0;
   function move(delta: number) {
     const n = matches().length;
-    if (n) index.set((selected() + delta + n) % n);
+    if (!n) return;
+    const next = (selected() + delta + n) % n;
+    index.set(next);
+    const top = next * rowHeight;
+    if (top < scrollY || top + rowHeight > scrollY + height()) {
+      list?.scrollToIndex({ index: next, viewPosition: top < scrollY ? 0 : 1, animated: false });
+    }
   }
   function execute(command = matches()[selected()]) {
     if (!command || !ledger.commandPaletteOpen) return;
@@ -277,77 +305,99 @@ export function Palette() {
     { when: 'always', repeat: true, overFocused: true },
   );
   return (
-    <Modal
-      title={t('Commands')}
-      width={570}
-      onClose={() => ledger.closeCommandPalette()}
-      footer={
-        <>
-          <Text class="text-xs text-muted grow">{t('Use arrows to select and Enter to run')}</Text>
-          <If when={matches().length > limit()}>
-            <Button
-              label=""
-              icon="chevron-left"
-              small
-              accessibilityLabel={t('Previous')}
-              disabled={!start()}
-              onPress={() => index.set(start() - limit())}
-            />
-            <Text class="text-xs text-muted">
-              {1 + start() / limit()} / {Math.ceil(matches().length / limit())}
-            </Text>
-            <Button
-              label=""
-              icon="chevron-right"
-              small
-              accessibilityLabel={t('Next')}
-              disabled={start() + limit() >= matches().length}
-              onPress={() => index.set(start() + limit())}
-            />
-          </If>
-        </>
-      }
+    <Dialog
+      accessibilityLabel={t('Commands')}
+      onCancel={() => ledger.closeCommandPalette()}
+      class="mx-auto rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip shadow-xl"
+      backdropClass="bg-black/40"
+      style={{
+        width: Math.min(570, windowSize().width - 24),
+        marginTop: windowSize().height * 0.12,
+      }}
     >
-      <Field
-        autoFocus
-        testID="command-search"
-        value={term()}
-        placeholder={t('Search commands, accounts, tags and payees')}
-        onChange={(v) => {
-          index.set(0);
-          term.set(v);
-        }}
-        onSubmit={() => execute()}
-      />
-      <If when={!matches().length}>
-        <Empty text={t('No matching commands')} />
-      </If>
-      <View class="gap-1">
-        <Each of={visible()} key="index">
+      <View class="h-[42px] flex-row items-center gap-[8px] px-[11px] bg-paper border-b border-dashed border-line">
+        <Icon name="command" size={15} color={colors().muted} />
+        <Input
+          autoFocus
+          testID="command-search"
+          value={term()}
+          accessibilityLabel={t('Search commands, accounts, tags and payees')}
+          placeholder={t('Search commands, accounts, tags and payees')}
+          class="flex-1 min-w-0 text-[16px] text-ink placeholder:text-muted"
+          autoCorrect={false}
+          autoCapitalize="none"
+          onChange={({ value }) => {
+            list?.scrollTo({ y: 0, animated: false });
+            index.set(0);
+            term.set(value);
+          }}
+          onSubmit={() => execute()}
+        />
+        <Pressable accessibilityLabel={t('Close')} onPress={() => ledger.closeCommandPalette()}>
+          <Keycap keys="Esc" />
+        </Pressable>
+      </View>
+      <If when={matches().length} else={<Empty text={t('No matching commands')} />}>
+        <List
+          testID="command-results"
+          ref={(node: ListRef) => {
+            list = node;
+          }}
+          onScroll={({ offset }) => {
+            scrollY = offset.y;
+          }}
+          style={{ height: height() }}
+          estimatedItemSize={rowHeight}
+          each={matches()}
+          keyExtractor={(_, i) => String(i)}
+        >
           {(item, position) => {
-            const active = () => position() + start() === selected();
+            const active = () => position() === selected();
+            const root = () => accountRootType(item().value);
             return (
               <Pressable
                 onPress={() => execute(item())}
                 accessibilityLabel={item().value}
-                class="flex-row h-10 gap-3 items-center px-3 rounded-[3px]"
+                accessibilityState={{ selected: active() }}
+                class="flex-row gap-[8px] items-center px-[10px] rounded-[1.5px]"
+                style={{ height: rowHeight }}
                 classList={{ 'bg-selected': active(), 'hover:bg-subtle': !active() }}
               >
-                <Icon
-                  name={item().icon}
-                  size={18}
-                  color={active() ? colors().accent : colors().muted}
-                />
-                <Text class="text-ink text-sm font-medium truncate flex-1">{item().value}</Text>
-                <If when={item().hint}>
-                  <Text class="text-xs text-muted">{item().hint}</Text>
+                <If
+                  when={item().category === t('Account')}
+                  else={
+                    <Icon
+                      name={item().icon}
+                      size={13}
+                      color={active() ? colors().accent : colors().muted}
+                    />
+                  }
+                >
+                  <View class="w-[13px] items-center">
+                    <View
+                      class={
+                        'size-[5px] rounded-[1px] ' +
+                        (root() === 'equity' ? 'bg-muted' : rootDotClass(root()))
+                      }
+                    />
+                  </View>
                 </If>
+                <Text
+                  class="text-[15px] truncate flex-1"
+                  classList={{ 'text-accent font-bold': active(), 'text-ink': !active() }}
+                >
+                  {item().value}
+                </Text>
+                <Text class="rounded-[1.5px] border border-line bg-paper px-[5px] py-px text-[11px] font-bold text-muted uppercase tracking-[0.04em]">
+                  {item().category ?? t('Action')}
+                </Text>
+                <If when={item().hint}>{(hint) => <Keycap keys={hint()} />}</If>
               </Pressable>
             );
           }}
-        </Each>
-      </View>
-    </Modal>
+        </List>
+      </If>
+    </Dialog>
   );
 }
 
@@ -359,9 +409,7 @@ function Bindings(props: { title: string; items: readonly (readonly [string, str
         {(item) => (
           <View class="flex-row gap-3 items-center">
             <Text class="text-sm text-ink flex-1">{item()[1]}</Text>
-            <Text class="rounded-md px-2 py-1 bg-subtle text-xs font-semibold text-ink">
-              {item()[0]}
-            </Text>
+            <Keycap keys={item()[0]} />
           </View>
         )}
       </Each>

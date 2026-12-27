@@ -163,7 +163,7 @@ function FlowRow(props: { kind: 'Income' | 'Expenses'; total: ValuedTotalDto }) 
         style={{ backgroundColor: income() ? colors().positive : colors().warning }}
       />
       <Text class="text-[15px] text-secondary">{t(props.kind)}</Text>
-      <View class="flex-1 min-w-[10px] border-b border-line" style={{ borderStyle: 'dotted' }} />
+      <View class="flex-1 min-w-[10px] self-end mb-[6px] border-b border-dashed border-strong" />
       <Text
         class="text-[17px] font-display shrink"
         adjustsFontSizeToFit

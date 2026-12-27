@@ -1,14 +1,4 @@
-import {
-  cleanup,
-  computed,
-  type JSX,
-  colorScheme,
-  mount,
-  signal,
-  Text,
-  untracked,
-  View,
-} from 'nsh';
+import { cleanup, computed, type JSX, colorScheme, mount, signal, untracked, View } from 'nsh';
 import '../public/fonts/courier-prime-latin-400.woff2';
 import '../public/fonts/courier-prime-latin-700.woff2';
 import '../public/fonts/special-elite-latin-400.woff2';
@@ -27,11 +17,10 @@ import { Register, EntryDialogs } from './register';
 import { Analytics, Accounts } from './reports';
 import { Budgets, BudgetImpact } from './budgets';
 import { Header, overlay, filters } from './Navigation';
-import { ledger, t } from './store';
+import { ledger } from './store';
 import { Backup } from './Backup';
 import { bindCommands, Palette, Shortcuts } from './Commands';
 import { WorkspaceDialogs, ToastStack } from './Workspace';
-import { Button } from './ui';
 
 function Root() {
   const ready = signal(false);
@@ -79,23 +68,6 @@ function Workspace() {
     <View class="flex-1 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <View class="flex-1 min-w-0">
         <Header />
-        <If
-          when={
-            ledger.refreshError || ledger.isMutationsLocked || ledger.health?.diagnostics.length
-          }
-        >
-          <View class="flex-row items-center gap-3 px-4 py-2 bg-subtle">
-            <Text role="alert" class="flex-1 text-sm text-negative">
-              {ledger.refreshError ||
-                (ledger.isMutationsLocked ? t('Workspace locked') : t('Workspace Diagnostics'))}
-            </Text>
-            <Button
-              label={t('Workspace Diagnostics')}
-              small
-              onPress={() => overlay.set('health')}
-            />
-          </View>
-        </If>
         <Page
           id="dashboard"
           render={() => (

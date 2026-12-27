@@ -1,8 +1,8 @@
 {
   "cssVars": {
     "theme": {
-      "font-sans": "Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, serif",
-      "font-mono": "Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, serif"
+      "font-sans": "Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, STSong, serif",
+      "font-mono": "Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, STSong, serif"
     },
     "light": {
       "canvas": "#e2dcd0",
@@ -11,6 +11,12 @@
       "subtle": "#ede8dc",
       "hover": "#e6e0d2",
       "selected": "#e6eff9",
+      "accent-soft": "#e6eff9",
+      "bar-spent": "#b4552b",
+      "bar-assigned": "#31659a",
+      "bar-open": "#d9d3c5",
+      "bar-marker": "#655c50",
+      "spent-ink": "#9c421d",
       "bezel": "#1d1c1a",
       "bezel-line": "#35322e",
       "book-cloth": "#ebe4d5",
@@ -45,6 +51,12 @@
       "subtle": "#1e1c19",
       "hover": "#272420",
       "selected": "#192432",
+      "accent-soft": "#192432",
+      "bar-spent": "#d67745",
+      "bar-assigned": "#5c97d0",
+      "bar-open": "#49453f",
+      "bar-marker": "#ded5c2",
+      "spent-ink": "#ffa375",
       "bezel": "#0b0a09",
       "bezel-line": "#2c2925",
       "book-cloth": "#24211e",

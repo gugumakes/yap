@@ -233,7 +233,7 @@ function PostingLine(props: { item: PostingDto; account?: StatementAccount }) {
           <Text class="text-xs text-muted">{t('Auto trading')}</Text>
         </If>
         <Pressable
-          class="max-w-full rounded-md hover:bg-subtle active:bg-selected focus-visible:ring-2 focus-visible:ring-accent"
+          class="max-w-full rounded-[1.5px] hover:bg-subtle active:bg-selected focus-visible:ring-2 focus-visible:ring-accent"
           accessibilityLabel={t('Open Single Account view: {0}', props.item.account)}
           onPress={() => void ledger.openAccountView(props.item.account)}
         >
@@ -313,7 +313,7 @@ function AssertionDetail(props: { item: BalanceAssertionStatusDto; activeAccount
           {props.item.passed ? t('Verified') : t('EOD MISMATCH')}
         </Text>
       </View>
-      <View class="gap-3 rounded-xl bg-subtle p-4">
+      <View class="gap-[8px] rounded-[2px] bg-slip border-y border-dashed border-line p-[10px]">
         <Each of={values()} key="index">
           {(value, index) => (
             <View
@@ -412,7 +412,7 @@ function EntryActions(props: { row: RegisterRowDto }) {
         )}
       </If>
       <Pressable
-        class="h-7 flex-row items-center gap-2 rounded-lg px-2 hover:bg-subtle disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
+        class="h-[24px] flex-row items-center gap-[5px] rounded-[1.5px] px-2 hover:bg-subtle disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
         testID="delete-entry"
         disabled={writeLocked()}
         accessibilityLabel={t(
@@ -506,7 +506,7 @@ export function EntryDetail(props: {
               </Text>
             </If>
             <If when={analysis() && analysis()?.topology !== 'simple-1-1'}>
-              <View class="gap-1 rounded-xl bg-subtle p-3">
+              <View class="gap-[4px] rounded-[2px] bg-slip border-y border-dashed border-line p-[8px]">
                 <Text class="text-xs font-medium text-muted">{t('Sources (− Outflow)')}</Text>
                 <Text class="text-sm font-semibold tabular-nums text-ink">
                   {formatCompactCurrencyList(analysis()?.sourceTotalsByCurrency ?? [])}

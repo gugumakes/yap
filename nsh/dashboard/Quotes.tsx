@@ -5,7 +5,7 @@ import { formatSignedPct } from '../lib/charts/format';
 import { daysBetweenIso } from '../lib/date';
 import { ledger, t } from '../store';
 import { colors, Hint, Icon } from '../ui';
-import { Stamp } from './Paper';
+import { axisFont, ChartTooltip, Stamp } from './Paper';
 
 function historyLayout(history: FxHistoryDto, width: number) {
   const pts = history.points;
@@ -94,7 +94,7 @@ function HistoryChart(props: { history: FxHistoryDto }) {
               const { left, right, points, ticks, first, last } = graph();
               const c = colors();
               cx.textAlign = 'right';
-              cx.font = '12px "Courier Prime"';
+              cx.font = axisFont;
               cx.fillStyle = c.muted;
               cx.strokeStyle = c.line;
               cx.setLineDash([2, 3]);
@@ -136,15 +136,20 @@ function HistoryChart(props: { history: FxHistoryDto }) {
                 style={{ left: point().x - 9, top: point().y - 9 }}
                 accessibilityLabel={point().date + ': ' + point().rate}
                 tooltip={
-                  <Hint
-                    text={[
-                      '1 ' + base() + ' = ' + point().rate + ' ' + counter(),
-                      point().date,
-                      point().isStale
+                  <ChartTooltip title={point().date}>
+                    <Text class="text-[14px] text-ink font-bold tabular-nums">
+                      1 {base()} = {point().rate} {counter()}
+                    </Text>
+                    <Text
+                      class={
+                        point().isStale ? 'text-[12px] text-warning' : 'text-[12px] text-muted'
+                      }
+                    >
+                      {point().isStale
                         ? t('STALE QUOTE (exceeds workspace threshold)')
-                        : t('Local prices/*.toml'),
-                    ].join(' · ')}
-                  />
+                        : t('Local prices/*.toml')}
+                    </Text>
+                  </ChartTooltip>
                 }
                 onFocusIn={() => active.set(i())}
                 onFocusOut={() => active.set(null)}
@@ -213,11 +218,16 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
         </Pressable>
         <Pressable
           testID="fx-sync-btn"
+          busy={ledger.fxSyncing}
           disabled={ledger.fxSyncing || ledger.isMutationsLocked || ledger.busy}
           class="flex-row items-center gap-[3px] border rounded-[1.5px] border-line bg-paper px-[5px] py-[1.5px] hover:border-strong disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-accent"
           onPress={() => void ledger.syncLatestFxRates()}
         >
-          <Icon name="refresh" size={10.5} color={colors().secondary} />
+          <Icon
+            name="refresh"
+            size={12}
+            color={ledger.fxSyncing ? colors().accent : colors().secondary}
+          />
           <Text class="text-[12px] font-bold text-secondary" style={{ lineHeight: 17 }}>
             {ledger.fxSyncing ? t('Syncing…') : t('Sync rates')}
           </Text>
@@ -227,7 +237,12 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
         {(sync) => (
           <View
             testID="fx-sync-status"
-            class="mb-[6px] rounded-[1.5px] border border-dashed border-line bg-paper px-[6px] py-[5px]"
+            class="mb-[6px] rounded-[1.5px] border border-dashed px-[6px] py-[5px]"
+            accessibilityLiveRegion="polite"
+            classList={{
+              'border-warning/60 bg-warning-soft': !!sync().missingCurrencies.length,
+              'border-positive/60 bg-positive-soft': !sync().missingCurrencies.length,
+            }}
           >
             <View class="flex-row flex-wrap justify-between gap-x-[6px]">
               <Text class="text-secondary text-[13px]">
@@ -250,11 +265,13 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
       <If when={props.data.fxQuotes.length}>
         <View testID="fx-quotes-table">
           <View class="flex-row items-center pb-[5px] border-b border-dashed border-line">
-            <Stamp muted>{t('CCY')}</Stamp>
+            <View class="w-[78px]">
+              <Stamp muted>{t('CCY')}</Stamp>
+            </View>
             <View class="flex-1 items-end">
               <Stamp muted>{t('Rate')}</Stamp>
             </View>
-            <View class="w-[106px] items-end">
+            <View class="w-[92px] items-end">
               <Stamp muted>{t('Quote Date')}</Stamp>
             </View>
           </View>
@@ -274,17 +291,21 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
                     classList={{ 'bg-selected': active(), 'hover:bg-hover': !active() }}
                     onPress={() => selected.set(active() ? null : currency())}
                   >
-                    <Text class="font-bold text-ink text-[13px]">{currency()}</Text>
-                    <If when={stale()}>
-                      <Text
-                        class="ml-[3px] border border-dashed border-warning/60 rounded-[1.5px] px-[3px] text-[12px] text-warning font-bold bg-warning-soft"
-                        style={{ lineHeight: 17 }}
-                      >
-                        {t('STALE')}
+                    <View class="w-[78px] flex-row items-center">
+                      <Text class="font-bold text-ink text-[13px] shrink truncate">
+                        {currency()}
                       </Text>
-                    </If>
+                      <If when={stale()}>
+                        <Text
+                          class="ml-[3px] border border-dashed border-warning/60 rounded-[1.5px] px-[3px] text-[11px] text-warning font-bold bg-warning-soft"
+                          style={{ lineHeight: 17 }}
+                        >
+                          {t('STALE')}
+                        </Text>
+                      </If>
+                    </View>
                     <Text
-                      class="flex-1 text-right text-[16px] font-display text-ink"
+                      class="flex-1 text-right tabular-nums text-[16px] font-display text-ink"
                       style={{ lineHeight: 23, numberOfLines: 1 }}
                       adjustsFontSizeToFit
                       accessibilityLabel={
@@ -294,7 +315,7 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
                       {quote().rate ?? ''}
                     </Text>
                     <Text
-                      class="w-[106px] text-right text-[13px]"
+                      class="w-[92px] text-right text-[13px]"
                       classList={{ 'text-warning font-bold': stale(), 'text-muted': !stale() }}
                     >
                       {quote().quoteDate ?? ''}
