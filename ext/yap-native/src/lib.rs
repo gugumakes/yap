@@ -6,6 +6,7 @@
 
 mod reads;
 mod register;
+mod runtime;
 mod workspace;
 
 use std::{
@@ -798,7 +799,10 @@ fn start_call_async(
     let session = host.begin_async_op()?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let handle = TOKIO_RT.spawn(async move {
-        let result = ledger_app::dispatch_async_pinned(session, &command, &args_json).await;
+        let result = match runtime::acquire_background_permit().await {
+            Ok(_permit) => ledger_app::dispatch_async_pinned(session, &command, &args_json).await,
+            Err(err) => Err(err),
+        };
         let _ = tx.send(result);
     });
     let abort_on_drop = AbortOnDrop(handle);

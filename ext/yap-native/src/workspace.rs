@@ -12,7 +12,7 @@
 //! (`subscribe(listener)` / `unsubscribe(id)` delivering `WorkspaceAppEvent`
 //! directly on the engine thread without JSON string encoding/decoding).
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use ledger_app::{
     AppEvent,
@@ -27,7 +27,7 @@ use nsh_core::{
     prelude::{CallCx, Callback, JsObject, JsValue, Later, PropEnum, System, module},
 };
 
-use crate::{AbortOnDrop, TOKIO_RT, VmSubscribers, ensure_host, register::SafeU64};
+use crate::{VmSubscribers, ensure_host, register::SafeU64, runtime::ReadCoalescer};
 
 // ---------------------------------------------------------------------------
 // Workspace Health & Summary DTOs
@@ -547,27 +547,28 @@ impl JsValue for WorkspaceAppEvent {
     }
 }
 
-fn start_get_git_backup_status(
+static GIT_STATUS_COALESCER: LazyLock<ReadCoalescer<u64, GitBackupStatus>> =
+    LazyLock::new(ReadCoalescer::default);
+
+pub(crate) fn start_get_git_backup_status(
     sys_data_dir: Option<std::path::PathBuf>,
 ) -> Result<
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<GitBackupStatus, String>> + 'static>>,
     String,
 > {
     let host = ensure_host(sys_data_dir)?;
-    // Pin the active session synchronously BEFORE enqueueing onto Tokio and
-    // BEFORE returning a Promise to JS.
-    let fut = host.get_git_backup_status();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let handle = TOKIO_RT.spawn(async move {
-        let result = fut.await.and_then(GitBackupStatus::try_from);
-        let _ = tx.send(result);
-    });
-    let abort_on_drop = AbortOnDrop(handle);
-    Ok(Box::pin(async move {
-        let _abort_on_drop = abort_on_drop;
-        rx.await
-            .map_err(|_| "git backup status worker terminated unexpectedly".to_owned())?
-    }))
+    // Pin briefly to obtain the active `session_id` without racing a switch.
+    // While `probe` is alive, `begin_switch` cannot advance sessions, so the
+    // leader task (if spawned) is guaranteed to pin the exact same session.
+    let probe = host.begin_async_op()?;
+    let session_id = probe.session_id();
+    let fut = GIT_STATUS_COALESCER.join_or_spawn(session_id, || {
+        // Pin the leader's session synchronously BEFORE enqueueing onto Tokio.
+        let inner = host.get_git_backup_status();
+        Ok(async move { inner.await.and_then(GitBackupStatus::try_from) })
+    })?;
+    drop(probe);
+    Ok(fut)
 }
 
 /// Typed in-process workspace small-state & event module exported to TSX.
@@ -629,8 +630,8 @@ impl Workspace {
 mod tests {
     use super::*;
     use crate::{
-        ACTIVE_HOST_GENERATION, EVENT_HUB, LedgerBridge, QueuedEvent, WorkspaceSwitchOutcome,
-        start_switch_workspace_outcome,
+        ACTIVE_HOST_GENERATION, EVENT_HUB, LedgerBridge, QueuedEvent, TOKIO_RT,
+        WorkspaceSwitchOutcome, start_switch_workspace_outcome,
         tests::{futures_block_on, lock_bridge},
     };
     use nsh_core::element::to_json;
