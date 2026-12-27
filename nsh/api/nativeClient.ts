@@ -1,5 +1,4 @@
 import process from 'process';
-import { LedgerBridge } from 'yap-native';
 import { AlertDialog } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
 import {
@@ -14,12 +13,10 @@ import {
   Register,
   Transactions,
   Workspace,
-  type AppEvent,
-  type NativeBridgeModule,
-  type NativeRegisterModule,
+  type WorkspaceAppEvent,
   type WorkspaceSwitchOutcome,
 } from './bridge';
-import { currentLocale, t } from '../i18n';
+import { t } from '../i18n';
 import type {
   BudgetCashActivityRequest,
   BudgetCashActivityResponse,
@@ -82,73 +79,6 @@ import type {
   WorkspaceSummaryDto,
 } from './types';
 
-type CommandMethod = Exclude<keyof LedgerApi, 'subscribeEvents'>;
-
-export const NATIVE_COMMANDS = {
-  getWorkspaceSummary: 'get_workspace_summary',
-  getOverview: 'get_overview',
-  getAccountTree: 'get_account_tree',
-  getCashflowAnalytics: 'get_cashflow_analytics',
-  getHierarchyBreakdown: 'get_hierarchy_breakdown',
-  getNetWorthAnalytics: 'get_net_worth_analytics',
-  getActivityAnalytics: 'get_activity_analytics',
-  getFxHistory: 'get_fx_history',
-  queryRegister: 'query_register',
-  getRegisterArchiveIndex: 'get_register_archive_index',
-  getRegisterFilterOptions: 'get_register_filter_options',
-  getAutocompleteCatalog: 'get_autocomplete_catalog',
-  upsertTransaction: 'upsert_transaction',
-  createTransactionsBatch: 'create_transactions_batch',
-  deleteTransaction: 'delete_transaction',
-  createBalanceAssertion: 'create_balance_assertion',
-  deleteBalanceAssertion: 'delete_balance_assertion',
-  undoLastAction: 'undo_last_action',
-  redoLastAction: 'redo_last_action',
-  reloadWorkspace: 'reload_workspace',
-  switchWorkspace: 'switch_workspace',
-  autoBalancePostings: 'auto_balance_postings',
-  syncLatestFxRates: 'sync_latest_fx_rates',
-  getGitBackupStatus: 'get_git_backup_status',
-  initGitBackup: 'init_git_backup',
-  updateGitBackupSettings: 'update_git_backup_settings',
-  syncGitBackupNow: 'sync_git_backup_now',
-  resolveGitConflict: 'resolve_git_conflict',
-  openWorkspaceInTerminal: 'open_workspace_in_terminal',
-  openWorkspaceInFolder: 'open_workspace_in_folder',
-  getBudgetCashFlow: 'get_budget_cash_flow',
-  getBudgetCashActivity: 'get_budget_cash_activity',
-  getBudgetResolutionItems: 'get_budget_resolution_items',
-  previewBudgetResolution: 'preview_budget_resolution',
-  applyBudgetResolution: 'apply_budget_resolution',
-  previewBudgetImpact: 'preview_budget_impact',
-  getBudgetOverview: 'get_budget_overview',
-  getBudgetAllocations: 'get_budget_allocations',
-  upsertProject: 'upsert_project',
-  upsertProjectWithCaps: 'upsert_project_with_caps',
-  previewCloseProject: 'preview_close_project',
-  closeProject: 'close_project',
-  setAccountsOnBudget: 'set_accounts_on_budget',
-  setBudgetStartDate: 'set_budget_start_date',
-  upsertBudgetEnvelope: 'upsert_budget_envelope',
-  deleteBudgetEnvelope: 'delete_budget_envelope',
-  upsertProjectBudgetCap: 'upsert_project_budget_cap',
-  deleteProjectBudgetCap: 'delete_project_budget_cap',
-  upsertBudgetAllocation: 'upsert_budget_allocation',
-  deleteBudgetAllocation: 'delete_budget_allocation',
-  createBudgetAllocationsBatch: 'create_budget_allocations_batch',
-} as const satisfies Record<CommandMethod, string>;
-
-type CommandName = (typeof NATIVE_COMMANDS)[CommandMethod];
-
-const asyncCommands = new Set<CommandName>([
-  'sync_latest_fx_rates',
-  'get_git_backup_status',
-  'init_git_backup',
-  'update_git_backup_settings',
-  'sync_git_backup_now',
-  'resolve_git_conflict',
-]);
-
 // The generated module uses number/string for these two domain-specific
 // discriminants. Reject unexpected native values before the UI consumes them.
 function cashSeries(value: number): 0 | 1 | 2 {
@@ -189,8 +119,6 @@ export type TypedNativeModules = typeof nativeModules;
 
 export interface NativeClientOptions {
   modules?: Partial<TypedNativeModules>;
-  register?: NativeRegisterModule;
-  useLegacyRegisterRead?: boolean;
   pickFolder?: () => Promise<string | null | undefined>;
   showAlert?: (title: string, message: string) => Promise<void>;
   dataDir?: string | null;
@@ -205,121 +133,91 @@ async function showAlert(title: string, description: string) {
 }
 
 export function createNativeLedgerClient(
-  bridge?: NativeBridgeModule,
+  optionsOrUnused?: NativeClientOptions,
   options: NativeClientOptions = {},
 ) {
-  // A bridge-only mock owns an independent session. Never mix its reads or
-  // writes with the live workspace. Explicit module overrides select typed mode.
-  const legacy = bridge && bridge !== LedgerBridge && !options.modules ? bridge : undefined;
-  const modules = { ...nativeModules, ...options.modules };
-  const client = new NativeLedgerClient(modules, options, legacy);
-  if (!bridge || options.dataDir !== undefined) {
-    const dataDir = options.dataDir === undefined ? (process.dataDir ?? null) : options.dataDir;
-    client.init(dataDir, dataDir);
-  }
+  const config = optionsOrUnused ?? options;
+  const client = new NativeLedgerClient({ ...nativeModules, ...config.modules }, config);
+  const dataDir = config.dataDir === undefined ? (process.dataDir ?? null) : config.dataDir;
+  client.init(dataDir, dataDir);
   return client;
 }
 
 export class NativeLedgerClient implements LedgerStoreApi {
-  readonly readRegisterWindow?: (request: RegisterWindowRequest) => Promise<RegisterWindowResponse>;
-
   constructor(
     private readonly modules: TypedNativeModules,
     private readonly options: NativeClientOptions,
-    private readonly legacy?: NativeBridgeModule,
-  ) {
-    const register = options.register ?? (!legacy ? modules.Register : undefined);
-    if (register) this.readRegisterWindow = async (request) => register.readWindow(request);
-  }
+  ) {}
 
   init(dataDir?: string | null, configDir?: string | null) {
-    (this.legacy ?? this.modules.Workspace).init(dataDir, configDir);
+    this.modules.Workspace.init(dataDir, configDir);
   }
 
   openAt(root: string, defaultCurrency?: string | null, preferencePath?: string | null) {
-    this.typed.Workspace.openAt(root, defaultCurrency, preferencePath);
+    this.modules.Workspace.openAt(root, defaultCurrency, preferencePath);
   }
 
   reset() {
-    this.typed.Workspace.reset();
+    this.modules.Workspace.reset();
   }
 
   takeRestoreWarning() {
-    return (this.legacy ?? this.modules.Workspace).takeRestoreWarning();
-  }
-
-  private get typed() {
-    if (this.legacy) throw Error('Typed modules required for this operation');
-    return this.modules;
+    return this.modules.Workspace.takeRestoreWarning();
   }
 
   async getWorkspaceHealth() {
-    return this.typed.Workspace.getHealth();
+    return this.modules.Workspace.getHealth();
   }
   async getWorkspaceSnapshotVersion() {
-    return this.typed.Workspace.getSnapshotVersion();
+    return this.modules.Workspace.getSnapshotVersion();
   }
   async getWorkspaceWritable() {
-    return this.typed.Workspace.getWritable();
+    return this.modules.Workspace.getWritable();
   }
 
   async readDashboard(req?: Parameters<TypedNativeModules['Dashboard']['read']>[0]) {
-    return this.typed.Dashboard.read(req);
+    return this.modules.Dashboard.read(req);
   }
 
   async readCatalog(req?: Parameters<TypedNativeModules['Catalog']['read']>[0]) {
-    return this.typed.Catalog.read(req);
+    return this.modules.Catalog.read(req);
   }
 
   async readFxHistoryVersioned(
     req: Parameters<TypedNativeModules['Analytics']['readFxHistory']>[0],
   ) {
-    return this.typed.Analytics.readFxHistory(req);
+    return this.modules.Analytics.readFxHistory(req);
   }
 
   async readActivityAnalyticsVersioned(
     req: Parameters<TypedNativeModules['Analytics']['readActivity']>[0] = { dimension: 'project' },
   ) {
-    return this.typed.Analytics.readActivity(req);
+    return this.modules.Analytics.readActivity(req);
   }
 
   async readNetWorthAnalyticsVersioned(
     req: Parameters<TypedNativeModules['Analytics']['readNetWorth']>[0] = { groupBy: 'category' },
   ) {
-    return this.typed.Analytics.readNetWorth(req);
+    return this.modules.Analytics.readNetWorth(req);
   }
 
   async readHierarchyBreakdownVersioned(
     req: Parameters<TypedNativeModules['Analytics']['readHierarchy']>[0],
   ) {
-    return this.typed.Analytics.readHierarchy(req);
+    return this.modules.Analytics.readHierarchy(req);
   }
 
   async readCashflowAnalyticsVersioned(
     req?: Parameters<TypedNativeModules['Analytics']['readCashflow']>[0],
   ) {
-    return this.typed.Analytics.readCashflow(req);
-  }
-
-  private async invokeCmd<T>(
-    cmd: Exclude<CommandName, 'switch_workspace'>,
-    args: Record<string, unknown> = {},
-  ): Promise<T> {
-    const bridge = this.legacy ?? LedgerBridge;
-    const json = JSON.stringify(args);
-    // NSH test modules can deliver even synchronous exports over a promise.
-    const result = asyncCommands.has(cmd)
-      ? bridge.callAsync(cmd, json)
-      : bridge.callSync(cmd, json);
-    return JSON.parse(await result) as T;
+    return this.modules.Analytics.readCashflow(req);
   }
 
   async getWorkspaceSummary(): Promise<WorkspaceSummaryDto> {
     const warning = this.takeRestoreWarning();
     if (warning !== null)
       await (this.options.showAlert ?? showAlert)(t('Workspace restore warning'), warning);
-    if (!this.legacy) return this.modules.Workspace.getSummary();
-    return this.invokeCmd(NATIVE_COMMANDS.getWorkspaceSummary, { locale: currentLocale() });
+    return this.modules.Workspace.getSummary();
   }
 
   async getOverview(params?: {
@@ -328,29 +226,16 @@ export class NativeLedgerClient implements LedgerStoreApi {
     filter?: RegisterFilter | null;
     rangeMonths?: number | null;
   }): Promise<OverviewDto> {
-    if (!this.legacy) return (await this.readDashboard(params)).overview;
-    return this.invokeCmd(NATIVE_COMMANDS.getOverview, {
-      asOfDate: params?.asOfDate ?? null,
-      month: params?.month ?? null,
-      filter: params?.filter ?? null,
-      rangeMonths: params?.rangeMonths ?? null,
-    });
+    return (await this.readDashboard(params)).overview;
   }
 
   async getAccountTree(params?: {
     asOfDate?: IsoDate;
     filter?: RegisterFilter | null;
   }): Promise<AccountTreeNodeDto[]> {
-    if (!this.legacy) {
-      const result = (await this.readDashboard({ ...params, includeAccountTree: true }))
-        .accountTree;
-      if (!result) throw Error('Missing requested accountTree');
-      return result;
-    }
-    return this.invokeCmd(NATIVE_COMMANDS.getAccountTree, {
-      asOfDate: params?.asOfDate ?? null,
-      filter: params?.filter ?? null,
-    });
+    const result = (await this.readDashboard({ ...params, includeAccountTree: true })).accountTree;
+    if (!result) throw Error('Missing requested accountTree');
+    return result;
   }
 
   async getCashflowAnalytics(params?: {
@@ -359,13 +244,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
     rangeMonths?: number | null;
     sankeyDepth?: number | null;
   }): Promise<CashflowAnalyticsDto> {
-    if (!this.legacy) return (await this.readCashflowAnalyticsVersioned(params)).data;
-    return this.invokeCmd(NATIVE_COMMANDS.getCashflowAnalytics, {
-      asOfDate: params?.asOfDate ?? null,
-      filter: params?.filter ?? null,
-      rangeMonths: params?.rangeMonths ?? null,
-      sankeyDepth: params?.sankeyDepth ?? null,
-    });
+    return (await this.readCashflowAnalyticsVersioned(params)).data;
   }
 
   async getHierarchyBreakdown(params: {
@@ -373,12 +252,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
     filter?: RegisterFilter | null;
     rootType: AccountRootType;
   }): Promise<HierarchyBreakdownDto> {
-    if (!this.legacy) return (await this.readHierarchyBreakdownVersioned(params)).data;
-    return this.invokeCmd(NATIVE_COMMANDS.getHierarchyBreakdown, {
-      asOfDate: params.asOfDate ?? null,
-      filter: params.filter ?? null,
-      rootType: params.rootType,
-    });
+    return (await this.readHierarchyBreakdownVersioned(params)).data;
   }
 
   async getNetWorthAnalytics(params: {
@@ -387,13 +261,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
     rangeMonths?: number | null;
     groupBy: NetWorthGroupBy;
   }): Promise<NetWorthAnalyticsDto> {
-    if (!this.legacy) return (await this.readNetWorthAnalyticsVersioned(params)).data;
-    return this.invokeCmd(NATIVE_COMMANDS.getNetWorthAnalytics, {
-      asOfDate: params.asOfDate ?? null,
-      filter: params.filter ?? null,
-      rangeMonths: params.rangeMonths ?? null,
-      groupBy: params.groupBy,
-    });
+    return (await this.readNetWorthAnalyticsVersioned(params)).data;
   }
 
   async getActivityAnalytics(params: {
@@ -404,15 +272,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
     selectedProject?: string | null;
     upcomingMonths?: number | null;
   }): Promise<ActivityAnalyticsDto> {
-    if (!this.legacy) return (await this.readActivityAnalyticsVersioned(params)).data;
-    return this.invokeCmd(NATIVE_COMMANDS.getActivityAnalytics, {
-      asOfDate: params.asOfDate ?? null,
-      filter: params.filter ?? null,
-      year: params.year ?? null,
-      dimension: params.dimension,
-      selectedProject: params.selectedProject ?? null,
-      upcomingMonths: params.upcomingMonths ?? null,
-    });
+    return (await this.readActivityAnalyticsVersioned(params)).data;
   }
 
   async getFxHistory(params: {
@@ -420,122 +280,88 @@ export class NativeLedgerClient implements LedgerStoreApi {
     asOfDate?: IsoDate;
     rangeMonths?: number | null;
   }): Promise<FxHistoryDto> {
-    if (!this.legacy) return (await this.readFxHistoryVersioned(params)).data;
-    return this.invokeCmd(NATIVE_COMMANDS.getFxHistory, {
-      currency: params.currency,
-      asOfDate: params.asOfDate ?? null,
-      rangeMonths: params.rangeMonths ?? null,
-    });
+    return (await this.readFxHistoryVersioned(params)).data;
   }
 
   async queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse> {
-    if (this.options.useLegacyRegisterRead || (this.legacy && !this.options.register))
-      return this.invokeCmd<RegisterPageResponse>(NATIVE_COMMANDS.queryRegister, { request });
-    return (this.options.register ?? this.modules.Register).queryRegister(request);
+    return this.modules.Register.queryRegister(request);
   }
+
+  // Store consumers can capture the reader before wrapping it for a refresh.
+  readRegisterWindow = async (request: RegisterWindowRequest): Promise<RegisterWindowResponse> =>
+    this.modules.Register.readWindow(request);
 
   async getRegisterArchiveIndex(
     request: RegisterArchiveIndexRequest,
   ): Promise<RegisterArchiveIndexDto> {
-    if (this.readRegisterWindow) {
-      const result = (
-        await this.readRegisterWindow({ ...request, limit: 0, includeArchiveIndex: true })
-      ).archiveIndex;
-      if (!result) throw Error('Missing requested archiveIndex');
-      return result;
-    }
-    return this.invokeCmd(NATIVE_COMMANDS.getRegisterArchiveIndex, { request });
+    const result = (
+      await this.readRegisterWindow({ ...request, limit: 0, includeArchiveIndex: true })
+    ).archiveIndex;
+    if (!result) throw Error('Missing requested archiveIndex');
+    return result;
   }
 
   async getRegisterFilterOptions(
     filter: RegisterFilter,
     asOfDate: IsoDate | null,
   ): Promise<RegisterFilterOptions> {
-    if (!this.legacy) {
-      const result = (await this.readCatalog({ filter, asOfDate, includeFilterOptions: true }))
-        .filterOptions;
-      if (!result) throw Error('Missing requested filterOptions');
-      return result;
-    }
-    return this.invokeCmd(NATIVE_COMMANDS.getRegisterFilterOptions, { filter, asOfDate });
+    const result = (await this.readCatalog({ filter, asOfDate, includeFilterOptions: true }))
+      .filterOptions;
+    if (!result) throw Error('Missing requested filterOptions');
+    return result;
   }
 
   async getAutocompleteCatalog(): Promise<AutocompleteCatalogDto> {
-    if (!this.legacy) {
-      const result = (await this.readCatalog({ includeAutocompleteCatalog: true }))
-        .autocompleteCatalog;
-      if (!result) throw Error('Missing requested autocompleteCatalog');
-      return result;
-    }
-    return this.invokeCmd(NATIVE_COMMANDS.getAutocompleteCatalog);
+    const result = (await this.readCatalog({ includeAutocompleteCatalog: true }))
+      .autocompleteCatalog;
+    if (!result) throw Error('Missing requested autocompleteCatalog');
+    return result;
   }
 
   async upsertTransaction(
     input: UpsertTransactionInput,
     expectedVersion: number,
   ): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Transactions.upsert({ expectedVersion, input });
-    return this.invokeCmd(NATIVE_COMMANDS.upsertTransaction, {
-      expectedVersion,
-      input,
-    });
+    return this.modules.Transactions.upsert({ expectedVersion, input });
   }
 
   async createTransactionsBatch(
     input: CreateTransactionsBatchInput,
     expectedVersion: number,
   ): Promise<BatchMutationResultDto> {
-    if (!this.legacy) return this.modules.Transactions.createBatch({ expectedVersion, input });
-    return this.invokeCmd(NATIVE_COMMANDS.createTransactionsBatch, {
-      expectedVersion,
-      input,
-    });
+    return this.modules.Transactions.createBatch({ expectedVersion, input });
   }
 
   async deleteTransaction(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Transactions.delete({ expectedVersion, id });
-    return this.invokeCmd(NATIVE_COMMANDS.deleteTransaction, {
-      expectedVersion,
-      id,
-    });
+    return this.modules.Transactions.delete({ expectedVersion, id });
   }
 
   async createBalanceAssertion(
     input: CreateBalanceAssertionInput,
     expectedVersion?: number,
   ): Promise<MutationResultDto> {
-    if (!this.legacy)
-      return this.modules.Transactions.createBalanceAssertion(input, expectedVersion);
-    return this.invokeCmd(NATIVE_COMMANDS.createBalanceAssertion, { input });
+    return this.modules.Transactions.createBalanceAssertion(input, expectedVersion);
   }
 
   async deleteBalanceAssertion(id: EntityId, expectedVersion?: number): Promise<MutationResultDto> {
-    if (!this.legacy)
-      return this.modules.Transactions.deleteBalanceAssertion({ id, expectedVersion });
-    return this.invokeCmd(NATIVE_COMMANDS.deleteBalanceAssertion, { id });
+    return this.modules.Transactions.deleteBalanceAssertion({ id, expectedVersion });
   }
 
   async undoLastAction(): Promise<UndoRedoResultDto> {
-    if (!this.legacy) return this.modules.History.undo();
-    return this.invokeCmd(NATIVE_COMMANDS.undoLastAction);
+    return this.modules.History.undo();
   }
 
   async redoLastAction(): Promise<UndoRedoResultDto> {
-    if (!this.legacy) return this.modules.History.redo();
-    return this.invokeCmd(NATIVE_COMMANDS.redoLastAction);
+    return this.modules.History.redo();
   }
 
   async reloadWorkspace(): Promise<WorkspaceSummaryDto> {
-    if (!this.legacy) return this.modules.Workspace.reload();
-    return this.invokeCmd(NATIVE_COMMANDS.reloadWorkspace);
+    return this.modules.Workspace.reload();
   }
 
   async switchWorkspaceOutcome(): Promise<WorkspaceSwitchOutcome> {
     const path = await (this.options.pickFolder?.() ?? FileDialog.openFolder());
-    if (!this.legacy) return this.modules.Workspace.switchOutcome(path ?? null);
-    if (this.legacy.switchWorkspaceOutcome) return this.legacy.switchWorkspaceOutcome(path ?? null);
-    if (path == null) return 'cancelled';
-    return (await this.legacy.switchWorkspace(path)) ? 'switched' : 'same_root';
+    return this.modules.Workspace.switchOutcome(path ?? null);
   }
 
   async switchWorkspace(): Promise<boolean> {
@@ -543,105 +369,80 @@ export class NativeLedgerClient implements LedgerStoreApi {
   }
 
   async autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome> {
-    if (!this.legacy) return this.modules.Transactions.autoBalancePostings(request);
-    return this.invokeCmd(NATIVE_COMMANDS.autoBalancePostings, { request });
+    return this.modules.Transactions.autoBalancePostings(request);
   }
 
   async syncLatestFxRates(): Promise<SyncFxRatesResultDto> {
-    if (!this.legacy) return this.modules.FX.syncLatestRates();
-    return this.invokeCmd(NATIVE_COMMANDS.syncLatestFxRates);
+    return this.modules.FX.syncLatestRates();
   }
 
   async getGitBackupStatus(): Promise<GitBackupStatusDto> {
-    if (!this.legacy) return this.modules.GitBackup.getStatus();
-    return this.invokeCmd(NATIVE_COMMANDS.getGitBackupStatus);
+    return this.modules.GitBackup.getStatus();
   }
 
   async initGitBackup(allowNested = false): Promise<GitBackupStatusDto> {
-    if (!this.legacy) return this.modules.GitBackup.init({ allowNested });
-    return this.invokeCmd(NATIVE_COMMANDS.initGitBackup, { allowNested });
+    return this.modules.GitBackup.init({ allowNested });
   }
 
   async updateGitBackupSettings(settings: GitBackupSettingsDto): Promise<GitBackupStatusDto> {
-    if (!this.legacy) return this.modules.GitBackup.updateSettings(settings);
-    return this.invokeCmd(NATIVE_COMMANDS.updateGitBackupSettings, { settings });
+    return this.modules.GitBackup.updateSettings(settings);
   }
 
   async syncGitBackupNow(): Promise<GitBackupStatusDto> {
-    if (!this.legacy) return this.modules.GitBackup.syncNow();
-    return this.invokeCmd(NATIVE_COMMANDS.syncGitBackupNow);
+    return this.modules.GitBackup.syncNow();
   }
 
   async resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto> {
-    if (!this.legacy) return this.modules.GitBackup.resolveConflict({ action });
-    return this.invokeCmd(NATIVE_COMMANDS.resolveGitConflict, { action });
+    return this.modules.GitBackup.resolveConflict({ action });
   }
 
   async openWorkspaceInTerminal(): Promise<void> {
-    if (!this.legacy) return this.modules.Workspace.openInTerminal();
-    await this.invokeCmd(NATIVE_COMMANDS.openWorkspaceInTerminal);
+    return this.modules.Workspace.openInTerminal();
   }
 
   async openWorkspaceInFolder(): Promise<void> {
-    if (!this.legacy) return this.modules.Workspace.openInFolder();
-    await this.invokeCmd(NATIVE_COMMANDS.openWorkspaceInFolder);
+    return this.modules.Workspace.openInFolder();
   }
 
   async getBudgetCashFlow(input: BudgetCashFlowRequest): Promise<BudgetCashFlowResponse> {
-    if (!this.legacy) return this.modules.Budgets.getCashFlow(input);
-    return this.invokeCmd(NATIVE_COMMANDS.getBudgetCashFlow, { input });
+    return this.modules.Budgets.getCashFlow(input);
   }
   async getBudgetCashActivity(
     input: BudgetCashActivityRequest,
   ): Promise<BudgetCashActivityResponse> {
-    if (!this.legacy) {
-      const result = await this.modules.Budgets.getCashActivity(input);
-      return {
-        ...result,
-        rows: result.rows.map((row) => ({ ...row, series: cashSeries(row.series) })),
-      };
-    }
-    return this.invokeCmd(NATIVE_COMMANDS.getBudgetCashActivity, { input });
+    const result = await this.modules.Budgets.getCashActivity(input);
+    return {
+      ...result,
+      rows: result.rows.map((row) => ({ ...row, series: cashSeries(row.series) })),
+    };
   }
   async getBudgetResolutionItems(input: ResolutionFilter): Promise<ResolutionPage> {
-    if (!this.legacy) {
-      const result = await this.modules.Budgets.getResolutionItems(input);
-      return {
-        ...result,
-        items: result.items.map((item) => ({
-          ...item,
-          statuses: item.statuses.map(resolutionStatus),
-        })),
-      };
-    }
-    return this.invokeCmd(NATIVE_COMMANDS.getBudgetResolutionItems, { input });
+    const result = await this.modules.Budgets.getResolutionItems(input);
+    return {
+      ...result,
+      items: result.items.map((item) => ({
+        ...item,
+        statuses: item.statuses.map(resolutionStatus),
+      })),
+    };
   }
   async previewBudgetResolution(input: ResolutionRequest): Promise<BudgetPreview> {
-    if (!this.legacy) return this.modules.Budgets.previewResolution(input);
-    return this.invokeCmd(NATIVE_COMMANDS.previewBudgetResolution, { input });
+    return this.modules.Budgets.previewResolution(input);
   }
   async applyBudgetResolution(input: ResolutionRequest): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Budgets.applyResolution(input);
-    return this.invokeCmd(NATIVE_COMMANDS.applyBudgetResolution, { input });
+    return this.modules.Budgets.applyResolution(input);
   }
   async previewBudgetImpact(input: BudgetImpact): Promise<BudgetPreview> {
-    if (!this.legacy) return this.modules.Budgets.previewImpact(input);
-    return this.invokeCmd(NATIVE_COMMANDS.previewBudgetImpact, { input });
+    return this.modules.Budgets.previewImpact(input);
   }
   async getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto> {
-    if (!this.legacy) return this.modules.Budgets.readOverview(params);
-    return this.invokeCmd(NATIVE_COMMANDS.getBudgetOverview, {
-      asOfDate: params?.asOfDate ?? null,
-    });
+    return this.modules.Budgets.readOverview(params);
   }
 
   async getBudgetAllocations(
     filter?: BudgetAllocationFilterDto | null,
   ): Promise<BudgetAllocationDto[]> {
-    if (!this.legacy) return this.modules.Budgets.getAllocations(filter);
-    return this.invokeCmd(NATIVE_COMMANDS.getBudgetAllocations, {
-      filter: filter ?? null,
-    });
+    return this.modules.Budgets.getAllocations(filter);
   }
 
   async upsertProject(input: RawProjectDto, expectedVersion?: number): Promise<MutationResultDto> {
@@ -652,8 +453,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
       endDate: input.endDate ?? null,
       description: input.description ?? null,
     };
-    if (!this.legacy) return this.modules.Projects.upsert(cleanInput, expectedVersion);
-    return this.invokeCmd(NATIVE_COMMANDS.upsertProject, { input: cleanInput });
+    return this.modules.Projects.upsert(cleanInput, expectedVersion);
   }
 
   async upsertProjectWithCaps(
@@ -674,12 +474,11 @@ export class NativeLedgerClient implements LedgerStoreApi {
         target: c.target,
       })),
     };
-    if (!this.legacy) return this.modules.Projects.upsertWithCaps(cleanInput, expectedVersion);
-    return this.invokeCmd(NATIVE_COMMANDS.upsertProjectWithCaps, { input: cleanInput });
+    return this.modules.Projects.upsertWithCaps(cleanInput, expectedVersion);
   }
 
   async readPreviewCloseProject(input: PreviewCloseProjectInputDto) {
-    return this.typed.Projects.readPreviewClose({
+    return this.modules.Projects.readPreviewClose({
       name: input.name,
       closeDate: input.closeDate,
       endDate: input.endDate ?? null,
@@ -694,8 +493,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
       closeDate: input.closeDate,
       endDate: input.endDate ?? null,
     };
-    if (!this.legacy) return this.modules.Projects.previewClose(cleanInput);
-    return this.invokeCmd(NATIVE_COMMANDS.previewCloseProject, { input: cleanInput });
+    return this.modules.Projects.previewClose(cleanInput);
   }
 
   async closeProject(
@@ -709,11 +507,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
       closeDate: input.closeDate,
       sweepRemainingBalances: input.sweepRemainingBalances ?? false,
     };
-    if (!this.legacy) return this.modules.Projects.close({ expectedVersion, input: cleanInput });
-    return this.invokeCmd(NATIVE_COMMANDS.closeProject, {
-      expectedVersion,
-      input: cleanInput,
-    });
+    return this.modules.Projects.close({ expectedVersion, input: cleanInput });
   }
 
   async setAccountsOnBudget(
@@ -725,13 +519,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
       name: u.name,
       onBudget: u.onBudget,
     }));
-    if (!this.legacy)
-      return this.modules.Budgets.setAccountsOnBudget({
-        expectedVersion,
-        updates: cleanUpdates,
-        budgetStartDate: budgetStartDate ?? null,
-      });
-    return this.invokeCmd(NATIVE_COMMANDS.setAccountsOnBudget, {
+    return this.modules.Budgets.setAccountsOnBudget({
       expectedVersion,
       updates: cleanUpdates,
       budgetStartDate: budgetStartDate ?? null,
@@ -742,11 +530,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
     startDate: IsoDate | null,
     expectedVersion: number,
   ): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Budgets.setStartDate({ expectedVersion, startDate });
-    return this.invokeCmd(NATIVE_COMMANDS.setBudgetStartDate, {
-      expectedVersion,
-      startDate: startDate ?? null,
-    });
+    return this.modules.Budgets.setStartDate({ expectedVersion, startDate });
   }
 
   async upsertBudgetEnvelope(
@@ -782,20 +566,11 @@ export class NativeLedgerClient implements LedgerStoreApi {
         ? { archivedAt: input.archivedAt }
         : {}),
     };
-    if (!this.legacy)
-      return this.modules.Budgets.upsertEnvelope({ expectedVersion, input: cleanInput });
-    return this.invokeCmd(NATIVE_COMMANDS.upsertBudgetEnvelope, {
-      expectedVersion,
-      input: cleanInput,
-    });
+    return this.modules.Budgets.upsertEnvelope({ expectedVersion, input: cleanInput });
   }
 
   async deleteBudgetEnvelope(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Budgets.deleteEnvelope({ expectedVersion, id });
-    return this.invokeCmd(NATIVE_COMMANDS.deleteBudgetEnvelope, {
-      expectedVersion,
-      id,
-    });
+    return this.modules.Budgets.deleteEnvelope({ expectedVersion, id });
   }
 
   async upsertProjectBudgetCap(
@@ -807,8 +582,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
       currency: input.currency,
       target: input.target,
     };
-    if (!this.legacy) return this.modules.Projects.upsertBudgetCap(cleanInput, expectedVersion);
-    return this.invokeCmd(NATIVE_COMMANDS.upsertProjectBudgetCap, { input: cleanInput });
+    return this.modules.Projects.upsertBudgetCap(cleanInput, expectedVersion);
   }
 
   async deleteProjectBudgetCap(
@@ -816,9 +590,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
     currency: string,
     expectedVersion?: number,
   ): Promise<MutationResultDto> {
-    if (!this.legacy)
-      return this.modules.Projects.deleteBudgetCap({ project, currency, expectedVersion });
-    return this.invokeCmd(NATIVE_COMMANDS.deleteProjectBudgetCap, { project, currency });
+    return this.modules.Projects.deleteBudgetCap({ project, currency, expectedVersion });
   }
 
   async upsertBudgetAllocation(
@@ -834,20 +606,11 @@ export class NativeLedgerClient implements LedgerStoreApi {
       amount: input.amount,
       memo: input.memo ?? null,
     };
-    if (!this.legacy)
-      return this.modules.Budgets.upsertAllocation({ expectedVersion, input: cleanInput });
-    return this.invokeCmd(NATIVE_COMMANDS.upsertBudgetAllocation, {
-      expectedVersion,
-      input: cleanInput,
-    });
+    return this.modules.Budgets.upsertAllocation({ expectedVersion, input: cleanInput });
   }
 
   async deleteBudgetAllocation(id: EntityId, expectedVersion: number): Promise<MutationResultDto> {
-    if (!this.legacy) return this.modules.Budgets.deleteAllocation({ expectedVersion, id });
-    return this.invokeCmd(NATIVE_COMMANDS.deleteBudgetAllocation, {
-      expectedVersion,
-      id,
-    });
+    return this.modules.Budgets.deleteAllocation({ expectedVersion, id });
   }
 
   async createBudgetAllocationsBatch(
@@ -866,13 +629,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
       amount: a.amount,
       memo: a.memo ?? null,
     }));
-    if (!this.legacy)
-      return this.modules.Budgets.createAllocationsBatch({
-        expectedVersion,
-        allocations: cleanAllocations,
-        description: params.description ?? null,
-      });
-    return this.invokeCmd(NATIVE_COMMANDS.createBudgetAllocationsBatch, {
+    return this.modules.Budgets.createAllocationsBatch({
       expectedVersion,
       allocations: cleanAllocations,
       description: params.description ?? null,
@@ -881,7 +638,7 @@ export class NativeLedgerClient implements LedgerStoreApi {
 
   async subscribeEvents(handlers: Parameters<LedgerApi['subscribeEvents']>[0]) {
     let active = true;
-    const deliver = (event: AppEvent) => {
+    const deliver = (event: WorkspaceAppEvent) => {
       if (!active) return;
       switch (event.type) {
         case 'snapshotPublished':
@@ -895,13 +652,11 @@ export class NativeLedgerClient implements LedgerStoreApi {
           break;
       }
     };
-    const id = this.legacy
-      ? this.legacy.subscribe((json) => deliver(JSON.parse(json)))
-      : this.modules.Workspace.subscribe(deliver);
+    const id = this.modules.Workspace.subscribe(deliver);
     return () => {
       if (!active) return;
       active = false;
-      (this.legacy ?? this.modules.Workspace).unsubscribe(id);
+      this.modules.Workspace.unsubscribe(id);
     };
   }
 }

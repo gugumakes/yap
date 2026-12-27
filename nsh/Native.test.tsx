@@ -1,9 +1,8 @@
 import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises';
 import { expect, open, test } from 'nsh/test';
 import process from 'process';
-import { LedgerBridge } from 'yap-native';
 import { Register, Workspace, Transactions } from './api/bridge';
-import { createNativeLedgerClient } from './api/nativeClient';
+import { createNativeLedgerClient, type NativeClientOptions } from './api/nativeClient';
 import { EMPTY_REGISTER_FILTER } from './api/types';
 import { LedgerStore } from './ledgerStore';
 
@@ -13,7 +12,15 @@ const page = {
   limit: 10,
   sortDirection: 'desc',
 } as const;
-const api = createNativeLedgerClient(LedgerBridge);
+// workspaceTest owns the native session. Other clients must reuse its
+// explicit temporary root and preference path without reinitializing it.
+function openedClient(options: NativeClientOptions = {}) {
+  return createNativeLedgerClient({
+    ...options,
+    modules: { Workspace: { ...Workspace, init() {} }, ...options.modules },
+  });
+}
+const api = openedClient();
 const journal = '/journals/2026-05.toml';
 
 async function until(done: () => boolean) {
@@ -209,7 +216,7 @@ workspaceTest(
     await save();
     api.openAt(second, 'USD', pref);
     api.openAt(root, 'CNY', pref);
-    const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => second });
+    const client = openedClient({ pickFolder: async () => second });
     expect((await client.queryRegister(page)).rows[0]?.transaction?.memo).toBe('Coffee');
     expect(await client.switchWorkspace()).toBe(true);
     expect(await client.getWorkspaceSummary()).toMatchObject({
@@ -260,7 +267,7 @@ workspaceTest(
     // App.init can re-open the same root. Compare versions within the new session.
     const second = data + '/second';
     await mkdir(second);
-    const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => second });
+    const client = openedClient({ pickFolder: async () => second });
     const before = await client.reloadWorkspace();
     expect(await client.switchWorkspace()).toBe(true);
     const b = await client.getWorkspaceSummary();
@@ -295,7 +302,7 @@ function baselineStore(client: typeof api) {
 workspaceTest(
   'native picker cancellation leaves the current register and selection intact',
   async (root) => {
-    const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => null });
+    const client = openedClient({ pickFolder: async () => null });
     const store = baselineStore(client);
     try {
       await store.init();
@@ -328,7 +335,7 @@ for (const outcome of ['same_root', 'failure'] as const) {
       const path = root + journal;
       const original = await readFile(path, 'utf8');
       let repair = false;
-      const client = createNativeLedgerClient(LedgerBridge, {
+      const client = openedClient({
         async pickFolder() {
           // Change A inside the store's switch, just before Rust takes the guard.
           // Disabled backup checks only the presence of .git on disk.
@@ -384,7 +391,7 @@ workspaceTest(
   async (root, data) => {
     const second = data + '/second';
     await mkdir(second);
-    const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => second });
+    const client = openedClient({ pickFolder: async () => second });
     const store = baselineStore(client);
     const subscribe = client.subscribeEvents.bind(client);
     const queued: (() => void)[] = [];
@@ -625,50 +632,40 @@ workspaceTest(
 );
 
 workspaceTest(
-  'typed register matches JSON on the baseline and its read-only LKG',
+  'typed register page and window agree on the baseline, large decimals and read-only LKG',
   async (root) => {
-    let legacyCalls = 0;
-    const typed = createNativeLedgerClient(
-      {
-        ...LedgerBridge,
-        callSync(command, args) {
-          if (command === 'query_register') {
-            legacyCalls++;
-            throw Error('legacy register disabled');
-          }
-          return LedgerBridge.callSync(command, args);
-        },
-      },
-      { modules: { Register } },
-    );
-    const legacy = createNativeLedgerClient(LedgerBridge, { useLegacyRegisterRead: true });
     const cash = { ...page, filter: { ...page.filter, accountPrefix: 'Assets:Cash' } };
-    const result = await typed.queryRegister(cash);
-    expect(result).toEqual(await legacy.queryRegister(cash));
+    const result = await api.queryRegister(cash);
+    expect(await api.readRegisterWindow({ ...cash, includeAccountStats: true })).toMatchObject(
+      result,
+    );
     expect(result.rows[0].transaction?.postings).toHaveLength(3);
     expect(result.rows[0].matchedNet).toEqual([{ currency: 'CNY', amount: '-30' }]);
     expect(result.rows[1].balanceAssertion?.passed).toBe(true);
     expect(result.accountStats?.currencies.map((c) => c.currency)).toEqual(['CNY', 'USD']);
     expect(await Register.queryRegister({ ...page, filter: {} })).toEqual(
-      await legacy.queryRegister(page),
+      await api.queryRegister(page),
     );
-    expect((await typed.queryRegister({ ...page, offset: 100 })).rows).toEqual([]);
+    expect((await api.queryRegister({ ...page, offset: 100 })).rows).toEqual([]);
     const path = root + '/journals/2026-04.toml';
     const original = await readFile(path, 'utf8');
     await writeFile(path, original.replaceAll('5"', '9007199254740993.01"'));
     const updated = await api.reloadWorkspace();
     expect(updated.health.isValid).toBe(true);
-    const large = await typed.queryRegister(cash);
-    expect(large).toEqual(await legacy.queryRegister(cash));
+    const large = await api.queryRegister(cash);
+    expect(await api.readRegisterWindow({ ...cash, includeAccountStats: true })).toMatchObject(
+      large,
+    );
     expect(large.rows.at(-1)?.matchedNet?.[0].amount).toBe('9007199254740993.01');
     await writeFile(path, '[[invalid');
     const lkg = await api.reloadWorkspace();
     expect(lkg.health).toMatchObject({ isValid: false, usingLkg: true });
-    const fallback = await typed.queryRegister(cash);
-    expect(fallback).toEqual(await legacy.queryRegister(cash));
+    const fallback = await api.queryRegister(cash);
+    expect(await api.readRegisterWindow({ ...cash, includeAccountStats: true })).toMatchObject(
+      fallback,
+    );
     expect(fallback.rows).toEqual(large.rows);
     expect(fallback.snapshotVersion).toBe(lkg.snapshotVersion);
-    expect(legacyCalls).toBe(0);
   },
   'baseline',
 );
@@ -695,25 +692,17 @@ workspaceTest(
       ).rows,
     ).toEqual([]);
     await expect(
-      api.readRegisterWindow!({ ...page, selectedId: Number.MAX_SAFE_INTEGER + 1 }),
+      api.readRegisterWindow({ ...page, selectedId: Number.MAX_SAFE_INTEGER + 1 }),
     ).rejects.toThrow('safe');
-    await expect(api.readRegisterWindow!({ ...page, limit: 601 })).rejects.toThrow('600');
+    await expect(api.readRegisterWindow({ ...page, limit: 601 })).rejects.toThrow('600');
   },
 );
 
 workspaceTest(
   'one typed window resolves selection, archive and statistics on the same snapshot',
   async () => {
-    const client = createNativeLedgerClient(
-      {
-        ...LedgerBridge,
-        callSync() {
-          throw Error('unexpected JSON command');
-        },
-      },
-      { modules: { Register } },
-    );
-    const result = await client.readRegisterWindow!({
+    const client = openedClient();
+    const result = await client.readRegisterWindow({
       filter: { accountPrefix: 'Assets:Cash' },
       sortDirection: 'asc',
       limit: 1,
@@ -779,15 +768,17 @@ postings = [
     if (!before.health.isValid) throw Error(JSON.stringify(before.health.diagnostics[0]));
     let windows = 0;
     let pages = 0;
-    const client = createNativeLedgerClient(LedgerBridge, {
-      register: {
-        queryRegister(req) {
-          pages++;
-          return Register.queryRegister(req);
-        },
-        readWindow(req) {
-          windows++;
-          return Register.readWindow(req);
+    const client = openedClient({
+      modules: {
+        Register: {
+          queryRegister(req) {
+            pages++;
+            return Register.queryRegister(req);
+          },
+          readWindow(req) {
+            windows++;
+            return Register.readWindow(req);
+          },
         },
       },
     });
