@@ -307,3 +307,23 @@ test('a typed posting without a currency is identified before saving the lunch e
   await app.waitFor('id:transaction-form', { state: 'gone' });
   await app.waitFor('Lunch');
 });
+
+test('the command palette keeps a dirty receipt mounted through cancel and discard', async () => {
+  const app = await register();
+  await app.press('id:new-transaction');
+  await app.waitFor('id:transaction-form');
+  await app.type('id:transaction-memo', 'Still editing');
+  await app.keyboard.press('ctrl+k');
+  await app.waitFor('id:command-search');
+  await app.keyboard.press('escape');
+  await app.waitFor('id:command-search', { state: 'gone' });
+  expect(app.value('id:transaction-memo')).toBe('Still editing');
+  await app.press('Cancel');
+  await app.press('Keep editing');
+  expect(app.value('id:transaction-memo')).toBe('Still editing');
+  await app.press('Cancel');
+  await app.press('Discard');
+  await app.waitFor('id:transaction-form', { state: 'gone' });
+  await app.waitFor('id:register-row-3');
+  expect(app.shows('21 entries')).toBe(true);
+});

@@ -134,3 +134,27 @@ test('six checked writes forward their source version and stale form and close s
   expect(store.activeModal.kind).toBe('balance');
   store.destroy();
 });
+
+test('a delayed echo after a successful refresh cannot repeat legacy reads', async () => {
+  const api = createMockLedgerApi();
+  api.readCatalog = undefined;
+  api.readDashboard = undefined;
+  let listener!: Parameters<LedgerStoreApi['subscribeEvents']>[0];
+  api.subscribeEvents = async (handlers) => {
+    listener = handlers;
+    return () => {};
+  };
+  const store = new LedgerStore(api);
+  const read = api.getWorkspaceSummary.bind(api);
+  let calls = 0;
+  api.getWorkspaceSummary = () => {
+    calls++;
+    return read();
+  };
+  await store.init();
+  const snapshotVersion = store.summary!.snapshotVersion;
+  listener.onSnapshotPublished?.({ snapshotVersion });
+  expect(calls).toBe(1);
+  expect(!!store.overview).toBe(true);
+  store.destroy();
+});

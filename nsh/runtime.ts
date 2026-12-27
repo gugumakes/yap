@@ -57,3 +57,24 @@ export function restoreScroll(offsets: ReturnType<typeof readScroll>) {
     }
   }
 }
+
+// Loading indicators belong to the request that scheduled them. Disposing a
+// controller cancels its frame even if the native promise has not settled yet.
+export class LoadingFrame {
+  private pending: number | null = null;
+  schedule(show: () => void) {
+    this.cancel();
+    const id = requestAnimationFrame(() => {
+      this.pending = null;
+      show();
+    });
+    this.pending = id;
+    return () => {
+      if (this.pending === id) this.cancel();
+    };
+  }
+  cancel() {
+    if (this.pending !== null) cancelAnimationFrame(this.pending);
+    this.pending = null;
+  }
+}
