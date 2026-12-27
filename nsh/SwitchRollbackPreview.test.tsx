@@ -1,8 +1,7 @@
 import { expect, test } from 'nsh/test';
-import { createNativeLedgerClient } from './api/nativeClient';
 import type { LedgerStoreApi, UpsertTransactionInput } from './api/types';
 import { LedgerStore } from './ledgerStore';
-import { createMockNativeBridge } from './testing/mockBridge';
+import { createMockLedgerApi, createMockNativeBridge } from './testing/mockBridge';
 
 // In-memory only. No real folders, ledger, watcher or Git provider.
 const date = '2026-12-26';
@@ -40,7 +39,7 @@ function gate() {
 
 function setup() {
   const bridge = createMockNativeBridge();
-  const api: LedgerStoreApi = createNativeLedgerClient(bridge, {
+  const api: LedgerStoreApi = createMockLedgerApi(bridge, {
     pickFolder: async () => '/tmp/second',
   });
   const store = new LedgerStore(api);

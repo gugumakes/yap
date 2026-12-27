@@ -232,6 +232,14 @@ export interface RegisterPageResponse {
   accountStats?: RegisterAccountStatsDto;
 }
 
+export type RegisterWindowRequest = import('./bridge').RegisterWindowRequestInput;
+
+export interface RegisterWindowResponse extends RegisterPageResponse {
+  selected?: { index: number; row: RegisterRowDto };
+  archiveIndex?: RegisterArchiveIndexDto;
+  months: { yearMonth: string; page: RegisterPageResponse }[];
+}
+
 export interface RegisterArchiveIndexRequest {
   filter: RegisterFilter;
   sortDirection: 'desc' | 'asc';
@@ -943,6 +951,7 @@ export type WorkspaceSwitchOutcome = import('yap-native').WorkspaceSwitchOutcome
 // The picker outcome is a dedicated host operation. LedgerApi keys also
 // drive the exhaustive legacy native command table.
 export interface LedgerStoreApi extends LedgerApi {
+  readRegisterWindow?: (req: RegisterWindowRequest) => Promise<RegisterWindowResponse>;
   switchWorkspaceOutcome?: () => Promise<WorkspaceSwitchOutcome>;
 }
 

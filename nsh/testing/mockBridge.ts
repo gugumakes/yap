@@ -1,3 +1,11 @@
+import type {
+  NativeRegisterModule,
+  RegisterFilterInput,
+  RegisterPageResponse as TypedPage,
+} from '../api/bridge';
+import { isValidIsoDate } from '../lib/date';
+import { clampFilterToMonth } from '../features/register/registerLayout';
+import { createNativeLedgerClient } from '../api/nativeClient';
 import type { AppEvent, NativeBridgeModule, WorkspaceSwitchOutcome } from '../api/bridge';
 import { EMPTY_REGISTER_FILTER } from '../api/types';
 import type {
@@ -11,6 +19,7 @@ import type {
   RegisterCurrencyStatsDto,
   RegisterFilter,
   RegisterRowDto,
+  LedgerStoreApi,
 } from '../api/types';
 import {
   absExact,
@@ -122,13 +131,203 @@ function currencyTotals() {
   };
 }
 
+function exactKeys(object: object, keys: string[]) {
+  if (!object || typeof object !== 'object' || Array.isArray(object))
+    throw Error('expected an object');
+  for (const key of Object.keys(object))
+    if (!keys.includes(key)) throw Error('unknown field ' + key);
+}
+
+function unsigned(n: number) {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw Error('expected u32');
+}
+
+function entityId(n: number) {
+  if (!Number.isSafeInteger(n) || n < 1) throw Error('expected positive safe integer');
+}
+
+function checkedFilter(filter: RegisterFilterInput, direction: string): RegisterFilter {
+  const normalized: RegisterFilter = {
+    dateFrom: filter.dateFrom ?? null,
+    dateTo: filter.dateTo ?? null,
+    accountPrefix: filter.accountPrefix ?? null,
+    project: filter.project ?? null,
+    tag: filter.tag ?? null,
+    tagScope: filter.tagScope ?? 'effective',
+    payee: filter.payee ?? null,
+    link: filter.link ?? null,
+    status: filter.status ?? null,
+    kind: filter.kind ?? null,
+    search: filter.search ?? null,
+    txIds: filter.txIds ?? null,
+  };
+  exactKeys(filter, Object.keys(normalized));
+  if (direction !== 'asc' && direction !== 'desc') throw Error('invalid sortDirection');
+  for (const key of [
+    'dateFrom',
+    'dateTo',
+    'accountPrefix',
+    'project',
+    'tag',
+    'payee',
+    'link',
+    'search',
+  ] as const) {
+    const value = filter[key];
+    if (
+      value != null &&
+      (typeof value !== 'string' ||
+        ((key === 'dateFrom' || key === 'dateTo') && !isValidIsoDate(value)))
+    )
+      throw Error('invalid ' + key);
+  }
+  if (
+    filter.tagScope !== undefined &&
+    !['effective', 'posting', 'transaction'].includes(filter.tagScope)
+  )
+    throw Error('invalid tagScope');
+  if (filter.kind != null && !['standard', 'exchange'].includes(filter.kind))
+    throw Error('invalid kind');
+  if (filter.status != null && !['pending', 'cleared'].includes(filter.status))
+    throw Error('invalid status');
+  if (filter.txIds != null) {
+    if (!Array.isArray(filter.txIds)) throw Error('invalid txIds');
+    for (const id of filter.txIds) entityId(id);
+  }
+  return normalized;
+}
+
+function typedRow(row: RegisterRowDto) {
+  return {
+    ...row,
+    transaction: row.transaction && {
+      ...row.transaction,
+      postings: row.transaction.postings.map((p) => ({ ...p, links: p.links ?? [] })),
+    },
+  };
+}
+
+function typedPage(page: RegisterPageResponse): TypedPage {
+  return { ...page, rows: page.rows.map(typedRow) };
+}
+
+// Keep the typed module and legacy commands on the same session across switches.
+const sessions = new WeakMap<NativeBridgeModule, () => DemoLedgerBackend>();
+
+export function mockRegisterModule(
+  bridge: NativeBridgeModule = createMockNativeBridge(),
+): NativeRegisterModule {
+  const current = sessions.get(bridge);
+  if (!current) throw Error('Expected a mock ledger bridge');
+  const backend = current;
+  const keys = ['filter', 'sortDirection', 'offset', 'limit'];
+  return {
+    queryRegister(request) {
+      exactKeys(request, keys);
+      unsigned(request.offset);
+      unsigned(request.limit);
+      return typedPage(
+        mockRegister(backend(), {
+          ...request,
+          filter: checkedFilter(request.filter, request.sortDirection),
+        }),
+      );
+    },
+    readWindow(request) {
+      exactKeys(request, [
+        ...keys,
+        'selectedId',
+        'expandedMonths',
+        'includeArchiveIndex',
+        'includeAccountStats',
+      ]);
+      const {
+        offset = 0,
+        limit,
+        sortDirection,
+        expandedMonths = [],
+        selectedId,
+        includeArchiveIndex = false,
+        includeAccountStats = false,
+      } = request;
+      const filter = checkedFilter(request.filter, sortDirection);
+      unsigned(offset);
+      unsigned(limit);
+      if (selectedId != null) entityId(selectedId);
+      if (typeof includeArchiveIndex !== 'boolean' || typeof includeAccountStats !== 'boolean')
+        throw Error('expected boolean');
+      if (!Array.isArray(expandedMonths) || expandedMonths.length > 3)
+        throw Error('at most 3 expanded months');
+      const seen = new Set<string>();
+      let budget = limit;
+      for (const month of expandedMonths) {
+        exactKeys(month, ['yearMonth', 'offset', 'limit']);
+        unsigned(month.limit);
+        if (month.offset !== undefined) unsigned(month.offset);
+        const ym = month.yearMonth;
+        if (
+          !month.limit ||
+          typeof ym !== 'string' ||
+          !/^(?!0000)\d{4}-(0[1-9]|1[012])$/.test(ym) ||
+          seen.has(ym)
+        )
+          throw Error('expected distinct YYYY-MM and positive limit');
+        seen.add(ym);
+        budget += month.limit;
+      }
+      if (budget > 600) throw Error('combined limit exceeds 600 rows');
+      const demo = backend();
+      // In-memory only. No async gap between the index, selection and month slices.
+      function read(filter: RegisterFilter, start: number, size: number, stats = false) {
+        const page = mockRegister(
+          demo,
+          {
+            filter,
+            sortDirection,
+            offset: 0,
+            limit: Number.MAX_SAFE_INTEGER,
+          },
+          stats,
+        );
+        const offset = !size
+          ? 0
+          : start >= page.totalCount
+            ? Math.floor(Math.max(0, page.totalCount - 1) / size) * size
+            : start;
+        const slice = typedPage({ ...page, offset, rows: page.rows.slice(offset, offset + size) });
+        return { page, slice };
+      }
+      const { page, slice } = read(filter, offset, limit, includeAccountStats);
+      const index =
+        selectedId == null
+          ? -1
+          : page.rows.findIndex(
+              (row) => (row.transaction?.id ?? row.balanceAssertion?.id) === selectedId,
+            );
+      const months = expandedMonths.map(({ yearMonth, offset = 0, limit }) => ({
+        yearMonth,
+        page: read(clampFilterToMonth(filter, yearMonth), offset, limit).slice,
+      }));
+      return {
+        ...slice,
+        months,
+        ...(index < 0 ? {} : { selected: { index, row: typedRow(page.rows[index]) } }),
+        ...(includeArchiveIndex
+          ? { archiveIndex: demo.getRegisterArchiveIndex({ filter, sortDirection }) }
+          : {}),
+      };
+    },
+  };
+}
+
 function mockRegister(
   backend: DemoLedgerBackend,
   request: RegisterPageRequest,
+  includeStats = true,
 ): RegisterPageResponse {
   const { filter, offset, limit, sortDirection } = request;
   const prefix = filter.accountPrefix;
-  if (!prefix) {
+  if (!prefix || !includeStats) {
     const page = backend.queryRegister(request);
     for (const row of page.rows) matchRow(row, filter);
     return page;
@@ -481,7 +680,7 @@ export function createMockNativeBridge(): Required<NativeBridgeModule> {
     return 'switched';
   }
 
-  return {
+  const bridge: Required<NativeBridgeModule> = {
     init() {},
     callSync(command, json) {
       return JSON.stringify(dispatch(command, json) ?? null);
@@ -502,13 +701,29 @@ export function createMockNativeBridge(): Required<NativeBridgeModule> {
       listeners.delete(id);
     },
   };
+  sessions.set(bridge, () => backend);
+  return bridge;
+}
+
+export function createMockLedgerApi(
+  bridge = createMockNativeBridge(),
+  options?: Parameters<typeof createNativeLedgerClient>[1],
+): LedgerStoreApi {
+  const register = mockRegisterModule(bridge);
+  const api: LedgerStoreApi = createNativeLedgerClient(bridge, options);
+  api.queryRegister = async (request) => register.queryRegister(request);
+  api.readRegisterWindow = async (request) => register.readWindow(request);
+  return api;
 }
 
 // NSH passes module function arguments as JSON between the test and app VMs.
 // Use constants for synchronous members that don't need a cross-VM callback.
 export function mockLedgerModule() {
   const bridge = createMockNativeBridge();
+  const register = mockRegisterModule(bridge);
   return {
+    'Register.queryRegister': register.queryRegister,
+    'Register.readWindow': register.readWindow,
     'LedgerBridge.init': null,
     'LedgerBridge.takeRestoreWarning': null,
     'LedgerBridge.callSync': bridge.callSync,

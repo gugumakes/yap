@@ -6,7 +6,11 @@ import { createNativeLedgerClient } from '../api/nativeClient';
 import { preflightExchange } from '../features/entry-form/txFormModel';
 import { LedgerStore } from '../ledgerStore';
 import { buildTransactionInput } from '../lib/ledger/links';
-import { createMockNativeBridge, mockLedgerModule } from '../testing/mockBridge';
+import {
+  createMockLedgerApi,
+  createMockNativeBridge,
+  mockLedgerModule,
+} from '../testing/mockBridge';
 
 async function until(condition: () => boolean) {
   const start = Date.now();
@@ -187,7 +191,7 @@ test('edit version save and continue starts a fresh create after editing', async
 
 async function mockRegister() {
   const bridge = createMockNativeBridge();
-  const api = createNativeLedgerClient(bridge, { pickFolder: async () => '/tmp/second' });
+  const api = createMockLedgerApi(bridge, { pickFolder: async () => '/tmp/second' });
   const store = new LedgerStore(api);
   store.registerViewPref = 'days';
   store.filter = { ...store.filter, dateTo: '2026-12-26' };

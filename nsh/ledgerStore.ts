@@ -43,6 +43,7 @@ import {
   type RegisterPageRequest,
   type RegisterPageResponse,
   type RegisterRowDto,
+  type RegisterWindowResponse,
   type SyncFxRatesResultDto,
   type TransactionDto,
   type UnbudgetedOutflowItemDto,
@@ -137,6 +138,35 @@ export interface PastedSlipFeedback {
 export type RegisterViewMode = 'books' | 'days';
 
 const PAGE_SIZE = 200;
+const WINDOW_PAGES = 600 / PAGE_SIZE;
+type RowRange = { start: number; end: number };
+
+function registerWindow(range: RowRange | null, selected: number) {
+  // Keep the visible chunks contiguous. A distant selection comes separately by ID.
+  const cursor = Math.floor(selected / PAGE_SIZE);
+  let first = range ? Math.floor(range.start / PAGE_SIZE) : cursor;
+  let last = range ? Math.floor(range.end / PAGE_SIZE) : cursor;
+  if (Math.max(last, cursor) - Math.min(first, cursor) < WINDOW_PAGES) {
+    first = Math.min(first, cursor);
+    last = Math.max(last, cursor);
+  }
+  return { offset: first * PAGE_SIZE, limit: Math.min(WINDOW_PAGES, last - first + 1) * PAGE_SIZE };
+}
+
+function clampRange(range: RowRange | null, total: number) {
+  if (!range || !total) return null;
+  return { start: Math.min(range.start, total - 1), end: Math.min(range.end, total - 1) };
+}
+
+function registerId(row?: RegisterRowDto) {
+  return row?.transaction?.id ?? row?.balanceAssertion?.id;
+}
+
+// A separately returned selection can occupy the very first slot of an unloaded chunk.
+function chunkLoaded(rows: Map<number, RegisterRowDto>, offset: number, total: number) {
+  return rows.has(offset) && rows.has(Math.min(offset + PAGE_SIZE, total) - 1);
+}
+
 const EMPTY_OWNER_EMOJIS: Readonly<Record<string, string>> = {};
 const EMPTY_OWNERS: ReadonlySet<string> = new Set();
 export const REGISTER_VIEW_PAGE_SIZE = 1000;
@@ -699,7 +729,7 @@ export class LedgerStore extends LedgerState {
     const lastChunk = Math.floor((this.registerPageEnd - 1) / PAGE_SIZE);
     for (let p = firstChunk; p <= lastChunk; p++) {
       const probe = Math.max(this.registerPageStart, p * PAGE_SIZE);
-      if (!this.registerRows.has(probe)) return false;
+      if (!chunkLoaded(this.registerRows, probe, this.registerTotalCount)) return false;
     }
     return true;
   }
@@ -856,26 +886,66 @@ export class LedgerStore extends LedgerState {
     return this.transactionSources.get(tx);
   }
 
-  private async readRegisterPage(request: RegisterPageRequest): Promise<RegisterPageResponse> {
-    const workspaceEpoch = this.workspaceEpoch;
-    const page = await this.api.queryRegister(request);
-    for (const { transaction } of page.rows) {
-      if (transaction && Number.isSafeInteger(page.snapshotVersion))
+  private registerQuery() {
+    const epoch = this.workspaceEpoch;
+    const key = this.filter;
+    const filter = this.globalQueryFilter;
+    const sortDirection = this.sortDirection;
+    return {
+      filter,
+      sortDirection,
+      current: () =>
+        epoch === this.workspaceEpoch &&
+        key === this.filter &&
+        sortDirection === this.sortDirection &&
+        filter.dateTo === (key.dateTo ?? this.registerCutoff),
+    };
+  }
+
+  private rememberRows(
+    rows: Iterable<RegisterRowDto>,
+    sourceVersion: number,
+    workspaceEpoch: number,
+  ) {
+    if (!Number.isSafeInteger(sourceVersion)) return;
+    for (const { transaction } of rows) {
+      if (transaction)
         this.transactionSources.set(transaction, {
           workspaceEpoch,
           entityId: transaction.id,
-          sourceVersion: page.snapshotVersion,
+          sourceVersion,
         });
     }
+  }
+
+  private async readRegisterPage(request: RegisterPageRequest): Promise<RegisterPageResponse> {
+    const epoch = this.workspaceEpoch;
+    const page = await this.api.queryRegister(request);
+    this.rememberRows(page.rows, page.snapshotVersion, epoch);
     return page;
+  }
+
+  // Compatibility for an injected client without readWindow. Never combine versions.
+  private async legacyRange(request: RegisterPageRequest, current: () => boolean) {
+    const page = await this.api.queryRegister(request);
+    if (!current() || !page.totalCount || request.offset < page.totalCount) return page;
+    const offset = Math.floor((page.totalCount - 1) / request.limit) * request.limit;
+    return this.api.queryRegister({ ...request, offset });
+  }
+
+  private windowRows(page: RegisterPageResponse, selected?: RegisterWindowResponse['selected']) {
+    const rows = new Map<number, RegisterRowDto>();
+    page.rows.forEach((row, i) => rows.set(page.offset + i, row));
+    if (selected && !rows.has(selected.index)) rows.set(selected.index, selected.row);
+    this.rememberRows(rows.values(), page.snapshotVersion, this.workspaceEpoch);
+    return rows;
   }
 
   private async loadPageChunksQuietly(startIndex: number, endIndex: number): Promise<boolean> {
     if (this.registerTotalCount === 0 || endIndex < startIndex) return true;
     const gen = this.registerGen;
     const scopeKey = this.currentDraftChunkScopeKey;
-    const filterSnapshot = this.globalQueryFilter;
-    const sortSnapshot = this.sortDirection;
+    const { filter: filterSnapshot, sortDirection: sortSnapshot, current } = this.registerQuery();
     const startPage = Math.max(0, Math.floor(startIndex / PAGE_SIZE));
     const endPage = Math.min(
       Math.floor(Math.max(0, this.registerTotalCount - 1) / PAGE_SIZE),
@@ -884,7 +954,7 @@ export class LedgerStore extends LedgerState {
 
     for (let page = startPage; page <= endPage; page++) {
       const offset = page * PAGE_SIZE;
-      if (this.registerRows.has(offset)) continue;
+      if (chunkLoaded(this.registerRows, offset, this.registerTotalCount)) continue;
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.inflightPages.get(inflightKey);
       if (!reqPromise) {
@@ -905,7 +975,8 @@ export class LedgerStore extends LedgerState {
       }
       try {
         const res = await reqPromise;
-        if (gen === this.registerGen && res.snapshotVersion === this.registerLoadedVersion) {
+        if (gen !== this.registerGen || !current()) return false;
+        if (res.snapshotVersion === this.registerLoadedVersion) {
           const next = new Map(this.registerRows);
           res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
           this.registerRows = next;
@@ -2143,127 +2214,85 @@ export class LedgerStore extends LedgerState {
     return idx.totalCount <= ARCHIVE_AUTO_FLATTEN_MAX_ROWS || idx.months.length <= 1;
   }
 
-  private computeOpenMonthRequiredPages(totalCount: number, preserveWindow: boolean): number[] {
-    if (!preserveWindow || totalCount <= 0) {
-      return [0];
-    }
-    const maxIdx = totalCount - 1;
-    const clamp = (idx: number) => Math.max(0, Math.min(idx, maxIdx));
-    const pages = new Set<number>();
-    if (this.archiveMonthVisibleRange) {
-      const s = clamp(this.archiveMonthVisibleRange.start);
-      const e = clamp(this.archiveMonthVisibleRange.end);
-      const startPage = Math.floor(s / PAGE_SIZE);
-      const endPage = Math.max(startPage, Math.floor(e / PAGE_SIZE));
-      for (let p = startPage; p <= endPage; p++) {
-        pages.add(p);
-      }
-    } else {
-      pages.add(0);
-    }
-    pages.add(Math.floor(clamp(this.archiveMonthSelectedIndex) / PAGE_SIZE));
-    return [...pages].sort((a, b) => a - b);
-  }
-
-  /**
-   * Refreshes the monthly archive index and, when a month book is actively open in Bookshelf mode,
-   * preserves its visible + selected 200-row pages and converges BOTH index and month rows to one
-   * consistent `snapshotVersion` before publishing.
-   */
   async refreshArchiveState(preserveWindow = true): Promise<boolean> {
     const idxGen = ++this.archiveIndexGen;
     const monthGen = ++this.archiveMonthGen;
     this.archiveMonthInflight.clear();
-    const filterSnapshot = this.globalQueryFilter;
-    const sortSnapshot = this.sortDirection;
-    const MAX_CONVERGENCE_PASSES = 6;
-
-    for (let pass = 0; pass < MAX_CONVERGENCE_PASSES; pass++) {
-      const indexRes = await this.api.getRegisterArchiveIndex({
-        filter: filterSnapshot,
-        sortDirection: sortSnapshot,
+    const { filter, sortDirection, current } = this.registerQuery();
+    const ym = this.activePage === 'transactions' ? this.openArchiveMonth : null;
+    const cursor = preserveWindow ? this.archiveMonthSelectedIndex : 0;
+    const selectedId =
+      ym && preserveWindow ? registerId(this.archiveMonthRows.get(cursor)) : undefined;
+    const range = registerWindow(preserveWindow ? this.archiveMonthVisibleRange : null, cursor);
+    const valid = () =>
+      current() && idxGen === this.archiveIndexGen && monthGen === this.archiveMonthGen;
+    let index: RegisterArchiveIndexDto | undefined;
+    let page: RegisterPageResponse | undefined;
+    let selected: RegisterWindowResponse['selected'];
+    if (this.api.readRegisterWindow) {
+      const result = await this.api.readRegisterWindow({
+        filter,
+        sortDirection,
+        limit: 0,
+        selectedId,
+        includeArchiveIndex: true,
+        expandedMonths: ym ? [{ yearMonth: ym, ...range }] : [],
       });
-      if (idxGen !== this.archiveIndexGen) {
-        return false;
-      }
-
-      const willFlatten = this.willIndexAutoFlatten(indexRes);
-      const openYm =
-        this.activePage === 'transactions' && !willFlatten ? this.openArchiveMonth : null;
-      const openBucket = openYm
-        ? (indexRes.months.find((m) => m.yearMonth === openYm) ?? null)
-        : null;
-
-      if (!openYm || !openBucket) {
-        this.archiveIndex = indexRes;
-        this.archiveIndexLoadedVersion = indexRes.snapshotVersion;
-        this.archiveIndexStale = false;
-        this.syncArchiveYearSelection(indexRes);
-        if (this.openArchiveMonth !== null) {
-          this.closeArchiveMonth();
+      if (!valid()) return false;
+      index = result.archiveIndex;
+      if (!index || index.snapshotVersion !== result.snapshotVersion)
+        throw Error(t('Archive snapshot kept changing during refresh; please retry'));
+      page = result.months.find((month) => month.yearMonth === ym)?.page;
+      // The selected position is global. Month buckets follow display order.
+      if (result.selected && getRowDate(result.selected.row)?.slice(0, 7) === ym) {
+        let local = result.selected.index;
+        for (const bucket of index.months) {
+          if (bucket.yearMonth === ym) break;
+          local -= bucket.txCount + bucket.balanceCount;
         }
-        return true;
+        selected = { index: local, row: result.selected.row };
       }
-
-      const monthFilter = clampFilterToMonth(filterSnapshot, openYm);
-      const bucketCount = openBucket.txCount + openBucket.balanceCount;
-      const requiredPages = this.computeOpenMonthRequiredPages(bucketCount, preserveWindow);
-      const results = await Promise.all(
-        requiredPages.map((p) =>
-          this.readRegisterPage({
-            filter: monthFilter,
-            offset: p * PAGE_SIZE,
-            limit: PAGE_SIZE,
-            sortDirection: sortSnapshot,
-          }),
-        ),
-      );
-      if (idxGen !== this.archiveIndexGen || monthGen !== this.archiveMonthGen) {
-        return false;
+    } else {
+      index = await this.api.getRegisterArchiveIndex({ filter, sortDirection });
+      if (!valid()) return false;
+      if (ym && !this.willIndexAutoFlatten(index) && index.months.some((m) => m.yearMonth === ym)) {
+        page = await this.legacyRange(
+          {
+            filter: clampFilterToMonth(filter, ym),
+            sortDirection,
+            ...range,
+          },
+          valid,
+        );
+        if (!valid()) return false;
       }
-
-      const allMatchIndexVersion = results.every(
-        (res) => res.snapshotVersion === indexRes.snapshotVersion,
-      );
-      if (!allMatchIndexVersion) {
-        continue;
-      }
-
-      const nextRows = new Map<number, RegisterRowDto>();
-      let monthTotal = bucketCount;
-      for (const res of results) {
-        monthTotal = res.totalCount;
-        res.rows.forEach((row, idx) => nextRows.set(res.offset + idx, row));
-      }
-
-      this.archiveIndex = indexRes;
-      this.archiveIndexLoadedVersion = indexRes.snapshotVersion;
+    }
+    const keep =
+      ym && !this.willIndexAutoFlatten(index) && index.months.some((m) => m.yearMonth === ym);
+    if (keep && (!page || page.snapshotVersion !== index.snapshotVersion))
+      throw Error(t('Archive snapshot kept changing during refresh; please retry'));
+    batch(() => {
+      this.archiveIndex = index;
+      this.archiveIndexLoadedVersion = index.snapshotVersion;
       this.archiveIndexStale = false;
-      this.syncArchiveYearSelection(indexRes);
-      this.archiveMonthRows = nextRows;
-      this.archiveMonthTotalCount = monthTotal;
-      this.archiveMonthLoadedVersion = indexRes.snapshotVersion;
+      this.syncArchiveYearSelection(index);
+      if (!keep || !page) {
+        if (this.openArchiveMonth !== null) this.closeArchiveMonth();
+        return;
+      }
+      this.archiveMonthRows = this.windowRows(page, selected);
+      this.archiveMonthTotalCount = page.totalCount;
+      this.archiveMonthLoadedVersion = page.snapshotVersion;
       this.archiveMonthLoading = false;
       this.archiveMonthError = null;
-      if (monthTotal === 0) {
-        this.archiveMonthSelectedIndex = 0;
-        this.archiveMonthVisibleRange = null;
-      } else {
-        if (this.archiveMonthSelectedIndex >= monthTotal) {
-          this.archiveMonthSelectedIndex = monthTotal - 1;
-        }
-        if (this.archiveMonthVisibleRange) {
-          const maxIndex = monthTotal - 1;
-          this.archiveMonthVisibleRange = {
-            start: Math.min(this.archiveMonthVisibleRange.start, maxIndex),
-            end: Math.min(this.archiveMonthVisibleRange.end, maxIndex),
-          };
-        }
-      }
-      return true;
-    }
-
-    throw new Error(t('Archive snapshot kept changing during refresh; please retry'));
+      const next =
+        this.archiveMonthSelectedIndex === cursor
+          ? (selected?.index ?? cursor)
+          : this.archiveMonthSelectedIndex;
+      this.archiveMonthSelectedIndex = Math.max(0, Math.min(next, page.totalCount - 1));
+      this.archiveMonthVisibleRange = clampRange(this.archiveMonthVisibleRange, page.totalCount);
+    });
+    return true;
   }
 
   private syncArchiveYearSelection(res: RegisterArchiveIndexDto): void {
@@ -2307,7 +2336,9 @@ export class LedgerStore extends LedgerState {
   }
 
   private async loadArchiveMonth(ym: string, opening: boolean): Promise<void> {
+    const { filter, sortDirection: sortSnapshot, current } = this.registerQuery();
     const gen = ++this.archiveMonthGen;
+    let errorGeneration = gen;
     const errGen = this.refreshErrGen;
     this.archiveMonthInflight.clear();
     // Publish the month and rows together on fast reads. Slow reads can show
@@ -2327,14 +2358,13 @@ export class LedgerStore extends LedgerState {
     };
     const loading = () =>
       batch(() => {
-        if (gen !== this.archiveMonthGen) return;
+        if (gen !== this.archiveMonthGen || !current()) return;
         showMonth();
         this.archiveMonthLoading = true;
         this.archiveMonthError = null;
       });
     const frame = requestAnimationFrame(loading);
-    const monthFilter = clampFilterToMonth(this.globalQueryFilter, ym);
-    const sortSnapshot = this.sortDirection;
+    const monthFilter = clampFilterToMonth(filter, ym);
 
     try {
       const res = await this.readRegisterPage({
@@ -2343,14 +2373,16 @@ export class LedgerStore extends LedgerState {
         limit: PAGE_SIZE,
         sortDirection: sortSnapshot,
       });
-      if (gen !== this.archiveMonthGen) return;
+      if (gen !== this.archiveMonthGen || !current()) return;
       if (
         this.archiveIndexLoadedVersion > 0 &&
         res.snapshotVersion !== this.archiveIndexLoadedVersion
       ) {
         // Snapshot moved since archive index loaded; converge index + month atomically.
         loading();
-        await this.refreshArchiveState(false);
+        const refresh = this.refreshArchiveState(false);
+        errorGeneration = this.archiveMonthGen;
+        await refresh;
         return;
       }
       const next = new Map<number, RegisterRowDto>();
@@ -2369,7 +2401,7 @@ export class LedgerStore extends LedgerState {
         }
       });
     } catch (err) {
-      if (gen === this.archiveMonthGen)
+      if (errorGeneration === this.archiveMonthGen && current())
         batch(() => {
           showMonth();
           this.archiveMonthLoading = false;
@@ -2389,8 +2421,8 @@ export class LedgerStore extends LedgerState {
     const ym = this.openArchiveMonth;
     if (!ym || this.archiveMonthTotalCount === 0 || endIndex < startIndex) return true;
     const gen = this.archiveMonthGen;
-    const monthFilter = clampFilterToMonth(this.globalQueryFilter, ym);
-    const sortSnapshot = this.sortDirection;
+    const { filter, sortDirection: sortSnapshot, current } = this.registerQuery();
+    const monthFilter = clampFilterToMonth(filter, ym);
 
     const startPage = Math.max(0, Math.floor(startIndex / PAGE_SIZE));
     const endPage = Math.min(
@@ -2400,7 +2432,7 @@ export class LedgerStore extends LedgerState {
 
     for (let page = startPage; page <= endPage; page++) {
       const offset = page * PAGE_SIZE;
-      if (this.archiveMonthRows.has(offset)) continue;
+      if (chunkLoaded(this.archiveMonthRows, offset, this.archiveMonthTotalCount)) continue;
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.archiveMonthInflight.get(inflightKey);
       if (!reqPromise) {
@@ -2421,11 +2453,9 @@ export class LedgerStore extends LedgerState {
       }
       try {
         const res = await reqPromise;
-        if (
-          gen === this.archiveMonthGen &&
-          this.openArchiveMonth === ym &&
-          res.snapshotVersion === this.archiveMonthLoadedVersion
-        ) {
+        if (gen !== this.archiveMonthGen || this.openArchiveMonth !== ym || !current())
+          return false;
+        if (res.snapshotVersion === this.archiveMonthLoadedVersion) {
           const next = new Map(this.archiveMonthRows);
           res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
           this.archiveMonthRows = next;
@@ -2447,18 +2477,20 @@ export class LedgerStore extends LedgerState {
     this.archiveMonthVisibleRange = { start: safeStart, end: safeEnd };
     const gen = this.archiveMonthGen;
     const errGen = this.refreshErrGen;
-    const monthFilter = clampFilterToMonth(this.globalQueryFilter, ym);
-    const sortSnapshot = this.sortDirection;
+    let errorGeneration = gen;
+    const { filter, sortDirection: sortSnapshot, current } = this.registerQuery();
+    const monthFilter = clampFilterToMonth(filter, ym);
 
     const startPage = Math.max(0, Math.floor(safeStart / PAGE_SIZE));
     const endPage = Math.min(
+      startPage + WINDOW_PAGES - 1,
       Math.floor(Math.max(0, this.archiveMonthTotalCount - 1) / PAGE_SIZE),
       Math.floor(safeEnd / PAGE_SIZE),
     );
 
     for (let page = startPage; page <= endPage; page++) {
       const offset = page * PAGE_SIZE;
-      if (this.archiveMonthRows.has(offset)) continue;
+      if (chunkLoaded(this.archiveMonthRows, offset, this.archiveMonthTotalCount)) continue;
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.archiveMonthInflight.get(inflightKey);
       if (!reqPromise) {
@@ -2479,18 +2511,21 @@ export class LedgerStore extends LedgerState {
       }
       try {
         const res = await reqPromise;
-        if (
-          gen === this.archiveMonthGen &&
-          this.openArchiveMonth === ym &&
-          res.snapshotVersion === this.archiveMonthLoadedVersion
-        ) {
+        if (gen !== this.archiveMonthGen || this.openArchiveMonth !== ym || !current()) return;
+        if (res.snapshotVersion !== this.archiveMonthLoadedVersion) {
+          const refresh = this.refreshArchiveState();
+          errorGeneration = this.archiveMonthGen;
+          await refresh;
+          return;
+        }
+        batch(() => {
           const next = new Map(this.archiveMonthRows);
           res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
           this.archiveMonthRows = next;
           this.archiveMonthTotalCount = res.totalCount;
-        }
+        });
       } catch (err) {
-        if (gen === this.archiveMonthGen) {
+        if (current() && errorGeneration === this.archiveMonthGen) {
           this.setRefreshErrorGuarded(
             errGen,
             t('Failed to load month page: {0}', this.errMsg(err)),
@@ -2504,7 +2539,10 @@ export class LedgerStore extends LedgerState {
     const maxPage = Math.max(0, this.registerTotalPages - 1);
     const targetPage = Math.max(0, Math.min(Math.floor(page), maxPage));
     const pageStart = targetPage * REGISTER_VIEW_PAGE_SIZE;
-    if (targetPage === this.registerPage && this.registerRows.has(pageStart)) {
+    if (
+      targetPage === this.registerPage &&
+      chunkLoaded(this.registerRows, pageStart, this.registerTotalCount)
+    ) {
       return;
     }
     this.registerPage = targetPage;
@@ -2528,8 +2566,7 @@ export class LedgerStore extends LedgerState {
       this.registerPage = 0;
     }
 
-    const filterSnapshot = this.globalQueryFilter;
-    const sortSnapshot = this.sortDirection;
+    const { filter: filterSnapshot, sortDirection: sortSnapshot, current } = this.registerQuery();
     let targetPage = Math.max(0, this.registerPage);
     let offset = targetPage * REGISTER_VIEW_PAGE_SIZE;
 
@@ -2540,7 +2577,7 @@ export class LedgerStore extends LedgerState {
       sortDirection: sortSnapshot,
     });
 
-    if (gen !== this.registerGen) {
+    if (gen !== this.registerGen || !current()) {
       return false; // Superseded by a newer filter/sort/reload request (P1.5)
     }
 
@@ -2554,203 +2591,72 @@ export class LedgerStore extends LedgerState {
         limit: PAGE_SIZE,
         sortDirection: sortSnapshot,
       });
-      if (gen !== this.registerGen) {
+      if (gen !== this.registerGen || !current()) {
         return false;
       }
     }
 
     const next = new Map<number, RegisterRowDto>();
     res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
-    this.registerRows = next;
-    this.registerTotalCount = res.totalCount;
-    this.registerPage = targetPage;
-    this.registerFinalBalance = res.finalBalance;
-    this.registerAccountStats = res.accountStats;
-    this.registerLoadedVersion = res.snapshotVersion;
-    this.flatRegisterStale = false;
-    const pageStart = targetPage * REGISTER_VIEW_PAGE_SIZE;
-    const pageEnd = Math.min(res.totalCount, pageStart + REGISTER_VIEW_PAGE_SIZE);
-    if (res.totalCount === 0) {
-      this.selectedRowIndex = 0;
-    } else if (this.selectedRowIndex < pageStart || this.selectedRowIndex >= pageEnd) {
-      this.selectedRowIndex = pageStart;
-    }
-    this.pendingScrollReset = false;
-    this.selectionNavSeq++;
+    batch(() => {
+      this.registerRows = next;
+      this.registerTotalCount = res.totalCount;
+      this.registerPage = targetPage;
+      this.registerFinalBalance = res.finalBalance;
+      this.registerAccountStats = res.accountStats;
+      this.registerLoadedVersion = res.snapshotVersion;
+      this.flatRegisterStale = false;
+      const pageStart = targetPage * REGISTER_VIEW_PAGE_SIZE;
+      const pageEnd = Math.min(res.totalCount, pageStart + REGISTER_VIEW_PAGE_SIZE);
+      if (res.totalCount === 0) {
+        this.selectedRowIndex = 0;
+      } else if (this.selectedRowIndex < pageStart || this.selectedRowIndex >= pageEnd) {
+        this.selectedRowIndex = pageStart;
+      }
+      this.pendingScrollReset = false;
+      this.selectionNavSeq++;
+    });
     return true;
   }
 
   async reloadRegisterPreservingWindow(): Promise<boolean> {
     const gen = ++this.registerGen;
     this.inflightPages.clear();
-
-    const filterSnapshot = this.globalQueryFilter;
-    const sortSnapshot = this.sortDirection;
-
-    const fetchPage = (page: number) =>
-      this.readRegisterPage({
-        filter: filterSnapshot,
-        offset: page * PAGE_SIZE,
-        limit: PAGE_SIZE,
-        sortDirection: sortSnapshot,
-      });
-
-    const computeRequiredPages = (knownTotalCount: number | null): number[] => {
+    const { filter, sortDirection, current } = this.registerQuery();
+    const cursor = this.pendingScrollReset ? 0 : this.selectedRowIndex;
+    const selectedId = this.pendingScrollReset
+      ? undefined
+      : registerId(this.registerRows.get(cursor));
+    const range = registerWindow(this.pendingScrollReset ? null : this.visibleRange, cursor);
+    const request = { filter, sortDirection, ...range };
+    const valid = () => gen === this.registerGen && current();
+    const result: RegisterWindowResponse = this.api.readRegisterWindow
+      ? await this.api.readRegisterWindow({
+          ...request,
+          selectedId,
+          includeAccountStats: !!filter.accountPrefix,
+        })
+      : { ...(await this.legacyRange(request, valid)), months: [] };
+    if (!valid()) return false;
+    const { totalCount, selected } = result;
+    const next =
+      this.selectedRowIndex === cursor ? (selected?.index ?? cursor) : this.selectedRowIndex;
+    batch(() => {
+      this.registerRows = this.windowRows(result, selected);
+      this.registerTotalCount = totalCount;
+      this.selectedRowIndex = Math.max(0, Math.min(next, totalCount - 1));
+      this.registerPage = Math.floor(this.selectedRowIndex / REGISTER_VIEW_PAGE_SIZE);
+      this.registerFinalBalance = result.finalBalance;
+      this.registerAccountStats = result.accountStats;
+      this.registerLoadedVersion = result.snapshotVersion;
+      this.flatRegisterStale = false;
+      this.visibleRange = clampRange(this.visibleRange, totalCount);
       if (this.pendingScrollReset) {
-        return [0];
+        this.pendingScrollReset = false;
+        this.visibleRange = null;
+        this.selectionNavSeq++;
       }
-      if (knownTotalCount === 0) {
-        return [];
-      }
-      const maxIdx = knownTotalCount !== null ? knownTotalCount - 1 : null;
-      const clamp = (idx: number) =>
-        maxIdx !== null ? Math.max(0, Math.min(idx, maxIdx)) : Math.max(0, idx);
-
-      const pages = new Set<number>();
-      if (this.visibleRange) {
-        const startIdx = clamp(this.visibleRange.start);
-        const endIdx = clamp(this.visibleRange.end);
-        const startPage = Math.floor(startIdx / PAGE_SIZE);
-        const endPage = Math.max(startPage, Math.floor(endIdx / PAGE_SIZE));
-        for (let p = startPage; p <= endPage; p++) {
-          pages.add(p);
-        }
-      } else {
-        pages.add(0);
-      }
-      pages.add(Math.floor(clamp(this.selectedRowIndex) / PAGE_SIZE));
-      return [...pages].sort((a, b) => a - b);
-    };
-
-    const fetchedPages = new Map<number, RegisterPageResponse>();
-    let targetVersion = 0;
-    let totalCount: number | null = null;
-    let finalBalance: CurrencyAmount[] | undefined;
-    let accountStats: RegisterAccountStatsDto | undefined;
-    let lastPassHadVersionChurn = false;
-    const MAX_CONVERGENCE_PASSES = 6;
-
-    for (let pass = 0; pass < MAX_CONVERGENCE_PASSES; pass++) {
-      const requiredPages = computeRequiredPages(totalCount);
-      const pagesToFetch =
-        pass === 0 && requiredPages.length === 0
-          ? [0]
-          : requiredPages.filter((page) => {
-              const existing = fetchedPages.get(page);
-              return !existing || existing.snapshotVersion !== targetVersion;
-            });
-
-      if (pagesToFetch.length === 0 && totalCount !== null) {
-        lastPassHadVersionChurn = false;
-        break;
-      }
-
-      const prevTargetVersion = targetVersion;
-      const batch = pagesToFetch.length > 0 ? pagesToFetch : [0];
-      const results = await Promise.all(batch.map((p) => fetchPage(p)));
-      if (gen !== this.registerGen) {
-        return false; // Superseded by a newer filter/sort/reload request (P1.5)
-      }
-
-      const batchVersions = new Set<number>();
-      batch.forEach((page, i) => {
-        const res = results[i]!;
-        batchVersions.add(res.snapshotVersion);
-        fetchedPages.set(page, res);
-        if (totalCount === null || res.snapshotVersion >= targetVersion) {
-          targetVersion = res.snapshotVersion;
-          totalCount = res.totalCount;
-          finalBalance = res.finalBalance;
-          accountStats = res.accountStats;
-        }
-      });
-      lastPassHadVersionChurn =
-        batchVersions.size > 1 || (pass > 0 && targetVersion > prevTargetVersion);
-    }
-
-    const finalTotalCount = totalCount ?? 0;
-    const finalRequired = computeRequiredPages(finalTotalCount);
-    const hasRequiredVersionSkew = finalRequired.some((page) => {
-      const res = fetchedPages.get(page);
-      return res !== undefined && res.snapshotVersion !== targetVersion;
     });
-    const allRequiredConsistent = finalRequired.every((page) => {
-      const res = fetchedPages.get(page);
-      return Boolean(res && res.snapshotVersion === targetVersion);
-    });
-
-    if (!allRequiredConsistent && (hasRequiredVersionSkew || lastPassHadVersionChurn)) {
-      // Backend kept changing snapshotVersion across every convergence pass; fail so Retry surfaces
-      throw new Error(t('Register snapshot kept changing during refresh; please retry'));
-    }
-
-    const next = new Map<number, RegisterRowDto>();
-    for (const res of fetchedPages.values()) {
-      if (res.snapshotVersion === targetVersion) {
-        res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
-      }
-    }
-
-    this.registerRows = next;
-    this.registerTotalCount = finalTotalCount;
-    const maxValidPage = Math.max(0, Math.ceil(finalTotalCount / REGISTER_VIEW_PAGE_SIZE) - 1);
-    if (this.registerPage > maxValidPage) {
-      this.registerPage = maxValidPage;
-    }
-    this.registerFinalBalance = finalBalance;
-    this.registerAccountStats = accountStats;
-    this.registerLoadedVersion = targetVersion;
-    this.flatRegisterStale = false;
-    if (this.selectedRowIndex >= finalTotalCount) {
-      this.selectedRowIndex = Math.max(0, finalTotalCount - 1);
-    }
-    if (this.pendingScrollReset) {
-      this.pendingScrollReset = false;
-      this.visibleRange = null;
-      this.selectionNavSeq++;
-    } else if (finalTotalCount === 0) {
-      this.visibleRange = null;
-    } else if (this.visibleRange) {
-      const maxIndex = finalTotalCount - 1;
-      this.visibleRange = {
-        start: Math.min(this.visibleRange.start, maxIndex),
-        end: Math.min(this.visibleRange.end, maxIndex),
-      };
-    }
-
-    // If rapid viewport movement outran MAX_CONVERGENCE_PASSES on a stable snapshotVersion,
-    // actively fetch the latest visible range at targetVersion (propagating errors) so scrolled rows are never stranded.
-    if (!allRequiredConsistent && this.visibleRange && finalTotalCount > 0) {
-      const MAX_FALLBACK_PASSES = 6;
-      for (let fb = 0; fb < MAX_FALLBACK_PASSES; fb++) {
-        if (!this.visibleRange) break;
-        await this.ensureRangeLoaded(this.visibleRange.start, this.visibleRange.end, true);
-        if (gen !== this.registerGen) {
-          return false;
-        }
-        if (!this.visibleRange) break;
-        const maxIdx = Math.max(0, this.registerTotalCount - 1);
-        const sPage = Math.max(
-          0,
-          Math.floor(Math.min(this.visibleRange.start, maxIdx) / PAGE_SIZE),
-        );
-        const ePage = Math.max(
-          sPage,
-          Math.floor(Math.min(this.visibleRange.end, maxIdx) / PAGE_SIZE),
-        );
-        let allVisibleLoaded = true;
-        for (let p = sPage; p <= ePage; p++) {
-          if (!this.registerRows.has(p * PAGE_SIZE)) {
-            allVisibleLoaded = false;
-            break;
-          }
-        }
-        if (allVisibleLoaded) break;
-        if (fb === MAX_FALLBACK_PASSES - 1) {
-          throw new Error(t('Register viewport kept moving during refresh; please retry'));
-        }
-      }
-    }
     return true;
   }
 
@@ -2771,18 +2677,20 @@ export class LedgerStore extends LedgerState {
     if (this.registerTotalCount === 0) return;
     const gen = this.registerGen;
     const errGen = this.refreshErrGen;
-    const filterSnapshot = this.globalQueryFilter;
-    const sortSnapshot = this.sortDirection;
+    let errorGeneration = gen;
+    const { filter: filterSnapshot, sortDirection: sortSnapshot, current } = this.registerQuery();
 
     const startPage = Math.max(0, Math.floor(startIndex / PAGE_SIZE));
     const endPage = Math.min(
+      // Virtualizer callbacks are bounded. Explicit range reads can span multiple windows.
+      throwOnError ? Infinity : startPage + WINDOW_PAGES - 1,
       Math.floor(Math.max(0, this.registerTotalCount - 1) / PAGE_SIZE),
       Math.floor(endIndex / PAGE_SIZE),
     );
 
     for (let page = startPage; page <= endPage; page++) {
       const offset = page * PAGE_SIZE;
-      if (this.registerRows.has(offset)) continue;
+      if (chunkLoaded(this.registerRows, offset, this.registerTotalCount)) continue;
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.inflightPages.get(inflightKey);
       if (!reqPromise) {
@@ -2805,18 +2713,21 @@ export class LedgerStore extends LedgerState {
       }
       try {
         const res = await reqPromise;
-        if (gen === this.registerGen) {
-          if (res.snapshotVersion === this.registerLoadedVersion) {
-            const next = new Map(this.registerRows);
-            res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
-            this.registerRows = next;
-            this.registerTotalCount = res.totalCount;
-          } else if (throwOnError) {
-            throw new Error(t('Register snapshot changed during fallback page load; please retry'));
-          }
+        if (gen !== this.registerGen || !current()) return;
+        if (res.snapshotVersion !== this.registerLoadedVersion) {
+          const refresh = this.reloadRegisterPreservingWindow();
+          errorGeneration = this.registerGen;
+          await refresh;
+          return;
         }
+        const next = new Map(this.registerRows);
+        res.rows.forEach((row, idx) => next.set(res.offset + idx, row));
+        batch(() => {
+          this.registerRows = next;
+          this.registerTotalCount = res.totalCount;
+        });
       } catch (err) {
-        if (gen === this.registerGen) {
+        if (current() && errorGeneration === this.registerGen) {
           if (throwOnError) {
             throw err;
           }
