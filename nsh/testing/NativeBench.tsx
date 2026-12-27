@@ -58,7 +58,7 @@ async function edit() {
   const row = ledger.getRowAt(0)?.transaction;
   if (!row) throw Error('Missing write target');
   const memo = row.memo === 'Edit A' ? 'Edit B' : 'Edit A';
-  const saved = await ledger.saveTransaction({
+  const input = {
     id: row.id,
     date: row.date,
     kind: row.kind,
@@ -74,7 +74,8 @@ async function edit() {
       tags,
       memo,
     })),
-  });
+  };
+  const saved = await ledger.saveTransaction(input, ledger.transactionSource(row));
   if (!saved) throw Error(JSON.stringify(ledger.toasts));
   // saveTransaction returns before the store refresh. Wait for the published row.
   const start = performance.now();

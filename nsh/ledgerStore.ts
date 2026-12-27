@@ -39,6 +39,7 @@ import {
   type RegisterFilter,
   type RegisterFilterOptions,
   type RegisterMonthBucketDto,
+  type RegisterPageRequest,
   type RegisterPageResponse,
   type RegisterRowDto,
   type SyncFxRatesResultDto,
@@ -57,6 +58,12 @@ import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from './lib/ledger/accou
 import { isValidPersistedIsoDate } from './lib/ledger/budget';
 import { buildRefundDraft, buildTransactionInput } from './lib/ledger/links';
 
+interface TransactionSource {
+  readonly workspaceEpoch: number;
+  readonly entityId: EntityId;
+  readonly sourceVersion: number;
+}
+
 export type ActiveModal =
   | { kind: 'none' }
   | {
@@ -66,13 +73,26 @@ export type ActiveModal =
       initial: TransactionDto | null;
       initialDate?: IsoDate | null;
       initialAccount?: string | null;
+      source?: TransactionSource;
       sourceTxUpdate?: UpsertTransactionInput | null;
       refundLink?: string | null;
     }
   | { kind: 'balance'; seq: number; defaultAccount: string | null }
   | { kind: 'posting-actions'; seq: number; transaction: TransactionDto }
-  | { kind: 'installment'; seq: number; transaction: TransactionDto; postingIndex: number }
-  | { kind: 'repeat'; seq: number; transaction: TransactionDto; postingIndex: number };
+  | {
+      kind: 'installment';
+      seq: number;
+      transaction: TransactionDto;
+      source: TransactionSource;
+      postingIndex: number;
+    }
+  | {
+      kind: 'repeat';
+      seq: number;
+      transaction: TransactionDto;
+      source: TransactionSource;
+      postingIndex: number;
+    };
 
 export type AppPage = 'dashboard' | 'transactions' | 'accounts' | 'analytics' | 'budgets';
 export type AnalyticsTab = 'cashflow' | 'breakdown' | 'networth' | 'activity';
@@ -817,6 +837,28 @@ export class LedgerStore extends LedgerState {
     return false;
   }
 
+  // A retained slip or posting menu can outlive the page that supplied it.
+  // Key by object, never by ID: different snapshots can contain the same ID.
+  private readonly transactionSources = new WeakMap<TransactionDto, TransactionSource>();
+
+  transactionSource(tx: TransactionDto) {
+    return this.transactionSources.get(tx);
+  }
+
+  private async readRegisterPage(request: RegisterPageRequest): Promise<RegisterPageResponse> {
+    const workspaceEpoch = this.workspaceEpoch;
+    const page = await this.api.queryRegister(request);
+    for (const { transaction } of page.rows) {
+      if (transaction && Number.isSafeInteger(page.snapshotVersion))
+        this.transactionSources.set(transaction, {
+          workspaceEpoch,
+          entityId: transaction.id,
+          sourceVersion: page.snapshotVersion,
+        });
+    }
+    return page;
+  }
+
   private async loadPageChunksQuietly(startIndex: number, endIndex: number): Promise<boolean> {
     if (this.registerTotalCount === 0 || endIndex < startIndex) return true;
     const gen = this.registerGen;
@@ -835,7 +877,7 @@ export class LedgerStore extends LedgerState {
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.inflightPages.get(inflightKey);
       if (!reqPromise) {
-        reqPromise = this.api.queryRegister({
+        reqPromise = this.readRegisterPage({
           filter: filterSnapshot,
           offset,
           limit: PAGE_SIZE,
@@ -1011,7 +1053,7 @@ export class LedgerStore extends LedgerState {
 
   private async fetchDraftDatePreview(date: IsoDate, gen: number): Promise<void> {
     try {
-      const res = await this.api.queryRegister({
+      const res = await this.readRegisterPage({
         filter: {
           ...EMPTY_REGISTER_FILTER,
           dateFrom: date,
@@ -2133,7 +2175,7 @@ export class LedgerStore extends LedgerState {
       const requiredPages = this.computeOpenMonthRequiredPages(bucketCount, preserveWindow);
       const results = await Promise.all(
         requiredPages.map((p) =>
-          this.api.queryRegister({
+          this.readRegisterPage({
             filter: monthFilter,
             offset: p * PAGE_SIZE,
             limit: PAGE_SIZE,
@@ -2260,7 +2302,7 @@ export class LedgerStore extends LedgerState {
     const sortSnapshot = this.sortDirection;
 
     try {
-      const res = await this.api.queryRegister({
+      const res = await this.readRegisterPage({
         filter: monthFilter,
         offset: 0,
         limit: PAGE_SIZE,
@@ -2327,7 +2369,7 @@ export class LedgerStore extends LedgerState {
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.archiveMonthInflight.get(inflightKey);
       if (!reqPromise) {
-        reqPromise = this.api.queryRegister({
+        reqPromise = this.readRegisterPage({
           filter: monthFilter,
           offset,
           limit: PAGE_SIZE,
@@ -2385,7 +2427,7 @@ export class LedgerStore extends LedgerState {
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.archiveMonthInflight.get(inflightKey);
       if (!reqPromise) {
-        reqPromise = this.api.queryRegister({
+        reqPromise = this.readRegisterPage({
           filter: monthFilter,
           offset,
           limit: PAGE_SIZE,
@@ -2456,7 +2498,7 @@ export class LedgerStore extends LedgerState {
     let targetPage = Math.max(0, this.registerPage);
     let offset = targetPage * REGISTER_VIEW_PAGE_SIZE;
 
-    let res = await this.api.queryRegister({
+    let res = await this.readRegisterPage({
       filter: filterSnapshot,
       offset,
       limit: PAGE_SIZE,
@@ -2471,7 +2513,7 @@ export class LedgerStore extends LedgerState {
     if (targetPage > maxValidPage) {
       targetPage = maxValidPage;
       offset = targetPage * REGISTER_VIEW_PAGE_SIZE;
-      res = await this.api.queryRegister({
+      res = await this.readRegisterPage({
         filter: filterSnapshot,
         offset,
         limit: PAGE_SIZE,
@@ -2510,7 +2552,7 @@ export class LedgerStore extends LedgerState {
     const sortSnapshot = this.sortDirection;
 
     const fetchPage = (page: number) =>
-      this.api.queryRegister({
+      this.readRegisterPage({
         filter: filterSnapshot,
         offset: page * PAGE_SIZE,
         limit: PAGE_SIZE,
@@ -2705,7 +2747,7 @@ export class LedgerStore extends LedgerState {
       const inflightKey = `${gen}:${page}`;
       let reqPromise = this.inflightPages.get(inflightKey);
       if (!reqPromise) {
-        reqPromise = this.api.queryRegister({
+        reqPromise = this.readRegisterPage({
           filter: filterSnapshot,
           offset,
           limit: PAGE_SIZE,
@@ -2982,24 +3024,70 @@ export class LedgerStore extends LedgerState {
       );
       return;
     }
-    // A write may have finished while the register is still displaying the old snapshot.
-    const version = this.isBookshelfActive
-      ? this.archiveMonthLoadedVersion
-      : this.registerLoadedVersion;
-    if (version !== this.summary?.snapshotVersion) return;
-    await this.saveTransaction({ ...buildTransactionInput(row.transaction), status: 'cleared' });
+    const source = this.transactionSource(row.transaction);
+    if (!source || source.sourceVersion !== this.summary?.snapshotVersion) return;
+    await this.saveTransaction(
+      { ...buildTransactionInput(row.transaction), status: 'cleared' },
+      source,
+    );
   }
 
-  openEditTransaction(tx: TransactionDto): void {
-    this.openGuardedModal(
-      (seq) => ({
-        kind: 'transaction',
-        seq,
-        mode: 'edit',
-        initial: tx,
-      }),
-      t('Editing is locked while viewing LKG snapshot.'),
-    );
+  // All edit entry points (including shortcuts and posting actions) meet here.
+  // A detached transaction has no trustworthy version. Use the entire fresh
+  // object, not just the version accompanying the re-read.
+  private async openFromTransaction(
+    tx: TransactionDto,
+    build: (row: TransactionDto, source: TransactionSource, seq: number) => ActiveModal,
+  ) {
+    if (this.busy || this.switchingWorkspace) return;
+    const epoch = this.workspaceEpoch;
+    const modal = this.activeModal;
+    const nextSeq = this.nextModalSeq;
+    try {
+      let source = this.transactionSource(tx);
+      if (!source) {
+        const page = await this.readRegisterPage({
+          filter: { ...EMPTY_REGISTER_FILTER, txIds: [tx.id] },
+          offset: 0,
+          limit: 1,
+          sortDirection: 'asc',
+        });
+        if (
+          epoch !== this.workspaceEpoch ||
+          modal !== this.activeModal ||
+          nextSeq !== this.nextModalSeq ||
+          this.switchingWorkspace ||
+          this.busy
+        )
+          return;
+        const fresh = page.rows[0]?.transaction;
+        if (!fresh || fresh.id !== tx.id) throw Error(t('SOURCE_CHANGED Transaction changed'));
+        tx = fresh;
+        source = this.transactionSource(tx);
+      }
+      if (
+        !source ||
+        source.workspaceEpoch !== epoch ||
+        source.entityId !== tx.id ||
+        source.sourceVersion !== this.summary?.snapshotVersion
+      ) {
+        throw Error(t('SOURCE_CHANGED Transaction changed'));
+      }
+      const origin = source;
+      this.openGuardedModal((seq) => build(tx, origin, seq));
+    } catch (err) {
+      if (epoch === this.workspaceEpoch) this.pushToast('error', this.transactionError(err));
+    }
+  }
+
+  openEditTransaction(tx: TransactionDto) {
+    return this.openFromTransaction(tx, (initial, source, seq) => ({
+      kind: 'transaction',
+      seq,
+      mode: 'edit',
+      initial,
+      source,
+    }));
   }
 
   openDuplicateTransaction(tx: TransactionDto): void {
@@ -3019,54 +3107,48 @@ export class LedgerStore extends LedgerState {
     }));
   }
 
-  openPostingActions(tx: TransactionDto): void {
-    this.openGuardedModal((seq) => ({
+  openPostingActions(tx: TransactionDto) {
+    return this.openFromTransaction(tx, (transaction, _source, seq) => ({
       kind: 'posting-actions',
       seq,
-      transaction: tx,
+      transaction,
     }));
   }
 
-  openRefundTransaction(tx: TransactionDto, businessPostingIndex: number): void {
-    if (this.isMutationsLocked) {
-      this.pushToast(
-        'warning',
-        this.resolveLockToastMessage(t('Writes are locked while viewing LKG snapshot.')),
-      );
-      return;
-    }
-    try {
+  openRefundTransaction(tx: TransactionDto, businessPostingIndex: number) {
+    return this.openFromTransaction(tx, (row, source, seq) => {
       const today = todayIso();
-      const { draft, sourceTxUpdate, link } = buildRefundDraft(tx, businessPostingIndex, today);
-      this.openGuardedModal((seq) => ({
+      const { draft, sourceTxUpdate, link } = buildRefundDraft(row, businessPostingIndex, today);
+      return {
         kind: 'transaction',
         seq,
         mode: 'refund',
         initial: draft,
         initialDate: today,
+        source,
         sourceTxUpdate,
         refundLink: link,
-      }));
-    } catch (err) {
-      this.pushToast('error', this.errMsg(err));
-    }
+      };
+    });
   }
 
-  openInstallmentPlan(tx: TransactionDto, businessPostingIndex: number): void {
-    this.openGuardedModal((seq) => ({
+  openInstallmentPlan(tx: TransactionDto, postingIndex: number) {
+    return this.openFromTransaction(tx, (transaction, source, seq) => ({
       kind: 'installment',
       seq,
-      transaction: tx,
-      postingIndex: businessPostingIndex,
+      transaction,
+      source,
+      postingIndex,
     }));
   }
 
-  openRepeatTransaction(tx: TransactionDto, businessPostingIndex: number): void {
-    this.openGuardedModal((seq) => ({
+  openRepeatTransaction(tx: TransactionDto, postingIndex: number) {
+    return this.openFromTransaction(tx, (transaction, source, seq) => ({
       kind: 'repeat',
       seq,
-      transaction: tx,
-      postingIndex: businessPostingIndex,
+      transaction,
+      source,
+      postingIndex,
     }));
   }
 
@@ -3165,24 +3247,39 @@ export class LedgerStore extends LedgerState {
     toastTone: ToastNotice['tone'],
     getToastMessage: (res: T) => string,
     refreshFailurePrefix: string,
+    describeError: (error: unknown) => string = (error) => this.errMsg(error),
   ): Promise<boolean> {
+    if (this.busy) return false;
     this.busy = true;
     const hGen = this.healthGen;
+    let res: T;
     try {
-      const res = await execute();
-      this.applyMutationSummary(res.summary, hGen);
-      this.pushToast(toastTone, getToastMessage(res));
-      this.busy = false;
-      this.requestRefreshForVersion(res.snapshotVersion, refreshFailurePrefix);
-      return true;
+      res = await execute();
     } catch (err) {
-      const message = this.errMsg(err);
+      const message = describeError(err);
       if (message !== 'Change cancelled') this.pushToast('error', message);
       if (/STALE_SNAPSHOT|SOURCE_CHANGED/.test(message)) void this.refreshBudgetOverview();
       this.busy = false;
       return false;
     }
+
+    // Acknowledged writes must leave the submit path even if updating the
+    // view fails. Async reads report their errors through refreshAllSafe.
+    try {
+      this.applyMutationSummary(res.summary, hGen);
+      this.pushToast(toastTone, getToastMessage(res));
+      this.requestRefreshForVersion(res.snapshotVersion, refreshFailurePrefix);
+    } catch (err) {
+      this.setRefreshErrorGuarded(
+        ++this.refreshErrGen,
+        `${refreshFailurePrefix}: ${this.errMsg(err)}`,
+      );
+    } finally {
+      this.busy = false;
+    }
+    return true;
   }
+
   private acceptImpact: ((answer: boolean) => void) | null = null;
   finishBudgetImpact(answer: boolean) {
     const accept = this.acceptImpact;
@@ -3208,6 +3305,8 @@ export class LedgerStore extends LedgerState {
         transactionId: id,
         limit: 1,
       });
+      if (page.snapshotVersion !== expectedVersion)
+        throw Error(t('SOURCE_CHANGED Transaction changed'));
       if (!page.items[0]?.history.length) return;
     }
     const result = await this.api.previewBudgetImpact({
@@ -3216,6 +3315,8 @@ export class LedgerStore extends LedgerState {
       expectedVersion,
       asOfDate: todayIso(),
     });
+    if (kind === 'transaction' && result.snapshotVersion !== expectedVersion)
+      throw Error(t('SOURCE_CHANGED Transaction changed'));
     if (!result.affected.length) return;
     if (this.budgetImpact) throw Error(t('Another change is being reviewed'));
     this.budgetImpact = result;
@@ -3223,10 +3324,30 @@ export class LedgerStore extends LedgerState {
     if (!accepted) throw Error('Change cancelled');
   }
 
-  saveTransaction(input: UpsertTransactionInput): Promise<boolean> {
+  private transactionError(error: unknown) {
+    const message = this.errMsg(error);
+    return /STALE_SNAPSHOT|SOURCE_CHANGED/.test(message)
+      ? `${message} · ${t('Reload workspace')} → ${t('Reopen')} → ${t('Review')}`
+      : message;
+  }
+
+  private transactionVersion(id: EntityId | null, source?: TransactionSource) {
+    if (this.switchingWorkspace) throw Error(t('SOURCE_CHANGED Transaction changed'));
+    if (!source && id === null) return this.mutationVersion();
+    if (
+      !source ||
+      source.workspaceEpoch !== this.workspaceEpoch ||
+      (id !== null && id !== source.entityId)
+    ) {
+      throw Error(t('SOURCE_CHANGED Transaction changed'));
+    }
+    return source.sourceVersion;
+  }
+
+  saveTransaction(input: UpsertTransactionInput, source?: TransactionSource): Promise<boolean> {
     return this.runMutation(
       async () => {
-        const version = this.mutationVersion();
+        const version = this.transactionVersion(input.id, source);
         if (this.summary?.hasBudgetResolutions && input.id)
           await this.reviewBudgetChange('transaction', { transaction: input }, version);
         const res = await this.api.upsertTransaction(input, version);
@@ -3236,16 +3357,20 @@ export class LedgerStore extends LedgerState {
       'success',
       () => (input.id !== null ? t('Transaction updated') : t('Transaction saved')),
       t('Transaction was saved, but view refresh failed'),
+      (error) => this.transactionError(error),
     );
   }
 
   saveTransactionsBatch(
     input: CreateTransactionsBatchInput,
     successMessage?: string,
+    source?: TransactionSource,
   ): Promise<boolean> {
     return this.runMutation(
       async () => {
-        const version = this.mutationVersion();
+        if (input.sourceTxUpdate && input.sourceTxUpdate.id === null)
+          throw Error(t('SOURCE_CHANGED Transaction changed'));
+        const version = this.transactionVersion(input.sourceTxUpdate?.id ?? null, source);
         if (this.summary?.hasBudgetResolutions && input.sourceTxUpdate)
           await this.reviewBudgetChange(
             'transaction',
@@ -3263,6 +3388,7 @@ export class LedgerStore extends LedgerState {
           ? t('Transaction saved')
           : t('{0} transactions saved', res.entityIds.length)),
       t('Transactions were saved, but view refresh failed'),
+      (error) => this.transactionError(error),
     );
   }
 

@@ -259,6 +259,13 @@ export function Transaction(props: { modal: TransactionModal }) {
   function clearDraft() {
     batch(() => {
       mode.set('create');
+      ledger.activeModal = {
+        kind: 'transaction',
+        seq: seed.seq,
+        mode: 'create',
+        initial: null,
+        initialDate: date(),
+      };
       kind.set('standard');
       status.set('cleared');
       project.set('');
@@ -308,8 +315,9 @@ export function Transaction(props: { modal: TransactionModal }) {
                   description: payload.memo || t('Refund transaction'),
                 },
                 t('Refund saved'),
+                seed.source,
               )
-            : ledger.saveTransaction(payload),
+            : ledger.saveTransaction(payload, mode() === 'create' ? undefined : seed.source),
         formError.set,
       );
       if (!saved || !ownsModal()) return;

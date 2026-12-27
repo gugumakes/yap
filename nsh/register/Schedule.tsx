@@ -212,7 +212,10 @@ export function Schedule(props: { modal: Plan }) {
         ? t('Created {0} installments', rows().length)
         : t('Repeated {0} {1}', rows().length, t(rows().length === 1 ? 'Entry' : 'Entries'));
       if (
-        await saveWithFeedback(() => ledger.saveTransactionsBatch(plan.batch, success), error.set)
+        await saveWithFeedback(
+          () => ledger.saveTransactionsBatch(plan.batch, success, props.modal.source),
+          error.set,
+        )
       )
         ledger.closeModal(seq);
     } catch (e) {
