@@ -2,7 +2,13 @@ import process from 'process';
 import { LedgerBridge } from 'yap-native';
 import { AlertDialog } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
-import type { AppEvent, NativeBridgeModule, WorkspaceSwitchOutcome } from './bridge';
+import {
+  Register,
+  type AppEvent,
+  type NativeBridgeModule,
+  type NativeRegisterModule,
+  type WorkspaceSwitchOutcome,
+} from './bridge';
 import { currentLocale, t } from '../i18n';
 import type {
   BudgetCashActivityRequest,
@@ -54,6 +60,8 @@ import type {
   RegisterFilterOptions,
   RegisterPageRequest,
   RegisterPageResponse,
+  RegisterWindowRequest,
+  RegisterWindowResponse,
   SyncFxRatesResultDto,
   UndoRedoResultDto,
   UpsertBudgetAllocationInput,
@@ -131,6 +139,8 @@ const asyncCommands = new Set<CommandName>([
 ]);
 
 interface NativeClientOptions {
+  register?: NativeRegisterModule;
+  useLegacyRegisterRead?: boolean;
   pickFolder?: () => Promise<string | null | undefined>;
   showAlert?: (title: string, message: string) => Promise<void>;
   dataDir?: string | null;
@@ -276,8 +286,14 @@ class NativeLedgerClient implements LedgerStoreApi {
     });
   }
 
-  queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse> {
-    return this.invokeCmd(NATIVE_COMMANDS.queryRegister, { request });
+  async queryRegister(request: RegisterPageRequest): Promise<RegisterPageResponse> {
+    if (this.options.useLegacyRegisterRead === true)
+      return this.invokeCmd<RegisterPageResponse>(NATIVE_COMMANDS.queryRegister, { request });
+    return (this.options.register ?? Register).queryRegister(request);
+  }
+
+  async readRegisterWindow(request: RegisterWindowRequest): Promise<RegisterWindowResponse> {
+    return (this.options.register ?? Register).readWindow(request);
   }
 
   getRegisterArchiveIndex(request: RegisterArchiveIndexRequest): Promise<RegisterArchiveIndexDto> {

@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { expect, open, test } from 'nsh/test';
 import process from 'process';
 import { LedgerBridge } from 'yap-native';
-import type { AppEvent } from './api/bridge';
+import { Register, type AppEvent } from './api/bridge';
 import { createNativeLedgerClient } from './api/nativeClient';
 import { EMPTY_REGISTER_FILTER } from './api/types';
 import { LedgerStore } from './ledgerStore';
@@ -620,6 +620,191 @@ workspaceTest(
     expect(linked.rows.map((row) => row.transaction?.id)).toEqual([result.entityIds[0], 7]);
     expect((await api.undoLastAction()).applied).toBe(true);
     expect(await readFile(root + journal, 'utf8')).toBe(original);
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'typed register matches JSON on the baseline and its read-only LKG',
+  async (root) => {
+    let legacyCalls = 0;
+    const typed = createNativeLedgerClient({
+      ...LedgerBridge,
+      callSync(command, args) {
+        if (command === 'query_register') {
+          legacyCalls++;
+          throw Error('legacy register disabled');
+        }
+        return LedgerBridge.callSync(command, args);
+      },
+    });
+    const legacy = createNativeLedgerClient(LedgerBridge, { useLegacyRegisterRead: true });
+    const cash = { ...page, filter: { ...page.filter, accountPrefix: 'Assets:Cash' } };
+    const result = await typed.queryRegister(cash);
+    expect(result).toEqual(await legacy.queryRegister(cash));
+    expect(result.rows[0].transaction?.postings).toHaveLength(3);
+    expect(result.rows[0].matchedNet).toEqual([{ currency: 'CNY', amount: '-30' }]);
+    expect(result.rows[1].balanceAssertion?.passed).toBe(true);
+    expect(result.accountStats?.currencies.map((c) => c.currency)).toEqual(['CNY', 'USD']);
+    expect(await Register.queryRegister({ ...page, filter: {} })).toEqual(
+      await legacy.queryRegister(page),
+    );
+    expect((await typed.queryRegister({ ...page, offset: 100 })).rows).toEqual([]);
+    const path = root + '/journals/2026-04.toml';
+    const original = await readFile(path, 'utf8');
+    await writeFile(path, original.replaceAll('5"', '9007199254740993.01"'));
+    const updated = await api.reloadWorkspace();
+    expect(updated.health.isValid).toBe(true);
+    const large = await typed.queryRegister(cash);
+    expect(large).toEqual(await legacy.queryRegister(cash));
+    expect(large.rows.at(-1)?.matchedNet?.[0].amount).toBe('9007199254740993.01');
+    await writeFile(path, '[[invalid');
+    const lkg = await api.reloadWorkspace();
+    expect(lkg.health).toMatchObject({ isValid: false, usingLkg: true });
+    const fallback = await typed.queryRegister(cash);
+    expect(fallback).toEqual(await legacy.queryRegister(cash));
+    expect(fallback.rows).toEqual(large.rows);
+    expect(fallback.snapshotVersion).toBe(lkg.snapshotVersion);
+    expect(legacyCalls).toBe(0);
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'typed register validates keys, enum values and safe IDs at the native boundary',
+  async () => {
+    // @ts-expect-error Also check the runtime behavior for untyped callers.
+    await expect(api.queryRegister({ ...page, sortDirection: 'reverse' })).rejects.toThrow();
+    // @ts-expect-error Unknown input keys must fail at both boundaries.
+    await expect(api.queryRegister({ ...page, stray: true })).rejects.toThrow('stray');
+    await expect(
+      api.queryRegister({
+        ...page,
+        filter: { ...page.filter, txIds: [Number.MAX_SAFE_INTEGER + 1] },
+      }),
+    ).rejects.toThrow('safe');
+    expect(
+      (
+        await api.queryRegister({
+          ...page,
+          filter: { ...page.filter, txIds: [Number.MAX_SAFE_INTEGER] },
+        })
+      ).rows,
+    ).toEqual([]);
+    await expect(
+      api.readRegisterWindow({ ...page, selectedId: Number.MAX_SAFE_INTEGER + 1 }),
+    ).rejects.toThrow('safe');
+    await expect(api.readRegisterWindow({ ...page, limit: 601 })).rejects.toThrow('600');
+  },
+);
+
+workspaceTest(
+  'one typed window resolves selection, archive and statistics on the same snapshot',
+  async () => {
+    const client = createNativeLedgerClient({
+      ...LedgerBridge,
+      callSync() {
+        throw Error('unexpected JSON command');
+      },
+    });
+    const result = await client.readRegisterWindow({
+      filter: { accountPrefix: 'Assets:Cash' },
+      sortDirection: 'asc',
+      limit: 1,
+      selectedId: 7,
+      includeAccountStats: true,
+      includeArchiveIndex: true,
+      expandedMonths: [
+        { yearMonth: '2026-04', limit: 10 },
+        { yearMonth: '2026-05', limit: 10 },
+      ],
+    });
+    expect(result.snapshotVersion).toBe((await api.getWorkspaceSummary()).snapshotVersion);
+    expect(result.totalCount).toBe(5);
+    expect(result.rows[0].transaction?.id).toBe(3);
+    expect(result.selected).toMatchObject({
+      index: 4,
+      row: { transaction: { id: 7 }, matchedPostingIndices: [2] },
+    });
+    expect(result.archiveIndex).toMatchObject({
+      snapshotVersion: result.snapshotVersion,
+      totalCount: 5,
+    });
+    expect(result.months.map((m) => m.page.snapshotVersion)).toEqual([
+      result.snapshotVersion,
+      result.snapshotVersion,
+    ]);
+    expect(result.months.map((m) => m.page.rows.length)).toEqual([1, 4]);
+    expect(result.accountStats?.txCount).toBe(4);
+    expect(
+      result.accountStats?.currencies.map((c) => ({ currency: c.currency, amount: c.net })),
+    ).toEqual(result.finalBalance);
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'a static refresh reads one window and scrolling across an external edit replaces stale rows',
+  async (root) => {
+    const path = root + journal;
+    const original = await readFile(path, 'utf8');
+    const additions = Array.from(
+      { length: 201 },
+      (_, i) => `
+[[tx]]
+id = ${100 + i}
+date = 2026-05-19
+status = "cleared"
+memo = "Before ${i}"
+postings = [
+ {account="Assets:Cash",amount="1",currency="CNY"},
+ {account="Income:Salary",amount="-1",currency="CNY"},
+]
+`,
+    ).join('');
+    await writeFile(path, original + additions);
+    const before = await api.reloadWorkspace();
+    if (!before.health.isValid) throw Error(JSON.stringify(before.health.diagnostics[0]));
+    let windows = 0;
+    let pages = 0;
+    const client = createNativeLedgerClient(LedgerBridge, {
+      register: {
+        queryRegister(req) {
+          pages++;
+          return Register.queryRegister(req);
+        },
+        readWindow(req) {
+          windows++;
+          return Register.readWindow(req);
+        },
+      },
+    });
+    // Drive the scroll ourselves without a watcher subscription racing the page read.
+    const store = baselineStore(client);
+    try {
+      await store.reloadRegisterFromStart();
+      expect(store.registerTotalCount).toBe(206);
+      const id = store.getRowAt(0)?.transaction?.id;
+      expect(store.getRowAt(0)?.transaction?.memo).toContain('Before');
+      expect(store.getRowAt(200)).toBe(null);
+      pages = 0;
+      await store.reloadRegisterPreservingWindow();
+      expect([pages, windows]).toEqual([0, 1]);
+      expect(store.registerLoadedVersion).toBe(before.snapshotVersion);
+      await writeFile(path, original + additions.replaceAll('Before', 'After'));
+      const after = await api.reloadWorkspace();
+      expect(after.snapshotVersion).toBeGreaterThan(before.snapshotVersion);
+      await store.ensureRangeLoaded(199, 201, true);
+      expect([pages, windows]).toEqual([1, 2]);
+      expect(store.registerLoadedVersion).toBe(after.snapshotVersion);
+      expect(store.getRowAt(0)?.transaction?.id).toBe(id);
+      expect(store.getRowAt(200)?.transaction?.memo).toContain('After');
+      expect(
+        [...store.registerRows.values()].some((r) => r.transaction?.memo.startsWith('Before')),
+      ).toBe(false);
+    } finally {
+      store.destroy();
+    }
   },
   'baseline',
 );

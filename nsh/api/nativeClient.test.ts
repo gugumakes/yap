@@ -1,6 +1,6 @@
 import { expect, test } from 'nsh/test';
 import { LedgerStore } from '../ledgerStore';
-import { createMockNativeBridge } from '../testing/mockBridge';
+import { createMockNativeBridge, mockRegisterModule } from '../testing/mockBridge';
 import { createNativeLedgerClient } from './nativeClient';
 import { EMPTY_REGISTER_FILTER as filter } from './types';
 
@@ -21,7 +21,7 @@ test('native commands use the Rust dispatch paths and camelCase argument keys', 
         return true;
       },
     },
-    { pickFolder: async () => '/tmp/ledger' },
+    { useLegacyRegisterRead: true, pickFolder: async () => '/tmp/ledger' },
   );
   const date = '2026-12-20';
   const cash = { asOfDate: date, expectedVersion: 2, horizon: 30 };
@@ -317,7 +317,7 @@ test('workspace changes discard stale Git results, drafts and previous subscript
         bridge.unsubscribe(id);
       },
     },
-    { pickFolder: async () => '/tmp/second' },
+    { register: mockRegisterModule(bridge), pickFolder: async () => '/tmp/second' },
   );
   const store = new LedgerStore(api);
   await store.init();
@@ -352,7 +352,9 @@ test('workspace changes discard stale Git results, drafts and previous subscript
 });
 
 test('mock bridge delivers the higher-version A page after the first B page', async () => {
-  const api = createNativeLedgerClient(createMockNativeBridge(), {
+  const bridge = createMockNativeBridge();
+  const api = createNativeLedgerClient(bridge, {
+    register: mockRegisterModule(bridge),
     pickFolder: async () => '/tmp/second',
   });
   const store = new LedgerStore(api);
@@ -388,4 +390,33 @@ test('mock bridge delivers the higher-version A page after the first B page', as
     release();
     store.destroy();
   }
+});
+
+test('typed register reads bypass dispatch and only an explicit page fallback uses JSON', async () => {
+  const bridge = createMockNativeBridge();
+  const register = mockRegisterModule(bridge);
+  let calls = 0;
+  const guarded = {
+    ...bridge,
+    callSync(cmd: string, args: string) {
+      if (cmd === 'query_register') {
+        calls++;
+        throw Error('legacy page disabled');
+      }
+      return bridge.callSync(cmd, args);
+    },
+  };
+  const req = { filter, offset: 0, limit: 10, sortDirection: 'asc' as const };
+  const api = createNativeLedgerClient(guarded, { register });
+  const page = await api.queryRegister(req);
+  expect(page.rows.length).toBeGreaterThan(0);
+  expect((await api.readRegisterWindow(req)).rows).toEqual(page.rows);
+  await expect(api.readRegisterWindow({ ...req, limit: 601 })).rejects.toThrow();
+  expect(calls).toBe(0);
+  const legacy = createNativeLedgerClient(guarded, { register, useLegacyRegisterRead: true });
+  await expect(legacy.queryRegister(req)).rejects.toThrow('legacy page disabled');
+  expect((await legacy.readRegisterWindow(req)).rows).toEqual(page.rows);
+  expect(calls).toBe(1);
+  const fallback = createNativeLedgerClient(bridge, { useLegacyRegisterRead: true });
+  expect((await fallback.queryRegister(req)).totalCount).toBe(page.totalCount);
 });
