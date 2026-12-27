@@ -35,6 +35,7 @@ import {
   type ProjectBudgetCapDto,
   type ProjectBudgetSummaryDto,
   type RawProjectDto,
+  type RegisterAccountStatsDto,
   type RegisterArchiveIndexDto,
   type RegisterFilter,
   type RegisterFilterOptions,
@@ -198,6 +199,7 @@ class LedgerState {
   sortDirection: 'desc' | 'asc' = 'desc';
 
   registerFinalBalance: CurrencyAmount[] | undefined = undefined;
+  registerAccountStats: RegisterAccountStatsDto | undefined = undefined;
   registerTotalCount: number = 0;
   registerPage: number = 0;
   registerRows: Map<number, RegisterRowDto> = new Map();
@@ -1442,6 +1444,7 @@ export class LedgerStore extends LedgerState {
 
   private markFlatRegisterStaleAndRelease(): void {
     this.flatRegisterStale = true;
+    this.registerAccountStats = undefined;
     this.registerGen++;
     this.inflightPages.clear();
     this.visibleRange = null;
@@ -2562,6 +2565,7 @@ export class LedgerStore extends LedgerState {
     this.registerTotalCount = res.totalCount;
     this.registerPage = targetPage;
     this.registerFinalBalance = res.finalBalance;
+    this.registerAccountStats = res.accountStats;
     this.registerLoadedVersion = res.snapshotVersion;
     this.flatRegisterStale = false;
     const pageStart = targetPage * REGISTER_VIEW_PAGE_SIZE;
@@ -2622,6 +2626,7 @@ export class LedgerStore extends LedgerState {
     let targetVersion = 0;
     let totalCount: number | null = null;
     let finalBalance: CurrencyAmount[] | undefined;
+    let accountStats: RegisterAccountStatsDto | undefined;
     let lastPassHadVersionChurn = false;
     const MAX_CONVERGENCE_PASSES = 6;
 
@@ -2656,6 +2661,7 @@ export class LedgerStore extends LedgerState {
           targetVersion = res.snapshotVersion;
           totalCount = res.totalCount;
           finalBalance = res.finalBalance;
+          accountStats = res.accountStats;
         }
       });
       lastPassHadVersionChurn =
@@ -2692,6 +2698,7 @@ export class LedgerStore extends LedgerState {
       this.registerPage = maxValidPage;
     }
     this.registerFinalBalance = finalBalance;
+    this.registerAccountStats = accountStats;
     this.registerLoadedVersion = targetVersion;
     this.flatRegisterStale = false;
     if (this.selectedRowIndex >= finalTotalCount) {

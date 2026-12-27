@@ -55,12 +55,9 @@ function detailLine(tx: TransactionDto, account: StatementAccount) {
     .join(' · ');
 }
 
-function statementAmounts(row: RegisterRowDto, account: StatementAccount, showAuto: boolean) {
-  const self = row.transaction
-    ? analyzeTransactionForAccount(row.transaction, account.prefix, showAuto).selfNetByCurrency
-    : [];
+function statementAmounts(row: RegisterRowDto, account: StatementAccount) {
   const delta = computeRowDisplayRunningBalance(
-    self,
+    row.matchedNet,
     account.opening,
     false,
     account.rootType,
@@ -119,7 +116,7 @@ export function EntryRow(props: {
     () => tx()?.postings.filter((p) => !p.autoTrading || props.showAuto) ?? [],
   );
   const totals = computed(() =>
-    props.account ? statementAmounts(props.row, props.account, props.showAuto) : null,
+    props.account ? statementAmounts(props.row, props.account) : null,
   );
   const meta = computed(() => {
     const current = tx();
@@ -221,12 +218,12 @@ export function EntryRow(props: {
   );
 }
 
-function PostingLine(props: { item: PostingDto; account?: StatementAccount }) {
+function PostingLine(props: { item: PostingDto; matched: boolean }) {
   const amount = computed(() => formatHeroAmount(props.item.amount, props.item.currency));
   return (
     <View class="gap-1.5 border-t border-line pt-3">
       <View class="flex-row flex-wrap items-center justify-between gap-1">
-        <If when={props.account && matchesAccountPrefix(props.item.account, props.account.prefix)}>
+        <If when={props.matched}>
           <Text class="text-xs font-semibold text-accent">{t('THIS')}</Text>
         </If>
         <If when={props.item.autoTrading}>
@@ -438,9 +435,16 @@ export function EntryDetail(props: {
   const analysis = computed(() => {
     const tx = props.row.transaction;
     return props.account && tx
-      ? analyzeTransactionForAccount(tx, props.account.prefix, props.showAuto)
+      ? analyzeTransactionForAccount(
+          tx,
+          props.row.matchedPostingIndices
+            ? new Set(props.row.matchedPostingIndices)
+            : props.account.prefix,
+          props.showAuto,
+        )
       : null;
   });
+  const matched = computed(() => new Set(analysis()?.selfPostings.map((p) => p.posting)));
   return (
     <View class="gap-3" testID="entry-detail">
       <View class="gap-1">
@@ -522,7 +526,7 @@ export function EntryDetail(props: {
               </View>
             </If>
             <Each of={tx().postings.filter((p) => !p.autoTrading || props.showAuto)} key="index">
-              {(item) => <PostingLine item={item()} account={props.account} />}
+              {(item) => <PostingLine item={item()} matched={matched().has(item())} />}
             </Each>
           </>
         )}

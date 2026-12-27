@@ -1,6 +1,184 @@
 import type { AppEvent, NativeBridgeModule, WorkspaceSwitchOutcome } from '../api/bridge';
+import type {
+  RegisterPageRequest,
+  RegisterPageResponse,
+  RegisterCurrencyStatsDto,
+  RegisterFilter,
+  RegisterRowDto,
+} from '../api/types';
+import {
+  absExact,
+  addExact,
+  compareExact,
+  divRoundHalfToEven,
+  formatExactDecimal,
+  isNegativeExact,
+  isPositiveExact,
+  isWithinI128,
+  MAX_SCALE,
+  parseExactDecimal,
+  parsePostingAmount,
+  pow10,
+  ZERO_DECIMAL,
+  type ExactDecimal,
+} from '../lib/decimal';
+import { accountRootType, applyAccountSign } from '../lib/ledger/account';
+import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
 import { DemoLedgerBackend } from './mockBackend';
 import { mockCashFlow, mockCashActivity } from './mockCash';
+
+// Mirror Rust's original posting offsets. The demo backend already applied
+// transaction-level predicates and computed chronological running balances.
+function matchRow(row: RegisterRowDto, filter: RegisterFilter) {
+  const tx = row.transaction;
+  if (!tx) return;
+  const link = filter.link?.trim().replace(/^\^+/, '');
+  const prefix = filter.accountPrefix;
+  const changes = new Map<string, ExactDecimal>();
+  const indices: number[] = [];
+  tx.postings.forEach((posting, index) => {
+    if (prefix && posting.account !== prefix && !posting.account.startsWith(prefix + ':')) return;
+    if (filter.payee && posting.payee !== filter.payee) return;
+    if (link && !posting.links?.includes(link)) return;
+    if (
+      filter.tag &&
+      filter.tagScope !== 'transaction' &&
+      !posting.tags.includes(filter.tag) &&
+      !(filter.tagScope === 'effective' && tx.tags.includes(filter.tag))
+    )
+      return;
+    indices.push(index);
+    addBalanceMap(changes, posting.currency, parsePostingAmount(posting.amount)!.sum);
+  });
+  row.matchedPostingIndices = indices;
+  row.matchedNet = formatCurrencyMap(changes, { padDisplayDecimals: false });
+}
+
+function average(net: ExactDecimal, months: number) {
+  if (!months) return '0';
+  for (let scale = MAX_SCALE; scale >= net.scale; scale--) {
+    let mantissa = divRoundHalfToEven(net.mantissa * pow10(scale - net.scale), BigInt(months));
+    if (isWithinI128(mantissa)) {
+      while (scale > 0 && mantissa % 10n === 0n) {
+        mantissa /= 10n;
+        scale--;
+      }
+      return formatExactDecimal({ mantissa, scale });
+    }
+  }
+  throw Error('monthly average overflow');
+}
+
+function currencyTotals() {
+  return {
+    postingCount: 0,
+    net: ZERO_DECIMAL,
+    inflow: ZERO_DECIMAL,
+    outflow: ZERO_DECIMAL,
+    months: new Map<string, ExactDecimal>(),
+    days: new Map<string, RegisterCurrencyStatsDto['eod'][number]>(),
+    payees: new Map<string, { amount: ExactDecimal; count: number }>(),
+  };
+}
+
+function mockRegister(
+  backend: DemoLedgerBackend,
+  request: RegisterPageRequest,
+): RegisterPageResponse {
+  const { filter, offset, limit, sortDirection } = request;
+  const prefix = filter.accountPrefix;
+  if (!prefix) {
+    const page = backend.queryRegister(request);
+    for (const row of page.rows) matchRow(row, filter);
+    return page;
+  }
+  const page = backend.queryRegister({
+    ...request,
+    offset: 0,
+    limit: Number.MAX_SAFE_INTEGER,
+    sortDirection: 'asc',
+  });
+  const root = accountRootType(prefix);
+  const totals = new Map<string, ReturnType<typeof currencyTotals>>();
+  function get(code: string) {
+    let value = totals.get(code);
+    if (!value) {
+      value = currencyTotals();
+      totals.set(code, value);
+    }
+    return value;
+  }
+  let txCount = 0;
+  let postingCount = 0;
+  for (const row of page.rows) {
+    const assertion = row.balanceAssertion;
+    if (assertion) {
+      const { date, currency, actual, passed } = assertion;
+      const days = get(currency).days;
+      const day = days.get(date) ?? { date, balance: actual, assertionOnly: true };
+      day.assertionPassed = day.assertionPassed !== false && passed;
+      days.set(date, day);
+      continue;
+    }
+    matchRow(row, filter);
+    const tx = row.transaction!;
+    txCount++;
+    for (const index of row.matchedPostingIndices!) {
+      const posting = tx.postings[index];
+      const c = get(posting.currency);
+      const raw = parsePostingAmount(posting.amount)!.sum;
+      const natural = applyAccountSign(raw, root, false);
+      postingCount++;
+      c.postingCount++;
+      if (isPositiveExact(natural)) {
+        c.inflow = addExact(c.inflow, raw);
+        const name = posting.payee?.trim() || tx.memo.trim();
+        const prev = c.payees.get(name) ?? { amount: ZERO_DECIMAL, count: 0 };
+        c.payees.set(name, { amount: addExact(prev.amount, raw), count: prev.count + 1 });
+      } else if (isNegativeExact(natural)) c.outflow = addExact(c.outflow, raw);
+    }
+    for (const { currency, amount } of row.matchedNet!) {
+      const c = get(currency);
+      const delta = parseExactDecimal(amount)!;
+      c.net = addExact(c.net, delta);
+      addBalanceMap(c.months, tx.date.slice(0, 7), delta);
+      c.days.set(tx.date, { date: tx.date, balance: formatExactDecimal(c.net) });
+    }
+  }
+  const currencies = [...totals.keys()].sort().map((currency) => {
+    const c = get(currency);
+    const outflow = formatExactDecimal(c.outflow);
+    return {
+      currency,
+      postingCount: c.postingCount,
+      net: formatExactDecimal(c.net),
+      inflow: formatExactDecimal(c.inflow),
+      outflow,
+      refund: root === 'income' || root === 'expenses' ? outflow : '0',
+      monthlyAverage: average(c.net, c.months.size),
+      months: [...c.months].map(([month, value]) => ({ month, net: formatExactDecimal(value) })),
+      eod: [...c.days.values()],
+      topPayees: [...c.payees]
+        .sort(
+          ([a, x], [b, y]) =>
+            compareExact(absExact(y.amount), absExact(x.amount)) || (a < b ? -1 : a > b ? 1 : 0),
+        )
+        .slice(0, 3)
+        .map(([payee, { amount, count }]) => ({
+          payee,
+          amount: formatExactDecimal(amount),
+          count,
+        })),
+    };
+  });
+  if (sortDirection === 'desc') page.rows.reverse();
+  return {
+    ...page,
+    offset,
+    rows: page.rows.slice(offset, offset + limit),
+    accountStats: { txCount, postingCount, currencies },
+  };
+}
 
 export function createMockNativeBridge(): Required<NativeBridgeModule> {
   let backend = new DemoLedgerBackend();
@@ -40,7 +218,7 @@ export function createMockNativeBridge(): Required<NativeBridgeModule> {
       case 'get_fx_history':
         return backend.getFxHistory(args);
       case 'query_register':
-        return backend.queryRegister(args.request);
+        return mockRegister(backend, args.request);
       case 'get_register_archive_index':
         return backend.getRegisterArchiveIndex(args.request);
       case 'get_register_filter_options':

@@ -183,6 +183,35 @@ export interface RegisterRowDto {
   balanceAssertion: BalanceAssertionStatusDto | null;
   /** Filtered account activity through this transaction, for the currencies it contributes. */
   runningBalance?: CurrencyAmount[];
+  /** Offsets in transaction.postings, before hiding automatic trading legs. */
+  matchedPostingIndices?: number[];
+  matchedNet?: CurrencyAmount[];
+}
+
+/** Raw ledger signs. Classification and chronological order come from the ledger. */
+export interface RegisterCurrencyStatsDto {
+  currency: string;
+  postingCount: number;
+  net: WireDecimal;
+  inflow: WireDecimal;
+  outflow: WireDecimal;
+  refund: WireDecimal;
+  monthlyAverage: WireDecimal;
+  months: { month: string; net: WireDecimal }[];
+  eod: {
+    date: IsoDate;
+    balance: WireDecimal;
+    assertionPassed?: boolean;
+    /** Absolute assertion actual. All other points are cumulative period activity. */
+    assertionOnly?: boolean;
+  }[];
+  topPayees: { payee: string; amount: WireDecimal; count: number }[];
+}
+
+export interface RegisterAccountStatsDto {
+  txCount: number;
+  postingCount: number;
+  currencies: RegisterCurrencyStatsDto[];
 }
 
 export interface RegisterPageResponse {
@@ -192,6 +221,8 @@ export interface RegisterPageResponse {
   rows: RegisterRowDto[];
   /** Filtered account activity over the entire result, including all pages. */
   finalBalance?: CurrencyAmount[];
+  /** Full filtered period for accountPrefix queries, independent of offset and limit. */
+  accountStats?: RegisterAccountStatsDto;
 }
 
 export interface RegisterArchiveIndexRequest {

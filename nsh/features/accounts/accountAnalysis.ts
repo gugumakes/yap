@@ -1,16 +1,16 @@
-import { currentLocale } from '../../i18n';
 import type {
   AccountRootType,
   AccountTreeNodeDto,
   CurrencyAmount,
   PostingDto,
   RegisterFilter,
-  RegisterRowDto,
+  RegisterAccountStatsDto,
   TransactionDto,
 } from '../../api/types';
 import {
   addExact,
   defaultDisplayDecimals,
+  computeReadOnlyRatio,
   formatAmountDisplay,
   formatExactDecimal,
   isNegativeExact,
@@ -18,6 +18,7 @@ import {
   isZeroExact,
   parseExactDecimal,
   parsePostingAmount,
+  roundDisplayDecimal,
   subExact,
   ZERO_DECIMAL,
   type ExactDecimal,
@@ -49,7 +50,6 @@ export interface AnalyzedAccountTx {
   allocations: AnalyzedPosting[];
   coSideCount: number;
   oppositeCount: number;
-  selfNetByCurrency: CurrencyAmount[];
   sourceTotalsByCurrency: CurrencyAmount[];
   allocationTotalsByCurrency: CurrencyAmount[];
   isBalancedSingleCurrency: boolean;
@@ -150,24 +150,24 @@ export function analyzeTransactionForAccount(
   selection: string | ReadonlySet<number>,
   showAutoTrading = false,
 ): AnalyzedAccountTx {
-  const visiblePostings = showAutoTrading ? tx.postings : tx.postings.filter((p) => !p.autoTrading);
-  const analyzed: AnalyzedPosting[] = visiblePostings.map((posting, index) => ({
-    posting,
-    isSelf:
-      typeof selection === 'string'
-        ? matchesAccountPrefix(posting.account, selection)
-        : selection.has(index),
-    exactAmount: parsePostingAmount(posting.amount)?.sum ?? ZERO_DECIMAL,
-  }));
+  // Match against original offsets before applying the visibility preference.
+  const analyzed: AnalyzedPosting[] = tx.postings
+    .map((posting, index) => ({
+      posting,
+      isSelf:
+        typeof selection === 'string'
+          ? matchesAccountPrefix(posting.account, selection)
+          : selection.has(index),
+      exactAmount: parsePostingAmount(posting.amount)?.sum ?? ZERO_DECIMAL,
+    }))
+    .filter(({ posting }) => showAutoTrading || !posting.autoTrading);
+  const visiblePostings = analyzed.map(({ posting }) => posting);
 
   const selfPostings = analyzed.filter((a) => a.isSelf);
   const otherPostings = analyzed.filter((a) => !a.isSelf);
   const sources = analyzed.filter((a) => isNegativeExact(a.exactAmount));
   const allocations = analyzed.filter((a) => isPositiveExact(a.exactAmount));
 
-  const selfNetByCurrency = sumByCurrency(
-    selfPostings.map((a) => ({ currency: a.posting.currency, amount: a.exactAmount })),
-  );
   const sourceTotalsByCurrency = sumByCurrency(
     sources.map((a) => ({ currency: a.posting.currency, amount: a.exactAmount })),
   );
@@ -219,7 +219,6 @@ export function analyzeTransactionForAccount(
     allocations,
     coSideCount,
     oppositeCount,
-    selfNetByCurrency,
     sourceTotalsByCurrency,
     allocationTotalsByCurrency,
     isBalancedSingleCurrency,
@@ -311,242 +310,101 @@ function exactToChartNumber(val: ExactDecimal): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Full-period facts are independent of the virtualized register window. */
 export function computeAccountPeriodMetrics(
-  rows: RegisterRowDto[],
-  accountPrefix: string,
+  stats: RegisterAccountStatsDto | undefined,
   rootType: AccountRootType,
   showRawSign: boolean,
   openingMap: Map<string, ExactDecimal>,
   includeOpening: boolean,
-  node: AccountTreeNodeDto | null,
 ): AccountPeriodMetrics {
-  // Sort chronologically for series computation
-  const ordered = [...rows].sort((a, b) => {
-    const da =
-      a.kind === 'transaction' ? (a.transaction?.date ?? '') : (a.balanceAssertion?.date ?? '');
-    const db =
-      b.kind === 'transaction' ? (b.transaction?.date ?? '') : (b.balanceAssertion?.date ?? '');
-    if (da !== db) return da.localeCompare(db);
-    const ka = a.kind === 'transaction' ? 1 : 2;
-    const kb = b.kind === 'transaction' ? 1 : 2;
-    if (ka !== kb) return ka - kb;
-    const ia = a.kind === 'transaction' ? (a.transaction?.id ?? 0) : (a.balanceAssertion?.id ?? 0);
-    const ib = b.kind === 'transaction' ? (b.transaction?.id ?? 0) : (b.balanceAssertion?.id ?? 0);
-    return ia - ib;
-  });
-
-  const inflowMap = new Map<string, ExactDecimal>();
-  const outflowMap = new Map<string, ExactDecimal>();
-  const netMap = new Map<string, ExactDecimal>();
-  const refundMap = new Map<string, ExactDecimal>();
-  const currencyCounts = new Map<string, number>();
-
-  let postingCount = 0;
-  let txCount = 0;
-
-  for (const row of ordered) {
-    if (row.kind !== 'transaction' || !row.transaction) continue;
-    let matchedTx = false;
-    for (const p of row.transaction.postings) {
-      if (p.autoTrading || !matchesAccountPrefix(p.account, accountPrefix)) continue;
-      const raw = parsePostingAmount(p.amount)?.sum ?? ZERO_DECIMAL;
-      const displayVal = applyAccountSign(raw, rootType, showRawSign);
-      matchedTx = true;
-      postingCount++;
-      currencyCounts.set(p.currency, (currencyCounts.get(p.currency) ?? 0) + 1);
-
-      netMap.set(p.currency, addExact(netMap.get(p.currency) ?? ZERO_DECIMAL, displayVal));
-      if (isPositiveExact(displayVal)) {
-        inflowMap.set(p.currency, addExact(inflowMap.get(p.currency) ?? ZERO_DECIMAL, displayVal));
-      } else if (isNegativeExact(displayVal)) {
-        outflowMap.set(
-          p.currency,
-          addExact(outflowMap.get(p.currency) ?? ZERO_DECIMAL, displayVal),
-        );
-        if (isFlowAccount(rootType)) {
-          refundMap.set(
-            p.currency,
-            addExact(refundMap.get(p.currency) ?? ZERO_DECIMAL, displayVal),
-          );
-        }
-      }
-    }
-    if (matchedTx) txCount++;
-  }
-
-  let primaryCurrency: string | null = null;
-  if (currencyCounts.size > 0) {
-    primaryCurrency = [...currencyCounts.entries()].sort(
-      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
-    )[0]![0];
-  } else if (node && node.rollupBalances.length > 0) {
-    primaryCurrency = node.rollupBalances[0]!.currency;
-  } else if (node && node.allowedCurrencies.length > 0) {
-    primaryCurrency = node.allowedCurrencies[0]!;
-  }
-
-  // Top payees (for primary currency)
-  const payeeTotals = new Map<string, { sum: ExactDecimal; count: number }>();
-  let positivePayeeGrand = ZERO_DECIMAL;
-  if (primaryCurrency) {
-    for (const row of ordered) {
-      if (row.kind !== 'transaction' || !row.transaction) continue;
-      for (const p of row.transaction.postings) {
-        if (
-          p.autoTrading ||
-          p.currency !== primaryCurrency ||
-          !matchesAccountPrefix(p.account, accountPrefix)
-        ) {
-          continue;
-        }
-        const label = p.payee?.trim() || row.transaction.memo.trim();
-        const raw = parsePostingAmount(p.amount)?.sum ?? ZERO_DECIMAL;
-        const val = applyAccountSign(raw, rootType, showRawSign);
-        if (!isPositiveExact(val)) continue;
-        const prev = payeeTotals.get(label) ?? { sum: ZERO_DECIMAL, count: 0 };
-        payeeTotals.set(label, { sum: addExact(prev.sum, val), count: prev.count + 1 });
-        positivePayeeGrand = addExact(positivePayeeGrand, val);
-      }
-    }
-  }
-
-  const grandNum = exactToChartNumber(positivePayeeGrand);
-  const topPayees: TopPayeeShare[] = primaryCurrency
-    ? [...payeeTotals.entries()]
-        .sort((a, b) => exactToChartNumber(b[1].sum) - exactToChartNumber(a[1].sum))
-        .slice(0, 3)
-        .map(([payee, info]) => {
-          const valNum = exactToChartNumber(info.sum);
-          return {
-            payee,
-            currency: primaryCurrency!,
-            amount: formatAmountDisplay(formatExactDecimal(info.sum), {
-              minDecimals: defaultDisplayDecimals(primaryCurrency!),
-            }),
-            sharePct: grandNum > 0 ? Math.max(1, Math.round((valNum / grandNum) * 100)) : 0,
-            count: info.count,
-          };
-        })
-    : [];
-
-  // Step-balance series (Stock accounts, EOD per active date, primary currency)
-  const stepByDate = new Map<string, StepBalancePoint>();
-  if (primaryCurrency && !isFlowAccount(rootType)) {
-    for (const row of ordered) {
-      if (row.kind === 'transaction' && row.transaction) {
-        const match = row.runningBalance?.find((rb) => rb.currency === primaryCurrency);
-        if (!match) continue;
-        const base = parseExactDecimal(match.amount) ?? ZERO_DECIMAL;
-        const open = includeOpening
-          ? (openingMap.get(primaryCurrency) ?? ZERO_DECIMAL)
-          : ZERO_DECIMAL;
-        const signed = applyAccountSign(addExact(open, base), rootType, showRawSign);
-        const existing = stepByDate.get(row.transaction.date);
-        stepByDate.set(row.transaction.date, {
-          date: row.transaction.date,
-          value: exactToChartNumber(signed),
-          formatted: formatAmountDisplay(formatExactDecimal(signed), {
-            minDecimals: defaultDisplayDecimals(primaryCurrency),
-          }),
-          assertion: existing?.assertion ?? null,
-        });
-      } else if (
-        row.kind === 'balance' &&
-        row.balanceAssertion &&
-        row.balanceAssertion.currency === primaryCurrency
-      ) {
-        const bal = row.balanceAssertion;
-        const actual = parseExactDecimal(bal.actual) ?? ZERO_DECIMAL;
-        const signed = applyAccountSign(actual, rootType, showRawSign);
-        const prev = stepByDate.get(bal.date);
-        stepByDate.set(bal.date, {
-          date: bal.date,
-          value: prev ? prev.value : exactToChartNumber(signed),
-          formatted:
-            prev?.formatted ??
-            formatAmountDisplay(formatExactDecimal(signed), {
-              minDecimals: defaultDisplayDecimals(primaryCurrency),
-            }),
-          assertion: bal.passed ? (prev?.assertion === 'fail' ? 'fail' : 'pass') : 'fail',
-        });
-      }
-    }
-  }
-
-  let stepPoints = [...stepByDate.values()].sort((a, b) => a.date.localeCompare(b.date));
-  if (stepPoints.length > 18) {
-    // Downsample evenly while always preserving first, last, and every assertion point
-    const kept: StepBalancePoint[] = [];
-    const stride = Math.ceil(stepPoints.length / 16);
-    stepPoints.forEach((pt, idx) => {
-      if (
-        idx === 0 ||
-        idx === stepPoints.length - 1 ||
-        pt.assertion !== null ||
-        idx % stride === 0
-      ) {
-        kept.push(pt);
-      }
+  const currencies = stats?.currencies ?? [];
+  // Rust supplies currencies in code order, the first wins equal counts.
+  const primary = currencies.reduce<(typeof currencies)[number] | undefined>(
+    (best, c) => (!best || c.postingCount > best.postingCount ? c : best),
+    undefined,
+  );
+  const primaryCurrency = primary?.currency ?? null;
+  const signed = (amount: string, opening = ZERO_DECIMAL) =>
+    applyAccountSign(addExact(parseExactDecimal(amount)!, opening), rootType, showRawSign);
+  const display = (value: ExactDecimal) =>
+    formatAmountDisplay(formatExactDecimal(value), {
+      minDecimals: primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
     });
-    stepPoints = kept;
-  }
-
-  // Monthly flow bars (Flow accounts, primary currency)
-  const monthTotals = new Map<string, ExactDecimal>();
-  if (primaryCurrency && isFlowAccount(rootType)) {
-    for (const row of ordered) {
-      if (row.kind !== 'transaction' || !row.transaction) continue;
-      const month = row.transaction.date.slice(0, 7);
-      for (const p of row.transaction.postings) {
-        if (
-          p.autoTrading ||
-          p.currency !== primaryCurrency ||
-          !matchesAccountPrefix(p.account, accountPrefix)
-        ) {
-          continue;
-        }
-        const raw = parsePostingAmount(p.amount)?.sum ?? ZERO_DECIMAL;
-        const signed = applyAccountSign(raw, rootType, showRawSign);
-        monthTotals.set(month, addExact(monthTotals.get(month) ?? ZERO_DECIMAL, signed));
-      }
+  function amounts(field: 'net' | 'inflow' | 'outflow' | 'refund') {
+    const map = new Map<string, ExactDecimal>();
+    for (const c of currencies) {
+      const value = signed(c[field]);
+      if (field === 'net' ? c.postingCount > 0 : !isZeroExact(value)) map.set(c.currency, value);
     }
+    return formatCurrencyMap(map);
   }
 
-  const monthlyBars: MonthlyFlowBar[] = [...monthTotals.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(-8)
-    .map(([month, exact]) => ({
-      month,
-      value: Math.max(0, exactToChartNumber(exact)),
-      formatted: formatAmountDisplay(formatExactDecimal(exact), {
-        minDecimals: primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
-      }),
-    }));
+  const topPayees =
+    primary?.topPayees.map(({ payee, amount, count }) => {
+      const ratio = computeReadOnlyRatio(primary.inflow, amount, 2);
+      return {
+        payee,
+        currency: primary.currency,
+        count,
+        amount: display(signed(amount)),
+        sharePct: ratio ? Math.max(1, Math.round(Number(ratio) * 100)) : 0,
+      };
+    }) ?? [];
 
-  const monthlyAvg =
-    monthlyBars.length > 0
-      ? monthlyBars.reduce((acc, b) => acc + b.value, 0) / monthlyBars.length
-      : 0;
-  const monthlyAvgFormatted =
-    monthlyBars.length > 0
-      ? monthlyAvg.toLocaleString(currentLocale(), {
-          minimumFractionDigits: primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
-          maximumFractionDigits: primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
+  // The ledger already resolved same-day order and assertion semantics.
+  // Keep endpoints and every assertion when reducing the chart to screen size.
+  const flow = isFlowAccount(rootType);
+  const days = !flow && primary ? primary.eod : [];
+  const stride = Math.ceil(days.length / 16);
+  const stepPoints = days
+    .filter(
+      (day, i) =>
+        days.length <= 18 ||
+        i === days.length - 1 ||
+        day.assertionPassed != null ||
+        i % stride === 0,
+    )
+    .map((day): StepBalancePoint => {
+      const opening =
+        includeOpening && !day.assertionOnly && primary
+          ? openingMap.get(primary.currency)
+          : undefined;
+      const value = signed(day.balance, opening);
+      return {
+        date: day.date,
+        value: exactToChartNumber(value),
+        formatted: display(value),
+        assertion: day.assertionPassed == null ? null : day.assertionPassed ? 'pass' : 'fail',
+      };
+    });
+  const monthlyBars =
+    flow && primary
+      ? primary.months.slice(-8).map(({ month, net }) => {
+          const value = signed(net);
+          return { month, value: exactToChartNumber(value), formatted: display(value) };
         })
-      : '0';
-
+      : [];
+  // The eight visible bars are a presentation window, not the averaging period.
+  const average = primary ? signed(primary.monthlyAverage) : ZERO_DECIMAL;
+  // Keep the existing currency precision in the compact header, except
+  // when rounding would hide a nonzero average.
+  const label = roundDisplayDecimal(
+    average,
+    primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
+  );
   return {
     primaryCurrency,
-    postingCount,
-    txCount,
-    inflowByCurrency: formatCurrencyMap(inflowMap),
-    outflowByCurrency: formatCurrencyMap(outflowMap),
-    netByCurrency: formatCurrencyMap(netMap),
-    refundByCurrency: formatCurrencyMap(refundMap),
+    postingCount: stats?.postingCount ?? 0,
+    txCount: stats?.txCount ?? 0,
+    inflowByCurrency: amounts('inflow'),
+    outflowByCurrency: amounts('outflow'),
+    netByCurrency: amounts('net'),
+    refundByCurrency: amounts('refund'),
     topPayees,
     stepPoints,
     monthlyBars,
-    monthlyAvg,
-    monthlyAvgFormatted,
+    monthlyAvg: exactToChartNumber(average),
+    monthlyAvgFormatted: primary ? display(isZeroExact(label) ? average : label) : '—',
   };
 }

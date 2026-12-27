@@ -1,6 +1,6 @@
 import { computed, linkedSignal, resource, signal, Text, View, windowSize } from 'nsh';
 import { Bar, Dot, Grid, Line, Plot } from 'nsh/base/plot';
-import type { AccountTreeNodeDto, CurrencyAmount, RegisterRowDto } from '../api/types';
+import type { AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import {
   canComputeExactOpeningBalance,
   computeAccountPeriodMetrics,
@@ -71,7 +71,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
     canComputeExactOpeningBalance(ledger.filter, ledger.effectiveAsOfDate, node()),
   );
   // The register and the account tree arrive separately. An equivalent tree
-  // must not invalidate the statement or its chronological posting scan.
+  // must not invalidate the statement chart.
   const opening = computed(
     () => computeOpeningBalanceMap(node(), ledger.registerFinalBalance, exact()),
     {
@@ -92,45 +92,35 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
     opening: opening(),
     rootType: root(),
   }));
-  const entries = computed(() => {
-    const rows: RegisterRowDto[] = [];
-    const source = ledger.registerRows;
+  const loaded = computed(() => {
+    let count = 0;
+    const rows = ledger.registerRows;
     const end = ledger.registerPageEnd;
-    for (let index = ledger.registerPageStart; index < end; index++) {
-      const row = source.get(index);
-      if (row) rows.push(row);
-    }
-    return rows;
-  });
-  // Only the fallback currency is read from the node by computeAccountPeriodMetrics.
-  const fallbackCurrency = (n: AccountTreeNodeDto | null) =>
-    n?.rollupBalances[0]?.currency ?? n?.allowedCurrencies[0];
-  const metricsNode = computed(node, {
-    equals: (a, b) => fallbackCurrency(a) === fallbackCurrency(b),
+    for (let index = ledger.registerPageStart; index < end; index++) if (rows.has(index)) count++;
+    return count;
   });
   const metrics = computed(() => {
-    const { prefix, rootType, raw, opening, includeOpening } = account();
+    const { rootType, raw, opening, includeOpening } = account();
     return computeAccountPeriodMetrics(
-      entries(),
-      prefix,
+      ledger.registerAccountStats,
       rootType,
       raw,
       opening,
       includeOpening,
-      metricsNode(),
     );
   });
   const balances = computed(() => {
     const current = (props.raw ? node()?.rollupBalances : node()?.displayRollupBalances) ?? [];
-    const net = ledger.registerFinalBalance?.length
-      ? computeRowDisplayRunningBalance(
-          ledger.registerFinalBalance,
-          account().opening,
-          false,
-          root(),
-          props.raw,
-        )
-      : metrics().netByCurrency;
+    const net =
+      !ledger.registerAccountStats && ledger.registerFinalBalance?.length
+        ? computeRowDisplayRunningBalance(
+            ledger.registerFinalBalance,
+            account().opening,
+            false,
+            root(),
+            props.raw,
+          )
+        : metrics().netByCurrency;
     const opening = formatCurrencyMap(account().opening, {
       negateForDisplay: !props.raw && isDisplaySignFlipped(root()),
     });
@@ -157,7 +147,6 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
   });
   const owner = () =>
     parsePostingAccountDisplay(props.prefix, ledger.knownOwners, ledger.ownerEmojis).ownerEmoji;
-  const partialPage = () => entries().length < ledger.registerTotalCount;
   const name = () => [owner(), paths().at(-1)?.label].filter(Boolean).join(' ');
   const open = (prefix: string) => {
     showDetails.set(false);
@@ -355,7 +344,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
                       class="text-[11px] font-bold uppercase text-muted"
                       style={{ letterSpacing: 0.66 }}
                     >
-                      {t('Entries loaded')} · {entries().length} / {ledger.registerTotalCount}
+                      {t('Entries loaded')} · {loaded()} / {ledger.registerTotalCount}
                     </Text>
                     <View class="flex-row justify-between gap-2">
                       <Text class="text-[12px] text-muted">{t('Inflow')}</Text>
@@ -380,7 +369,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
                   class="text-[11px] font-bold uppercase text-muted"
                   style={{ letterSpacing: 0.66 }}
                 >
-                  {t('{0} postings', metrics().postingCount)}
+                  {ledger.registerAccountStats ? t('{0} postings', metrics().postingCount) : '—'}
                 </Text>
                 <View class="flex-row justify-between gap-2">
                   <Text class="text-[12px] text-muted">{t('Monthly avg')}</Text>
@@ -391,7 +380,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
                 <View class="flex-row justify-between gap-2">
                   <Text class="text-[12px] text-muted">{t('Entries loaded')}</Text>
                   <Text class="text-[12px] font-bold text-ink tabular-nums">
-                    {entries().length} / {ledger.registerTotalCount}
+                    {loaded()} / {ledger.registerTotalCount}
                   </Text>
                 </View>
               </If>
@@ -410,12 +399,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
           testID="statement-chart"
           class="border-b border-dashed border-line bg-paper px-4 py-2.5"
         >
-          <History
-            metrics={metrics()}
-            flow={flow()}
-            includeOpening={account().includeOpening}
-            partial={partialPage()}
-          />
+          <History metrics={metrics()} flow={flow()} includeOpening={account().includeOpening} />
         </View>
       </If>
       <View class="flex-1 min-h-0 px-3 py-2">
@@ -467,8 +451,12 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
           </View>
           <View class="border-t border-dashed border-line pt-3 gap-2">
             <Text class="text-xs font-medium text-muted">
-              {t('Entries loaded')} · {entries().length} / {ledger.registerTotalCount} ·{' '}
-              {t('{0} postings', metrics().postingCount)}
+              {t('Entries loaded')} · {loaded()} / {ledger.registerTotalCount}
+              {ledger.registerAccountStats &&
+                ' · ' +
+                  t('{0} transactions', metrics().txCount) +
+                  ' · ' +
+                  t('{0} postings', metrics().postingCount)}
             </Text>
             <Amount title={t('Inflow')} items={metrics().inflowByCurrency} />
             <Amount
@@ -481,12 +469,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
               </Text>
             </If>
           </View>
-          <History
-            metrics={metrics()}
-            flow={flow()}
-            includeOpening={account().includeOpening}
-            partial={partialPage()}
-          />
+          <History metrics={metrics()} flow={flow()} includeOpening={account().includeOpening} />
           <Aside flow={flow()} node={node()} metrics={metrics()} />
           <If when={node()?.children.length}>
             <Section title={t('Rollup across {0} sub-accounts', node()?.children.length)} />
@@ -654,12 +637,7 @@ function Aside(props: {
   );
 }
 
-function History(props: {
-  metrics: AccountPeriodMetrics;
-  flow: boolean;
-  includeOpening: boolean;
-  partial: boolean;
-}) {
+function History(props: { metrics: AccountPeriodMetrics; flow: boolean; includeOpening: boolean }) {
   const series = computed(() =>
     props.flow
       ? props.metrics.monthlyBars.map((p) => ({
@@ -683,6 +661,7 @@ function History(props: {
         : t('Filtered activity cumulative (from 0)');
   const value = () => {
     const item = focus();
+    if (!ledger.registerAccountStats) return '—';
     if (!item) return t('No matching register entries');
     const assertion = item.assertion ? (item.assertion === 'pass' ? t('Passed') : t('Failed')) : '';
     return [item.date, item.formatted + ' ' + props.metrics.primaryCurrency, assertion]
@@ -694,7 +673,6 @@ function History(props: {
       <View class="flex-row items-baseline justify-between gap-2">
         <Text class="text-[11px] font-bold uppercase text-muted" style={{ letterSpacing: 0.66 }}>
           {title()}
-          {props.partial ? ' · ' + t('Entries loaded') : ''}
         </Text>
         <Text class="text-[12px] text-ink tabular-nums font-semibold">{value()}</Text>
       </View>
