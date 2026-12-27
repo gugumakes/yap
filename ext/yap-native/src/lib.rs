@@ -6,6 +6,7 @@
 
 mod reads;
 mod register;
+mod workspace;
 
 use std::{
     cell::{Cell, RefCell},
@@ -51,13 +52,14 @@ fn native(registry: &mut Registry) {
     registry.module::<reads::Catalog>();
     registry.module::<reads::Analytics>();
     registry.module::<reads::Budgets>();
+    registry.module::<workspace::Workspace>();
 }
 
 /// Dedicated multi-threaded Tokio runtime for async ledger commands (FX HTTP
 /// sync via `reqwest`, Git backup operations) and blocking workspace switches.
 /// Keeping an explicit runtime here guarantees a live Tokio IO/time reactor
 /// without blocking the QuickJS or UI thread.
-static TOKIO_RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+pub(crate) static TOKIO_RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("yap-native-io")
@@ -70,7 +72,7 @@ static TOKIO_RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 /// Zero means no active host. Incremented on every `init`, `openAt`,
 /// successful `switchWorkspace`, and `reset` so queued/in-flight events from
 /// a retired host or session are discarded before reaching JS listeners.
-static ACTIVE_HOST_GENERATION: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ACTIVE_HOST_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn next_host_generation() -> u64 {
     ACTIVE_HOST_GENERATION
@@ -82,7 +84,7 @@ fn next_host_generation() -> u64 {
 /// Aborts a spawned Tokio task if the awaiting Future is dropped before
 /// completion (preventing cancelled queued tasks from running once a worker
 /// becomes free).
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+pub(crate) struct AbortOnDrop<T>(pub(crate) tokio::task::JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
@@ -133,21 +135,21 @@ static NEXT_SUBSCRIPTION_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_HUB_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
-struct QueuedEvent {
-    generation: u64,
-    json: String,
+pub(crate) struct QueuedEvent {
+    pub(crate) generation: u64,
+    pub(crate) event: AppEvent,
 }
 
 /// Thread-safe fan-out hub bridging background `EventSink::emit` calls (from
 /// filesystem watcher, Git worker, or command threads) to per-VM engine-thread
-/// event pumps.
+/// event pumps using structured Rust `AppEvent` values (no JSON on the hot path).
 #[derive(Default)]
-struct EventHub {
+pub(crate) struct EventHub {
     senders: Mutex<HashMap<u64, UnboundedSender<QueuedEvent>>>,
 }
 
 impl EventHub {
-    fn register(&self) -> (u64, UnboundedReceiver<QueuedEvent>) {
+    pub(crate) fn register(&self) -> (u64, UnboundedReceiver<QueuedEvent>) {
         let id = NEXT_HUB_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::unbounded_channel();
         self.senders
@@ -157,14 +159,14 @@ impl EventHub {
         (id, rx)
     }
 
-    fn unregister(&self, id: u64) {
+    pub(crate) fn unregister(&self, id: u64) {
         self.senders
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
     }
 
-    fn publish(&self, event: QueuedEvent) {
+    pub(crate) fn publish(&self, event: QueuedEvent) {
         // Snapshot senders and release the hub lock before invoking `send`,
         // avoiding any lock-order inversion with the NSH executor's waker lock.
         let targets: Vec<(u64, UnboundedSender<QueuedEvent>)> = {
@@ -188,7 +190,7 @@ impl EventHub {
     }
 }
 
-static EVENT_HUB: LazyLock<EventHub> = LazyLock::new(EventHub::default);
+pub(crate) static EVENT_HUB: LazyLock<EventHub> = LazyLock::new(EventHub::default);
 
 struct BridgeEventSink {
     host_generation: Arc<AtomicU64>,
@@ -200,37 +202,54 @@ impl EventSink for BridgeEventSink {
         if generation == 0 || generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
             return;
         }
-        if let Ok(json) = serde_json::to_string(&event) {
-            if generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
-                return;
-            }
-            EVENT_HUB.publish(QueuedEvent { generation, json });
-        }
+        EVENT_HUB.publish(QueuedEvent { generation, event });
     }
+}
+
+#[derive(Clone)]
+enum SubscriberCallback {
+    Typed(Callback<workspace::WorkspaceAppEvent>),
+    LegacyJson(Callback<String>),
 }
 
 /// Per-VM JS event listener registry stored in `System::locals`.
 ///
-/// `Callback<String>` is `!Send` and must remain on the engine thread. Each VM
-/// with active listeners owns one engine-thread pump task reading JSON strings
-/// from `EVENT_HUB` and delivering them sequentially to JS callbacks.
+/// `Callback<T>` is `!Send` and must remain on the engine thread. Each VM
+/// with active listeners owns one engine-thread pump task reading Rust
+/// `AppEvent` values from `EVENT_HUB` and converting them on the engine thread
+/// for typed JS listeners (or lazily to JSON only for legacy listeners).
 #[derive(Default)]
-struct VmSubscribers {
-    listeners: RefCell<Vec<(u32, Callback<String>)>>,
+pub(crate) struct VmSubscribers {
+    listeners: RefCell<Vec<(u32, SubscriberCallback)>>,
     hub_id: Cell<Option<u64>>,
     generation: Cell<u64>,
     pump_task: RefCell<Option<Spawned<()>>>,
 }
 
 impl VmSubscribers {
-    fn add(self: &Rc<Self>, listener: Callback<String>, cx: &CallCx<'_>) -> u32 {
+    pub(crate) fn add_typed(
+        self: &Rc<Self>,
+        listener: Callback<workspace::WorkspaceAppEvent>,
+        cx: &CallCx<'_>,
+    ) -> u32 {
         let id = NEXT_SUBSCRIPTION_ID.fetch_add(1, Ordering::Relaxed);
-        self.listeners.borrow_mut().push((id, listener));
+        self.listeners
+            .borrow_mut()
+            .push((id, SubscriberCallback::Typed(listener)));
         self.ensure_pump(cx);
         id
     }
 
-    fn remove(&self, id: u32) {
+    fn add(self: &Rc<Self>, listener: Callback<String>, cx: &CallCx<'_>) -> u32 {
+        let id = NEXT_SUBSCRIPTION_ID.fetch_add(1, Ordering::Relaxed);
+        self.listeners
+            .borrow_mut()
+            .push((id, SubscriberCallback::LegacyJson(listener)));
+        self.ensure_pump(cx);
+        id
+    }
+
+    pub(crate) fn remove(&self, id: u32) {
         let empty = {
             let mut listeners = self.listeners.borrow_mut();
             listeners.retain(|(existing, _)| *existing != id);
@@ -264,8 +283,8 @@ impl VmSubscribers {
             }
             let weak_loop = Rc::downgrade(&subs);
             let task = spawn(async move {
-                while let Some(event) = rx.recv().await {
-                    if event.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+                while let Some(queued) = rx.recv().await {
+                    if queued.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
                         continue;
                     }
                     let Some(subs) = weak_loop.upgrade() else {
@@ -276,14 +295,30 @@ impl VmSubscribers {
                     }
                     // Snapshot `(id, Callback)` so we never hold a RefCell borrow
                     // across `.await` or JS re-entrancy.
-                    let listeners: Vec<(u32, Callback<String>)> = subs
+                    let listeners: Vec<(u32, SubscriberCallback)> = subs
                         .listeners
                         .borrow()
                         .iter()
                         .map(|(id, cb)| (*id, cb.clone()))
                         .collect();
+                    let typed_event = if listeners
+                        .iter()
+                        .any(|(_, cb)| matches!(cb, SubscriberCallback::Typed(_)))
+                    {
+                        workspace::WorkspaceAppEvent::try_from(queued.event.clone()).ok()
+                    } else {
+                        None
+                    };
+                    let legacy_json = if listeners
+                        .iter()
+                        .any(|(_, cb)| matches!(cb, SubscriberCallback::LegacyJson(_)))
+                    {
+                        serde_json::to_string(&queued.event).ok()
+                    } else {
+                        None
+                    };
                     for (id, cb) in listeners {
-                        if event.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
+                        if queued.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
                             break;
                         }
                         let Some(subs) = weak_loop.upgrade() else {
@@ -305,10 +340,20 @@ impl VmSubscribers {
                         // then wait one engine turn (`after_answer`) so the listener's
                         // synchronous body finishes before we re-check generation and
                         // subscription liveness for the next listener.
-                        // This prevents a hanging Promise returned by L1 from wedging
-                        // the pump (B2-R) while still blocking L2 if L1 synchronously
-                        // switched/reset the workspace (B2a).
-                        cb.post(event.json.clone());
+                        match cb {
+                            SubscriberCallback::Typed(cb) => {
+                                let Some(ref ev) = typed_event else {
+                                    continue;
+                                };
+                                cb.post(ev.clone());
+                            }
+                            SubscriberCallback::LegacyJson(cb) => {
+                                let Some(ref json) = legacy_json else {
+                                    continue;
+                                };
+                                cb.post(json.clone());
+                            }
+                        }
                         wait_for_js_turn().await;
                     }
                 }
@@ -679,7 +724,7 @@ fn start_switch_workspace_outcome_on_host(
     })
 }
 
-fn start_switch_workspace_outcome(
+pub(crate) fn start_switch_workspace_outcome(
     path: Option<String>,
     sys_data_dir: Option<PathBuf>,
 ) -> Result<Pin<Box<dyn Future<Output = Result<WorkspaceSwitchOutcome, String>> + 'static>>, String> {
@@ -1149,7 +1194,7 @@ mod tests {
                 if event.generation != expected_gen {
                     continue;
                 }
-                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                let value = serde_json::to_value(&event.event).unwrap();
                 if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
                     break value;
                 }
@@ -1324,7 +1369,9 @@ mod tests {
         // Simulate a stale event from A already sitting in EVENT_HUB before reset.
         EVENT_HUB.publish(QueuedEvent {
             generation: gen_a,
-            json: r#"{"type":"snapshotPublished","payload":{"snapshotVersion":9999}}"#.to_owned(),
+            event: AppEvent::SnapshotPublished(ledger_app::SnapshotPublishedEvent {
+                snapshot_version: 9999,
+            }),
         });
 
         // Retire A and open B while workers are still blocked.
@@ -1352,7 +1399,7 @@ mod tests {
         let mut leaked = Vec::new();
         while let Ok(event) = rx.try_recv() {
             if event.generation == ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
-                let parsed: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                let parsed = serde_json::to_value(&event.event).unwrap();
                 if parsed["payload"]["snapshotVersion"] == 9999 {
                     leaked.push(event);
                 }
@@ -1379,7 +1426,7 @@ mod tests {
                 if event.generation != gen_b {
                     continue;
                 }
-                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                let value = serde_json::to_value(&event.event).unwrap();
                 if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
                     break value;
                 }
@@ -1857,7 +1904,7 @@ postings = [
         let mut saw_snapshot = false;
         while let Ok(ev) = rx.try_recv() {
             if ev.generation == gen_a {
-                let parsed: serde_json::Value = serde_json::from_str(&ev.json).unwrap();
+                let parsed = serde_json::to_value(&ev.event).unwrap();
                 if parsed["type"] == "snapshotPublished"
                     && parsed["payload"]["snapshotVersion"].as_u64() == Some(v1)
                 {
@@ -1895,7 +1942,7 @@ postings = [
         let mut saw_invalid = false;
         while let Ok(ev) = rx.try_recv() {
             if ev.generation == gen_a {
-                let parsed: serde_json::Value = serde_json::from_str(&ev.json).unwrap();
+                let parsed = serde_json::to_value(&ev.event).unwrap();
                 if parsed["type"] == "validityChanged" && parsed["payload"]["isValid"] == false {
                     saw_invalid = true;
                 }
@@ -1923,7 +1970,7 @@ postings = [
                 if event.generation != gen_a {
                     continue;
                 }
-                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                let value = serde_json::to_value(&event.event).unwrap();
                 if value["type"] == "validityChanged" && value["payload"]["isValid"] == true {
                     break value;
                 }
@@ -1943,11 +1990,13 @@ postings = [
 
         EVENT_HUB.publish(QueuedEvent {
             generation: gen_a,
-            json: r#"{"type":"snapshotPublished","payload":{"snapshotVersion":7777}}"#.to_owned(),
+            event: AppEvent::SnapshotPublished(ledger_app::SnapshotPublishedEvent {
+                snapshot_version: 7777,
+            }),
         });
         while let Ok(ev) = rx.try_recv() {
             if ev.generation == ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
-                let parsed: serde_json::Value = serde_json::from_str(&ev.json).unwrap();
+                let parsed = serde_json::to_value(&ev.event).unwrap();
                 assert_ne!(
                     parsed["payload"]["snapshotVersion"].as_u64(),
                     Some(7777),
@@ -1971,7 +2020,7 @@ postings = [
                 if event.generation != gen_b {
                     continue;
                 }
-                let value: serde_json::Value = serde_json::from_str(&event.json).unwrap();
+                let value = serde_json::to_value(&event.event).unwrap();
                 if value["type"] == "validityChanged" && value["payload"]["isValid"] == false {
                     break value;
                 }
@@ -1986,7 +2035,7 @@ postings = [
 
     /// Minimal single-threaded future poller with NO Tokio context entered,
     /// verifying our async bridge methods work on any executor.
-    fn futures_block_on<F: Future>(future: F) -> F::Output {
+    pub(crate) fn futures_block_on<F: Future>(future: F) -> F::Output {
         use std::{pin::pin, thread::Thread};
 
         struct ThreadWaker(Thread);

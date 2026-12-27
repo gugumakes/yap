@@ -5,10 +5,11 @@ import type {
   DashboardModule,
   LedgerBridgeModule,
   RegisterModule,
+  WorkspaceModule,
 } from 'yap-native';
 import type { GitBackupStatusDto, SnapshotPublishedEvent, WorkspaceHealthDto } from './types';
 
-export { Analytics, Budgets, Catalog, Dashboard, Register } from 'yap-native';
+export { Analytics, Budgets, Catalog, Dashboard, Register, Workspace } from 'yap-native';
 export type {
   AccountRootType,
   AccountTreeNode,
@@ -48,6 +49,11 @@ export type {
   FxHistoryPoint,
   FxHistoryRequestInput,
   FxQuoteDisplay,
+  GitBackupPhase,
+  GitBackupSettings,
+  GitBackupStatus,
+  GitConflictKind,
+  GitDivergenceInfo,
   HierarchyBreakdown,
   HierarchyBreakdownNode,
   HierarchyBreakdownRequestInput,
@@ -105,6 +111,14 @@ export type {
   VersionedFxHistory,
   VersionedHierarchyBreakdown,
   VersionedNetWorthAnalytics,
+  WorkspaceAppEvent,
+  WorkspaceDiagnostic,
+  WorkspaceDiagnosticCode,
+  WorkspaceDiagnosticSeverity,
+  WorkspaceHealth,
+  WorkspaceModule,
+  WorkspaceSnapshotPublishedEvent,
+  WorkspaceSummary,
   WorkspaceSwitchOutcome,
 } from 'yap-native';
 
@@ -125,3 +139,4 @@ export type NativeDashboardModule = DashboardModule;
 export type NativeCatalogModule = CatalogModule;
 export type NativeAnalyticsModule = AnalyticsModule;
 export type NativeBudgetsModule = BudgetsModule;
+export type NativeWorkspaceModule = WorkspaceModule;
