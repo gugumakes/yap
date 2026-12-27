@@ -1,5 +1,6 @@
 import { expect, test } from 'nsh/test';
 import type { DashboardMonthPointDto, ValuedTotalDto } from '../api/types';
+import { mockSavingsRate } from '../testing/mockBridge';
 import { breakdownRows, chartLayout, savingsRate } from './model';
 
 function total(amount: string | null): ValuedTotalDto {
@@ -16,6 +17,7 @@ function total(amount: string | null): ValuedTotalDto {
 
 const month: DashboardMonthPointDto = {
   month: '2026-10',
+  savingsRatePctExact: '65.0',
   income: total('100'),
   expenses: total('35'),
   netSavings: total('65'),
@@ -43,12 +45,19 @@ test('cashflow lays refunds below zero and marks missing or stale quotes without
   const chart = chartLayout(
     [
       month,
-      { ...month, month: '2026-11', income: total(null), expenses: total('-15') },
+      {
+        ...month,
+        month: '2026-11',
+        savingsRatePctExact: null,
+        income: total(null),
+        expenses: total('-15'),
+      },
       {
         ...month,
         month: '2026-12',
         income: { ...month.income, status: 'stale' },
         netSavings: total('-28'),
+        savingsRatePctExact: '-28.0',
       },
     ],
     'cashflow',
@@ -80,12 +89,19 @@ test('net worth leaves an unpriced month blank and puts a single observation at 
   expect(Number.isFinite(only.columns[0]!.worthY)).toBe(true);
 });
 
-test('savings rate rounds once and suppresses an unvalued or nonpositive base', () => {
-  expect(savingsRate('9.05', '100')).toBe('9.0%');
-  expect(savingsRate('-9.15', '100.0')).toBe('-9.2%');
-  expect(savingsRate('9007199254740993.001', '9007199254740993.00')).toBe('100.0%');
-  expect(savingsRate('0', '1')).toBe('0.0%');
-  expect(savingsRate('1', null)).toBe(null);
-  expect(savingsRate('1', '0')).toBe(null);
-  expect(savingsRate('1', '-1')).toBe(null);
+test('T04 savings labels preserve exact rates and hide nonpositive incomes', () => {
+  for (const [net, income, expected] of [
+    ['1', '16', '6.2%'],
+    ['9.05', '100', '9.0%'],
+    ['-9.15', '100.0', '-9.2%'],
+    ['9007199254740993.001', '9007199254740993.00', '100.0%'],
+    ['0', '1', '0.0%'],
+    ['1', null, null],
+    ['1', '0', null],
+    ['1', '-1', null],
+  ] as const)
+    expect(savingsRate(mockSavingsRate(net, income))).toBe(expected);
+  expect(savingsRate('9007199254740993.1', true)).toBe('+9007199254740993.1%');
+  expect(savingsRate('-9.2', true)).toBe('-9.2%');
+  expect(savingsRate('0.0', true)).toBe('0.0%');
 });

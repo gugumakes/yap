@@ -1,3 +1,4 @@
+import { savingsRate } from '../dashboard/model';
 import { trackScroll } from '../runtime';
 import { computed, linkedSignal, Scroll, signal, Text, View } from 'nsh';
 import { Plot, Sankey } from 'nsh/base/plot';
@@ -154,7 +155,7 @@ function Cashflow(props: { data: CashflowAnalyticsDto }) {
         month: point.month,
         income: plotValue(point.income),
         expenses: plotValue(point.expenses),
-        rate: point.savingsRatePct,
+        rate: point.savingsRatePctExact == null ? null : Number(point.savingsRatePctExact),
       })),
     {
       equals: (prev, next) =>
@@ -177,7 +178,8 @@ function Cashflow(props: { data: CashflowAnalyticsDto }) {
       t('Income') + ' ' + money(point.income),
       t('Expenses') + ' ' + money(point.expenses),
     ];
-    if (showRate()) text.push(t('Savings Rate') + ' ' + formatSignedPct(point.savingsRatePct));
+    const rate = savingsRate(point.savingsRatePctExact, true);
+    if (showRate() && rate) text.push(t('Savings Rate') + ' ' + rate);
     return text.join('   ·   ');
   }
   return (
@@ -199,8 +201,10 @@ function Cashflow(props: { data: CashflowAnalyticsDto }) {
           },
           {
             label: t('Savings Rate'),
-            value: formatSignedPct(data().savingsRatePct),
-            color: (data().savingsRatePct ?? 0) < 0 ? colors().negative : colors().accent,
+            value: savingsRate(data().savingsRatePctExact, true) ?? '--',
+            color: data().savingsRatePctExact?.startsWith('-')
+              ? colors().negative
+              : colors().accent,
             note: t('{0} entries', data().matchedTxCount),
           },
         ]}

@@ -124,11 +124,18 @@ export interface UpsertTransactionInput {
   project: string | null;
   tags: string[];
   memo: string;
-  /** Business postings only; backend auto-generates Equity:Trading:<CCY> when kind === 'exchange'. */
+  /** Exchange preflight returns a complete list. Legacy business-only input is also valid. */
   postings: PostingInput[];
 }
 
+export interface RefundRequest {
+  sourceId: EntityId;
+  sourcePostingIndex: number;
+  refundPostingIndex: number;
+}
+
 export interface CreateTransactionsBatchInput {
+  refund?: RefundRequest;
   sourceTxUpdate?: UpsertTransactionInput | null;
   transactions: UpsertTransactionInput[];
   description?: string | null;
@@ -266,6 +273,7 @@ export interface FxQuoteDisplayDto {
 }
 
 export interface DashboardMonthPointDto {
+  savingsRatePctExact?: string | null;
   month: string; // YYYY-MM
   income: ValuedTotalDto;
   expenses: ValuedTotalDto;
@@ -291,6 +299,7 @@ export interface UpcomingExpenseItemDto {
 }
 
 export interface OverviewDto {
+  savingsRatePctExact?: string | null;
   asOfDate: IsoDate;
   month: string; // YYYY-MM
   displayCurrency: string;
@@ -322,6 +331,7 @@ export interface OverviewDto {
 export type SankeyColumn = 'income' | 'hub' | 'expense' | 'savings';
 
 export interface CashflowMonthPointDto {
+  savingsRatePctExact?: string | null;
   month: string; // YYYY-MM
   income: ValuedTotalDto;
   expenses: ValuedTotalDto;
@@ -348,6 +358,7 @@ export interface SankeyLinkDto {
 }
 
 export interface CashflowAnalyticsDto {
+  savingsRatePctExact?: string | null;
   asOfDate: IsoDate;
   periodFrom: IsoDate | null;
   periodTo: IsoDate;
@@ -626,7 +637,12 @@ export interface AutoBalanceRequest {
   kind: TxKind;
 }
 
+export interface ExchangePreflightRequest {
+  exchangePreflight: PostingDto[];
+}
+
 export type AutoBalanceOutcome =
+  | { kind: 'exchange-preview'; postings: PostingDto[] }
   | { kind: 'filled'; currency: string; amount: WireDecimal }
   | { kind: 'switch-exchange' }
   | { kind: 'noop' }
@@ -995,7 +1011,9 @@ export interface LedgerApi {
   reloadWorkspace(): Promise<WorkspaceSummaryDto>;
   /** Desktop folder picker. Resolves true when a different workspace is active. */
   switchWorkspace(): Promise<boolean>;
-  autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome>;
+  autoBalancePostings(
+    request: AutoBalanceRequest | ExchangePreflightRequest,
+  ): Promise<AutoBalanceOutcome>;
   syncLatestFxRates(): Promise<SyncFxRatesResultDto>;
   getGitBackupStatus(): Promise<GitBackupStatusDto>;
   initGitBackup(allowNested?: boolean): Promise<GitBackupStatusDto>;

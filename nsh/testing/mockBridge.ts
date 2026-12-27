@@ -1,5 +1,11 @@
 import type { AppEvent, NativeBridgeModule, WorkspaceSwitchOutcome } from '../api/bridge';
+import { EMPTY_REGISTER_FILTER } from '../api/types';
 import type {
+  OverviewDto,
+  CashflowAnalyticsDto,
+  PostingDto,
+  CreateTransactionsBatchInput,
+  UpsertTransactionInput,
   RegisterPageRequest,
   RegisterPageResponse,
   RegisterCurrencyStatsDto,
@@ -13,6 +19,8 @@ import {
   divRoundHalfToEven,
   formatExactDecimal,
   isNegativeExact,
+  negExact,
+  isValidCurrencyCode,
   isPositiveExact,
   isWithinI128,
   MAX_SCALE,
@@ -24,8 +32,41 @@ import {
 } from '../lib/decimal';
 import { accountRootType, applyAccountSign } from '../lib/ledger/account';
 import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
+import {
+  getBusinessPostings,
+  resolvePostingActionLink,
+  buildSourceTxWithLink,
+} from '../lib/ledger/links';
 import { DemoLedgerBackend } from './mockBackend';
 import { mockCashFlow, mockCashActivity } from './mockCash';
+
+export function mockSavingsRate(net: string | null, income: string | null) {
+  const value = net !== null ? parseExactDecimal(net) : null;
+  const base = income !== null ? parseExactDecimal(income) : null;
+  if (!value || !base || base.mantissa <= 0n) return null;
+  // A tenth of a percent is one thousandth of the unscaled ratio.
+  const mantissa = divRoundHalfToEven(
+    value.mantissa * pow10(base.scale + 3),
+    base.mantissa * pow10(value.scale),
+  );
+  return formatExactDecimal({ mantissa, scale: 1 });
+}
+
+function withRates(data: OverviewDto | CashflowAnalyticsDto) {
+  const income = 'totalIncome' in data ? data.totalIncome : data.monthlyIncome;
+  const net = 'netSavings' in data ? data.netSavings : data.monthlyNetSavings;
+  data.savingsRatePctExact = mockSavingsRate(net.amount, income.amount);
+  for (const point of data.monthlySeries) {
+    point.savingsRatePctExact = mockSavingsRate(point.netSavings.amount, point.income.amount);
+    if ('savingsRatePct' in point)
+      point.savingsRatePct =
+        point.savingsRatePctExact == null ? null : Number(point.savingsRatePctExact);
+  }
+  if ('savingsRatePct' in data)
+    data.savingsRatePct =
+      data.savingsRatePctExact == null ? null : Number(data.savingsRatePctExact);
+  return data;
+}
 
 // Mirror Rust's original posting offsets. The demo backend already applied
 // transaction-level predicates and computed chronological running balances.
@@ -180,6 +221,116 @@ function mockRegister(
   };
 }
 
+function exchangePreview(postings: PostingDto[]) {
+  const business = postings.filter((p) => !p.autoTrading);
+  const sums = new Map<string, ExactDecimal>();
+  for (const p of business) {
+    if (!p.account.trim() || p.account.trim() !== p.account || !isValidCurrencyCode(p.currency))
+      throw Error('invalid exchange posting');
+    if (/^Equity:Trading(:|$)/.test(p.account)) throw Error('reserved Equity:Trading account');
+    const amount = parsePostingAmount(p.amount);
+    if (!amount) throw Error('invalid exchange amount');
+    addBalanceMap(sums, p.currency, amount.sum);
+  }
+  const values = [...sums.values()];
+  if (!values.some(isPositiveExact) || !values.some(isNegativeExact))
+    throw Error('Exchange needs +/- currencies');
+  const expected = [...sums.keys()]
+    .sort()
+    .filter((code) => sums.get(code)!.mantissa !== 0n)
+    .map((currency) => ({
+      account: 'Equity:Trading:' + currency,
+      currency,
+      amount: formatExactDecimal(negExact(sums.get(currency)!)),
+      payee: null,
+      memo: null,
+      tags: [],
+      links: [],
+      autoTrading: true,
+    }));
+  if (business.length + expected.length > 256) throw Error('too many exchange postings');
+  const supplied = postings
+    .filter((p) => p.autoTrading)
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+  if (
+    supplied.length &&
+    (supplied.length !== expected.length ||
+      supplied.some((p, i) => {
+        const e = expected[i];
+        return (
+          p.currency !== e.currency ||
+          p.amount !== e.amount ||
+          p.account !== e.account ||
+          p.payee != null ||
+          p.memo != null ||
+          p.tags?.length ||
+          p.links?.length
+        );
+      }))
+  )
+    throw Error('invalid or duplicate auto-trading postings');
+  return { kind: 'exchange-preview', postings: [...business, ...expected] };
+}
+
+// The demo backend regenerates trading legs on write, after validating the supplied set.
+function mockWrite(input: UpsertTransactionInput) {
+  if (input.kind !== 'exchange') return input;
+  const preview = exchangePreview(input.postings.map((p) => ({ autoTrading: false, ...p })));
+  return { ...input, postings: preview.postings.filter((p) => !p.autoTrading) };
+}
+
+function prepareBatch(
+  backend: DemoLedgerBackend,
+  input: CreateTransactionsBatchInput,
+  version: number,
+) {
+  const transactions = input.transactions.map(mockWrite);
+  if (!input.refund) return { ...input, transactions };
+  if (backend.getWorkspaceSummary().snapshotVersion !== version)
+    throw Error('STALE_SNAPSHOT refresh before saving');
+  const { sourceId, sourcePostingIndex, refundPostingIndex } = input.refund;
+  if (transactions.length !== 1 || input.sourceTxUpdate)
+    throw Error('refund requires one new transaction');
+  const source = backend.queryRegister({
+    filter: { ...EMPTY_REGISTER_FILTER, txIds: [sourceId] },
+    sortDirection: 'asc',
+    offset: 0,
+    limit: 1,
+  }).rows[0]?.transaction;
+  if (!source || source.id !== sourceId) throw Error('SOURCE_CHANGED refund source not found');
+  const business = getBusinessPostings(source);
+  const original = business[sourcePostingIndex];
+  const reverse = transactions[0].postings[refundPostingIndex];
+  if (
+    !original ||
+    !reverse ||
+    original.account !== reverse.account ||
+    original.currency !== reverse.currency ||
+    parsePostingAmount(original.amount)!.sum.mantissa *
+      parsePostingAmount(reverse.amount)!.sum.mantissa >=
+      0n
+  )
+    throw Error('refund must reverse the selected posting in its account and currency');
+  const link = resolvePostingActionLink(source, sourcePostingIndex, 'rf');
+  if (
+    link === 'rf-' ||
+    business.some((p, i) => i !== sourcePostingIndex && p.links?.includes(link))
+  )
+    throw Error('ambiguous refund link on source');
+  if (
+    transactions[0].postings.some((p, i) =>
+      p.links?.some((k) => k.startsWith('rf-') && (i !== refundPostingIndex || k !== link)),
+    )
+  )
+    throw Error('refund link does not match source');
+  reverse.links = [...new Set([...(reverse.links ?? []), link])];
+  return {
+    ...input,
+    transactions,
+    sourceTxUpdate: buildSourceTxWithLink(source, sourcePostingIndex, link),
+  };
+}
+
 export function createMockNativeBridge(): Required<NativeBridgeModule> {
   let backend = new DemoLedgerBackend();
   let nextId = 0;
@@ -204,11 +355,11 @@ export function createMockNativeBridge(): Required<NativeBridgeModule> {
       case 'get_workspace_summary':
         return backend.getWorkspaceSummary();
       case 'get_overview':
-        return backend.getOverview(args);
+        return withRates(backend.getOverview(args));
       case 'get_account_tree':
         return backend.getAccountTree(args);
       case 'get_cashflow_analytics':
-        return backend.getCashflowAnalytics(args);
+        return withRates(backend.getCashflowAnalytics(args));
       case 'get_hierarchy_breakdown':
         return backend.getHierarchyBreakdown(args);
       case 'get_net_worth_analytics':
@@ -226,9 +377,12 @@ export function createMockNativeBridge(): Required<NativeBridgeModule> {
       case 'get_autocomplete_catalog':
         return backend.getAutocompleteCatalog();
       case 'upsert_transaction':
-        return backend.upsertTransaction(args.input, args.expectedVersion);
+        return backend.upsertTransaction(mockWrite(args.input), args.expectedVersion);
       case 'create_transactions_batch':
-        return backend.createTransactionsBatch(args.input, args.expectedVersion);
+        return backend.createTransactionsBatch(
+          prepareBatch(backend, args.input, args.expectedVersion),
+          args.expectedVersion,
+        );
       case 'delete_transaction':
         return backend.deleteTransaction(args.id, args.expectedVersion);
       case 'create_balance_assertion':
@@ -242,7 +396,9 @@ export function createMockNativeBridge(): Required<NativeBridgeModule> {
       case 'reload_workspace':
         return backend.reloadWorkspace();
       case 'auto_balance_postings':
-        return backend.autoBalancePostings(args.request);
+        return args.request.exchangePreflight
+          ? exchangePreview(args.request.exchangePreflight)
+          : backend.autoBalancePostings(args.request);
       case 'sync_latest_fx_rates':
         return backend.syncLatestFxRates();
       case 'get_git_backup_status':

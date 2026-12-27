@@ -13,7 +13,7 @@ import {
   windowSize,
 } from 'nsh';
 import { Button, Input } from 'nsh/base';
-import type { TxKind, TxStatus, UpsertTransactionInput } from '../api/types';
+import type { PostingDto, TxKind, TxStatus, UpsertTransactionInput } from '../api/types';
 import type { ActiveModal } from '../ledgerStore';
 import { buildCatalogFuzzyItems } from '../features/entry-form/catalogItems';
 import {
@@ -21,10 +21,11 @@ import {
   buildTransactionPostings,
   createEmptyDraftPosting,
   parseCsvTags,
+  preflightExchange,
   type DraftPosting,
 } from '../features/entry-form/txFormModel';
 import { formatIsoWeekday, isValidIsoDate, todayIso } from '../lib/date';
-import { formatExactDecimal } from '../lib/decimal';
+import { defaultDisplayDecimals, formatExactDecimal, parseExactDecimal } from '../lib/decimal';
 import {
   buildAutoBalanceRequest,
   findFirstEmptyPostingTarget,
@@ -94,9 +95,11 @@ export function Transaction(props: { modal: TransactionModal }) {
   const missingCurrency = computed(() =>
     rows().findIndex((row) => row.amount.trim() && !row.currency.trim()),
   );
+  const tradingLegs = signal<PostingDto[]>([]);
+  const previewError = signal('');
   const valid = () =>
     missingCurrency() === -1 &&
-    (kind() === 'standard' ? analysis().isBalancedStandard : analysis().isValidExchange);
+    (kind() === 'standard' ? analysis().isBalancedStandard : tradingLegs().length > 0);
   const disabled = () => ledger.isMutationsLocked || saving();
   const title = () =>
     t(
@@ -164,6 +167,35 @@ export function Transaction(props: { modal: TransactionModal }) {
     });
   });
   cleanup(() => ledger.clearDraftSync(seed.seq));
+
+  // Keep raw input rows and their focus targets independent of the complete Rust preview.
+  let previewGeneration = 0;
+  effect(() => {
+    const generation = ++previewGeneration;
+    const snapshot = rows();
+    const day = date();
+    const built =
+      kind() === 'exchange' && buildTransactionPostings(day, 'exchange', snapshot, analysis());
+    untracked(() => {
+      tradingLegs.set([]);
+      previewError.set('');
+      if (!built || !built.ok || !ownsModal()) return;
+      const current = () =>
+        generation === previewGeneration &&
+        ownsModal() &&
+        rows() === snapshot &&
+        date() === day &&
+        kind() === 'exchange';
+      void preflightExchange(ledger.api, built.postings, current).then(
+        (postings) => {
+          if (postings && current()) tradingLegs.set(postings.filter((p) => p.autoTrading));
+        },
+        (error) => {
+          if (current()) previewError.set(error instanceof Error ? error.message : String(error));
+        },
+      );
+    });
+  });
 
   function focus(index: number, field: PostingFieldKey) {
     if (index < 0) {
@@ -305,12 +337,30 @@ export function Transaction(props: { modal: TransactionModal }) {
         memo: memo().trim(),
         postings: built.postings,
       };
+      if (payload.kind === 'exchange') {
+        const before = signature();
+        const generation = ++previewGeneration;
+        const current = () =>
+          generation === previewGeneration && ownsModal() && signature() === before;
+        const postings = await preflightExchange(ledger.api, payload.postings, current);
+        if (!postings || !current() || ledger.isMutationsLocked || blocked()) return;
+        payload.postings = postings;
+        tradingLegs.set(postings.filter((p) => p.autoTrading));
+        previewError.set('');
+      }
+      if (
+        mode() === 'refund' &&
+        (!seed.refund || rows()[0]?.uid !== 0 || isPostingRowEmpty(rows()[0]))
+      ) {
+        formError.set(t('Selected posting not found.'));
+        return;
+      }
       const saved = await saveWithFeedback(
         () =>
-          mode() === 'refund' && seed.sourceTxUpdate
+          mode() === 'refund'
             ? ledger.saveTransactionsBatch(
                 {
-                  sourceTxUpdate: seed.sourceTxUpdate,
+                  refund: seed.refund,
                   transactions: [payload],
                   description: payload.memo || t('Refund transaction'),
                 },
@@ -415,17 +465,17 @@ export function Transaction(props: { modal: TransactionModal }) {
   function BalanceStamp() {
     return (
       <View class="shrink-0">
-        <If when={formError()}>
+        <If when={formError() || previewError()}>
           <Text
             class="px-[9px] py-1 text-[13px] text-negative bg-negative-soft"
             accessibilityLiveRegion="polite"
           >
-            {formError()}
+            {formError() || previewError()}
           </Text>
         </If>
         <View testID="tx-balance-status" class="bg-paper">
           <View class="h-[3px] border-y border-strong" />
-          <If when={kind() === 'exchange' && analysis().tradingLegs.length > 0}>
+          <If when={kind() === 'exchange' && tradingLegs().length > 0}>
             <Button
               testID="tx-trading-toggle"
               expanded={tradingExpanded()}
@@ -438,7 +488,7 @@ export function Transaction(props: { modal: TransactionModal }) {
                 color={colors().accent}
               />
               <Text class="text-[12px] text-accent font-bold">
-                {t('Auto trading')} · Equity:Trading · {analysis().tradingLegs.length}
+                {t('Auto trading')} · Equity:Trading · {tradingLegs().length}
               </Text>
             </Button>
           </If>
@@ -657,12 +707,16 @@ export function Transaction(props: { modal: TransactionModal }) {
         <Text class="text-[13px] font-bold text-muted">{t('Add Row')}</Text>
       </Button>
       <If when={kind() === 'exchange' && tradingExpanded()}>
-        <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
+        <Each of={tradingLegs()} key={(leg) => leg.currency}>
           {(leg) => (
             <View class="flex-row items-center gap-[6px] bg-accent-soft px-[9px] pb-[2px]">
               <Text class="text-[12px] text-secondary flex-1 truncate">{leg().account}</Text>
               <Text class="text-[12px] text-accent text-right tabular-nums">
-                {leg().amount} {leg().currency}
+                {formatExactDecimal(
+                  parseExactDecimal(leg().amount)!,
+                  defaultDisplayDecimals(leg().currency),
+                )}{' '}
+                {leg().currency}
               </Text>
             </View>
           )}

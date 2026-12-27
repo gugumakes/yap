@@ -182,9 +182,7 @@ function FlowRow(props: { kind: 'Income' | 'Expenses'; total: ValuedTotalDto }) 
 const splitSummary = () => contentWidth() >= 768;
 
 function Summary(props: Data & { title: string }) {
-  const saved = computed(() =>
-    savingsRate(props.data.monthlyNetSavings.amount, props.data.monthlyIncome.amount),
-  );
+  const saved = computed(() => savingsRate(props.data.savingsRatePctExact));
   return (
     <>
       <View class="gap-4 pb-[13px]" classList={{ 'flex-row': splitSummary() }}>

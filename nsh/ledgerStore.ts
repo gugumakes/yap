@@ -76,7 +76,7 @@ export type ActiveModal =
       initialDate?: IsoDate | null;
       initialAccount?: string | null;
       source?: TransactionSource;
-      sourceTxUpdate?: UpsertTransactionInput | null;
+      refund?: CreateTransactionsBatchInput['refund'];
       refundLink?: string | null;
     }
   | { kind: 'balance'; seq: number; defaultAccount: string | null }
@@ -3157,7 +3157,7 @@ export class LedgerStore extends LedgerState {
   openRefundTransaction(tx: TransactionDto, businessPostingIndex: number) {
     return this.openFromTransaction(tx, (row, source, seq) => {
       const today = todayIso();
-      const { draft, sourceTxUpdate, link } = buildRefundDraft(row, businessPostingIndex, today);
+      const { draft, refund, link } = buildRefundDraft(row, businessPostingIndex, today);
       return {
         kind: 'transaction',
         seq,
@@ -3165,7 +3165,7 @@ export class LedgerStore extends LedgerState {
         initial: draft,
         initialDate: today,
         source,
-        sourceTxUpdate,
+        refund,
         refundLink: link,
       };
     });
@@ -3409,7 +3409,10 @@ export class LedgerStore extends LedgerState {
       async () => {
         if (input.sourceTxUpdate && input.sourceTxUpdate.id === null)
           throw Error(t('SOURCE_CHANGED Transaction changed'));
-        const version = this.transactionVersion(input.sourceTxUpdate?.id ?? null, source);
+        const version = this.transactionVersion(
+          input.refund?.sourceId ?? input.sourceTxUpdate?.id ?? null,
+          source,
+        );
         if (this.summary?.hasBudgetResolutions && input.sourceTxUpdate)
           await this.reviewBudgetChange(
             'transaction',

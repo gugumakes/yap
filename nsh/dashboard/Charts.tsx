@@ -188,7 +188,7 @@ function ValuationLine(props: { label: string; total: ValuedTotalDto; plus?: boo
 }
 
 function MonthTooltip(props: { point: DashboardMonthPointDto; cash: boolean }) {
-  const rate = () => savingsRate(props.point.netSavings.amount, props.point.income.amount);
+  const rate = () => savingsRate(props.point.savingsRatePctExact);
   return (
     <ChartTooltip title={props.point.month}>
       <If
@@ -212,7 +212,7 @@ function MonthTooltip(props: { point: DashboardMonthPointDto; cash: boolean }) {
 
 function legendText(point: DashboardMonthPointDto, worth: boolean) {
   if (worth) return point.month + ' · ' + money(point.netWorth);
-  const rate = savingsRate(point.netSavings.amount, point.income.amount);
+  const rate = savingsRate(point.savingsRatePctExact);
   return [
     point.month,
     t('Income') + ' ' + money(point.income, { showPlus: true }),

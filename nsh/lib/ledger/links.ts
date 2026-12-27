@@ -3,6 +3,7 @@ import type {
   IsoDate,
   PostingDto,
   PostingInput,
+  RefundRequest,
   TransactionDto,
   UpsertTransactionInput,
 } from '../../api/types';
@@ -150,13 +151,12 @@ export function buildTransactionInput(tx: TransactionDto): UpsertTransactionInpu
 
 export interface RefundDraftPayload {
   link: string;
-  sourceTxUpdate: UpsertTransactionInput | null;
+  refund: RefundRequest;
   draft: TransactionDto;
 }
 
 /**
- * Build a prefilled Refund TransactionDto (with negated target posting, inferred counterparty, and link)
- * plus the atomic `sourceTxUpdate` to link the original posting on save.
+ * The suggested link is a receipt hint only. Rust links both postings under the source version.
  */
 export function buildRefundDraft(
   tx: TransactionDto,
@@ -177,7 +177,11 @@ export function buildRefundDraft(
   const originalSum = parsedTarget.value.sum;
   const invertedSum = negExact(originalSum);
   const link = resolvePostingActionLink(tx, businessPostingIndex, 'rf');
-  const sourceTxUpdate = buildSourceTxWithLink(tx, businessPostingIndex, link);
+  const refund = {
+    sourceId: tx.id,
+    sourcePostingIndex: businessPostingIndex,
+    refundPostingIndex: 0,
+  };
 
   // Infer counterparty from other business postings of the same currency with opposite sign,
   // preferring funding accounts (Assets / Liabilities).
@@ -208,7 +212,7 @@ export function buildRefundDraft(
       currency: target.currency,
       payee: target.payee,
       tags: [...target.tags],
-      links: [link],
+      links: [],
       memo: target.memo,
       autoTrading: false,
     },
@@ -235,5 +239,5 @@ export function buildRefundDraft(
     postings: refundPostings,
   };
 
-  return { link, sourceTxUpdate, draft };
+  return { link, refund, draft };
 }

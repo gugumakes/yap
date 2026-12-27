@@ -1,18 +1,16 @@
 import { t } from '../../i18n';
-import type { PostingInput, TxKind } from '../../api/types';
+import type { LedgerApi, PostingInput, TxKind } from '../../api/types';
 import { isValidIsoDate } from '../../lib/date';
 import {
   addExact,
   computeReadOnlyRatio,
   DecimalOverflowError,
-  defaultDisplayDecimals,
   formatAmountDisplay,
   formatExactDecimal,
   isNegativeExact,
   isPositiveExact,
   isValidCurrencyCode,
   isZeroExact,
-  negExact,
   parsePostingAmountResult,
   ZERO_DECIMAL,
   type ExactDecimal,
@@ -32,7 +30,6 @@ export interface DraftBalanceAnalysis {
   invalidRows: { row: number; message: string }[];
   expressionPreviews: Map<number, string>;
   overflowMessage: string | null;
-  tradingLegs: { account: string; currency: string; amount: string }[];
   hasNegCurrency: boolean;
   hasPosCurrency: boolean;
   referenceRatio: string | null;
@@ -119,24 +116,6 @@ export function analyzeTransactionDraft(
   const nonZero = entries.filter(([, v]) => !isZeroExact(v));
   const currenciesUsed = entries.map(([c]) => c);
 
-  const tradingLegs: { account: string; currency: string; amount: string }[] = [];
-  for (const [currency, net] of nonZero) {
-    try {
-      const neg = negExact(net);
-      tradingLegs.push({
-        account: `Equity:Trading:${currency}`,
-        currency,
-        amount: formatExactDecimal(neg, Math.max(net.scale, defaultDisplayDecimals(currency))),
-      });
-    } catch (err) {
-      if (err instanceof DecimalOverflowError) {
-        overflowMessage = err.message;
-      } else {
-        throw err;
-      }
-    }
-  }
-
   const hasNegCurrency = nonZero.some(([, v]) => isNegativeExact(v));
   const hasPosCurrency = nonZero.some(([, v]) => isPositiveExact(v));
 
@@ -170,7 +149,6 @@ export function analyzeTransactionDraft(
     invalidRows,
     expressionPreviews,
     overflowMessage,
-    tradingLegs,
     hasNegCurrency,
     hasPosCurrency,
     referenceRatio,
@@ -261,4 +239,24 @@ export function buildTransactionPostings(
   }
 
   return { ok: true, postings: out };
+}
+
+// An older preflight may finish after a newer draft, submission, or modal dismissal.
+export async function preflightExchange(
+  api: Pick<LedgerApi, 'autoBalancePostings'>,
+  postings: PostingInput[],
+  current: () => boolean,
+) {
+  try {
+    const result = await api.autoBalancePostings({
+      exchangePreflight: postings.map((p) => ({ ...p, autoTrading: false })),
+    });
+    if (!current()) return null;
+    if (result.kind !== 'exchange-preview')
+      throw Error(result.kind === 'error' ? result.message : t('Exchange needs +/- currencies'));
+    return result.postings;
+  } catch (error) {
+    if (current()) throw error;
+    return null;
+  }
 }

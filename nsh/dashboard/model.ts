@@ -4,21 +4,13 @@ import type {
   ValuedTotalDto,
 } from '../api/types';
 import { niceCeiling } from '../lib/chart';
-import { parseExactDecimal, pow10, divRoundHalfToEven, formatExactDecimal } from '../lib/decimal';
 
 export type ChartMode = 'cashflow' | 'networth';
 export type BreakdownMode = 'expenses' | 'assets';
 
-export function savingsRate(net: string | null, income: string | null) {
-  const value = net !== null ? parseExactDecimal(net) : null;
-  const base = income !== null ? parseExactDecimal(income) : null;
-  if (!value || !base || base.mantissa <= 0n) return null;
-  // A tenth of a percent is one thousandth of the unscaled ratio.
-  const mantissa = divRoundHalfToEven(
-    value.mantissa * pow10(base.scale + 3),
-    base.mantissa * pow10(value.scale),
-  );
-  return formatExactDecimal({ mantissa, scale: 1 }) + '%';
+export function savingsRate(exact: string | null | undefined, signed = false) {
+  if (exact == null) return null;
+  return (signed && exact !== '0.0' && !exact.startsWith('-') ? '+' : '') + exact + '%';
 }
 
 // Only geometry uses floating point. Labels always use the original decimal.
@@ -68,8 +60,7 @@ export function chartLayout(
   }));
   const rates = points.map((p) => {
     if (!showRate || worth) return null;
-    const rounded = savingsRate(p.netSavings.amount, p.income.amount);
-    return rounded ? Number.parseFloat(rounded) : null;
+    return p.savingsRatePctExact == null ? null : Number(p.savingsRatePctExact);
   });
   const known = rates.filter((v): v is number => v !== null);
   const lower = Math.min(0, Math.floor(Math.min(...known, 0) / 20) * 20);
