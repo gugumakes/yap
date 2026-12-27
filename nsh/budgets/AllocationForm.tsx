@@ -12,7 +12,7 @@ import {
 import { DayInput } from '../controls';
 import { ledger, t } from '../store';
 import { Button, Field } from '../ui';
-import { Choice, Data, Editor, money } from './controls';
+import { AmountField, Choice, Data, Editor, money } from './controls';
 import type { AllocationDialog } from './forms';
 import { Changes } from './Preview';
 
@@ -140,6 +140,7 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
           accessibilityLabel={t('Date')}
           label={t('Date')}
           class="min-w-[146px] flex-1"
+          boxClass="h-8 flex-row items-center rounded-[2px] border border-strong bg-slip pl-2 pr-1 focus-within:border-accent"
           testID="allocation-date"
           value={date()}
           onChange={date.set}
@@ -160,7 +161,7 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
           onChange={changeCode}
         />
       </View>
-      <View class="gap-2">
+      <View class="gap-1">
         <View class="flex-row">
           <Choice
             testID="allocation-from"
@@ -192,7 +193,7 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
         </View>
       </View>
       <View class="flex-row flex-wrap items-end gap-2">
-        <Field
+        <AmountField
           testID="allocation-amount"
           label={t('Amount')}
           class="min-w-[140px] flex-1"

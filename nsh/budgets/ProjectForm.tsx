@@ -6,7 +6,7 @@ import { positiveAmount } from '../features/budgets/payment';
 import { DayInput, Suggest } from '../controls';
 import { ledger, t } from '../store';
 import { Button, Field, Section } from '../ui';
-import { Choice, Data, Editor, Tick, money } from './controls';
+import { AmountField, Choice, Data, Editor, Tick, money } from './controls';
 import { checkProjectDates, projectInput } from './forms';
 import { budget, type Project } from './session';
 
@@ -103,7 +103,7 @@ export function ProjectForm(props: { project?: Project }) {
               value={cap().currency}
               onChange={(currency) => update(i(), { currency })}
             />
-            <Field
+            <AmountField
               class="min-w-[110px] flex-1"
               label={t('Target')}
               testID={'cap-target-' + i()}
@@ -237,11 +237,11 @@ export function CloseProject(props: { project: Project }) {
       >
         <Data value={preview}>
           {(value) => (
-            <View class="gap-2 rounded-[3px] bg-subtle p-3">
+            <View class="gap-1.5 rounded-[1.5px] bg-subtle p-2.5">
               <Text class="text-xs text-muted">
                 {t('Remaining Positive Balances to Return (as of {0})', date())}
               </Text>
-              <Text class="font-semibold text-ink tabular-nums">
+              <Text class="font-semibold text-ink text-right tabular-nums">
                 {value().amounts.join(' · ') || '—'}
               </Text>
               <If when={value().future}>

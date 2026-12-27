@@ -1,11 +1,12 @@
 import { expect, open, test } from 'nsh/test';
+import type { BudgetOverviewDto } from '../api/types';
 import { mockLedgerModule } from '../testing/mockBridge';
 
 // Each test gets its own demo ledger. Keep the clock after December's allocations
 // but before month end so the forecast has both posted and future days.
-async function budgets(width = 1360) {
+async function budgets(width = 1360, bridge = mockLedgerModule()) {
   const app = await open('../App.tsx', {
-    modules: { 'yap-native': mockLedgerModule() },
+    modules: { 'yap-native': bridge },
     width,
     height: 860,
     platform: 'linux',
@@ -16,6 +17,105 @@ async function budgets(width = 1360) {
   await app.waitFor('id:pool-CNY');
   return app;
 }
+
+function checkGrid(app: Awaited<ReturnType<typeof budgets>>, columns: number) {
+  const grid = app.layout('id:envelope-grid-general')!;
+  const card = (i: number) => app.layout('id:envelope-row-202609018000010' + i)!;
+  const first = card(1);
+  const gap = columns >= 3 ? 12 : 10;
+  expect(first.width).toBe(Math.floor((grid.width - gap * (columns - 1)) / columns));
+  for (let i = 1; i <= columns; i++) {
+    expect(card(i).y).toBe(first.y);
+    expect(card(i).x).toBe(first.x + (i - 1) * (first.width + gap));
+  }
+  expect(card(columns + 1).x).toBe(first.x);
+  expect(card(columns + 1).y >= first.y + first.height + gap - 1).toBe(true);
+}
+
+test('desktop budgets keep one toolbar and a separate cash column while navigating', async () => {
+  const app = await budgets();
+  await app.waitFor('id:cash-mini-timeline');
+  const toolbar = app.layout('id:budget-toolbar')!;
+  const spine = app.layout('id:budget-spine')!;
+  expect(toolbar.height <= 40).toBe(true);
+  expect(app.layout('id:new-envelope')!.height).toBe(26);
+  expect(spine.width).toBe(3);
+  expect(spine.x >= 305 && spine.x <= 340).toBe(true);
+  expect(app.layout('id:pool-CNY')!.x < spine.x).toBe(true);
+  expect(app.layout('id:budget-search')!.x > spine.x).toBe(true);
+  checkGrid(app, 3);
+  await app.press('id:envelope-row-2026090180000102');
+  await app.waitFor('id:budget-timeline');
+  expect(app.layout('id:detail-spine')!.width).toBe(3);
+  expect(app.layout('id:detail-activity')!.x > app.layout('id:budget-timeline')!.x).toBe(true);
+  expect(app.shows('id:budget-forecast')).toBe(true);
+  await app.press('id:period-previous');
+  await app.waitFor('2026-11-01 – 2026-11-30');
+  expect(app.shows('id:budget-forecast')).toBe(false);
+  await app.press('id:budget-payments');
+  await app.waitFor('id:payments-pending');
+  expect(app.shows('id:pool-CNY')).toBe(true);
+  await app.press('id:budget-history');
+  await app.waitFor('Allocation history');
+  expect(app.shows('id:cash-mini-timeline')).toBe(true);
+  await app.press('id:budget-envelopes');
+  await app.waitFor('id:budget-search');
+});
+
+test('envelope grids fit two or four columns according to the measured paper width', async () => {
+  checkGrid(await budgets(960), 2);
+  checkGrid(await budgets(1600), 4);
+});
+
+test('only the excess over assigned is hatched and the target stays inside the track', async () => {
+  const bridge = mockLedgerModule();
+  const call = bridge['LedgerBridge.callSync'];
+  bridge['LedgerBridge.callSync'] = (command, json) => {
+    const response = call(command, json);
+    if (command !== 'get_budget_overview') return response;
+    const snapshot: BudgetOverviewDto = JSON.parse(response);
+    Object.assign(
+      snapshot.envelopes.find((e) => e.id === 2026090180000101)!,
+      {
+        periodAssigned: '50',
+        periodActivity: '75',
+        target: '100',
+        available: '-25',
+      },
+    );
+    return JSON.stringify(snapshot);
+  };
+  const app = await budgets(1360, bridge);
+  const track = app.layout('id:track-2026090180000101')!;
+  const spent = app.layout('id:spent-2026090180000101')!;
+  const overrun = app.layout('id:overrun-2026090180000101')!;
+  const target = app.layout('id:target-2026090180000101')!;
+  expect(track.height).toBe(7);
+  expect(app.viewStyle('id:spent-2026090180000101')?.backgroundColor).toBe('#b4552bff');
+  expect(Math.abs(spent.width - track.width / 2) <= 1).toBe(true);
+  expect(overrun.x).toBe(spent.x + spent.width);
+  expect(Math.abs(overrun.width - track.width / 4) <= 1).toBe(true);
+  expect(target.height).toBe(13);
+  expect(target.width).toBe(2);
+  expect(target.x + target.width).toBe(track.x + track.width);
+  expect(app.layout('id:overrun-2026090180000102')).toBe(null);
+});
+
+test('compact tabs switch between the register, cash, payments and history', async () => {
+  const app = await budgets(390);
+  expect(app.shows('id:budget-spine')).toBe(false);
+  checkGrid(app, 1);
+  await app.press('id:budget-cash');
+  await app.waitFor('id:budget-timeline');
+  expect(app.shows('id:budget-search')).toBe(false);
+  await app.press('id:budget-payments');
+  await app.waitFor('id:payments-pending');
+  await app.press('id:budget-history');
+  await app.waitFor('Allocation history');
+  await app.press('id:budget-envelopes');
+  await app.waitFor('id:budget-search');
+  expect(app.shows('id:budget-timeline')).toBe(false);
+});
 
 test('compact budgets filter currency and search without losing the query on back', async () => {
   const app = await budgets(390);

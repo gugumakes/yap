@@ -1,7 +1,7 @@
 import { signal, Text, View, type Accessor, type JSX, type Resource } from 'nsh';
-import { Checkbox, Select, type SelectItem } from 'nsh/base';
+import { Checkbox, Input, Select, type SelectItem } from 'nsh/base';
 import { fmt } from '../features/budgets/budgetSeries';
-import { isNegativeWire } from '../lib/decimal';
+import { isNegativeWire, isZeroWire } from '../lib/decimal';
 import { bindSubmit, saveWithFeedback } from '../controls';
 import { ledger, t } from '../store';
 import { Button, colors, Icon, Modal } from '../ui';
@@ -9,6 +9,39 @@ import { budget, locked } from './session';
 
 export function money(value: string | null, currency: string) {
   return value === null ? t('Pending') : fmt(value, currency) + ' ' + currency;
+}
+
+export function balanceColor(value: string | null) {
+  if (value === null) return colors().warning;
+  if (isZeroWire(value)) return colors().muted;
+  return isNegativeWire(value) ? colors().negative : colors().positive;
+}
+
+export function AmountField(props: {
+  class?: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  testID?: string;
+  autoFocus?: boolean;
+  placeholder?: string;
+}) {
+  return (
+    <View class={`min-w-0 gap-1 ${props.class ?? ''}`}>
+      <Text class="text-xs text-muted font-medium">{props.label}</Text>
+      <Input
+        class="h-8 rounded-[2px] border border-strong bg-slip px-2 text-right text-[13px] font-bold tabular-nums text-ink placeholder:text-muted focus:border-accent"
+        testID={props.testID}
+        accessibilityLabel={props.label}
+        autoFocus={props.autoFocus}
+        placeholder={props.placeholder}
+        value={props.value}
+        autoCorrect={false}
+        autoCapitalize="none"
+        onChange={({ value }) => props.onChange(value)}
+      />
+    </View>
+  );
 }
 
 export function Value(props: {
@@ -46,7 +79,7 @@ export function Choice(props: {
   testID?: string;
 }) {
   return (
-    <View class="min-w-[132px] flex-1 gap-1.5">
+    <View class="min-w-[132px] flex-1 gap-1">
       <Text class="text-xs font-medium text-muted">{props.label}</Text>
       <Select
         testID={props.testID}
@@ -64,11 +97,11 @@ export function Choice(props: {
         searchPlaceholder={t('Search')}
         searchClass="rounded-[3px] bg-subtle p-2 text-sm text-ink"
         offset={4}
-        popupClass="max-w-[380px] rounded-[3px] border border-line bg-paper p-1.5 text-ink shadow-md"
+        popupClass="max-w-[380px] rounded-[2px] border border-strong border-t-2 border-t-ink bg-slip p-1 text-ink shadow-md"
         backdropClass="bg-black/30"
         itemClass="rounded-[3px] px-3 py-2 text-sm text-ink focus:bg-selected disabled:opacity-40"
         trigger={
-          <View class="h-10 flex-row items-center gap-1 rounded-[3px] border border-line bg-paper px-3 hover:bg-subtle focus-visible:border-accent">
+          <View class="h-8 flex-row items-center gap-1 rounded-[2px] border border-strong bg-slip px-2 hover:bg-subtle focus-visible:border-accent">
             <Text class="flex-1 text-sm text-ink" style={{ numberOfLines: 1 }}>
               {props.options.find((o) => o.value === props.value)?.title ??
                 props.placeholder ??
@@ -96,7 +129,7 @@ export function Tick(props: {
       onChange={({ checked }) => props.onChange(checked)}
       accessibilityLabel={props.label}
       class="min-h-8 flex-row items-center gap-2 rounded-[3px] py-1.5 hover:bg-subtle focus-visible:bg-selected"
-      indicatorClass="size-[18px] items-center justify-center rounded-[5px] border border-line bg-paper checked:border-accent checked:bg-accent"
+      indicatorClass="size-[18px] items-center justify-center rounded-[1.5px] border border-line bg-paper checked:border-accent checked:bg-accent"
       indicator={
         <If when={props.checked}>
           <Icon name="check" size={14} color={colors().paper} />
@@ -106,7 +139,7 @@ export function Tick(props: {
       <View class="flex-row flex-wrap items-center justify-between gap-1 flex-1">
         <Text class="text-sm text-ink">{props.label}</Text>
         <If when={props.detail}>
-          <Text class="text-xs tabular-nums text-muted">{props.detail}</Text>
+          <Text class="ml-auto text-right text-xs tabular-nums text-muted">{props.detail}</Text>
         </If>
       </View>
     </Checkbox>
@@ -173,7 +206,7 @@ export function Editor(props: {
         </View>
       }
     >
-      <View class="gap-4">{props.children}</View>
+      <View class="gap-3">{props.children}</View>
     </Modal>
   );
 }

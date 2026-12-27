@@ -16,8 +16,8 @@ import { isZeroWire } from '../lib/decimal';
 import { excludedPart, pricePart } from '../lib/ledger/budgetSettlement';
 import { ledger, t } from '../store';
 import { todayIso } from '../lib/date';
-import { Button, Field } from '../ui';
-import { Choice, money } from './controls';
+import { Button } from '../ui';
+import { AmountField, Choice, money } from './controls';
 import { linkRefund } from './paymentModel';
 import type { Snapshot } from './session';
 
@@ -92,7 +92,7 @@ function RefundFields(props: {
         options={[{ value: '', title: t('Independent inflow') }, ...options()]}
       />
       <If when={props.part.originalTransactionId}>
-        <Field
+        <AmountField
           class="min-w-[120px] flex-1"
           label={t('Reverse original payment')}
           value={props.part.reversedPaidAmount ?? ''}
@@ -235,7 +235,7 @@ function Portion(props: {
               />
             </If>
             <If when={item.payments.length}>
-              <Field
+              <AmountField
                 class="min-w-[108px] flex-1"
                 label={t('Paid {0}', props.part.paidCurrency ?? '')}
                 value={props.part.paidAmount ?? ''}
@@ -244,7 +244,7 @@ function Portion(props: {
               />
             </If>
             <If when={props.advanced && expense()}>
-              <Field
+              <AmountField
                 class="min-w-[108px] flex-1"
                 label={t('Expense {0}', props.part.expenseCurrency ?? '')}
                 value={props.part.expenseAmount ?? ''}
@@ -292,7 +292,7 @@ function Portion(props: {
               </If>
             }
           >
-            <Field
+            <AmountField
               class="min-w-[132px] flex-1"
               label={t('Total ({0})', props.part.targetCurrency)}
               testID={'settlement-target-' + props.index}
@@ -387,7 +387,7 @@ export function PaymentFields(props: Fields) {
         </If>
       </View>
       <If when={advanced() || receipt}>
-        <View class="gap-2 rounded-[3px] bg-subtle p-3">
+        <View class="gap-1.5 rounded-[1.5px] bg-subtle p-2.5">
           <Each of={[...item.payments, ...item.expenses]}>
             {(leg) => {
               const pay = item.payments.includes(leg());

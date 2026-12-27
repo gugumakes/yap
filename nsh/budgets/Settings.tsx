@@ -26,7 +26,7 @@ export function Settings() {
         disabled={changed()}
         onPress={() => session.dialog.set({ kind: 'accounts' })}
       />
-      <View class="gap-2">
+      <View class="gap-1.5">
         <DayInput
           class="self-stretch"
           accessibilityLabel={t('Budget start date')}
@@ -132,7 +132,7 @@ export function AccountsForm() {
       <If when={data.error()}>
         <Button label={t('Retry')} small onPress={() => data.refetch()} />
       </If>
-      <View class="gap-1">
+      <View class="border-t border-line pt-1">
         <Each
           of={accounts().filter((a) =>
             a.name.toLowerCase().includes(search().trim().toLowerCase()),
