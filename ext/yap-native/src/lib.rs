@@ -4,6 +4,7 @@
 //! dispatch, workspace switching, and cross-thread workspace events to QuickJS
 //! via `import { LedgerBridge } from 'yap-native'`.
 
+mod budgets;
 mod reads;
 mod register;
 mod runtime;
@@ -53,7 +54,8 @@ fn native(registry: &mut Registry) {
     registry.module::<reads::Dashboard>();
     registry.module::<reads::Catalog>();
     registry.module::<reads::Analytics>();
-    registry.module::<reads::Budgets>();
+    registry.module::<budgets::Budgets>();
+    registry.module::<budgets::Projects>();
     registry.module::<workspace::Workspace>();
     registry.module::<transactions::Transactions>();
     registry.module::<transactions::History>();

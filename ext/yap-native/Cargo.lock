@@ -2828,6 +2828,7 @@ name = "yap-native"
 version = "0.1.0"
 dependencies = [
  "ledger-app",
+ "ledger-core",
  "nsh-core",
  "serde_json",
  "tempfile",

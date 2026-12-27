@@ -2093,26 +2093,6 @@ pub struct BudgetOverviewRequestInput {
     pub as_of_date: Option<String>,
 }
 
-/// Typed in-process budgets read module exported to TSX.
-#[module]
-pub struct Budgets;
-
-#[module]
-impl Budgets {
-    /// Read the snapshot-versioned budget overview as of an optional ISO date.
-    pub fn read_overview(
-        request: Option<BudgetOverviewRequestInput>,
-        sys: System,
-    ) -> Result<BudgetOverview, String> {
-        let host = crate::ensure_host(sys.data_dir)?;
-        let as_of_date = request.and_then(|r| r.as_of_date);
-        let dto = host
-            .read_budget_overview(as_of_date)
-            .map_err(|e| e.to_string())?;
-        BudgetOverview::try_from(dto)
-    }
-}
-
 // Keep `read_required_field` imported cleanly for future inputs in this module.
 #[allow(dead_code)]
 fn _keep_read_required_imported<T: JsValue>(v: JsIn<'_>, k: &str) -> Result<T, PropError> {
@@ -2122,7 +2102,7 @@ fn _keep_read_required_imported<T: JsValue>(v: JsIn<'_>, k: &str) -> Result<T, P
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LedgerBridge, tests::lock_bridge};
+    use crate::{LedgerBridge, budgets::Budgets, tests::lock_bridge};
     use nsh_core::element::{from_json, to_json};
     use serde_json::json;
     use std::fs;
