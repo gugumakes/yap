@@ -440,6 +440,9 @@ pub struct AutoBalanceRequest {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum AutoBalanceOutcome {
+    ExchangePreview {
+        postings: Vec<RawPosting>,
+    },
     Filled {
         currency: String,
         amount: WireDecimal,

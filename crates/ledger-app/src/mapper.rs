@@ -600,11 +600,14 @@ pub(crate) fn build_overview_with_aggregation(
                 .map_err(valuation_error)?
         };
         let values = raw.value(&fx, to).map_err(valuation_error)?;
+        let income = map_valued_total(values.income);
+        let net_savings = map_valued_total(values.savings);
         monthly_series.push(DashboardMonthPointDto {
+            savings_rate_pct_exact: compute_savings_rate_pct(&income, &net_savings),
             month: format!("{:04}-{:02}", month.year, month.month),
-            income: map_valued_total(values.income),
+            income,
             expenses: map_valued_total(values.expenses),
-            net_savings: map_valued_total(values.savings),
+            net_savings,
             net_worth: map_valued_total(values.net_worth),
         });
     }
@@ -782,6 +785,7 @@ pub(crate) fn build_overview_with_aggregation(
     );
 
     Ok(OverviewDto {
+        savings_rate_pct_exact: compute_savings_rate_pct(&monthly_income, &monthly_net_savings),
         as_of_date: format_iso_date(effective_as_of),
         month: month_label,
         display_currency: cfg.target_currency.clone(),
@@ -1419,15 +1423,78 @@ fn valued_signed_exact(v: &ValuedTotalDto) -> Option<ExactDecimal> {
     v.amount.as_ref().and_then(|w| w.to_exact().ok())
 }
 
-fn compute_savings_rate_pct(income: &ValuedTotalDto, net_savings: &ValuedTotalDto) -> Option<f64> {
-    let inc = valued_positive_exact(income)?;
-    let net = valued_signed_exact(net_savings)?;
-    let inc_f = exact_to_f64_val(inc);
-    let net_f = exact_to_f64_val(net);
-    if !inc_f.is_finite() || inc_f <= 0.0 || !net_f.is_finite() {
+fn compute_savings_rate_pct(
+    income: &ValuedTotalDto,
+    net_savings: &ValuedTotalDto,
+) -> Option<String> {
+    savings_percentage(
+        valued_signed_exact(net_savings)?,
+        valued_positive_exact(income)?,
+    )
+}
+
+// The classic chart DTO keeps its numeric field. Convert only the rounded result.
+fn chart_percentage(exact: Option<&str>) -> Option<f64> {
+    exact?.parse().ok()
+}
+
+/// Round net / income in tenths of a percent. Long division avoids multiplying
+/// a full-width mantissa by powers of ten, even when the result exceeds i128.
+pub(crate) fn savings_percentage(net: ExactDecimal, income: ExactDecimal) -> Option<String> {
+    if !income.is_positive() {
         return None;
     }
-    Some(((net_f / inc_f) * 1000.0).round() / 10.0)
+    let n = net.mantissa().unsigned_abs();
+    let d = income.mantissa() as u128;
+    let shift = i32::from(income.scale()) + 3 - i32::from(net.scale());
+    let (quotient, mut remainder) = (n / d, n % d);
+    let mut digits = quotient.to_string().into_bytes();
+    // Each remainder is less than d <= i128::MAX, so a pair fits in u128.
+    for _ in 0..shift {
+        let mut digit = 0;
+        let mut next = 0;
+        for _ in 0..10 {
+            next += remainder;
+            if next >= d {
+                next -= d;
+                digit += 1;
+            }
+        }
+        digits.push(b'0' + digit);
+        remainder = next;
+    }
+    let midpoint = if shift < 0 {
+        let divisor = 10_u128.pow(shift.unsigned_abs());
+        digits = (quotient / divisor).to_string().into_bytes();
+        (quotient % divisor * 2)
+            .cmp(&divisor)
+            .then(remainder.cmp(&0))
+    } else {
+        (remainder * 2).cmp(&d)
+    };
+    if midpoint.is_gt() || (midpoint.is_eq() && digits.last()? % 2 == 1) {
+        let mut carry = true;
+        for digit in digits.iter_mut().rev() {
+            if *digit != b'9' {
+                *digit += 1;
+                carry = false;
+                break;
+            }
+            *digit = b'0';
+        }
+        if carry {
+            digits.insert(0, b'1');
+        }
+    }
+    let tenth = digits.pop()?;
+    let integer = std::str::from_utf8(&digits).ok()?.trim_start_matches('0');
+    let sign = if net.is_negative() && (!integer.is_empty() || tenth != b'0') {
+        "-"
+    } else {
+        ""
+    };
+    let whole = if integer.is_empty() { "0" } else { integer };
+    Some(format!("{sign}{whole}.{}", char::from(tenth)))
 }
 
 fn scale_exact_to_display(val: ExactDecimal, display_scale: u8) -> Result<ExactDecimal, String> {
@@ -1788,13 +1855,14 @@ pub fn build_cashflow_analytics(
             let income = map_valued_total(values.income);
             let expenses = map_valued_total(values.expenses);
             let net_savings = map_valued_total(values.savings);
-            let savings_rate_pct = compute_savings_rate_pct(&income, &net_savings);
+            let savings_rate_pct_exact = compute_savings_rate_pct(&income, &net_savings);
             series.push(CashflowMonthPointDto {
                 month: format!("{:04}-{:02}", month.year, month.month),
                 income,
                 expenses,
                 net_savings,
-                savings_rate_pct,
+                savings_rate_pct: chart_percentage(savings_rate_pct_exact.as_deref()),
+                savings_rate_pct_exact,
             });
         }
         (slice.balances, series, slice.matched)
@@ -1819,13 +1887,14 @@ pub fn build_cashflow_analytics(
             let income = map_valued_total(values.income);
             let expenses = map_valued_total(values.expenses);
             let net_savings = map_valued_total(values.savings);
-            let savings_rate_pct = compute_savings_rate_pct(&income, &net_savings);
+            let savings_rate_pct_exact = compute_savings_rate_pct(&income, &net_savings);
             series.push(CashflowMonthPointDto {
                 month: format!("{:04}-{:02}", month.year, month.month),
                 income,
                 expenses,
                 net_savings,
-                savings_rate_pct,
+                savings_rate_pct: chart_percentage(savings_rate_pct_exact.as_deref()),
+                savings_rate_pct_exact,
             });
         }
         (activity.period, series, matched)
@@ -1839,7 +1908,7 @@ pub fn build_cashflow_analytics(
     let total_income = map_valued_total(totals_val.income);
     let total_expenses = map_valued_total(totals_val.expenses);
     let net_savings = map_valued_total(totals_val.savings);
-    let savings_rate_pct = compute_savings_rate_pct(&total_income, &net_savings);
+    let savings_rate_pct_exact = compute_savings_rate_pct(&total_income, &net_savings);
 
     // Build Sankey DAG (Income -> Hub -> Expense Tree + Net Savings / Savings Drawdown)
     let mut income_rolled: BTreeMap<String, AccountBalance> = BTreeMap::new();
@@ -2144,7 +2213,8 @@ pub fn build_cashflow_analytics(
         total_income,
         total_expenses,
         net_savings,
-        savings_rate_pct,
+        savings_rate_pct: chart_percentage(savings_rate_pct_exact.as_deref()),
+        savings_rate_pct_exact,
         monthly_series,
         sankey_nodes,
         sankey_links,

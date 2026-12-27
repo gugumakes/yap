@@ -6,7 +6,7 @@ use ledger_core::{
 use ledger_workspace::WorkspaceManager;
 
 use crate::dto::{
-    validate_safe_int, AutoBalanceOutcomeDto, AutoBalancePostingInputDto, AutoBalanceRequestDto,
+    validate_safe_int, AutoBalanceOutcomeDto, AutoBalancePostingInputDto, AutoBalanceDraftDto,
     RegisterFilter, RegisterPageRequestDto, SortDirectionDto, TagFilterScope, ValuationStatusDto,
     WireDecimal, JS_MAX_SAFE_INTEGER,
 };
@@ -1649,7 +1649,7 @@ fn issue_7_multi_term_posting_amounts_save_persist_and_reload() {
 #[test]
 fn issue_7_auto_balance_command_handles_expressions_exchange_empty_ccy_and_errors() {
     // 1. Multi-term expressions balance accurately via backend
-    let res = commands::auto_balance(&AutoBalanceRequestDto {
+    let res = commands::auto_balance(&AutoBalanceDraftDto {
         postings: vec![
             AutoBalancePostingInputDto {
                 amount: "22.3 + 22.4".into(),
@@ -1681,7 +1681,7 @@ fn issue_7_auto_balance_command_handles_expressions_exchange_empty_ccy_and_error
     assert_eq!(v["amount"], "-37.2");
 
     // 2. Multi-currency populated rows return switch-exchange
-    let ex = commands::auto_balance(&AutoBalanceRequestDto {
+    let ex = commands::auto_balance(&AutoBalanceDraftDto {
         postings: vec![
             AutoBalancePostingInputDto {
                 amount: "-100.00".into(),
@@ -1702,7 +1702,7 @@ fn issue_7_auto_balance_command_handles_expressions_exchange_empty_ccy_and_error
     );
 
     // 3. Empty currencies on all rows preserves empty currency and calculates amount
-    let empty_ccy = commands::auto_balance(&AutoBalanceRequestDto {
+    let empty_ccy = commands::auto_balance(&AutoBalanceDraftDto {
         postings: vec![
             AutoBalancePostingInputDto {
                 amount: "-12.50 - 7.50".into(),
@@ -1725,7 +1725,7 @@ fn issue_7_auto_balance_command_handles_expressions_exchange_empty_ccy_and_error
     );
 
     // 4. Invalid expression returns structured error
-    let err = commands::auto_balance(&AutoBalanceRequestDto {
+    let err = commands::auto_balance(&AutoBalanceDraftDto {
         postings: vec![
             AutoBalancePostingInputDto {
                 amount: "22.3 * 2".into(),
@@ -4094,3 +4094,5 @@ mod register_period {
         );
     }
 }
+
+mod t04;

@@ -21,7 +21,7 @@ pub use ledger_core::index::{RegisterFilter, TagFilterScope};
 pub use ledger_core::ledger::{
     AutoBalanceOutcome as AutoBalanceOutcomeDto,
     AutoBalancePostingInput as AutoBalancePostingInputDto,
-    AutoBalanceRequest as AutoBalanceRequestDto, BalanceAssertionResult, Diagnostic,
+    AutoBalanceRequest as AutoBalanceDraftDto, BalanceAssertionResult, Diagnostic,
     DiagnosticCode, DiagnosticSeverity as DiagnosticSeverityDto,
 };
 pub use ledger_core::model::{
@@ -30,6 +30,18 @@ pub use ledger_core::model::{
     TransactionStatus as TxStatusDto,
 };
 pub use ledger_workspace::WorkspaceStatus;
+
+/// Both shapes travel over the existing auto_balance_postings command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(untagged)]
+pub enum AutoBalanceRequestDto {
+    Exchange {
+        #[serde(rename = "exchangePreflight")]
+        exchange_preflight: Vec<RawPosting>,
+    },
+    Draft(AutoBalanceDraftDto),
+}
 
 /// Validates that an entity ID or snapshot version fits within JS safe integer range (`<= 2^53 - 1`).
 pub fn validate_safe_int(value: u64, field: &str) -> Result<u64, String> {
@@ -236,6 +248,9 @@ pub struct FxQuoteDisplayDto {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardMonthPointDto {
+    /// One decimal place, without the percent suffix. Null for unavailable rates.
+    #[serde(default)]
+    pub savings_rate_pct_exact: Option<String>,
     pub month: String,
     pub income: ValuedTotalDto,
     pub expenses: ValuedTotalDto,
@@ -277,6 +292,9 @@ pub struct UpcomingExpenseItemDto {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverviewDto {
+    /// One decimal place, without the percent suffix. Null for unavailable rates.
+    #[serde(default)]
+    pub savings_rate_pct_exact: Option<String>,
     pub as_of_date: IsoDate,
     pub month: String,
     pub display_currency: String,
@@ -319,6 +337,9 @@ pub enum SankeyColumnDto {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CashflowMonthPointDto {
+    /// One decimal place, without the percent suffix. Null for unavailable rates.
+    #[serde(default)]
+    pub savings_rate_pct_exact: Option<String>,
     pub month: String,
     pub income: ValuedTotalDto,
     pub expenses: ValuedTotalDto,
@@ -352,6 +373,9 @@ pub struct SankeyLinkDto {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CashflowAnalyticsDto {
+    /// One decimal place, without the percent suffix. Null for unavailable rates.
+    #[serde(default)]
+    pub savings_rate_pct_exact: Option<String>,
     pub as_of_date: IsoDate,
     pub period_from: Option<IsoDate>,
     pub period_to: IsoDate,
@@ -653,10 +677,22 @@ pub struct MutationResultDto {
     pub summary: WorkspaceSummaryDto,
 }
 
+/// Indices refer to business postings, excluding generated trading legs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefundRequest {
+    pub source_id: EntityIdDto,
+    pub source_posting_index: u32,
+    pub refund_posting_index: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CreateTransactionsBatchInputDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund: Option<RefundRequest>,
     #[serde(default)]
     pub source_tx_update: Option<RawTransaction>,
     pub transactions: Vec<RawTransaction>,

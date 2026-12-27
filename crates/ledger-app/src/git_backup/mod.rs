@@ -2810,6 +2810,7 @@ mod tests {
                 &state_a,
                 state_a.manager.version(),
                 CreateTransactionsBatchInputDto {
+                    refund: None,
                     source_tx_update: None,
                     transactions: vec![sample_tx(None, d(2026, 6, 11), "10.00", "Blocked")],
                     description: None,

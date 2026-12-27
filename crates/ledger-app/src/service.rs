@@ -1,4 +1,6 @@
 //! Ledger operations, snapshot-scoped caches and typed host methods.
+mod refund;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -778,8 +780,34 @@ pub(crate) fn fx_history_with_cache(
     })
 }
 
-pub fn auto_balance(request: &AutoBalanceRequestDto) -> AutoBalanceOutcomeDto {
+pub fn auto_balance(request: &crate::dto::AutoBalanceDraftDto) -> AutoBalanceOutcomeDto {
     ledger_core::auto_balance_draft(request)
+}
+
+/// Return the complete canonical exchange, including exactly one set of
+/// generated postings. Supplied system legs must already match that set.
+fn exchange_preflight(
+    postings: Vec<ledger_core::RawPosting>,
+) -> Result<Vec<ledger_core::RawPosting>, String> {
+    let (mut supplied, mut business): (Vec<_>, Vec<_>) =
+        postings.into_iter().partition(|p| p.auto_trading);
+    if business
+        .iter()
+        .any(|p| p.account.trim().is_empty() || p.account.trim() != p.account)
+    {
+        return Err("exchange requires a valid account on every posting".into());
+    }
+    let expected =
+        ledger_core::generate_exchange_trading_postings(&business).map_err(|d| d.message)?;
+    if business.len() + expected.len() > ledger_core::MAX_POSTINGS_PER_TX {
+        return Err("too many exchange postings including trading legs".into());
+    }
+    supplied.sort_by(|a, b| a.currency.cmp(&b.currency));
+    if !supplied.is_empty() && supplied != expected {
+        return Err("invalid or duplicate auto-trading postings".into());
+    }
+    business.extend(expected);
+    Ok(business)
 }
 
 fn normalize_tx_input(manager: &WorkspaceManager, tx: &mut RawTransaction, preserve_seq: bool) {
@@ -842,6 +870,9 @@ pub fn save_transactions_batch(
         tx.id = EntityId::UNASSIGNED;
         normalize_tx_input(manager, tx, false);
     }
+    // The manager rechecks this version under its mutation lock, then writes
+    // both changes in a single journal plan and a single undo entry.
+    refund::prepare(manager, expected_version, &mut input)?;
     let outcome = manager
         .create_transactions_batch(
             expected_version,
@@ -1627,12 +1658,8 @@ pub fn preview_budget_impact_in_state(
                 let mut catalog = ledger_core::LedgerData::default();
                 let mut transaction = p.transaction;
                 if let Some(t) = &mut transaction {
-                    t.postings.retain(|post| !post.auto_trading);
                     if t.kind == ledger_core::TransactionKind::Exchange {
-                        let legs =
-                            ledger_core::ledger::generate_exchange_trading_postings(&t.postings)
-                                .map_err(|e| e.message)?;
-                        t.postings.extend(legs);
+                        t.postings = exchange_preflight(std::mem::take(&mut t.postings))?;
                     }
                     ledger_workspace::manager::extend_preview_catalog(ledger, &mut catalog, t)
                         .map_err(|e| e.to_string())?;
@@ -1880,7 +1907,14 @@ impl WorkspaceHost {
         &self,
         request: AutoBalanceRequestDto,
     ) -> Result<AutoBalanceOutcomeDto, String> {
-        Ok(auto_balance(&request))
+        match request {
+            AutoBalanceRequestDto::Draft(draft) => Ok(auto_balance(&draft)),
+            AutoBalanceRequestDto::Exchange {
+                exchange_preflight: postings,
+            } => Ok(AutoBalanceOutcomeDto::ExchangePreview {
+                postings: exchange_preflight(postings)?,
+            }),
+        }
     }
 
     // Register at call time even if the resulting future waits in a queue.

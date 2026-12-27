@@ -523,3 +523,103 @@ workspaceTest(
   },
   'baseline',
 );
+
+workspaceTest('native dashboard and cashflow share a half-even savings rate', async () => {
+  const posting = (account: string, amount: string) => ({
+    account,
+    amount,
+    currency: 'CNY',
+    payee: null,
+    tags: [],
+    memo: null,
+  });
+  await api.upsertTransaction(
+    {
+      id: null,
+      date: '2026-05-14',
+      kind: 'standard',
+      status: 'cleared',
+      project: null,
+      tags: [],
+      memo: 'Savings',
+      postings: [
+        posting('Income:Salary', '-16'),
+        posting('Assets:Cash', '1'),
+        posting('Expenses:Food', '15'),
+      ],
+    },
+    (await api.getWorkspaceSummary()).snapshotVersion,
+  );
+  const period = { asOfDate: '2026-05-31', rangeMonths: 1 };
+  const overview = await api.getOverview({ ...period, month: '2026-05' });
+  const cashflow = await api.getCashflowAnalytics(period);
+  for (const result of [overview, cashflow]) {
+    expect(result).toMatchObject({ savingsRatePctExact: '6.2' });
+    expect(result.monthlySeries.at(-1)).toMatchObject({ savingsRatePctExact: '6.2' });
+  }
+  expect(cashflow.savingsRatePct).toBe(6.2);
+});
+
+workspaceTest(
+  'native exchange preview rejects manual trading accounts and replaces generated legs',
+  async () => {
+    async function preview(exchangePreflight: unknown[]) {
+      const args = JSON.stringify({ request: { exchangePreflight } });
+      return JSON.parse(await LedgerBridge.callSync('auto_balance_postings', args));
+    }
+    const legs = [
+      { account: 'Assets:Cash', amount: '-70', currency: 'CNY' },
+      { account: 'Assets:USD', amount: '10', currency: 'USD' },
+    ];
+    const result = await preview(legs);
+    expect(result.kind).toBe('exchange-preview');
+    expect(result.postings).toHaveLength(4);
+    expect(result.postings[3]).toMatchObject({
+      account: 'Equity:Trading:USD',
+      amount: '-10',
+      autoTrading: true,
+    });
+    expect(await preview(result.postings)).toEqual(result);
+    await expect(preview([legs[0], { ...legs[1], account: 'Equity:Trading:USD' }])).rejects.toThrow(
+      'reserved',
+    );
+  },
+);
+
+workspaceTest(
+  'native refund links both transactions in one undoable write',
+  async (root) => {
+    const before = await api.getWorkspaceSummary();
+    const original = await readFile(root + journal, 'utf8');
+    const posting = (account: string, amount: string) => ({
+      account,
+      amount,
+      currency: 'CNY',
+      payee: null,
+      tags: [],
+      memo: null,
+    });
+    const batch = {
+      refund: { sourceId: 7, sourcePostingIndex: 0, refundPostingIndex: 0 },
+      transactions: [
+        {
+          id: null,
+          date: '2026-05-17',
+          kind: 'standard' as const,
+          status: 'cleared' as const,
+          project: null,
+          tags: [],
+          memo: 'Refund',
+          postings: [posting('Expenses:Food', '-3'), posting('Assets:Cash', '3')],
+        },
+      ],
+    };
+    const result = await api.createTransactionsBatch(batch, before.snapshotVersion);
+    expect(result.updatedSourceId).toBe(7);
+    const linked = await api.queryRegister({ ...page, filter: { ...page.filter, link: 'rf-7' } });
+    expect(linked.rows.map((row) => row.transaction?.id)).toEqual([result.entityIds[0], 7]);
+    expect((await api.undoLastAction()).applied).toBe(true);
+    expect(await readFile(root + journal, 'utf8')).toBe(original);
+  },
+  'baseline',
+);
