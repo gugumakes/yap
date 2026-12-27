@@ -34,7 +34,7 @@ export function Changes(props: { preview: BudgetPreview }) {
     return rows;
   });
   return (
-    <View testID="budget-preview" class="gap-2 rounded-[3px] bg-subtle p-3">
+    <View testID="budget-preview" class="gap-1 rounded-[1.5px] bg-subtle px-2.5 py-2">
       <Text class="text-xs font-semibold text-muted">
         {t('Balances on {0}', props.preview.asOfDate)}
       </Text>
@@ -43,10 +43,10 @@ export function Changes(props: { preview: BudgetPreview }) {
       </If>
       <Each of={changes()}>
         {(row) => (
-          <View class="flex-row flex-wrap justify-between gap-2">
+          <View class="flex-row flex-wrap justify-between gap-1">
             <Text class="text-sm text-ink">{row().label}</Text>
             <Text
-              class="text-sm font-semibold tabular-nums"
+              class="ml-auto text-right text-[13px] font-semibold tabular-nums"
               classList={{
                 'text-negative': isNegativeWire(row().to ?? '0'),
                 'text-ink': !isNegativeWire(row().to ?? '0'),

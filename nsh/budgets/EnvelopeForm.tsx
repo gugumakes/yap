@@ -3,7 +3,7 @@ import { rankFuzzyItems, type FuzzyItem } from '../lib/fuzzy';
 import { DayInput, Suggest } from '../controls';
 import { ledger, t } from '../store';
 import { Button, Field } from '../ui';
-import { Choice, Editor, Tick } from './controls';
+import { AmountField, Choice, Editor, Tick } from './controls';
 import {
   envelopeDraft,
   envelopeInput,
@@ -93,7 +93,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
         />
       </View>
       <View class="flex-row flex-wrap gap-3">
-        <Field
+        <AmountField
           label={t('Target')}
           class="min-w-[116px] flex-1"
           testID="envelope-target"
@@ -127,7 +127,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
       <If
         when={draft().kind === 'total'}
         else={
-          <View class="gap-2 rounded-[3px] bg-subtle p-3">
+          <View class="gap-1.5 rounded-[1.5px] bg-subtle p-2.5">
             <View class="flex-row flex-wrap gap-3">
               <Field
                 label={t('Every')}

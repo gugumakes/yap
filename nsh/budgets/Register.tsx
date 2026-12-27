@@ -1,13 +1,65 @@
-import { cleanup, computed, effect, keymap, Text, View } from 'nsh';
+import { Canvas, cleanup, computed, effect, keymap, reduceMotion, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
 import { autoAllocationNotice, fmt } from '../features/budgets/budgetSeries';
-import { isNegativeWire, isZeroWire } from '../lib/decimal';
+import { isNegativeWire, isZeroWire, subWireDecimals } from '../lib/decimal';
 import { formatCadenceLabel } from '../lib/ledger/budget';
 import { blocked } from '../controls';
 import { ledger, t } from '../store';
-import { Button, colors, compact, Empty, Field, Hint, Icon, Panel } from '../ui';
-import { money, Tick } from './controls';
+import { Button, colors, Empty, Field, Hint, Icon } from '../ui';
+import { balanceColor, money, Tick } from './controls';
 import { budget, locked, type Envelope, type Group, type Snapshot } from './session';
+
+export function barPalette(theme: 'light' | 'dark') {
+  return theme === 'dark'
+    ? {
+        spent: '#d67745',
+        assigned: '#5c97d0',
+        open: '#49453f',
+        marker: '#ded5c2',
+        spentInk: '#ffa375',
+      }
+    : {
+        spent: '#b4552b',
+        assigned: '#31659a',
+        open: '#d9d3c5',
+        marker: '#655c50',
+        spentInk: '#9c421d',
+      };
+}
+const bars = computed(() => barPalette(ledger.theme));
+
+function Legend() {
+  return (
+    <View class="gap-2">
+      <View class="flex-row flex-wrap items-center gap-3">
+        <View class="flex-row items-center gap-1">
+          <View class="w-[18px] h-1.5" style={{ backgroundColor: bars().spent }} />
+          <Text class="text-xs" style={{ color: bars().spentInk }}>
+            {t('Spent')}
+          </Text>
+        </View>
+        <View class="flex-row items-center gap-1">
+          <View class="w-[18px] h-1.5" style={{ backgroundColor: bars().assigned }} />
+          <Text class="text-xs text-accent">{t('Assigned')}</Text>
+        </View>
+        <View class="flex-row items-center gap-1">
+          <View class="w-[18px] h-1.5" style={{ backgroundColor: bars().open }}>
+            <View
+              class="absolute -top-[3px] -bottom-[3px] right-0 w-0.5"
+              style={{ backgroundColor: bars().marker }}
+            />
+          </View>
+          <Text class="text-xs text-secondary">{t('Target')}</Text>
+        </View>
+        <View class="ml-auto flex-row items-center gap-1">
+          <View class="size-[5px] bg-positive" />
+          <Text class="text-xs font-bold text-positive">{t('Available')}</Text>
+        </View>
+      </View>
+      <View class="h-[3px] border-t border-b border-line" />
+    </View>
+  );
+}
 
 function Track(props: { env: Envelope }) {
   // Only the drawing uses approximate ratios. Printed and saved amounts stay exact.
@@ -24,121 +76,195 @@ function Track(props: { env: Envelope }) {
     };
   });
   return (
-    <View class="h-2 justify-center">
-      <View class="h-[6px] rounded-full bg-line overflow-hidden">
-        <View
-          class="absolute left-0 h-full bg-accent"
-          style={{ width: `${lengths().assigned}%` }}
-        />
-        <View
-          class="absolute left-0 h-full"
+    <View testID={'track-' + props.env.id} class="h-[7px]" style={{ backgroundColor: bars().open }}>
+      <View
+        class="absolute left-0 h-full"
+        style={{ width: `${lengths().assigned}%`, backgroundColor: bars().assigned }}
+      />
+      <View
+        testID={'spent-' + props.env.id}
+        class="absolute left-0 h-full"
+        style={{
+          width: `${Math.min(lengths().spent, lengths().assigned)}%`,
+          backgroundColor: bars().spent,
+        }}
+      />
+      <If when={lengths().spent > lengths().assigned}>
+        <Canvas
+          testID={'overrun-' + props.env.id}
+          class="absolute h-full bg-negative-soft pointer-events-none"
+          accessibilityElementsHidden
           style={{
-            width: `${lengths().spent}%`,
-            backgroundColor:
-              lengths().spent > lengths().assigned ? colors().negative : colors().warning,
+            left: `${lengths().assigned}%`,
+            width: `${lengths().spent - lengths().assigned}%`,
+          }}
+          draw={(ctx, size) => {
+            ctx.strokeStyle = colors().negative;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            for (let x = -size.height; x < size.width; x += 7) {
+              ctx.moveTo(x, size.height);
+              ctx.lineTo(x + size.height, 0);
+            }
+            ctx.stroke();
           }}
         />
-      </View>
+      </If>
+      <If when={lengths().assigned > 0 && lengths().assigned < 100}>
+        <View
+          class="absolute h-full w-px bg-slip"
+          style={{ right: `${100 - lengths().assigned}%` }}
+        />
+      </If>
       <If when={lengths().target > 0}>
         <View
-          class="absolute h-2 w-0.5 bg-ink"
-          style={{ left: `${Math.min(99.5, lengths().target)}%` }}
+          testID={'target-' + props.env.id}
+          class="absolute -top-[3px] -bottom-[3px] w-0.5"
+          style={{ right: `${100 - lengths().target}%`, backgroundColor: bars().marker }}
         />
       </If>
     </View>
   );
 }
 
-function EnvelopeRow(props: { env: Envelope }) {
+function EnvelopeCard(props: { env: Envelope; width: number }) {
   const session = budget();
   const id = props.env.id;
   cleanup(() => session.unregisterRow(id));
+  const hovered = signal(false);
+  const active = () => hovered() || session.focused() === id;
   const amounts = computed(() => {
     const env = props.env;
     return {
-      available: money(env.available, env.currency),
-      negative: isNegativeWire(env.available ?? '0'),
+      available: fmt(env.available, env.currency),
       target: fmt(env.target, env.currency),
       spent: fmt(env.periodActivity, env.currency),
       assigned: fmt(env.periodAssigned, env.currency),
     };
   });
-  const badge = computed(
-    () => formatCadenceLabel(props.env.cadence, props.env.periodStart, props.env.periodEnd).badge,
-  );
   const notice = computed(() => autoAllocationNotice(props.env));
-  const pending = computed(() =>
-    Object.values(props.env.pendingCounts).reduce((sum, n) => sum + n, 0),
-  );
-  const description = computed(() =>
-    [
-      props.env.archived ? t('Archived') : badge(),
-      pending() ? t('{0} pending', pending()) : '',
-      notice()?.label ?? '',
+  const warning = computed(() => {
+    const e = props.env;
+    if (e.archived) return '';
+    const pending = Object.values(e.pendingCounts).reduce((sum, n) => sum + n, 0);
+    const short =
+      e.available !== null &&
+      (isNegativeWire(subWireDecimals(e.periodAssigned, e.periodActivity ?? '0')) ||
+        isNegativeWire(subWireDecimals(e.available, e.scheduledInPeriod)));
+    return [
+      pending ? t('{0} pending', pending) : '',
+      short ? t('Funding shortfall') : '',
+      notice()?.label,
     ]
       .filter(Boolean)
-      .join('  ·  '),
-  );
+      .join(' · ');
+  });
+  const label = computed(() => {
+    const e = props.env;
+    return [
+      e.name,
+      formatCadenceLabel(e.cadence, e.periodStart, e.periodEnd).badge,
+      e.currency,
+      t('Available {0}', amounts().available),
+      t('Spent {0}', amounts().spent),
+      t('Assigned {0}', amounts().assigned),
+      t('Target {0}', amounts().target),
+      e.archived ? t('Archived') : warning(),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
   return (
-    <View class="flex-row items-center gap-2 border-t border-line py-1">
-      <Pressable
-        class="flex-1 rounded-[3px] py-2 hover:bg-subtle focus-visible:bg-selected"
-        ref={(node) => session.registerRow(id, node)}
-        onFocusIn={() => session.focused.set(id)}
-        onFocusOut={() => session.focused.set(null)}
-        onPress={() => session.details(props.env)}
-        testID={'envelope-row-' + props.env.id}
-        accessibilityLabel={props.env.name + ', ' + t('Available {0}', amounts().available)}
-      >
-        <View class="flex-row items-center gap-3">
-          <View class="flex-1 gap-1">
-            <Text class="text-sm font-semibold text-ink">{props.env.name}</Text>
-            <Text class="text-xs text-muted">{description()}</Text>
-          </View>
-          <If when={!compact()}>
-            <View class="flex-1 gap-1">
-              <Track env={props.env} />
-              <View class="flex-row flex-wrap justify-between gap-1">
-                <Text class="text-xs text-muted tabular-nums">
-                  {t('Spent {0}', amounts().spent)}
-                </Text>
-                <Text class="text-xs text-muted tabular-nums">
-                  {t('Assigned {0}', amounts().assigned)}
-                </Text>
-              </View>
-            </View>
-          </If>
-          <View
-            class="items-end gap-1"
-            style={{ minWidth: compact() ? 82 : 150, maxWidth: compact() ? '48%' : '35%' }}
-          >
-            <Text
-              class="text-sm font-semibold tabular-nums"
-              style={{
-                color: amounts().negative ? colors().negative : colors().ink,
-              }}
-            >
-              {amounts().available}
-            </Text>
-            <Text class="text-xs text-muted tabular-nums">{t('Target {0}', amounts().target)}</Text>
-          </View>
-          <Icon name="chevron-right" size={16} color={colors().muted} />
-        </View>
-        <If when={compact()}>
-          <View class="gap-1 pt-2">
-            <Track env={props.env} />
-            <Text class="text-xs text-muted tabular-nums">
-              {t('Spent {0}', amounts().spent)} · {t('Assigned {0}', amounts().assigned)}
-            </Text>
-          </View>
+    <Pressable
+      class="rounded-[1px] border border-line border-t-strong px-[14px] pt-3 pb-2.5 hover:border-t-accent focus-visible:border-t-accent"
+      classList={{ 'bg-slip': !props.env.archived, 'bg-subtle': props.env.archived }}
+      style={{
+        width: props.width || '100%',
+        transform: hovered() && !reduceMotion() ? [{ translateY: -2 }] : undefined,
+      }}
+      ref={(node) => session.registerRow(id, node)}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onFocusIn={() => session.focused.set(id)}
+      onFocusOut={() => session.focused.set(null)}
+      onPress={() => session.details(props.env)}
+      testID={'envelope-row-' + props.env.id}
+      accessibilityLabel={label()}
+      tooltip={<Hint text={label()} />}
+    >
+      <View class="flex-row grow items-center gap-1.5 pb-3">
+        <Text
+          class="flex-1 min-w-0 text-[15px] font-bold"
+          classList={{
+            'text-accent': active(),
+            'text-ink': !active(),
+            'line-through': props.env.archived,
+          }}
+        >
+          {props.env.name}
+        </Text>
+        <If when={warning()}>
+          <View class="size-[5px] bg-warning" />
         </If>
-      </Pressable>
-    </View>
+        <View class="flex-row items-baseline max-w-[64%] gap-1">
+          <Text class="text-[11px] text-muted">{props.env.currency}</Text>
+          <Text
+            adjustsFontSizeToFit
+            class="min-w-0 shrink text-right font-display tabular-nums tracking-[-0.04em]"
+            style={{
+              numberOfLines: 1,
+              fontSize: props.env.available === null ? 14 : 19,
+              color: balanceColor(props.env.available),
+            }}
+          >
+            {amounts().available}
+          </Text>
+        </View>
+      </View>
+      <Track env={props.env} />
+      <View class="flex-row gap-1 mt-[7px]">
+        <Text
+          adjustsFontSizeToFit
+          class="flex-1 text-[13px] tabular-nums"
+          style={{ numberOfLines: 1, color: bars().spentInk }}
+        >
+          {amounts().spent}
+        </Text>
+        <Text
+          adjustsFontSizeToFit
+          class="flex-1 text-[13px] tabular-nums text-center text-accent"
+          style={{ numberOfLines: 1 }}
+        >
+          {amounts().assigned}
+        </Text>
+        <Text
+          adjustsFontSizeToFit
+          class="flex-1 text-[13px] tabular-nums text-right text-secondary"
+          style={{ numberOfLines: 1 }}
+        >
+          {amounts().target}
+        </Text>
+      </View>
+      <If when={props.env.archived ? null : notice()}>
+        {(n) => (
+          <Text class="mt-1 text-xs font-bold text-warning">
+            {n().label} · {fmt(n().amount, props.env.currency)}
+          </Text>
+        )}
+      </If>
+    </Pressable>
   );
 }
 
-function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => void }) {
+function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => void }) {
   const session = budget();
+  const gridWidth = signal(0);
+  const grid = computed(() => {
+    const w = gridWidth();
+    const cols = w >= 1100 ? 4 : w >= 720 ? 3 : w >= 440 ? 2 : 1;
+    const gap = w >= 720 ? 12 : 10;
+    return { gap, width: Math.floor((w - gap * (cols - 1)) / cols) };
+  });
   function add(catchAll?: string) {
     ledger.selectedBudgetProject = props.group.name;
     session.dialog.set({
@@ -153,7 +279,7 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
     });
   }
   return (
-    <Panel>
+    <View class="border-b border-line gap-2 pb-3">
       <View class="flex-row items-center flex-wrap gap-1.5">
         <Pressable
           class="flex-row items-center gap-2 grow max-w-full rounded-[3px] hover:bg-subtle focus-visible:bg-selected"
@@ -163,10 +289,10 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
         >
           <Icon
             name={props.collapsed ? 'chevron-right' : 'chevron-down'}
-            size={17}
+            size={13}
             color={colors().muted}
           />
-          <Text class="text-[17px] font-semibold text-ink shrink" style={{ numberOfLines: 2 }}>
+          <Text class="text-[15px] font-bold text-ink shrink" style={{ numberOfLines: 2 }}>
             {props.group.name ?? t('General')}
           </Text>
           <Text class="text-xs text-muted tabular-nums">{props.group.rows.length}</Text>
@@ -222,7 +348,7 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
       <If when={!props.collapsed}>
         <If when={props.group.project}>
           {(project) => (
-            <View class="gap-1.5">
+            <View class="gap-1">
               <If when={project().description}>
                 <Text class="text-sm text-muted">{project().description}</Text>
               </If>
@@ -242,7 +368,7 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
               <Each of={project().currencies} key={(c) => c.currency}>
                 {(c) => (
                   <View class="flex-row flex-wrap gap-2 justify-between">
-                    <Text class="text-xs font-semibold text-ink">
+                    <Text class="text-xs font-semibold tabular-nums text-ink">
                       {t('Assigned {0}', money(c().assignedTotal, c().currency))}
                       {c().capTarget ? ' / ' + money(c().capTarget, c().currency) : ''}
                     </Text>
@@ -255,12 +381,17 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
             </View>
           )}
         </If>
-        <View>
+        <View
+          class="flex-row flex-wrap"
+          testID={'envelope-grid-' + (props.group.name ?? 'general')}
+          style={{ gap: grid().gap }}
+          onLayout={({ bounds }) => gridWidth.set(bounds.size.width)}
+        >
           <If when={!props.group.rows.length}>
             <Empty text={t('No envelopes yet.')} />
           </If>
           <Each of={props.group.rows} key={(e) => e.id}>
-            {(env) => <EnvelopeRow env={env()} />}
+            {(env) => <EnvelopeCard env={env()} width={grid().width} />}
           </Each>
         </View>
         <If
@@ -279,7 +410,7 @@ function GroupPanel(props: { group: Group; collapsed: boolean; toggle: () => voi
           </View>
         </If>
       </If>
-    </Panel>
+    </View>
   );
 }
 
@@ -327,6 +458,7 @@ export function Register(props: { snapshot: Snapshot }) {
           onPress={toggleAll}
         />
       </View>
+      <Legend />
       <If when={!groups().length}>
         <Empty text={t('No matching envelopes.')} />
       </If>
@@ -338,7 +470,7 @@ export function Register(props: { snapshot: Snapshot }) {
                 {group().section === 1 ? t('Outside budget period') : t('Closed projects')}
               </Text>
             </If>
-            <GroupPanel
+            <ProjectGroup
               group={group()}
               collapsed={folded(group())}
               toggle={() => {
@@ -355,7 +487,7 @@ export function Register(props: { snapshot: Snapshot }) {
 
 export function Pools(props: { snapshot: Snapshot }) {
   return (
-    <View class="flex-row flex-wrap gap-3">
+    <View class="flex-row flex-wrap gap-2">
       <Each of={props.snapshot.pools} key={(p) => p.currency}>
         {(pool) => (
           <Pressable
@@ -371,13 +503,12 @@ export function Pools(props: { snapshot: Snapshot }) {
               />
             }
             accessibilityState={{ selected: ledger.selectedBudgetCurrency === pool().currency }}
-            class="min-w-[130px] flex-1 rounded-[3px] border gap-2 hover:bg-subtle focus-visible:border-accent"
-            classList={{ 'min-w-[220px] p-4': !compact(), 'p-3': compact() }}
+            class="min-w-[180px] flex-1 border-b py-2 px-1 gap-1 hover:bg-subtle focus-visible:border-accent"
             style={{
               backgroundColor:
                 ledger.selectedBudgetCurrency === pool().currency
                   ? colors().selected
-                  : colors().paper,
+                  : colors().slip,
               borderColor:
                 ledger.selectedBudgetCurrency === pool().currency ? colors().accent : colors().line,
             }}
@@ -397,9 +528,9 @@ export function Pools(props: { snapshot: Snapshot }) {
               adjustsFontSizeToFit
               class="font-semibold tabular-nums"
               style={{
-                fontSize: compact() ? 19 : 23,
+                fontSize: 16,
                 numberOfLines: 1,
-                color: isNegativeWire(pool().readyToAssign) ? colors().negative : colors().accent,
+                color: balanceColor(pool().readyToAssign),
               }}
             >
               {fmt(pool().readyToAssign, pool().currency)}

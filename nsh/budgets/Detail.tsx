@@ -22,8 +22,8 @@ import { formatExactDecimal, isNegativeWire, isZeroWire, parseExactDecimal } fro
 import { formatCadenceLabel, isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput, blocked } from '../controls';
 import { ledger, t } from '../store';
-import { Button, contentWidth, Empty, Field, Panel, Section } from '../ui';
-import { Data, money, Pager, Tick, Value } from './controls';
+import { Button, contentWidth, Empty, Field, Section } from '../ui';
+import { AmountField, balanceColor, Data, money, Pager, Tick, Value } from './controls';
 import { forecast, type Forecast } from './forecast';
 import { budget, locked, type Envelope, type Snapshot } from './session';
 import { Timeline } from './Timeline';
@@ -83,7 +83,7 @@ function Estimate(props: {
           value={date()}
           onChange={date.set}
         />
-        <Field
+        <AmountField
           class="flex-1 min-w-[122px]"
           label={t('Amount · {0}', props.code)}
           testID="estimate-amount"
@@ -304,7 +304,7 @@ function Activity(
   }
   const code = () => props.env.currency;
   return (
-    <Panel>
+    <View class="border-t border-line pt-2 gap-2">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="flex-row flex-wrap max-w-full gap-1">
           <Each of={names()} key="index">
@@ -369,7 +369,7 @@ function Activity(
             <Each of={rows().slice(offset(), offset() + size)}>
               {(row) => (
                 <View
-                  class="flex-row flex-wrap items-center gap-3 border-t border-line pt-2"
+                  class="flex-row flex-wrap items-center gap-1.5 border-t border-line pt-2"
                   onMouseEnter={() => props.highlight(row().date)}
                   onMouseLeave={() => props.highlight(null)}
                 >
@@ -418,7 +418,7 @@ function Activity(
           {(timeline) => <Targets timeline={timeline()} env={props.env} jump={props.jump} />}
         </If>
       </If>
-    </Panel>
+    </View>
   );
 }
 
@@ -439,7 +439,7 @@ function Outlook(props: Detail & { data: Forecast }) {
           ? t('Period close')
           : t('Period forecast');
   return (
-    <Panel>
+    <View class="border-t border-line pt-2 gap-2">
       <Section title={title()}>
         <If when={props.data.firstGap && props.data.complete}>
           <Text class="text-sm font-semibold text-negative">
@@ -543,7 +543,7 @@ function Outlook(props: Detail & { data: Forecast }) {
           onPress={() => session.review({ envelopeId: props.env.id })}
         />
       </If>
-    </Panel>
+    </View>
   );
 }
 
@@ -603,107 +603,128 @@ function ForecastPanel(props: Detail & { events: Movement[] }) {
     { key: 'history', name: t('History') },
     { key: 'all', name: t('All periods') },
   ];
+  const split = () => contentWidth() >= 820;
   return (
-    <>
-      <Panel>
-        <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <If
-            when={scope() === 'period' ? data().timeline : null}
-            else={
-              <Text class="text-sm font-medium text-ink tabular-nums">
-                {data().from} – {data().to}
-              </Text>
-            }
-          >
-            {(timeline) => <PeriodPicker timeline={timeline()} jump={jump} />}
-          </If>
-          <If
-            when={data().timeline}
-            else={
+    <View class={split() ? 'flex-row items-stretch' : 'gap-2'}>
+      <View class={split() ? 'min-w-0 flex-1 pr-3 gap-2' : 'gap-2'}>
+        <View class="border-t border-line pt-2 gap-2">
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <If
+              when={scope() === 'period' ? data().timeline : null}
+              else={
+                <Text class="text-sm font-medium text-ink tabular-nums">
+                  {data().from} – {data().to}
+                </Text>
+              }
+            >
+              {(timeline) => <PeriodPicker timeline={timeline()} jump={jump} />}
+            </If>
+            <If
+              when={data().timeline}
+              else={
+                <View class="flex-row flex-wrap max-w-full gap-1">
+                  <Each of={[0, 90, 30]}>
+                    {(span) => (
+                      <Button
+                        label={span() ? t('± {0} days', span()) : t('Full period')}
+                        small
+                        testID={'chart-days-' + span()}
+                        tone={range() === span() ? 'selected' : 'ghost'}
+                        onPress={() => range.set(span())}
+                      />
+                    )}
+                  </Each>
+                </View>
+              }
+            >
               <View class="flex-row flex-wrap max-w-full gap-1">
-                <Each of={[0, 90, 30]}>
-                  {(span) => (
+                <Each of={modes()} key={(m) => m.key}>
+                  {(mode) => (
                     <Button
-                      label={span() ? t('± {0} days', span()) : t('Full period')}
+                      label={mode().name}
+                      testID={'period-' + mode().key}
                       small
-                      testID={'chart-days-' + span()}
-                      tone={range() === span() ? 'selected' : 'ghost'}
-                      onPress={() => range.set(span())}
+                      tone={scope() === mode().key ? 'selected' : 'ghost'}
+                      onPress={() => {
+                        jump(asOf());
+                        scope.set(mode().key as PeriodScope);
+                      }}
                     />
                   )}
                 </Each>
               </View>
-            }
-          >
-            <View class="flex-row flex-wrap max-w-full gap-1">
-              <Each of={modes()} key={(m) => m.key}>
-                {(mode) => (
-                  <Button
-                    label={mode().name}
-                    testID={'period-' + mode().key}
-                    small
-                    tone={scope() === mode().key ? 'selected' : 'ghost'}
-                    onPress={() => {
-                      jump(asOf());
-                      scope.set(mode().key as PeriodScope);
-                    }}
-                  />
-                )}
-              </Each>
+            </If>
+          </View>
+          <View class="flex-row flex-wrap gap-2 border-b border-line pb-2">
+            <Value label={t('Spent')} currency={code()} amount={data().spent} />
+            <Value label={t('Assigned')} currency={code()} amount={data().assigned} />
+            <Value label={t('Target')} currency={code()} amount={data().target} />
+            <View class="min-w-[160px] grow gap-1">
+              <Text class="text-xs text-muted">{t('Available')}</Text>
+              <Text
+                class="text-[22px] font-display tabular-nums"
+                style={{ color: balanceColor(data().remaining) }}
+              >
+                {money(data().remaining, code())}
+              </Text>
             </View>
-          </If>
+          </View>
+          <Timeline points={points()} asOf={asOf()} currency={code()} highlight={highlight()} />
+          <View class="flex-row flex-wrap items-center justify-between gap-2">
+            <Text class="text-xs text-muted">
+              {!data().complete
+                ? t('Known amounts only')
+                : data().to > asOf()
+                  ? t('Projected')
+                  : t('Posted')}
+            </Text>
+            <Button
+              small
+              label={t('View period transactions')}
+              icon="arrow-right"
+              testID="envelope-transactions"
+              disabled={!data().transactions.periodActivityTxIds.length}
+              onPress={() => void ledger.drillBudgetEnvelopeToTransactions(data().transactions)}
+            />
+          </View>
         </View>
-        <View class="flex-row flex-wrap gap-3 border-b border-line pb-3">
-          <Value label={t('Spent')} currency={code()} amount={data().spent} />
-          <Value label={t('Assigned')} currency={code()} amount={data().assigned} />
-          <Value label={t('Target')} currency={code()} amount={data().target} />
-          <Value label={t('Available')} currency={code()} amount={data().remaining} accent />
-        </View>
-        <Timeline points={points()} asOf={asOf()} currency={code()} highlight={highlight()} />
-        <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text class="text-xs text-muted">
-            {!data().complete
-              ? t('Known amounts only')
-              : data().to > asOf()
-                ? t('Projected')
-                : t('Posted')}
-          </Text>
-          <Button
-            small
-            label={t('View period transactions')}
-            icon="arrow-right"
-            testID="envelope-transactions"
-            disabled={!data().transactions.periodActivityTxIds.length}
-            onPress={() => void ledger.drillBudgetEnvelopeToTransactions(data().transactions)}
-          />
-        </View>
-      </Panel>
-      <If
-        when={projection.error()}
-        else={
-          <If
-            when={projection.loading()}
-            else={<Outlook env={props.env} snapshot={props.snapshot} data={data()} />}
-          >
-            <Text class="text-sm text-muted">{t('Loading…')}</Text>
-          </If>
-        }
-      >
-        <Text class="text-sm text-negative">{String(projection.error())}</Text>
-        <Button label={t('Retry')} onPress={() => projection.refetch()} />
+        <If
+          when={projection.error()}
+          else={
+            <If
+              when={projection.loading()}
+              else={<Outlook env={props.env} snapshot={props.snapshot} data={data()} />}
+            >
+              <Text class="text-sm text-muted">{t('Loading…')}</Text>
+            </If>
+          }
+        >
+          <Text class="text-sm text-negative">{String(projection.error())}</Text>
+          <Button label={t('Retry')} onPress={() => projection.refetch()} />
+        </If>
+        <EnvelopeDetails env={props.env} />
+      </View>
+      <If when={split()}>
+        <View class="shrink-0 w-[3px] border-l border-r border-line" testID="detail-spine" />
       </If>
-      <Activity
-        env={props.env}
-        snapshot={props.snapshot}
-        data={data()}
-        jump={jump}
-        estimates={estimates()}
-        setEstimates={estimates.set}
-        included={included()}
-        toggle={included.set}
-        highlight={highlight.set}
-      />
-    </>
+      <View
+        testID="detail-activity"
+        classList={{ 'pl-3': split() }}
+        style={{ width: split() ? Math.max(310, Math.min(380, contentWidth() * 0.26)) : undefined }}
+      >
+        <Activity
+          env={props.env}
+          snapshot={props.snapshot}
+          data={data()}
+          jump={jump}
+          estimates={estimates()}
+          setEstimates={estimates.set}
+          included={included()}
+          toggle={included.set}
+          highlight={highlight.set}
+        />
+      </View>
+    </View>
   );
 }
 
@@ -737,23 +758,6 @@ export function DetailPage(props: Detail) {
       { when: 'notEditing' },
     );
   });
-  async function archive() {
-    if (await ledger.archiveBudgetEnvelope(props.env, !props.env.archived))
-      session.show('envelopes');
-  }
-  function remove() {
-    const env = props.env;
-    session.dialog.set({
-      kind: 'confirm',
-      title: t('Delete envelope'),
-      message: t('Delete envelope “{0}”?', env.name),
-      submit: async () => {
-        if (!(await ledger.deleteBudgetEnvelope(env.id, env.name))) return false;
-        session.show('envelopes');
-        return true;
-      },
-    });
-  }
   return (
     <>
       <View class="flex-row flex-wrap items-center gap-2">
@@ -814,83 +818,104 @@ export function DetailPage(props: Detail) {
           </Data>
         }
       >
-        <Panel>
+        <View class="border-t border-line pt-2 gap-2">
           <Text class="text-sm text-ink">
             {t('Budget tracking begins {0}.', props.snapshot.budgetStartDate)}
           </Text>
-        </Panel>
+          <EnvelopeDetails env={props.env} />
+        </View>
       </If>
-      <Panel>
-        <Section title={t('Envelope details')} />
-        <Text class="text-sm text-muted">
-          {props.env.matchAllOutflows
-            ? t('All outflows')
-            : props.env.categories.join(' · ') || t('Savings')}
-        </Text>
-        <View class="flex-row flex-wrap gap-3">
-          <Value label={t('Carry-in')} currency={code()} amount={props.env.carryoverIn} />
-          <Value
-            label={t('Assigned to date')}
-            currency={code()}
-            amount={props.env.cumulativeAssigned}
-          />
-          <Value
-            label={t('Spent to date')}
-            currency={code()}
-            amount={props.env.cumulativeActivity}
-          />
-          <Value label={t('Reserved')} currency={code()} amount={props.env.reserved} />
-        </View>
-        <Each of={props.env.trueBalances.filter((balance) => balance.currency !== code())}>
-          {(balance) => (
-            <View class="flex-row flex-wrap gap-3">
-              <Value
-                label={t('Assigned')}
-                currency={balance().currency}
-                amount={balance().assigned}
-              />
-              <Value label={t('Spent')} currency={balance().currency} amount={balance().spent} />
-              <Value
-                label={t('Unpriced')}
-                currency={balance().currency}
-                amount={balance().overflow}
-              />
-            </View>
-          )}
-        </Each>
-        <View class="flex-row flex-wrap gap-2">
-          <Button
-            label={t('All payments')}
-            small
-            testID="envelope-payments"
-            onPress={() => session.review({ envelopeId: props.env.id })}
-          />
-          <Button
-            label={t('Allocation history')}
-            small
-            testID="envelope-history"
-            onPress={() => session.history(props.env)}
-          />
-          <Button
-            label={t('{0} envelope', props.env.archived ? t('Restore') : t('Archive'))}
-            small
-            disabled={locked()}
-            testID="archive-envelope"
-            onPress={archive}
-          />
-          <If when={isZeroWire(props.env.cumulativeAssigned)}>
-            <Button
-              label={t('Delete envelope')}
-              small
-              tone="ghost"
-              icon="trash-2"
-              testID="delete-envelope"
-              onPress={remove}
-              disabled={locked()}
-            />
-          </If>
-        </View>
-      </Panel>
     </>
+  );
+}
+
+function EnvelopeDetails(props: { env: Envelope }) {
+  const session = budget();
+  const code = () => props.env.currency;
+  async function archive() {
+    if (await ledger.archiveBudgetEnvelope(props.env, !props.env.archived))
+      session.show('envelopes');
+  }
+  function remove() {
+    const env = props.env;
+    session.dialog.set({
+      kind: 'confirm',
+      title: t('Delete envelope'),
+      message: t('Delete envelope “{0}”?', env.name),
+      submit: async () => {
+        if (!(await ledger.deleteBudgetEnvelope(env.id, env.name))) return false;
+        session.show('envelopes');
+        return true;
+      },
+    });
+  }
+  return (
+    <View class="border-t border-line pt-2 gap-2">
+      <Section title={t('Envelope details')} />
+      <Text class="text-sm text-muted">
+        {props.env.matchAllOutflows
+          ? t('All outflows')
+          : props.env.categories.join(' · ') || t('Savings')}
+      </Text>
+      <View class="flex-row flex-wrap gap-3">
+        <Value label={t('Carry-in')} currency={code()} amount={props.env.carryoverIn} />
+        <Value
+          label={t('Assigned to date')}
+          currency={code()}
+          amount={props.env.cumulativeAssigned}
+        />
+        <Value label={t('Spent to date')} currency={code()} amount={props.env.cumulativeActivity} />
+        <Value label={t('Reserved')} currency={code()} amount={props.env.reserved} />
+      </View>
+      <Each of={props.env.trueBalances.filter((balance) => balance.currency !== code())}>
+        {(balance) => (
+          <View class="flex-row flex-wrap gap-3">
+            <Value
+              label={t('Assigned')}
+              currency={balance().currency}
+              amount={balance().assigned}
+            />
+            <Value label={t('Spent')} currency={balance().currency} amount={balance().spent} />
+            <Value
+              label={t('Unpriced')}
+              currency={balance().currency}
+              amount={balance().overflow}
+            />
+          </View>
+        )}
+      </Each>
+      <View class="flex-row flex-wrap gap-2">
+        <Button
+          label={t('All payments')}
+          small
+          testID="envelope-payments"
+          onPress={() => session.review({ envelopeId: props.env.id })}
+        />
+        <Button
+          label={t('Allocation history')}
+          small
+          testID="envelope-history"
+          onPress={() => session.history(props.env)}
+        />
+        <Button
+          label={t('{0} envelope', props.env.archived ? t('Restore') : t('Archive'))}
+          small
+          disabled={locked()}
+          testID="archive-envelope"
+          onPress={archive}
+        />
+        <If when={isZeroWire(props.env.cumulativeAssigned)}>
+          <Button
+            label={t('Delete envelope')}
+            small
+            tone="ghost"
+            icon="trash-2"
+            testID="delete-envelope"
+            onPress={remove}
+            disabled={locked()}
+          />
+        </If>
+      </View>
+    </View>
   );
 }
