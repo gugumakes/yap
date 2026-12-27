@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { expect, open, test } from 'nsh/test';
 import process from 'process';
 import { LedgerBridge } from 'yap-native';
-import { Register, type AppEvent } from './api/bridge';
+import { Register, Workspace, Transactions } from './api/bridge';
 import { createNativeLedgerClient } from './api/nativeClient';
 import { EMPTY_REGISTER_FILTER } from './api/types';
 import { LedgerStore } from './ledgerStore';
@@ -57,10 +57,10 @@ function workspaceTest(
     try {
       await mkdir(data);
       if (fixture === 'baseline') await copyFixture(dir + '-fixture', root);
-      LedgerBridge.openAt(root, 'CNY', data + '/last-workspace.json');
+      api.openAt(root, 'CNY', data + '/last-workspace.json');
       await run(root, data);
     } finally {
-      LedgerBridge.reset();
+      api.reset();
       await removeTree(dir);
     }
   });
@@ -158,8 +158,7 @@ workspaceTest(
     const versions: number[] = [];
     const removed: number[] = [];
     function listen(target: number[]) {
-      return LedgerBridge.subscribe((json) => {
-        const event: AppEvent = JSON.parse(json);
+      return Workspace.subscribe((event) => {
         if (event.type === 'snapshotPublished') target.push(event.payload.snapshotVersion);
       });
     }
@@ -180,13 +179,13 @@ workspaceTest(
         version = await edit('Tea', saved.snapshotVersion);
         expect(removed).toContain(version);
       } finally {
-        LedgerBridge.unsubscribe(id);
+        Workspace.unsubscribe(id);
       }
       const count = removed.length;
       await edit('Juice', version);
       expect(removed).toHaveLength(count);
     } finally {
-      LedgerBridge.unsubscribe(observer);
+      Workspace.unsubscribe(observer);
     }
   },
 );
@@ -208,8 +207,8 @@ workspaceTest(
     const second = data + '/second';
     const pref = data + '/last-workspace.json';
     await save();
-    LedgerBridge.openAt(second, 'USD', pref);
-    LedgerBridge.openAt(root, 'CNY', pref);
+    api.openAt(second, 'USD', pref);
+    api.openAt(root, 'CNY', pref);
     const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => second });
     expect((await client.queryRegister(page)).rows[0]?.transaction?.memo).toBe('Coffee');
     expect(await client.switchWorkspace()).toBe(true);
@@ -563,9 +562,10 @@ workspaceTest('native dashboard and cashflow share a half-even savings rate', as
 workspaceTest(
   'native exchange preview rejects manual trading accounts and replaces generated legs',
   async () => {
-    async function preview(exchangePreflight: unknown[]) {
-      const args = JSON.stringify({ request: { exchangePreflight } });
-      return JSON.parse(await LedgerBridge.callSync('auto_balance_postings', args));
+    async function preview(exchangePreflight: import('./api/bridge').PostingInput[]) {
+      const result = await Transactions.autoBalancePostings({ exchangePreflight });
+      if (result.kind !== 'exchange-preview') throw Error('Expected exchange preview');
+      return result;
     }
     const legs = [
       { account: 'Assets:Cash', amount: '-70', currency: 'CNY' },
@@ -628,16 +628,19 @@ workspaceTest(
   'typed register matches JSON on the baseline and its read-only LKG',
   async (root) => {
     let legacyCalls = 0;
-    const typed = createNativeLedgerClient({
-      ...LedgerBridge,
-      callSync(command, args) {
-        if (command === 'query_register') {
-          legacyCalls++;
-          throw Error('legacy register disabled');
-        }
-        return LedgerBridge.callSync(command, args);
+    const typed = createNativeLedgerClient(
+      {
+        ...LedgerBridge,
+        callSync(command, args) {
+          if (command === 'query_register') {
+            legacyCalls++;
+            throw Error('legacy register disabled');
+          }
+          return LedgerBridge.callSync(command, args);
+        },
       },
-    });
+      { modules: { Register } },
+    );
     const legacy = createNativeLedgerClient(LedgerBridge, { useLegacyRegisterRead: true });
     const cash = { ...page, filter: { ...page.filter, accountPrefix: 'Assets:Cash' } };
     const result = await typed.queryRegister(cash);
@@ -692,22 +695,25 @@ workspaceTest(
       ).rows,
     ).toEqual([]);
     await expect(
-      api.readRegisterWindow({ ...page, selectedId: Number.MAX_SAFE_INTEGER + 1 }),
+      api.readRegisterWindow!({ ...page, selectedId: Number.MAX_SAFE_INTEGER + 1 }),
     ).rejects.toThrow('safe');
-    await expect(api.readRegisterWindow({ ...page, limit: 601 })).rejects.toThrow('600');
+    await expect(api.readRegisterWindow!({ ...page, limit: 601 })).rejects.toThrow('600');
   },
 );
 
 workspaceTest(
   'one typed window resolves selection, archive and statistics on the same snapshot',
   async () => {
-    const client = createNativeLedgerClient({
-      ...LedgerBridge,
-      callSync() {
-        throw Error('unexpected JSON command');
+    const client = createNativeLedgerClient(
+      {
+        ...LedgerBridge,
+        callSync() {
+          throw Error('unexpected JSON command');
+        },
       },
-    });
-    const result = await client.readRegisterWindow({
+      { modules: { Register } },
+    );
+    const result = await client.readRegisterWindow!({
       filter: { accountPrefix: 'Assets:Cash' },
       sortDirection: 'asc',
       limit: 1,
@@ -730,6 +736,12 @@ workspaceTest(
       snapshotVersion: result.snapshotVersion,
       totalCount: 5,
     });
+    expect(
+      await client.getRegisterArchiveIndex({
+        filter: { ...page.filter, accountPrefix: 'Assets:Cash' },
+        sortDirection: 'asc',
+      }),
+    ).toEqual(result.archiveIndex);
     expect(result.months.map((m) => m.page.snapshotVersion)).toEqual([
       result.snapshotVersion,
       result.snapshotVersion,
@@ -805,6 +817,342 @@ postings = [
     } finally {
       store.destroy();
     }
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'dashboard, catalog, analytics and budget return the actual read version through LKG',
+  async (root) => {
+    const asOfDate = '2026-05-20';
+    const version = await api.getWorkspaceSnapshotVersion();
+    expect(api.takeRestoreWarning()).toBe(null);
+    const dashboard = await api.readDashboard({ asOfDate, includeAccountTree: true });
+    expect(dashboard.accountTree).toEqual(await api.getAccountTree({ asOfDate }));
+    expect(dashboard.overview).toEqual(await api.getOverview({ asOfDate }));
+    const catalog = await api.readCatalog({
+      asOfDate,
+      includeFilterOptions: true,
+      includeAutocompleteCatalog: true,
+    });
+    expect(catalog.filterOptions).toEqual(
+      await api.getRegisterFilterOptions(page.filter, asOfDate),
+    );
+    expect(catalog.autocompleteCatalog).toEqual(await api.getAutocompleteCatalog());
+    const reads = [
+      dashboard,
+      catalog,
+      await api.readCashflowAnalyticsVersioned({ asOfDate }),
+      await api.readHierarchyBreakdownVersioned({ asOfDate, rootType: 'expenses' }),
+      await api.readNetWorthAnalyticsVersioned({ asOfDate, groupBy: 'currency' }),
+      await api.readActivityAnalyticsVersioned({ asOfDate, dimension: 'project', year: 2026 }),
+      await api.readFxHistoryVersioned({ asOfDate, currency: 'USD' }),
+      await api.getBudgetOverview({ asOfDate }),
+    ];
+    for (const result of reads) expect(result.snapshotVersion).toBe(version);
+    const path = root + journal;
+    const content = await readFile(path, 'utf8');
+    const events: boolean[] = [];
+    const published: number[] = [];
+    const off = await api.subscribeEvents({
+      onValidityChanged: (health) => events.push(health.isValid),
+      onSnapshotPublished: (event) => published.push(event.snapshotVersion),
+    });
+    try {
+      await writeFile(path, '[[broken');
+      const invalid = await api.reloadWorkspace();
+      await until(() => events.includes(false));
+      // Invalid reloads advance the state version without publishing a new ledger.
+      expect(published).toEqual([]);
+      expect(invalid.snapshotVersion).toBeGreaterThan(version);
+      expect((await api.readDashboard({ asOfDate })).snapshotVersion).toBe(
+        await api.getWorkspaceSnapshotVersion(),
+      );
+      expect(await api.getWorkspaceHealth()).toMatchObject({
+        isValid: false,
+        usingLkg: true,
+        mutationsLocked: true,
+      });
+      expect((await api.getWorkspaceHealth()).diagnostics.length).toBeGreaterThan(0);
+      expect(await api.getWorkspaceWritable()).toBe(false);
+      expect((await api.readDashboard({ asOfDate })).overview).toEqual(dashboard.overview);
+      // Invalid workspace fails before provider lookup or any network request.
+      await expect(api.syncLatestFxRates()).rejects.toThrow('invalid');
+      off();
+      const count = events.length;
+      // Recovery publishes both a snapshot and a health transition for the
+      // same version. A listener must receive both, even after seeing the version.
+      let currentVersion = 0;
+      let recoveredAt = 0;
+      const stop = await api.subscribeEvents({
+        onSnapshotPublished: (event) => {
+          currentVersion = event.snapshotVersion;
+        },
+        onValidityChanged: (health) => {
+          if (health.isValid) recoveredAt = currentVersion;
+        },
+      });
+      try {
+        await writeFile(path, content + externalTransaction);
+        const fresh = await api.reloadWorkspace();
+        await until(() => recoveredAt > 0);
+        expect(recoveredAt).toBe(fresh.snapshotVersion);
+        expect(fresh.snapshotVersion).toBeGreaterThan(invalid.snapshotVersion);
+        expect(await api.getWorkspaceWritable()).toBe(true);
+        expect((await api.readCashflowAnalyticsVersioned({ asOfDate })).snapshotVersion).toBe(
+          fresh.snapshotVersion,
+        );
+        expect(dashboard.snapshotVersion).toBe(version);
+        expect(events).toHaveLength(count);
+      } finally {
+        stop();
+      }
+    } finally {
+      off();
+    }
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'typed edits, deletions and assertions respect history and stale versions',
+  async (root) => {
+    const created = await save();
+    const tx = (await api.queryRegister(page)).rows[0].transaction!;
+    const edited = await api.upsertTransaction({ ...tx, memo: 'Edited' }, created.snapshotVersion);
+    const text = await readFile(root + journal, 'utf8');
+    await expect(api.upsertTransaction(tx, created.snapshotVersion)).rejects.toThrow(
+      'STALE_SNAPSHOT',
+    );
+    await expect(api.deleteTransaction(tx.id, created.snapshotVersion)).rejects.toThrow(
+      'STALE_SNAPSHOT',
+    );
+    expect(await readFile(root + journal, 'utf8')).toBe(text);
+    expect((await api.deleteTransaction(tx.id, edited.snapshotVersion)).summary.txCount).toBe(0);
+    expect((await api.undoLastAction()).summary.txCount).toBe(1);
+    expect((await api.queryRegister(page)).rows[0].transaction?.memo).toBe('Edited');
+    expect((await api.redoLastAction()).summary.txCount).toBe(0);
+    const assertion = await api.createBalanceAssertion({
+      account: 'Assets:Cash',
+      date: '2026-05-20',
+      currency: 'CNY',
+      amount: '0',
+    });
+    expect(assertion.summary.balanceAssertionCount).toBe(1);
+    expect(
+      (await api.deleteBalanceAssertion(assertion.entityId!)).summary.balanceAssertionCount,
+    ).toBe(0);
+  },
+);
+
+const asOfDate = '2026-05-20';
+const envelope = {
+  name: 'Coffee',
+  project: null,
+  currency: 'CNY',
+  categories: ['Expenses:Food'],
+  matchAllOutflows: false,
+  cadence: { kind: 'months' as const, count: 1, anchor: '2026-05-01' },
+  target: '100.00',
+  archived: false,
+};
+
+workspaceTest(
+  'typed budget settings, cash reports, impact, allocations, envelope and project lifecycle',
+  async () => {
+    const expectedVersion = await api.getWorkspaceSnapshotVersion();
+    const forecast = { asOfDate, expectedVersion, horizon: 30 };
+    expect((await api.getBudgetCashFlow(forecast)).snapshotVersion).toBe(expectedVersion);
+    expect(
+      (await api.getBudgetCashActivity({ ...forecast, currency: 'CNY', offset: 0, limit: 20 }))
+        .snapshotVersion,
+    ).toBe(expectedVersion);
+    const impact = await api.previewBudgetImpact({
+      asOfDate,
+      expectedVersion,
+      kind: 'startDate',
+      payload: { startDate: '2026-05-01' },
+    });
+    expect(impact.snapshotVersion).toBe(expectedVersion);
+    const start = await api.setBudgetStartDate('2026-04-01', impact.snapshotVersion);
+    const accounts = await api.setAccountsOnBudget(
+      [{ name: 'Assets:Cash', onBudget: true }],
+      '2026-04-01',
+      start.snapshotVersion,
+    );
+    const created = await api.upsertBudgetEnvelope(envelope, accounts.snapshotVersion);
+    const edited = await api.upsertBudgetEnvelope(
+      { ...envelope, id: created.entityId, name: 'Tea' },
+      created.snapshotVersion,
+    );
+    const allocation = {
+      date: '2026-05-15',
+      currency: 'CNY',
+      toEnvelope: created.entityId,
+      fromEnvelope: null,
+      amount: '25.00',
+      memo: 'Coffee',
+    };
+    const funded = await api.upsertBudgetAllocation(allocation, edited.snapshotVersion);
+    const batch = await api.createBudgetAllocationsBatch(
+      { allocations: [{ ...allocation, amount: '1' }] },
+      funded.snapshotVersion,
+    );
+    expect((await api.getBudgetAllocations({ envelopeId: created.entityId! })).length).toBe(2);
+    const removed = await api.deleteBudgetAllocation(funded.entityId!, batch.snapshotVersion);
+    const last = await api.deleteBudgetAllocation(batch.entityIds[0], removed.snapshotVersion);
+    await api.deleteBudgetEnvelope(created.entityId!, last.snapshotVersion);
+    expect((await api.getBudgetOverview({ asOfDate })).envelopes.map((e) => e.id)).toEqual([5]);
+    const project = { name: 'Remodel', status: 'active' as const, startDate: '2026-05-01' };
+    await api.upsertProject(project);
+    const cap = { project: project.name, currency: 'CNY', target: '500' };
+    await api.upsertProjectWithCaps({ project, caps: [cap] });
+    await api.upsertProjectBudgetCap({ ...cap, currency: 'USD' });
+    expect((await api.getBudgetOverview({ asOfDate })).projectCaps).toHaveLength(2);
+    await api.deleteProjectBudgetCap(project.name, 'USD');
+    const close = { name: project.name, closeDate: asOfDate, status: 'completed' as const };
+    // The current export returns rows only. Pin the caller's version before preview.
+    const source = await api.getWorkspaceSnapshotVersion();
+    expect(await api.previewCloseProject(close)).toEqual([]);
+    expect((await api.closeProject(close, source)).snapshotVersion).toBeGreaterThan(source);
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'typed resolution preview and apply keep the source hash and reject replays',
+  async () => {
+    const coffee = await api.upsertBudgetEnvelope(
+      envelope,
+      await api.getWorkspaceSnapshotVersion(),
+    );
+    const receipt = await save('To settle');
+    const items = await api.getBudgetResolutionItems({ asOfDate, transactionId: receipt.entityId });
+    const item = items.items[0];
+    expect(item.transactionId).toBe(receipt.entityId);
+    const [expense] = item.expenses;
+    const [payment] = item.payments;
+    expect(expense.candidates).toContain(coffee.entityId);
+    const request = {
+      asOfDate,
+      expectedVersion: items.snapshotVersion,
+      changes: [
+        {
+          transactionId: item.transactionId,
+          sourceHash: item.sourceHash,
+          effectiveDate: item.date,
+          parts: [
+            {
+              id: null,
+              kind: 'expense' as const,
+              envelopeId: coffee.entityId,
+              paymentIndex: payment.index,
+              expenseIndex: expense.index,
+              paidCurrency: payment.currency,
+              paidAmount: '10.50',
+              expenseCurrency: expense.currency,
+              expenseAmount: '10.50',
+              targetCurrency: expense.currency,
+              targetAmount: '10.50',
+              valueSource: 'payment' as const,
+              settled: false,
+              originalTransactionId: null,
+              originalPartId: null,
+              reversedPaidAmount: null,
+            },
+          ],
+        },
+      ],
+    };
+    expect((await api.previewBudgetResolution(request)).snapshotVersion).toBe(
+      items.snapshotVersion,
+    );
+    expect((await api.applyBudgetResolution(request)).snapshotVersion).toBeGreaterThan(
+      items.snapshotVersion,
+    );
+    await expect(api.applyBudgetResolution(request)).rejects.toThrow('STALE_SNAPSHOT');
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'Git backup sync detects a local bare peer conflict and preserves the working file',
+  async (root, data) => {
+    const git = root + '/.git';
+    const path = root + journal;
+    const original = await readFile(path, 'utf8');
+    const settings = { enabled: true, autoCommitDebounceSeconds: 0, autoSyncIntervalMinutes: 0 };
+    expect((await api.getGitBackupStatus()).phase).toBe('disabled');
+    expect((await api.initGitBackup()).repoInitialized).toBe(true);
+    expect((await api.updateGitBackupSettings(settings)).settings).toEqual(settings);
+    const config = `[core]
+  repositoryformatversion = 0
+  bare = false
+  hooksPath = /dev/null
+[user]
+  name = Backup Fixture
+  email = backup@example.invalid
+[commit]
+  gpgsign = false
+[credential]
+  helper =
+`;
+    await writeFile(git + '/config', config);
+    // Build two histories with local-only native commits. QuickJS needs no shell
+    // capability, and the bare fixture can only be fetched from, never pushed to.
+    await writeFile(git + '/HEAD', 'ref: refs/heads/peer\n');
+    expect((await api.syncGitBackupNow()).phase).toBe('local-only');
+    const base = await readFile(git + '/refs/heads/peer', 'utf8');
+    const commitEdit = async (memo: string) => {
+      await writeFile(path, original.replace('Trip meals', memo));
+      await api.reloadWorkspace();
+      expect((await api.syncGitBackupNow()).phase).toBe('local-only');
+    };
+    await commitEdit('Peer edit');
+    const peer = await readFile(git + '/refs/heads/peer', 'utf8');
+    expect(peer).not.toBe(base);
+    const bare = data + '/peer.git';
+    await mkdir(bare + '/refs/heads', { recursive: true });
+    await copyFixture(git + '/objects', bare + '/objects');
+    await writeFile(bare + '/config', '[core]\n repositoryformatversion = 0\n bare = true\n');
+    await writeFile(bare + '/HEAD', 'ref: refs/heads/peer\n');
+    await writeFile(bare + '/refs/heads/peer', peer);
+    await writeFile(git + '/refs/heads/local', base);
+    await writeFile(git + '/HEAD', 'ref: refs/heads/local\n');
+    await commitEdit('Local edit');
+    await mkdir(git + '/refs/remotes/fixture', { recursive: true });
+    await writeFile(git + '/refs/remotes/fixture/peer', peer);
+    await writeFile(
+      git + '/config',
+      config +
+        `[remote "fixture"]
+  url = "${bare}"
+  pushurl = "${data}/no-push"
+  fetch = +refs/heads/*:refs/remotes/fixture/*
+[branch "local"]
+  remote = fixture
+  merge = refs/heads/peer
+`,
+    );
+    const phases: string[] = [];
+    const off = await api.subscribeEvents({
+      onGitBackupStatusChanged: (status) => phases.push(status.phase),
+    });
+    try {
+      const conflict = await api.syncGitBackupNow();
+      expect(conflict).toMatchObject({
+        phase: 'diverged-conflict',
+        mutationsLocked: true,
+        divergence: { canAutoMerge: false, conflictKind: 'git-conflict' },
+      });
+      await until(() => phases.includes('diverged-conflict'));
+    } finally {
+      off();
+    }
+    await expect(api.resolveGitConflict('merge')).rejects.toThrow('conflict');
+    await expect(save()).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe(original.replace('Trip meals', 'Local edit'));
+    expect(await readFile(bare + '/refs/heads/peer', 'utf8')).toBe(peer);
   },
   'baseline',
 );

@@ -1,6 +1,15 @@
 import { expect, test } from 'nsh/test';
 import { LedgerStore } from '../ledgerStore';
 import { createMockNativeBridge, mockRegisterModule } from '../testing/mockBridge';
+import {
+  Analytics,
+  Budgets,
+  GitBackup,
+  Projects,
+  Transactions,
+  Workspace,
+  type WorkspaceAppEvent,
+} from './bridge';
 import { createNativeLedgerClient } from './nativeClient';
 import { EMPTY_REGISTER_FILTER as filter } from './types';
 
@@ -410,13 +419,162 @@ test('typed register reads bypass dispatch and only an explicit page fallback us
   const api = createNativeLedgerClient(guarded, { register });
   const page = await api.queryRegister(req);
   expect(page.rows.length).toBeGreaterThan(0);
-  expect((await api.readRegisterWindow(req)).rows).toEqual(page.rows);
-  await expect(api.readRegisterWindow({ ...req, limit: 601 })).rejects.toThrow();
+  expect((await api.readRegisterWindow!(req)).rows).toEqual(page.rows);
+  await expect(api.readRegisterWindow!({ ...req, limit: 601 })).rejects.toThrow();
   expect(calls).toBe(0);
   const legacy = createNativeLedgerClient(guarded, { register, useLegacyRegisterRead: true });
   await expect(legacy.queryRegister(req)).rejects.toThrow('legacy page disabled');
-  expect((await legacy.readRegisterWindow(req)).rows).toEqual(page.rows);
+  expect((await legacy.readRegisterWindow!(req)).rows).toEqual(page.rows);
   expect(calls).toBe(1);
   const fallback = createNativeLedgerClient(bridge, { useLegacyRegisterRead: true });
   expect((await fallback.queryRegister(req)).totalCount).toBe(page.totalCount);
+});
+
+test('module overrides route reads, writes, background operations and typed events without legacy calls', async () => {
+  const fixture = createNativeLedgerClient(createMockNativeBridge());
+  const snapshotVersion = 42;
+  const health = {
+    isValid: true,
+    usingLkg: false,
+    mutationsLocked: false,
+    syncConflictFiles: [],
+    diagnostics: [],
+  };
+  const summary = {
+    ...(await fixture.getWorkspaceSummary()),
+    hasAutoAllocateRules: false,
+    health,
+    snapshotVersion,
+  };
+  const overview = {
+    ...(await fixture.getOverview()),
+    savingsRatePctExact: '5.0',
+    monthlySeries: [],
+  };
+  const status = await fixture.getGitBackupStatus();
+  const history = { applied: true, conflictReason: null, summary };
+  const unsupported = (): never => {
+    throw Error('Legacy module disabled');
+  };
+  const lifecycle: string[] = [];
+  let emit!: (event: WorkspaceAppEvent) => void;
+  const api = createNativeLedgerClient(
+    {
+      ...createMockNativeBridge(),
+      callSync: unsupported,
+      callAsync: unsupported,
+      subscribe: unsupported,
+      unsubscribe: unsupported,
+      init: unsupported,
+      takeRestoreWarning: unsupported,
+      switchWorkspaceOutcome: unsupported,
+      switchWorkspace: unsupported,
+    },
+    {
+      pickFolder: async () => null,
+      modules: {
+        Workspace: {
+          ...Workspace,
+          init() {
+            lifecycle.push('init');
+          },
+          openAt(root) {
+            lifecycle.push(root);
+          },
+          reset() {
+            lifecycle.push('reset');
+          },
+          getSummary: () => summary,
+          getHealth: () => health,
+          getWritable: () => true,
+          getSnapshotVersion: () => snapshotVersion,
+          takeRestoreWarning: () => null,
+          reload: () => summary,
+          switchOutcome: async (path) => (path === null ? 'cancelled' : 'switched'),
+          subscribe(fn) {
+            emit = fn;
+            return 9;
+          },
+          unsubscribe(id) {
+            lifecycle.push('off ' + id);
+          },
+        },
+        Dashboard: { read: () => ({ snapshotVersion, overview, accountTree: [] }) },
+        Catalog: { read: () => ({ snapshotVersion }) },
+        Analytics: {
+          ...Analytics,
+          readFxHistory: (req) => ({
+            snapshotVersion,
+            data: {
+              baseCurrency: req.currency,
+              displayCurrency: 'CNY',
+              asOfDate: '2026-05-20',
+              points: [],
+              latestRate: null,
+              latestDate: null,
+              minRate: null,
+              maxRate: null,
+              changePct: null,
+            },
+          }),
+        },
+        Transactions: { ...Transactions, autoBalancePostings: () => ({ kind: 'noop' }) },
+        History: { undo: () => history, redo: () => history },
+        Budgets: { ...Budgets, getAllocations: () => [] },
+        Projects: { ...Projects, previewClose: () => [] },
+        FX: {
+          syncLatestRates: async () => ({
+            date: '2026-05-20',
+            displayCurrency: 'CNY',
+            priceFile: 'fx.toml',
+            provider: null,
+            syncedCount: 0,
+            missingCurrencies: [],
+            rates: [],
+            snapshotVersion,
+            summary,
+          }),
+        },
+        GitBackup: { ...GitBackup, getStatus: async () => status },
+        Register: mockRegisterModule(),
+      },
+    },
+  );
+  api.init();
+  api.openAt('/tmp/mock');
+  expect(await api.getWorkspaceSummary()).toEqual(summary);
+  expect(await api.getWorkspaceHealth()).toEqual(health);
+  expect(await api.getWorkspaceWritable()).toBe(true);
+  expect(await api.reloadWorkspace()).toEqual(summary);
+  expect(await api.switchWorkspaceOutcome()).toBe('cancelled');
+  expect((await api.readDashboard()).snapshotVersion).toBe(snapshotVersion);
+  expect(await api.getOverview()).toEqual(overview);
+  expect((await api.readCatalog()).snapshotVersion).toBe(snapshotVersion);
+  expect((await api.getFxHistory({ currency: 'USD' })).baseCurrency).toBe('USD');
+  expect(await api.autoBalancePostings({ postings: [], targetIndex: 0, kind: 'standard' })).toEqual(
+    { kind: 'noop' },
+  );
+  expect(await api.undoLastAction()).toEqual(history);
+  expect(await api.redoLastAction()).toEqual(history);
+  expect(await api.getBudgetAllocations()).toEqual([]);
+  expect(await api.previewCloseProject({ name: 'Trip', closeDate: '2026-05-20' })).toEqual([]);
+  expect((await api.syncLatestFxRates()).summary).toEqual(summary);
+  expect(await api.getGitBackupStatus()).toEqual(status);
+  const received: (boolean | number | string)[] = [];
+  const off = await api.subscribeEvents({
+    onSnapshotPublished: (e) => received.push(e.snapshotVersion),
+    onValidityChanged: (e) => received.push(e.isValid),
+    onGitBackupStatusChanged: (e) => received.push(e.phase),
+  });
+  emit({ type: 'snapshotPublished', payload: { snapshotVersion } });
+  emit({ type: 'validityChanged', payload: { ...health, isValid: false, mutationsLocked: true } });
+  emit({ type: 'validityChanged', payload: health });
+  expect(await api.getWorkspaceSnapshotVersion()).toBe(snapshotVersion);
+  emit({ type: 'gitBackupStatusChanged', payload: status });
+  off();
+  off();
+  emit({ type: 'validityChanged', payload: health });
+  api.reset();
+  expect(received).toEqual([snapshotVersion, false, true, status.phase]);
+  expect(lifecycle).toEqual(['init', '/tmp/mock', 'off 9', 'reset']);
 });
