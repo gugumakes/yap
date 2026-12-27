@@ -3,13 +3,14 @@ import {
   cleanup,
   computed,
   effect,
+  keyboardFrame,
   keymap,
   platform,
-  Scroll,
   signal,
   Text,
   untracked,
   View,
+  type ViewRef,
   windowSize,
 } from 'nsh';
 import { Button, Input } from 'nsh/base';
@@ -131,6 +132,16 @@ export function Transaction(props: { modal: TransactionModal }) {
     ]);
   const baseline = signal(signature());
   const targets = new Map<number, Partial<Record<PostingFieldKey, FocusTarget>>>();
+  // The keyboard can resize the receipt after the input's focus event.
+  let focusedPosting: ViewRef | undefined;
+  effect(() => {
+    void keyboardFrame().height;
+    if (!focusedPosting) return;
+    const frame = requestAnimationFrame(() =>
+      focusedPosting?.reveal({ vertical: 'nearest', animated: false }),
+    );
+    return () => cancelAnimationFrame(frame);
+  });
   const focusArea = signal<'date' | 'memo' | null>(null);
   let day: FocusTarget | undefined;
   let memoInput: FocusTarget | undefined;
@@ -459,16 +470,8 @@ export function Transaction(props: { modal: TransactionModal }) {
       </View>
     );
   }
-  return (
-    <Receipt
-      title={title()}
-      mode={mode()}
-      footer={<BalanceStamp />}
-      feed={feed()}
-      saving={saving()}
-      submit={submit}
-      close={close}
-    >
+  const header = (
+    <>
       <ReceiptHeader
         mode={mode()}
         link={seed.refundLink}
@@ -580,66 +583,92 @@ export function Transaction(props: { modal: TransactionModal }) {
           />
         </View>
       </View>
-      <Scroll testID="tx-postings" class="min-h-0 shrink" keyboardShouldPersistTaps="handled">
-        <Each of={rows()} key={(row) => row.uid}>
-          {(row, index) => (
-            <ReceiptPosting
-              item={row()}
-              number={index() + 1}
-              active={current() === index()}
-              canRemove={rows().length > 2}
-              balanceOnTab={
-                index() === rows().length - 1 &&
-                !row().amount.trim() &&
-                rows().some((p) => p.amount.trim())
-              }
-              disabled={disabled()}
-              catalog={catalog()}
-              preview={analysis().expressionPreviews.get(row().uid)}
-              autoFocus={
-                platform.desktop && index() === 0 && mode() === 'create'
-                  ? 'account'
-                  : index() === 0 && mode() === 'refund'
-                    ? 'amount'
-                    : undefined
-              }
-              change={(patch) => update(index(), patch)}
-              onFocus={() => current.set(index())}
-              onRef={(field, target) => {
-                const id = row().uid;
-                const fields = targets.get(id) ?? {};
-                fields[field] = target;
-                targets.set(id, fields);
+    </>
+  );
+  return (
+    <Receipt
+      title={title()}
+      mode={mode()}
+      header={header}
+      footer={<BalanceStamp />}
+      feed={feed()}
+      saving={saving()}
+      submit={submit}
+      close={close}
+    >
+      <Each of={rows()} key={(row) => row.uid}>
+        {(row, index) => {
+          let posting: ViewRef;
+          return (
+            <View
+              ref={(node) => {
+                posting = node;
               }}
-              focusAdjacent={(delta, field) => focus(index() + delta, field)}
-              duplicate={() => insert(index())}
-              remove={() => remove(index())}
-              balance={() => void balance(index())}
-            />
+              onFocusIn={() => {
+                focusedPosting = posting;
+              }}
+              onFocusOut={() => {
+                focusedPosting = undefined;
+              }}
+            >
+              <ReceiptPosting
+                item={row()}
+                number={index() + 1}
+                active={current() === index()}
+                canRemove={rows().length > 2}
+                balanceOnTab={
+                  index() === rows().length - 1 &&
+                  !row().amount.trim() &&
+                  rows().some((p) => p.amount.trim())
+                }
+                disabled={disabled()}
+                catalog={catalog()}
+                preview={analysis().expressionPreviews.get(row().uid)}
+                autoFocus={
+                  platform.desktop && index() === 0 && mode() === 'create'
+                    ? 'account'
+                    : index() === 0 && mode() === 'refund'
+                      ? 'amount'
+                      : undefined
+                }
+                change={(patch) => update(index(), patch)}
+                onFocus={() => current.set(index())}
+                onRef={(field, target) => {
+                  const id = row().uid;
+                  const fields = targets.get(id) ?? {};
+                  fields[field] = target;
+                  targets.set(id, fields);
+                }}
+                focusAdjacent={(delta, field) => focus(index() + delta, field)}
+                duplicate={() => insert(index())}
+                remove={() => remove(index())}
+                balance={() => void balance(index())}
+              />
+            </View>
+          );
+        }}
+      </Each>
+      <Button
+        class="h-[29px] flex-row items-center justify-center gap-[3px] border-b border-dashed border-line bg-paper/45 hover:bg-subtle focus-visible:bg-selected disabled:opacity-50"
+        testID="add-posting"
+        onPress={() => insert()}
+        disabled={disabled()}
+      >
+        <Icon name="plus" color={colors().muted} size={11} />
+        <Text class="text-[13px] font-bold text-muted">{t('Add Row')}</Text>
+      </Button>
+      <If when={kind() === 'exchange' && tradingExpanded()}>
+        <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
+          {(leg) => (
+            <View class="flex-row items-center gap-[6px] bg-accent-soft px-[9px] pb-[2px]">
+              <Text class="text-[12px] text-secondary flex-1 truncate">{leg().account}</Text>
+              <Text class="text-[12px] text-accent text-right tabular-nums">
+                {leg().amount} {leg().currency}
+              </Text>
+            </View>
           )}
         </Each>
-        <Button
-          class="h-[29px] flex-row items-center justify-center gap-[3px] border-b border-dashed border-line bg-paper/45 hover:bg-subtle focus-visible:bg-selected disabled:opacity-50"
-          testID="add-posting"
-          onPress={() => insert()}
-          disabled={disabled()}
-        >
-          <Icon name="plus" color={colors().muted} size={11} />
-          <Text class="text-[13px] font-bold text-muted">{t('Add Row')}</Text>
-        </Button>
-        <If when={kind() === 'exchange' && tradingExpanded()}>
-          <Each of={analysis().tradingLegs} key={(leg) => leg.currency}>
-            {(leg) => (
-              <View class="flex-row items-center gap-[6px] bg-accent-soft px-[9px] pb-[2px]">
-                <Text class="text-[12px] text-secondary flex-1 truncate">{leg().account}</Text>
-                <Text class="text-[12px] text-accent text-right tabular-nums">
-                  {leg().amount} {leg().currency}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </If>
-      </Scroll>
+      </If>
     </Receipt>
   );
 }

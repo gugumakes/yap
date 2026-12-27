@@ -1,7 +1,11 @@
 import { expect, open, test } from 'nsh/test';
 import { mockLedgerModule } from '../testing/mockBridge';
 
-async function printer(width = 1360, height = 860) {
+async function printer(
+  width = 1360,
+  height = 860,
+  page: 'transactions' | 'dashboard' = 'transactions',
+) {
   const app = await open('../App.tsx', {
     modules: { 'yap-native': mockLedgerModule() },
     width,
@@ -11,8 +15,10 @@ async function printer(width = 1360, height = 860) {
     clock: { time: new Date('2026-12-20T12:00:00Z') },
   });
   await app.waitFor('id:nav-transactions');
-  await app.press('id:nav-transactions');
-  await app.waitFor('id:month-2026-11');
+  if (page === 'transactions') {
+    await app.press('id:nav-transactions');
+    await app.waitFor('id:month-2026-11');
+  }
   await app.press('id:new-transaction');
   await app.waitFor('id:transaction-form');
   return app;
@@ -84,6 +90,46 @@ test('the printer keys and validation stay in view on a long narrow receipt', as
   expect(app.layout('id:tx-balance-status')?.clipped).toBe(false);
   expect(app.layout('id:entry-submit')?.clipped).toBe(false);
   expect(app.layout('id:pos-printer-base')?.width).toBe(374);
+});
+
+test('a short receipt scrolls from the header to the validation error and balance', async () => {
+  const app = await printer(390, 320, 'dashboard');
+  await app.waitFor('id:drawer-date-summary');
+  await app.keyboard.press('ctrl+enter');
+  const error = 'At least 2 postings are required.';
+  await app.waitFor(error);
+  expect((app.layout('id:tx-postings')?.height ?? 0) >= 120).toBe(true);
+  const base = app.layout('id:pos-printer-base')!;
+  await app.scroll('id:tx-receipt-scroll', 100);
+  expect(app.layout('id:posting-1-account')!.clipped).toBe(false);
+  expect(app.layout('id:posting-2-account')!.clipped).toBe(false);
+  await app.scroll('id:tx-receipt-scroll', 10000);
+  expect(app.layout('id:posting-2-account')!.clipped).toBe(false);
+  expect(app.layout('id:add-posting')!.clipped).toBe(false);
+  expect(app.layout(error)!.clipped).toBe(false);
+  const balance = app.layout('id:tx-balance-status')!;
+  expect(balance.clipped).toBe(false);
+  expect(balance.y + balance.height <= base.y).toBe(true);
+  expect(app.layout('id:entry-submit')!.clipped).toBe(false);
+  await app.scroll('id:tx-receipt-scroll', -10000);
+  expect(app.layout('id:transaction-memo')!.clipped).toBe(false);
+  expect(app.layout('id:posting-1-account')!.clipped).toBe(false);
+  expect(app.layout('id:pos-printer-base')!.y).toBe(base.y);
+});
+
+test('the keyboard switches scroll regions without losing the active posting', async () => {
+  const app = await printer(390, 560);
+  await app.press('id:posting-2-details');
+  await app.type('id:posting-2-memo', 'Dinner');
+  await app.setKeyboardHeight(240);
+  await app.waitUntil(() => app.layout('id:posting-2-memo')?.clipped === false);
+  const base = app.layout('id:pos-printer-base')!;
+  expect(base.y + base.height <= 320).toBe(true);
+  await app.setKeyboardHeight(0);
+  expect(app.value('id:posting-2-memo')).toBe('Dinner');
+  expect(app.layout('id:transaction-memo')!.clipped).toBe(false);
+  expect(app.layout('id:tx-balance-status')!.clipped).toBe(false);
+  expect(app.layout('id:tx-postings')!.clipped).toBe(false);
 });
 
 test('a closed shelf previews the new month until the ticket is cancelled', async () => {

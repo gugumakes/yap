@@ -6,6 +6,8 @@ import {
   keyboardFrame,
   keymap,
   safeArea,
+  Scroll,
+  signal,
   Text,
   View,
   windowSize,
@@ -247,12 +249,20 @@ export function Receipt(
   props: PrinterProps & {
     title: string;
     feed: number;
-    children?: JSX.Element;
+    header: JSX.Element;
+    children: JSX.Element;
     footer: JSX.Element;
   },
 ) {
   const bottom = () => Math.max(safeArea().bottom, keyboardFrame().height);
   const available = () => windowSize().height - safeArea().top - bottom() - 8;
+  const paperHeight = () =>
+    Math.max(0, Math.min(available() - 100, Math.max(320, available() - 184)));
+  const headerHeight = signal(0);
+  const footerHeight = signal(0);
+  const postingSpace = () => paperHeight() - headerHeight() - footerHeight();
+  // Keep both regions mounted when the keyboard moves. Only one owns scrolling.
+  const scrollTicket = () => postingSpace() < 120;
   const width = () => Math.min(windowSize().width >= 1200 ? 424 : 396, windowSize().width - 16);
   const left = () =>
     Math.floor(
@@ -325,16 +335,37 @@ export function Receipt(
             }}
           >
             <TearEdge />
-            <View
+            <Scroll
+              testID="tx-receipt-scroll"
               class="shrink border-x border-strong bg-slip"
+              keyboardShouldPersistTaps="handled"
+              scrollable={scrollTicket()}
               style={{
                 boxShadow: '0 -4px 18px rgba(28,25,22,0.14)',
-                maxHeight: Math.min(available() - 100, Math.max(320, available() - 184)),
+                maxHeight: paperHeight(),
               }}
             >
-              {props.children}
-              {props.footer}
-            </View>
+              <View
+                class="shrink-0"
+                onLayout={({ bounds }) => headerHeight.set(bounds.size.height)}
+              >
+                {props.header}
+              </View>
+              <Scroll
+                testID="tx-postings"
+                keyboardShouldPersistTaps="handled"
+                scrollable={!scrollTicket()}
+                style={{ maxHeight: scrollTicket() ? undefined : postingSpace() }}
+              >
+                {props.children}
+              </Scroll>
+              <View
+                class="shrink-0"
+                onLayout={({ bounds }) => footerHeight.set(bounds.size.height)}
+              >
+                {props.footer}
+              </View>
+            </Scroll>
           </View>
         </View>
         <PrinterBase
