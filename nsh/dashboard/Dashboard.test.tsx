@@ -1,10 +1,10 @@
 import { expect, open, test } from 'nsh/test';
 
 async function dashboard(width = 1360, time = '2026-12-20', language = 'en-US') {
-  const app = await open('../App.tsx', {
+  const app = await open('../testing/App.tsx', {
     width,
     height: 900,
-    platform: 'web',
+    platform: 'linux',
     reducedMotion: true,
     storage: { 'ledger-language': language },
     clock: { time: new Date(time + 'T12:00:00Z') },

@@ -1,5 +1,5 @@
 import { computed, signal, Text, View } from 'nsh';
-import { rankFuzzyItems, type FuzzyItem } from '../../src/lib/fuzzy';
+import { rankFuzzyItems, type FuzzyItem } from '../lib/fuzzy';
 import { DayInput, Suggest } from '../controls';
 import { ledger, t } from '../store';
 import { Button, Field } from '../ui';

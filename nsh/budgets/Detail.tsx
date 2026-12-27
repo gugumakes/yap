@@ -15,16 +15,11 @@ import {
   loadEnvelopeSeries,
   projectedAllocations,
   type Movement,
-} from '../../src/features/budgets/budgetSeries';
-import { envelopeHorizon, type PeriodScope } from '../../src/features/budgets/envelopePeriods';
-import { nudgeIsoDate } from '../../src/lib/date';
-import {
-  formatExactDecimal,
-  isNegativeWire,
-  isZeroWire,
-  parseExactDecimal,
-} from '../../src/lib/decimal';
-import { formatCadenceLabel, isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+} from '../features/budgets/budgetSeries';
+import { envelopeHorizon, type PeriodScope } from '../features/budgets/envelopePeriods';
+import { nudgeIsoDate } from '../lib/date';
+import { formatExactDecimal, isNegativeWire, isZeroWire, parseExactDecimal } from '../lib/decimal';
+import { formatCadenceLabel, isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput, blocked } from '../controls';
 import { ledger, t } from '../store';
 import { Button, contentWidth, Empty, Field, Panel, Section } from '../ui';

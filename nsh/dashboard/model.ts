@@ -2,14 +2,9 @@ import type {
   DashboardCategoryItemDto,
   DashboardMonthPointDto,
   ValuedTotalDto,
-} from '../../src/api/types';
-import { niceCeiling } from '../../src/lib/chart';
-import {
-  parseExactDecimal,
-  pow10,
-  divRoundHalfToEven,
-  formatExactDecimal,
-} from '../../src/lib/decimal';
+} from '../api/types';
+import { niceCeiling } from '../lib/chart';
+import { parseExactDecimal, pow10, divRoundHalfToEven, formatExactDecimal } from '../lib/decimal';
 
 export type ChartMode = 'cashflow' | 'networth';
 export type BreakdownMode = 'expenses' | 'assets';

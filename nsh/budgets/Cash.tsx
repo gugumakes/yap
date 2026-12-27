@@ -1,10 +1,6 @@
 import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
-import {
-  loadCashActivity,
-  loadCashFlow,
-  type CashFlow,
-} from '../../src/features/budgets/budgetSeries';
-import { subWireDecimals as sub } from '../../src/lib/decimal';
+import { loadCashActivity, loadCashFlow, type CashFlow } from '../features/budgets/budgetSeries';
+import { subWireDecimals as sub } from '../lib/decimal';
 import { ledger, t } from '../store';
 import { Button, Empty, Panel, Section } from '../ui';
 import { Data, money, Pager, Value } from './controls';
@@ -81,9 +77,8 @@ function Flow(props: { snapshot: Snapshot; pool: Pool; flow: CashFlow; horizon: 
       horizon: props.horizon,
       offset: offset(),
       limit,
-      events: props.flow.activity,
     }),
-    ({ events, ...request }, { signal }) => loadCashActivity(ledger.api, request, events, signal),
+    (request, { signal }) => loadCashActivity(ledger.api, request, signal),
   );
   const labels = () => [t('Inflow'), t('Assigned'), t('Outflow')];
   return (

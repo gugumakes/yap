@@ -1,7 +1,7 @@
 {
   "extends": "./.nsh/tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2023", "ESNext.Disposable", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "ESNext.Disposable"],
     "resolveJsonModule": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true

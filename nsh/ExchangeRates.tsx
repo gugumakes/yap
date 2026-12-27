@@ -1,9 +1,9 @@
 import { computed, effect, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
 import { Grid, Line, Plot } from 'nsh/base/plot';
-import type { FxHistoryDto } from '../src/api/types';
-import { formatSignedPct } from '../src/lib/charts/format';
-import { daysBetweenIso } from '../src/lib/date';
+import type { FxHistoryDto } from './api/types';
+import { formatSignedPct } from './lib/charts/format';
+import { daysBetweenIso } from './lib/date';
 import { ledger, t } from './store';
 import { Button, colors, Empty, Icon, Modal } from './ui';
 

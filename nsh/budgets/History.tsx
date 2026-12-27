@@ -1,5 +1,5 @@
 import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
-import type { BudgetAllocationDto, BudgetAllocationFilterDto } from '../../src/api/types';
+import type { BudgetAllocationDto, BudgetAllocationFilterDto } from '../api/types';
 import { ledger, t } from '../store';
 import { Button, Empty, Panel, Section } from '../ui';
 import { Choice, Data, money, Pager } from './controls';

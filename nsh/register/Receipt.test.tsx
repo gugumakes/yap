@@ -1,10 +1,10 @@
 import { expect, open, test } from 'nsh/test';
 
 async function printer(width = 1360, height = 860) {
-  const app = await open('../App.tsx', {
+  const app = await open('../testing/App.tsx', {
     width,
     height,
-    platform: 'web',
+    platform: 'linux',
     reducedMotion: true,
     clock: { time: new Date('2026-12-20T12:00:00Z') },
   });

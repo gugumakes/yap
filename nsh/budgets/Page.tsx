@@ -1,7 +1,7 @@
 import { trackScroll } from '../runtime';
 import { computed, effect, Scroll, linkedSignal, Text, View, type ScrollRef } from 'nsh';
-import { todayIso } from '../../src/lib/date';
-import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+import { todayIso } from '../lib/date';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput } from '../controls';
 import { ledger, t } from '../store';
 import { Button, compact, contentWidth, Empty, Heading, Panel } from '../ui';

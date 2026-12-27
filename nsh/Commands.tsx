@@ -1,16 +1,13 @@
-import { computed, effect, Keyboard, keymap, platform, signal, Text, View, windowSize } from 'nsh';
+import { computed, effect, Keyboard, keymap, signal, Text, View, windowSize } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import { type FuzzyItem, rankFuzzyItems } from '../src/lib/fuzzy';
-import { DOUBLE_ESC_WINDOW_MS, isMacPlatform } from '../src/lib/shortcuts';
+import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
+import { DOUBLE_ESC_WINDOW_MS, isMacPlatform } from './lib/shortcuts';
 import { filters, navigate, overlay, pages } from './Navigation';
 import { focusSearch } from './register';
 import { ledger, t } from './store';
 import { Button, colors, compact, Empty, Field, Icon, Modal, Section } from './ui';
 
-const primary =
-  platform.os === 'macos' || platform.os === 'ios' || (platform.os === 'web' && isMacPlatform())
-    ? '⌘'
-    : 'Ctrl+';
+const primary = isMacPlatform() ? '⌘' : 'Ctrl+';
 const blocked = () =>
   ledger.discardConfirmOpen ||
   !!ledger.budgetImpact ||
@@ -272,7 +269,7 @@ export function Palette() {
   }
   function execute(command = matches()[selected()]) {
     if (!command || !ledger.commandPaletteOpen) return;
-    ledger.closeCommandPalette(false);
+    ledger.closeCommandPalette();
     command.run();
   }
   keymap.bind(

@@ -7,8 +7,8 @@ import {
   nudgeIsoDate,
   nudgeIsoDateMonths,
   todayIso,
-} from '../src/lib/date';
-import { rankFuzzyItems, type FuzzyItem } from '../src/lib/fuzzy';
+} from './lib/date';
+import { rankFuzzyItems, type FuzzyItem } from './lib/fuzzy';
 import { ledger, t } from './store';
 import { Button, colors, Icon } from './ui';
 

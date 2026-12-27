@@ -1,7 +1,7 @@
 import { Image, Scroll, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
 import logo from '../assets/yap_black.svg';
-import type { AppPage } from '../src/state/ledger.svelte';
+import type { AppPage } from './ledgerStore';
 import { FilterBar } from './register';
 import { ledger, t } from './store';
 import { Button, colors, compact, contentWidth, Hint, Icon } from './ui';
@@ -16,12 +16,10 @@ export const pages = [
 
 export const overlay = signal<'workspace' | 'rates' | 'date' | 'health' | null>(null);
 export const filters = signal(false);
-export const workspaceName = () =>
-  ledger.summary?.workspacePath
-    .replace(/\s*\(Demo\)\s*$/, '')
-    .split(/[\\/]/)
-    .filter(Boolean)
-    .at(-1) || 'YAP';
+export function workspaceName() {
+  const path = ledger.summary?.workspacePath;
+  return path?.split(/[\\/]/).filter(Boolean).at(-1) || 'YAP';
+}
 
 export function navigate(page: AppPage) {
   filters.set(false);

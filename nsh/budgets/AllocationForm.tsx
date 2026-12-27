@@ -1,6 +1,6 @@
 import { computed, resource, signal, Text, View } from 'nsh';
-import { fmt } from '../../src/features/budgets/budgetSeries';
-import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+import { fmt } from '../features/budgets/budgetSeries';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import {
   formatExactDecimal,
   isNegativeWire,
@@ -8,7 +8,7 @@ import {
   negWireDecimal,
   parseExactDecimal,
   subWireDecimals,
-} from '../../src/lib/decimal';
+} from '../lib/decimal';
 import { DayInput } from '../controls';
 import { ledger, t } from '../store';
 import { Button, Field } from '../ui';

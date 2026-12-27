@@ -1,10 +1,11 @@
 import { expect, open, test, type App } from 'nsh/test';
 
-async function dashboard(width = 1360, height = 860) {
-  const app = await open('./App.tsx', {
+async function dashboard(width = 1360, height = 860, folder: string | null = null) {
+  const app = await open('./testing/App.tsx', {
     width,
     height,
-    platform: 'web',
+    modules: { 'nsh/desktop': { 'FileDialog.openFolder': () => folder } },
+    platform: 'linux',
     reducedMotion: true,
     clock: { time: new Date('2026-12-20T12:00:00Z') },
   });
@@ -108,18 +109,32 @@ test('commands support fuzzy catalog search and page chords, with no draft loss'
   await app.waitFor('id:statement-details');
 });
 
-test('workspace locks disable writes until the demo ledger is healthy', async () => {
-  const app = await dashboard();
+test('switching workspaces resets navigation and locks writes until a healthy reload', async () => {
+  const app = await dashboard(1360, 860, '/tmp/locked');
+  await app.press('id:dashboard-pending-attention');
+  await app.waitFor('id:register-row-0');
   await app.press('id:workspace-menu-trigger');
-  await app.press('label:Workspace Diagnostics');
-  await app.press('id:demo-health-lkg-invalid');
+  expect(app.shows('label:Open folder')).toBe(true);
+  expect(app.shows('label:Open terminal')).toBe(true);
+  await app.press('label:Switch workspace');
   await app.waitFor('Workspace locked');
-  await app.press('label:Close');
+  await app.waitFor('id:dashboard-total');
+  expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
   expect(app.enabled('id:new-transaction')).toBe(false);
   await app.press('label:Workspace Diagnostics');
-  await app.press('id:demo-health-healthy');
+  await app.press('label:Reload workspace');
   await app.press('label:Close');
   await app.waitUntil(() => app.enabled('id:new-transaction'));
+});
+
+test('cancelling the native folder picker leaves the current register intact', async () => {
+  const app = await dashboard();
+  await app.press('id:dashboard-pending-attention');
+  await app.waitFor('id:register-row-0');
+  await app.press('id:workspace-menu-trigger');
+  await app.press('label:Switch workspace');
+  await app.waitFor('id:register-row-0');
+  expect(app.shows('id:dashboard-total')).toBe(false);
 });
 
 test('Git backup validates intervals and confirms initialization before the simulated write', async () => {
@@ -210,7 +225,7 @@ test('clearing a pending entry, undo and redo update a filtered register', async
 });
 
 test('saved preferences restore the theme, language and register view, including localized dates', async () => {
-  const app = await open('./App.tsx', {
+  const app = await open('./testing/App.tsx', {
     width: 1360,
     height: 860,
     platform: 'linux',

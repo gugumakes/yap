@@ -1,13 +1,9 @@
 import { computed, linkedSignal, signal, Text, View } from 'nsh';
 import { Plot, Treemap } from 'nsh/base/plot';
-import type { HierarchyBreakdownDto, HierarchyBreakdownNodeDto } from '../../src/api/types';
-import {
-  formatPct,
-  formatValuedCompact,
-  formatValuedFull as money,
-} from '../../src/lib/charts/format';
-import { rootLabel } from '../../src/lib/ledger/account';
-import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import type { HierarchyBreakdownDto, HierarchyBreakdownNodeDto } from '../api/types';
+import { formatPct, formatValuedCompact, formatValuedFull as money } from '../lib/charts/format';
+import { rootLabel } from '../lib/ledger/account';
+import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { ledger, t } from '../store';
 import { colors, compact, contentWidth, Empty, Icon, Panel, Section } from '../ui';
 import { Choices, motion, palette, Valuation } from './parts';

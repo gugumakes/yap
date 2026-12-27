@@ -3,14 +3,14 @@ import type {
   ProjectBudgetCapDto,
   UpsertBudgetEnvelopeInput,
   UpsertProjectWithCapsInputDto,
-} from '../../src/api/types';
-import { formatExactDecimal, isValidCurrencyCode, parseExactDecimal } from '../../src/lib/decimal';
+} from '../api/types';
+import { formatExactDecimal, isValidCurrencyCode, parseExactDecimal } from '../lib/decimal';
 import {
   isValidPersistedIsoDate,
   MAX_CADENCE_COUNTS,
   periodicIndexAndBounds,
   resolveTotalCadenceBounds,
-} from '../../src/lib/ledger/budget';
+} from '../lib/ledger/budget';
 import { t } from '../store';
 import type { BudgetDialog, Envelope, Project, Snapshot } from './session';
 

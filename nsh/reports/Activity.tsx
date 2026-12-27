@@ -4,10 +4,10 @@ import type {
   ActivityAnalyticsDto,
   DimensionBreakdownItemDto,
   ProjectDetailSeriesDto,
-} from '../../src/api/types';
+} from '../api/types';
 import { amountTick } from '../axes';
-import { formatValuedFull as money } from '../../src/lib/charts/format';
-import { formatIsoWeekday, monthName } from '../../src/lib/date';
+import { formatValuedFull as money } from '../lib/charts/format';
+import { formatIsoWeekday, monthName } from '../lib/date';
 import { ledger, t } from '../store';
 import { Button, colors, compact, Empty, Icon, Panel, Section } from '../ui';
 import { calendar, plotValue } from './model';

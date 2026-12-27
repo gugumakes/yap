@@ -13,26 +13,26 @@ import {
   windowSize,
 } from 'nsh';
 import { Button, Input } from 'nsh/base';
-import type { TxKind, TxStatus, UpsertTransactionInput } from '../../src/api/types';
-import type { ActiveModal } from '../../src/state/ledger.svelte';
-import { buildCatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
+import type { TxKind, TxStatus, UpsertTransactionInput } from '../api/types';
+import type { ActiveModal } from '../ledgerStore';
+import { buildCatalogFuzzyItems } from '../features/entry-form/catalogItems';
 import {
   analyzeTransactionDraft,
   buildTransactionPostings,
   createEmptyDraftPosting,
   parseCsvTags,
   type DraftPosting,
-} from '../../src/features/entry-form/txFormModel';
-import { formatIsoWeekday, isValidIsoDate, todayIso } from '../../src/lib/date';
-import { formatExactDecimal } from '../../src/lib/decimal';
+} from '../features/entry-form/txFormModel';
+import { formatIsoWeekday, isValidIsoDate, todayIso } from '../lib/date';
+import { formatExactDecimal } from '../lib/decimal';
 import {
   buildAutoBalanceRequest,
   findFirstEmptyPostingTarget,
   isPostingRowEmpty,
   type PostingFieldKey,
-} from '../../src/lib/ledger/autoBalance';
-import { suggestAccountCurrency } from '../../src/lib/ledger/currency';
-import { getBusinessPostings } from '../../src/lib/ledger/links';
+} from '../lib/ledger/autoBalance';
+import { suggestAccountCurrency } from '../lib/ledger/currency';
+import { getBusinessPostings } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { colors, Icon } from '../ui';
 import { Barcode, Receipt, ReceiptHeader } from './Receipt';

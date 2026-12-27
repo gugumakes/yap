@@ -1,4 +1,4 @@
-import { trackScroll, writePreference } from '../runtime';
+import { trackScroll } from '../runtime';
 import {
   computed,
   effect,
@@ -6,7 +6,6 @@ import {
   List,
   Scroll,
   signal,
-  Storage,
   Text,
   untracked,
   View,
@@ -14,17 +13,17 @@ import {
   type ScrollRef,
   type ReadonlyListSource,
 } from 'nsh';
-import type { RegisterRowDto } from '../../src/api/types';
-import { formatIsoWeekday } from '../../src/lib/date';
-import { getRowDate } from '../../src/lib/ledger/account';
+import type { RegisterRowDto } from '../api/types';
+import { formatIsoWeekday } from '../lib/date';
+import { getRowDate } from '../lib/ledger/account';
 import { ledger, t } from '../store';
 import { Button, colors, compact, contentWidth, Empty, Icon } from '../ui';
 import { blocked } from '../controls';
 import { EntryDetail, EntryRow, type StatementAccount } from './Entry';
 
 import { Button as Pressable } from 'nsh/base';
-import { readPreference } from '../../src/lib/preferences';
-import type { DayColumnDensity } from '../../src/features/register/registerLayout';
+import { readPreference, writePreference, DENSITY_KEY } from '../lib/preferences';
+import type { DayColumnDensity } from '../features/register/registerLayout';
 import { Shelf } from './Shelf';
 import { afterLast, ensureRows, first, selectedIndex } from './shelfLayout';
 
@@ -230,7 +229,6 @@ function RowList(props: { account: StatementAccount; showAuto: boolean }) {
   );
 }
 
-const densityKey = 'ledger-register-col-density';
 const densities = ['compact', 'standard', 'wide'] as const;
 function savedDensity(value: string | null): DayColumnDensity {
   return value === 'compact' || value === 'wide' ? value : 'standard';
@@ -443,19 +441,11 @@ function RegisterInfo(props: {
 
 export function Register(props: { account?: StatementAccount }) {
   const showAuto = signal(false);
-  const initial = readPreference(densityKey);
+  const initial = readPreference(DENSITY_KEY);
   const density = signal<DayColumnDensity>(savedDensity(initial));
-  let changed = false;
-  if (!props.account && !initial)
-    void Storage.getItem(densityKey)
-      .then((value) => {
-        if (!changed) density.set(savedDensity(value));
-      })
-      .catch(() => {});
   function setDensity(value: DayColumnDensity) {
-    changed = true;
     density.set(value);
-    writePreference(densityKey, value);
+    writePreference(DENSITY_KEY, value);
   }
   effect(() => {
     if (blocked() || ledger.activeModal.kind !== 'none' || ledger.switchingWorkspace) return;

@@ -1,16 +1,4 @@
-import { cleanup, computed, locale, signal, Storage, type ScrollRef } from 'nsh';
-import { writeBrowserPreference } from '../src/lib/preferences';
-
-export function systemLanguage() {
-  return typeof navigator === 'undefined' ? locale() : navigator.language;
-}
-
-export function writePreference(key: string, value: string) {
-  // Keep settings in sync when the same WebView runs the classic frontend.
-  if (typeof window !== 'undefined') writeBrowserPreference(key, value);
-  // Storage can be disabled by the host. The setting still applies until restart.
-  void Storage.setItem(key, value).catch(() => {});
-}
+import { cleanup, computed, signal, type ScrollRef } from 'nsh';
 
 export function cell<T>(initial: T) {
   const value = signal(initial);
@@ -18,24 +6,6 @@ export function cell<T>(initial: T) {
 }
 
 export const memo = computed;
-
-/** The web renderer mounts each NSH app in its own same-origin about:blank
- * frame. The WebView owns navigation, the document language and Tauri IPC. */
-export function appWindow(): Window | undefined {
-  if (typeof window === 'undefined') return undefined;
-  return window.location.href === 'about:blank' ? window.parent : window;
-}
-
-// Tauri v2 initializes the main frame only. The official API modules look up
-// these handles on the calling window, including when releasing event listeners.
-const host = appWindow();
-if (host && host !== window && host.__TAURI_INTERNALS__) {
-  for (const key of ['__TAURI_INTERNALS__', '__TAURI_EVENT_PLUGIN_INTERNALS__']) {
-    if (!(key in window) && key in host) {
-      Object.defineProperty(window, key, { value: Reflect.get(host, key) });
-    }
-  }
-}
 
 // The shared navigation history stores coordinates only. Keep native handles
 // scoped to their mounted view so going back never reuses a disposed ref.

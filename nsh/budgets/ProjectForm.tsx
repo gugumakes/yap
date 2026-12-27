@@ -1,8 +1,8 @@
 import { computed, resource, signal, Text, View } from 'nsh';
-import { EMPTY_REGISTER_FILTER } from '../../src/api/types';
-import { sumWireDecimals } from '../../src/lib/decimal';
-import { addDaysIso, isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
-import { positiveAmount } from '../../src/features/budgets/payment';
+import { EMPTY_REGISTER_FILTER } from '../api/types';
+import { sumWireDecimals } from '../lib/decimal';
+import { addDaysIso, isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { positiveAmount } from '../features/budgets/payment';
 import { DayInput, Suggest } from '../controls';
 import { ledger, t } from '../store';
 import { Button, Field, Section } from '../ui';

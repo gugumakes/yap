@@ -1,15 +1,15 @@
 import { computed, effect, keymap, signal, Text, View, type InputRef } from 'nsh';
 import { Button, Input } from 'nsh/base';
-import type { CatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
+import type { CatalogFuzzyItems } from '../features/entry-form/catalogItems';
 import {
   amountToneClass,
   parseCsvTags,
   type DraftPosting,
-} from '../../src/features/entry-form/txFormModel';
-import { parsePostingAccountDisplay, rootDotClass } from '../../src/lib/ledger/account';
-import type { PostingFieldKey } from '../../src/lib/ledger/autoBalance';
-import { suggestAccountCurrency } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+} from '../features/entry-form/txFormModel';
+import { parsePostingAccountDisplay, rootDotClass } from '../lib/ledger/account';
+import type { PostingFieldKey } from '../lib/ledger/autoBalance';
+import { suggestAccountCurrency } from '../lib/ledger/currency';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { blocked, Suggest, type FocusTarget } from '../controls';
 import { ledger, t } from '../store';
 import { colors, Hint, Icon } from '../ui';

@@ -1,7 +1,7 @@
 import { computed, resource, signal, Text, View } from 'nsh';
-import type { AccountTreeNodeDto, CurrencyAmount } from '../../src/api/types';
-import { todayIso } from '../../src/lib/date';
-import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+import type { AccountTreeNodeDto, CurrencyAmount } from '../api/types';
+import { todayIso } from '../lib/date';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput } from '../controls';
 import { ledger, t } from '../store';
 import { Button, Field } from '../ui';

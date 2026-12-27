@@ -1,6 +1,6 @@
 import { Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import { formatMonthShort, formatMonthFull } from '../../src/features/register/registerLayout';
+import { formatMonthShort, formatMonthFull } from '../features/register/registerLayout';
 import { ledger, t } from '../store';
 import { Icon, colors, Hint } from '../ui';
 import type { Spine } from './shelfLayout';

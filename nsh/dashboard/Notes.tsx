@@ -1,16 +1,11 @@
 import { Canvas, Path2D, resource, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import type { OverviewDto, UpcomingExpenseItemDto, ValuedTotalDto } from '../../src/api/types';
-import { autoAllocationNotice, fmt } from '../../src/features/budgets/budgetSeries';
-import { formatValuedFull, valuationStampInfo } from '../../src/lib/charts/format';
-import {
-  daysBetweenIso,
-  formatCalendarDate,
-  isValidIsoDate,
-  nudgeIsoDate,
-} from '../../src/lib/date';
-import { currencySymbol, defaultDisplayDecimals, formatAmountDisplay } from '../../src/lib/decimal';
-import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import type { OverviewDto, UpcomingExpenseItemDto, ValuedTotalDto } from '../api/types';
+import { autoAllocationNotice, fmt } from '../features/budgets/budgetSeries';
+import { formatValuedFull, valuationStampInfo } from '../lib/charts/format';
+import { daysBetweenIso, formatCalendarDate, isValidIsoDate, nudgeIsoDate } from '../lib/date';
+import { currencySymbol, defaultDisplayDecimals, formatAmountDisplay } from '../lib/decimal';
+import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { ledger, t } from '../store';
 import { colors, Hint } from '../ui';
 import { Link, Stamp } from './Paper';

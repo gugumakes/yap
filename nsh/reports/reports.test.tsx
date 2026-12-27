@@ -1,12 +1,12 @@
 import { expect, open, test } from 'nsh/test';
-import type { NetWorthAnalyticsDto, ValuedTotalDto } from '../../src/api/types';
+import type { NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
 import { calendar, change, netWorthRows, ticks } from './model';
 
 async function report(page: 'analytics' | 'accounts', width = 1360, language = 'en-US') {
-  const app = await open('../App.tsx', {
+  const app = await open('../testing/App.tsx', {
     width,
     height: 920,
-    platform: 'web',
+    platform: 'linux',
     storage: { 'ledger-language': language },
     clock: { time: new Date('2026-12-20T12:00:00Z') },
     reducedMotion: true,

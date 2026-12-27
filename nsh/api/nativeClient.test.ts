@@ -1,0 +1,289 @@
+import { expect, test } from 'nsh/test';
+import { LedgerStore } from '../ledgerStore';
+import { createMockNativeBridge } from '../testing/mockBridge';
+import { createNativeLedgerClient } from './nativeClient';
+import { EMPTY_REGISTER_FILTER as filter } from './types';
+
+test('native commands use the Rust dispatch paths and camelCase argument keys', async () => {
+  const calls: string[] = [];
+  function capture(kind: string, command: string, json: string) {
+    calls.push([kind, command, ...Object.keys(JSON.parse(json)).sort()].join(' '));
+    return 'null';
+  }
+  const api = createNativeLedgerClient(
+    {
+      ...createMockNativeBridge(),
+      callSync: (cmd, json) => capture('sync', cmd, json),
+      callAsync: async (cmd, json) => capture('async', cmd, json),
+      async switchWorkspace(path) {
+        calls.push('switch ' + path);
+        return true;
+      },
+    },
+    { pickFolder: async () => '/tmp/ledger' },
+  );
+  const date = '2026-12-20';
+  const cash = { asOfDate: date, expectedVersion: 2, horizon: 30 };
+  const resolution = { asOfDate: date, expectedVersion: 2, changes: [] };
+  const project = { name: 'Trip', status: 'active' } as const;
+  const allocation = {
+    date,
+    currency: 'USD',
+    fromEnvelope: null,
+    toEnvelope: 1,
+    amount: '4.25',
+    memo: null,
+  };
+
+  await api.getWorkspaceSummary();
+  await api.getOverview();
+  await api.getAccountTree();
+  await api.getCashflowAnalytics();
+  await api.getHierarchyBreakdown({ rootType: 'assets' });
+  await api.getNetWorthAnalytics({ groupBy: 'owner' });
+  await api.getActivityAnalytics({ dimension: 'tag' });
+  await api.getFxHistory({ currency: 'USD' });
+  await api.queryRegister({ filter, sortDirection: 'asc', limit: 20, offset: 0 });
+  await api.getRegisterArchiveIndex({ filter, sortDirection: 'asc' });
+  await api.getRegisterFilterOptions(filter, date);
+  await api.getAutocompleteCatalog();
+  await api.upsertTransaction(
+    {
+      id: null,
+      date,
+      kind: 'standard',
+      status: 'pending',
+      project: null,
+      tags: [],
+      memo: '',
+      postings: [],
+    },
+    2,
+  );
+  await api.createTransactionsBatch({ transactions: [] }, 2);
+  await api.deleteTransaction(1, 2);
+  await api.createBalanceAssertion({ date, account: 'Assets:Cash', amount: '1', currency: 'USD' });
+  await api.deleteBalanceAssertion(1);
+  await api.undoLastAction();
+  await api.redoLastAction();
+  await api.reloadWorkspace();
+  await api.switchWorkspace();
+  await api.autoBalancePostings({ postings: [], targetIndex: 0, kind: 'standard' });
+  await api.syncLatestFxRates();
+  await api.getGitBackupStatus();
+  await api.initGitBackup();
+  await api.updateGitBackupSettings({
+    enabled: true,
+    autoCommitDebounceSeconds: 10,
+    autoSyncIntervalMinutes: 30,
+  });
+  await api.syncGitBackupNow();
+  await api.resolveGitConflict('merge');
+  await api.openWorkspaceInTerminal();
+  await api.openWorkspaceInFolder();
+  await api.getBudgetCashFlow(cash);
+  await api.getBudgetCashActivity({ ...cash, currency: 'USD', offset: 0, limit: 20 });
+  await api.getBudgetResolutionItems({ asOfDate: date });
+  await api.previewBudgetResolution(resolution);
+  await api.applyBudgetResolution(resolution);
+  await api.previewBudgetImpact({ ...resolution, kind: 'startDate', payload: { startDate: date } });
+  await api.getBudgetOverview();
+  await api.getBudgetAllocations();
+  await api.upsertProject(project);
+  await api.upsertProjectWithCaps({ project, caps: [] });
+  await api.previewCloseProject({ name: 'Trip', closeDate: date });
+  await api.closeProject({ name: 'Trip', closeDate: date, status: 'completed' }, 2);
+  await api.setAccountsOnBudget([], undefined, 2);
+  await api.setBudgetStartDate(null, 2);
+  await api.upsertBudgetEnvelope(
+    {
+      name: 'Food',
+      project: null,
+      currency: 'USD',
+      categories: [],
+      matchAllOutflows: false,
+      cadence: { kind: 'total' },
+      target: '30',
+      archived: false,
+    },
+    2,
+  );
+  await api.deleteBudgetEnvelope(1, 2);
+  await api.upsertProjectBudgetCap({ project: 'Trip', currency: 'USD', target: '100' });
+  await api.deleteProjectBudgetCap('Trip', 'USD');
+  await api.upsertBudgetAllocation(allocation, 2);
+  await api.deleteBudgetAllocation(1, 2);
+  await api.createBudgetAllocationsBatch({ allocations: [allocation] }, 2);
+
+  expect(calls).toEqual([
+    'sync get_workspace_summary locale',
+    'sync get_overview asOfDate filter month rangeMonths',
+    'sync get_account_tree asOfDate filter',
+    'sync get_cashflow_analytics asOfDate filter rangeMonths sankeyDepth',
+    'sync get_hierarchy_breakdown asOfDate filter rootType',
+    'sync get_net_worth_analytics asOfDate filter groupBy rangeMonths',
+    'sync get_activity_analytics asOfDate dimension filter selectedProject upcomingMonths year',
+    'sync get_fx_history asOfDate currency rangeMonths',
+    'sync query_register request',
+    'sync get_register_archive_index request',
+    'sync get_register_filter_options asOfDate filter',
+    'sync get_autocomplete_catalog',
+    'sync upsert_transaction expectedVersion input',
+    'sync create_transactions_batch expectedVersion input',
+    'sync delete_transaction expectedVersion id',
+    'sync create_balance_assertion input',
+    'sync delete_balance_assertion id',
+    'sync undo_last_action',
+    'sync redo_last_action',
+    'sync reload_workspace',
+    'switch /tmp/ledger',
+    'sync auto_balance_postings request',
+    'async sync_latest_fx_rates',
+    'async get_git_backup_status',
+    'async init_git_backup allowNested',
+    'async update_git_backup_settings settings',
+    'async sync_git_backup_now',
+    'async resolve_git_conflict action',
+    'sync open_workspace_in_terminal',
+    'sync open_workspace_in_folder',
+    'sync get_budget_cash_flow input',
+    'sync get_budget_cash_activity input',
+    'sync get_budget_resolution_items input',
+    'sync preview_budget_resolution input',
+    'sync apply_budget_resolution input',
+    'sync preview_budget_impact input',
+    'sync get_budget_overview asOfDate',
+    'sync get_budget_allocations filter',
+    'sync upsert_project input',
+    'sync upsert_project_with_caps input',
+    'sync preview_close_project input',
+    'sync close_project expectedVersion input',
+    'sync set_accounts_on_budget budgetStartDate expectedVersion updates',
+    'sync set_budget_start_date expectedVersion startDate',
+    'sync upsert_budget_envelope expectedVersion input',
+    'sync delete_budget_envelope expectedVersion id',
+    'sync upsert_project_budget_cap input',
+    'sync delete_project_budget_cap currency project',
+    'sync upsert_budget_allocation expectedVersion input',
+    'sync delete_budget_allocation expectedVersion id',
+    'sync create_budget_allocations_batch allocations description expectedVersion',
+  ]);
+});
+
+test('startup consumes the restore warning once and rejects native failures', async () => {
+  let warning: string | null = 'Previous folder is unavailable';
+  const alerts: string[] = [];
+  const bridge = createMockNativeBridge();
+  const api = createNativeLedgerClient(
+    {
+      ...bridge,
+      init(dataDir, configDir) {
+        expect([dataDir, configDir]).toEqual(['/tmp/data', null]);
+      },
+      takeRestoreWarning() {
+        const result = warning;
+        warning = null;
+        return result;
+      },
+      callSync(cmd, args) {
+        if (cmd === 'get_overview') throw Error('read failed');
+        return bridge.callSync(cmd, args);
+      },
+      async callAsync() {
+        throw Error('sync failed');
+      },
+    },
+    {
+      dataDir: '/tmp/data',
+      showAlert: async (_, message) => {
+        alerts.push(message);
+      },
+    },
+  );
+  await api.getWorkspaceSummary();
+  await api.getWorkspaceSummary();
+  expect(alerts).toEqual(['Previous folder is unavailable']);
+  await expect(api.getOverview()).rejects.toThrow('read failed');
+  await expect(api.syncLatestFxRates()).rejects.toThrow('sync failed');
+});
+
+test('one subscription receives all three event payloads and detaches exactly once', async () => {
+  const bridge = createMockNativeBridge();
+  const removed: number[] = [];
+  const events: unknown[] = [];
+  const api = createNativeLedgerClient({
+    ...bridge,
+    unsubscribe(id) {
+      removed.push(id);
+      bridge.unsubscribe(id);
+    },
+  });
+  const off = await api.subscribeEvents({
+    onValidityChanged: (status) => events.push(status.isValid),
+    onSnapshotPublished: (event) => events.push(event.snapshotVersion),
+    onGitBackupStatusChanged: (status) => events.push(status.phase),
+  });
+  const summary = await api.reloadWorkspace();
+  const git = await api.initGitBackup();
+  expect(events).toEqual([true, summary.snapshotVersion, git.phase]);
+  off();
+  off();
+  await api.reloadWorkspace();
+  expect(removed).toEqual([1]);
+  expect(events.length).toBe(3);
+});
+
+test('workspace changes discard stale Git results, drafts and previous subscriptions', async () => {
+  const bridge = createMockNativeBridge();
+  const removed: number[] = [];
+  let release!: (result: string) => void;
+  const delayed = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  let defer = false;
+  const api = createNativeLedgerClient(
+    {
+      ...bridge,
+      callAsync(command, json) {
+        return defer && command === 'get_git_backup_status'
+          ? delayed
+          : bridge.callAsync(command, json);
+      },
+      unsubscribe(id) {
+        removed.push(id);
+        bridge.unsubscribe(id);
+      },
+    },
+    { pickFolder: async () => '/tmp/second' },
+  );
+  const store = new LedgerStore(api);
+  await store.init();
+  await store.reload();
+  expect(store.summary?.snapshotVersion).toBe(2);
+  store.activeDraftDate = '2026-01-10';
+  store.isDraftDirty = true;
+  store.commandPaletteOpen = true;
+  store.accountTreeSearch = 'Cash';
+  store.registerViewPref = 'days';
+  store.theme = 'dark';
+  defer = true;
+  const previous = store.refreshGitBackupStatus();
+  defer = false;
+  await store.switchWorkspace();
+  release(JSON.stringify({ ...store.gitBackup, statusVersion: 99, mutationsLocked: true }));
+  await previous;
+  expect(store.summary?.workspacePath).toBe('/tmp/second');
+  expect(store.summary?.snapshotVersion).toBe(1);
+  expect(store.isMutationsLocked).toBe(false);
+  expect(store.activeDraftDate).toBe(null);
+  expect(store.isDraftDirty).toBe(false);
+  expect(store.commandPaletteOpen).toBe(false);
+  expect(store.accountTreeSearch).toBe('');
+  expect(store.registerViewPref).toBe('days');
+  expect(store.theme).toBe('dark');
+  expect(removed).toEqual([1]);
+  await api.initGitBackup();
+  expect(store.gitBackup?.repoInitialized).toBe(true);
+  store.destroy();
+  expect(removed).toEqual([1, 2]);
+});

@@ -14,7 +14,7 @@ import {
   findHorizontalItemIndexForRow,
   type DayColumnDensity,
   type BookshelfLedgerItem,
-} from '../../src/features/register/registerLayout';
+} from '../features/register/registerLayout';
 import { trackScroll } from '../runtime';
 import { ledger, t } from '../store';
 import { Button, contentWidth, colors, Icon } from '../ui';
