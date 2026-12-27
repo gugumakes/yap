@@ -2,8 +2,7 @@ import { computed, signal, Text, View } from 'nsh';
 import { Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
 import { fmt, type Point } from '../features/budgets/budgetSeries';
 import { amountTick } from '../axes';
-import { ledger, t } from '../store';
-import { barPalette } from './Register';
+import { t } from '../store';
 import { colors, compact } from '../ui';
 
 /** Follow exact ledger values for labels. Numbers only position the native marks. */
@@ -23,7 +22,7 @@ export function Timeline(props: {
   const palette = computed(() => [
     colors().positive,
     colors().accent,
-    props.cash ? barPalette(ledger.theme).spentInk : colors().muted,
+    props.cash ? colors().spentInk : colors().muted,
   ]);
   const boundary = () => Date.parse(props.asOf + 'T00:00:00Z');
   // buildSeries includes the as-of point in both segments so their steps meet.

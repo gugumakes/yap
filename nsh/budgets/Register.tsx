@@ -9,44 +9,25 @@ import { Button, colors, Empty, Field, Hint, Icon } from '../ui';
 import { balanceColor, money, Tick } from './controls';
 import { budget, locked, type Envelope, type Group, type Snapshot } from './session';
 
-export function barPalette(theme: 'light' | 'dark') {
-  return theme === 'dark'
-    ? {
-        spent: '#d67745',
-        assigned: '#5c97d0',
-        open: '#49453f',
-        marker: '#ded5c2',
-        spentInk: '#ffa375',
-      }
-    : {
-        spent: '#b4552b',
-        assigned: '#31659a',
-        open: '#d9d3c5',
-        marker: '#655c50',
-        spentInk: '#9c421d',
-      };
-}
-const bars = computed(() => barPalette(ledger.theme));
-
 function Legend() {
   return (
     <View class="gap-2">
       <View class="flex-row flex-wrap items-center gap-3">
         <View class="flex-row items-center gap-1">
-          <View class="w-[18px] h-1.5" style={{ backgroundColor: bars().spent }} />
-          <Text class="text-xs" style={{ color: bars().spentInk }}>
+          <View class="w-[18px] h-1.5" style={{ backgroundColor: colors().barSpent }} />
+          <Text class="text-xs" style={{ color: colors().spentInk }}>
             {t('Spent')}
           </Text>
         </View>
         <View class="flex-row items-center gap-1">
-          <View class="w-[18px] h-1.5" style={{ backgroundColor: bars().assigned }} />
+          <View class="w-[18px] h-1.5" style={{ backgroundColor: colors().barAssigned }} />
           <Text class="text-xs text-accent">{t('Assigned')}</Text>
         </View>
         <View class="flex-row items-center gap-1">
-          <View class="w-[18px] h-1.5" style={{ backgroundColor: bars().open }}>
+          <View class="w-[18px] h-1.5" style={{ backgroundColor: colors().barOpen }}>
             <View
               class="absolute -top-[3px] -bottom-[3px] right-0 w-0.5"
-              style={{ backgroundColor: bars().marker }}
+              style={{ backgroundColor: colors().barMarker }}
             />
           </View>
           <Text class="text-xs text-secondary">{t('Target')}</Text>
@@ -76,17 +57,21 @@ function Track(props: { env: Envelope }) {
     };
   });
   return (
-    <View testID={'track-' + props.env.id} class="h-[7px]" style={{ backgroundColor: bars().open }}>
+    <View
+      testID={'track-' + props.env.id}
+      class="h-[7px]"
+      style={{ backgroundColor: colors().barOpen }}
+    >
       <View
         class="absolute left-0 h-full"
-        style={{ width: `${lengths().assigned}%`, backgroundColor: bars().assigned }}
+        style={{ width: `${lengths().assigned}%`, backgroundColor: colors().barAssigned }}
       />
       <View
         testID={'spent-' + props.env.id}
         class="absolute left-0 h-full"
         style={{
           width: `${Math.min(lengths().spent, lengths().assigned)}%`,
-          backgroundColor: bars().spent,
+          backgroundColor: colors().barSpent,
         }}
       />
       <If when={lengths().spent > lengths().assigned}>
@@ -120,7 +105,7 @@ function Track(props: { env: Envelope }) {
         <View
           testID={'target-' + props.env.id}
           class="absolute -top-[3px] -bottom-[3px] w-0.5"
-          style={{ right: `${100 - lengths().target}%`, backgroundColor: bars().marker }}
+          style={{ right: `${100 - lengths().target}%`, backgroundColor: colors().barMarker }}
         />
       </If>
     </View>
@@ -226,7 +211,7 @@ function EnvelopeCard(props: { env: Envelope; width: number }) {
         <Text
           adjustsFontSizeToFit
           class="flex-1 text-[13px] tabular-nums"
-          style={{ numberOfLines: 1, color: bars().spentInk }}
+          style={{ numberOfLines: 1, color: colors().spentInk }}
         >
           {amounts().spent}
         </Text>

@@ -67,6 +67,21 @@ test('envelope grids fit two or four columns according to the measured paper wid
   checkGrid(await budgets(1600), 4);
 });
 
+test('mounted envelope tracks follow the workspace theme', async () => {
+  const app = await budgets();
+  const color = (part: string) =>
+    app.viewStyle('id:' + part + '-2026090180000202')?.backgroundColor;
+  expect(color('track')).toBe('#d9d3c5ff');
+  expect(color('spent')).toBe('#b4552bff');
+  expect(color('target')).toBe('#655c50ff');
+  await app.press('id:workspace-menu-trigger');
+  await app.press('id:theme-dark');
+  await app.press('label:Close');
+  expect(color('track')).toBe('#49453fff');
+  expect(color('spent')).toBe('#d67745ff');
+  expect(color('target')).toBe('#ded5c2ff');
+});
+
 test('only the excess over assigned is hatched and the target stays inside the track', async () => {
   const bridge = mockLedgerModule();
   const call = bridge['LedgerBridge.callSync'];
