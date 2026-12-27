@@ -15,6 +15,7 @@ test('native commands use the Rust dispatch paths and camelCase argument keys', 
       ...createMockNativeBridge(),
       callSync: (cmd, json) => capture('sync', cmd, json),
       callAsync: async (cmd, json) => capture('async', cmd, json),
+      switchWorkspaceOutcome: undefined,
       async switchWorkspace(path) {
         calls.push('switch ' + path);
         return true;
@@ -168,6 +169,65 @@ test('native commands use the Rust dispatch paths and camelCase argument keys', 
     'sync delete_budget_allocation expectedVersion id',
     'sync create_budget_allocations_batch allocations description expectedVersion',
   ]);
+});
+
+test('native picker forwards null, preserves switch outcomes and rejects failures', async () => {
+  const bridge = createMockNativeBridge();
+  const paths: (string | null | undefined)[] = [];
+  let choice: string | null | undefined = null;
+  const api = createNativeLedgerClient(
+    {
+      ...bridge,
+      async switchWorkspaceOutcome(path) {
+        paths.push(path);
+        return bridge.switchWorkspaceOutcome(path);
+      },
+      async switchWorkspace() {
+        throw Error('unexpected legacy switch');
+      },
+    },
+    { pickFolder: async () => choice },
+  );
+  const first = (await api.getWorkspaceSummary()).workspacePath;
+  expect(await api.switchWorkspaceOutcome()).toBe('cancelled');
+  choice = undefined;
+  expect(await api.switchWorkspace()).toBe(false);
+  choice = first;
+  expect(await api.switchWorkspaceOutcome()).toBe('same_root');
+  expect(await api.switchWorkspace()).toBe(false);
+  choice = '/tmp/second';
+  expect(await api.switchWorkspaceOutcome()).toBe('switched');
+  choice = first;
+  expect(await api.switchWorkspace()).toBe(true);
+  choice = ' ';
+  await expect(api.switchWorkspaceOutcome()).rejects.toThrow('workspace path cannot be empty');
+  await expect(api.switchWorkspace()).rejects.toThrow('workspace path cannot be empty');
+  expect(paths).toEqual([null, null, first, first, '/tmp/second', first, ' ', ' ']);
+});
+
+test('legacy bridge skips cancellation and maps one boolean switch per selection', async () => {
+  const paths: string[] = [];
+  let choice: string | null = null;
+  const api = createNativeLedgerClient(
+    {
+      ...createMockNativeBridge(),
+      switchWorkspaceOutcome: undefined,
+      async switchWorkspace(path) {
+        paths.push(path);
+        return path === '/tmp/new';
+      },
+    },
+    { pickFolder: async () => choice },
+  );
+  expect(await api.switchWorkspaceOutcome()).toBe('cancelled');
+  expect(await api.switchWorkspace()).toBe(false);
+  choice = '/tmp/current';
+  expect(await api.switchWorkspaceOutcome()).toBe('same_root');
+  expect(await api.switchWorkspace()).toBe(false);
+  choice = '/tmp/new';
+  expect(await api.switchWorkspaceOutcome()).toBe('switched');
+  expect(await api.switchWorkspace()).toBe(true);
+  expect(paths).toEqual(['/tmp/current', '/tmp/current', '/tmp/new', '/tmp/new']);
 });
 
 test('startup consumes the restore warning once and rejects native failures', async () => {

@@ -2,7 +2,7 @@ import process from 'process';
 import { LedgerBridge } from 'yap-native';
 import { AlertDialog } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
-import type { AppEvent, NativeBridgeModule } from './bridge';
+import type { AppEvent, NativeBridgeModule, WorkspaceSwitchOutcome } from './bridge';
 import { currentLocale, t } from '../i18n';
 import type {
   BudgetCashActivityRequest,
@@ -40,6 +40,7 @@ import type {
   HierarchyBreakdownDto,
   IsoDate,
   LedgerApi,
+  LedgerStoreApi,
   MutationResultDto,
   NetWorthAnalyticsDto,
   NetWorthGroupBy,
@@ -130,7 +131,7 @@ const asyncCommands = new Set<CommandName>([
 ]);
 
 interface NativeClientOptions {
-  pickFolder?: () => Promise<string | null>;
+  pickFolder?: () => Promise<string | null | undefined>;
   showAlert?: (title: string, message: string) => Promise<void>;
   dataDir?: string | null;
 }
@@ -156,7 +157,7 @@ export function createNativeLedgerClient(
   return new NativeLedgerClient(native, options);
 }
 
-class NativeLedgerClient implements LedgerApi {
+class NativeLedgerClient implements LedgerStoreApi {
   constructor(
     private readonly bridge: NativeBridgeModule,
     private readonly options: NativeClientOptions,
@@ -341,9 +342,15 @@ class NativeLedgerClient implements LedgerApi {
     return this.invokeCmd(NATIVE_COMMANDS.reloadWorkspace);
   }
 
-  async switchWorkspace(): Promise<boolean> {
+  async switchWorkspaceOutcome(): Promise<WorkspaceSwitchOutcome> {
     const path = await (this.options.pickFolder?.() ?? FileDialog.openFolder());
-    return path ? this.bridge.switchWorkspace(path) : false;
+    if (this.bridge.switchWorkspaceOutcome) return this.bridge.switchWorkspaceOutcome(path ?? null);
+    if (path == null) return 'cancelled';
+    return (await this.bridge.switchWorkspace(path)) ? 'switched' : 'same_root';
+  }
+
+  async switchWorkspace(): Promise<boolean> {
+    return (await this.switchWorkspaceOutcome()) === 'switched';
   }
 
   autoBalancePostings(request: AutoBalanceRequest): Promise<AutoBalanceOutcome> {

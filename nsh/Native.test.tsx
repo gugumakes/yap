@@ -5,6 +5,7 @@ import { LedgerBridge } from 'yap-native';
 import type { AppEvent } from './api/bridge';
 import { createNativeLedgerClient } from './api/nativeClient';
 import { EMPTY_REGISTER_FILTER } from './api/types';
+import { LedgerStore } from './ledgerStore';
 
 const page = {
   filter: EMPTY_REGISTER_FILTER,
@@ -14,6 +15,14 @@ const page = {
 } as const;
 const api = createNativeLedgerClient(LedgerBridge);
 const journal = '/journals/2026-05.toml';
+
+async function until(done: () => boolean) {
+  const start = Date.now();
+  while (!done()) {
+    if (Date.now() - start > 5000) throw Error('Expected native update was not published');
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+  }
+}
 
 async function removeTree(path: string) {
   for (const entry of await readdir(path, { withFileTypes: true })) {
@@ -156,9 +165,7 @@ workspaceTest(
     }
     async function edit(memo: string, previous: number) {
       await writeFile(path, content.replace('Coffee', memo));
-      const start = Date.now();
-      while (!versions.some((v) => v > previous) && Date.now() - start < 5000)
-        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      await until(() => versions.some((v) => v > previous));
       const register = await api.queryRegister(page);
       expect(register.rows[0]?.transaction?.memo).toBe(memo);
       expect(register.snapshotVersion).toBeGreaterThan(previous);
@@ -262,6 +269,210 @@ workspaceTest(
     expect(b.snapshotVersion).toBeLessThan(before.snapshotVersion);
     expect((await client.queryRegister(page)).rows).toEqual([]);
     expect(await readFile(root + journal, 'utf8')).toContain('Second deposit');
+  },
+  'baseline',
+);
+
+const externalTransaction = `
+[[tx]]
+id = 8
+date = 2026-05-16
+status = "cleared"
+memo = "External lunch"
+postings = [
+  { account = "Expenses:Food", amount = "5", currency = "CNY" },
+  { account = "Assets:Cash", amount = "-5", currency = "CNY" },
+]
+`;
+
+function baselineStore(client: typeof api) {
+  const store = new LedgerStore(client);
+  store.asOfDate = '2026-05-20';
+  store.filter = { ...store.filter, dateTo: store.asOfDate };
+  store.registerViewPref = 'days';
+  return store;
+}
+
+workspaceTest(
+  'native picker cancellation leaves the current register and selection intact',
+  async (root) => {
+    const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => null });
+    const store = baselineStore(client);
+    try {
+      await store.init();
+      await store.navigate('transactions');
+      store.selectedRowIndex = 1;
+      const rows = store.registerRows;
+      const summary = store.summary;
+      const git = store.gitBackup;
+      expect(await client.switchWorkspaceOutcome()).toBe('cancelled');
+      await store.switchWorkspace();
+      expect(store.activePage).toBe('transactions');
+      expect(store.workspaceEpoch).toBe(0);
+      expect(store.selectedRowIndex).toBe(1);
+      expect(store.registerRows).toBe(rows);
+      expect(store.summary).toBe(summary);
+      expect(store.gitBackup).toBe(git);
+      expect(store.toasts).toHaveLength(0);
+      expect((await client.getWorkspaceSummary()).workspacePath).toBe(root);
+    } finally {
+      store.destroy();
+    }
+  },
+  'baseline',
+);
+
+for (const outcome of ['same_root', 'failure'] as const) {
+  workspaceTest(
+    'native rollback rereads disk, validity and Git after ' + outcome,
+    async (root, data) => {
+      const path = root + journal;
+      const original = await readFile(path, 'utf8');
+      let repair = false;
+      const client = createNativeLedgerClient(LedgerBridge, {
+        async pickFolder() {
+          // Change A inside the store's switch, just before Rust takes the guard.
+          // Disabled backup checks only the presence of .git on disk.
+          if (repair) await rmdir(root + '/.git');
+          else await mkdir(root + '/.git');
+          await writeFile(path, repair ? original + externalTransaction : '[[tx');
+          return outcome === 'same_root' ? root + '/.' : data + '/missing';
+        },
+      });
+      // Keep watcher callbacks out of the store so only rollback reads can update it.
+      client.subscribeEvents = () => api.subscribeEvents({});
+      const store = baselineStore(client);
+      try {
+        await store.init();
+        await store.navigate('transactions');
+        const before = store.summary!;
+        const gitVersion = store.gitBackup!.statusVersion;
+        expect(before.txCount).toBe(4);
+        expect(store.gitBackup?.repoInitialized).toBe(false);
+        await store.switchWorkspace();
+        expect(store.health).toMatchObject({
+          isValid: false,
+          usingLkg: true,
+          mutationsLocked: true,
+        });
+        expect(store.gitBackup?.repoInitialized).toBe(true);
+        expect(store.gitBackup!.statusVersion).toBeGreaterThan(gitVersion);
+        expect(store.toasts.some((toast) => toast.tone === 'error')).toBe(outcome === 'failure');
+
+        repair = true;
+        await store.switchWorkspace();
+        expect(store.workspaceEpoch).toBe(0);
+        expect(store.activePage).toBe('transactions');
+        expect(store.summary).toMatchObject({ workspacePath: root, txCount: 5 });
+        expect(store.summary!.snapshotVersion).toBeGreaterThan(before.snapshotVersion);
+        expect(store.health).toMatchObject({
+          isValid: true,
+          usingLkg: false,
+          mutationsLocked: false,
+        });
+        expect(store.gitBackup?.repoInitialized).toBe(false);
+        expect(store.getRowAt(0)?.transaction?.memo).toBe('External lunch');
+      } finally {
+        store.destroy();
+      }
+    },
+    'baseline',
+  );
+}
+
+workspaceTest(
+  'native switch ignores a higher-version A response and event delivered after B',
+  async (root, data) => {
+    const second = data + '/second';
+    await mkdir(second);
+    const client = createNativeLedgerClient(LedgerBridge, { pickFolder: async () => second });
+    const store = baselineStore(client);
+    const subscribe = client.subscribeEvents.bind(client);
+    const queued: (() => void)[] = [];
+    client.subscribeEvents = (handlers) =>
+      subscribe({
+        ...handlers,
+        onSnapshotPublished: (event) => queued.push(() => handlers.onSnapshotPublished?.(event)),
+      });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await store.init();
+      client.subscribeEvents = subscribe;
+      const a = await client.reloadWorkspace();
+      expect(a.workspacePath).toBe(root);
+      await until(() => queued.length > 0);
+
+      // Delay only JS delivery, after the real native read has released its session.
+      const read = client.getWorkspaceSummary.bind(client);
+      client.getWorkspaceSummary = async () => {
+        const summary = await read();
+        await pending;
+        return summary;
+      };
+      const late = store.refreshAll();
+      client.getWorkspaceSummary = read;
+      await store.switchWorkspace();
+      const b = store.summary!;
+      expect(store.workspaceEpoch).toBe(1);
+      expect(b).toMatchObject({ workspacePath: second, txCount: 0 });
+      expect(b.snapshotVersion).toBeLessThan(a.snapshotVersion);
+      release();
+      await late;
+      let reads = 0;
+      client.getWorkspaceSummary = () => {
+        reads++;
+        return read();
+      };
+      for (const deliver of queued) deliver();
+      expect(reads).toBe(0);
+      expect(store.summary).toBe(b);
+      const updated = await client.reloadWorkspace();
+      await until(() => store.summary?.snapshotVersion === updated.snapshotVersion);
+      expect(store.summary?.workspacePath).toBe(second);
+    } finally {
+      release();
+      store.destroy();
+    }
+  },
+  'baseline',
+);
+
+workspaceTest(
+  'native watcher refreshes the open dashboard draft after an external same-day transaction',
+  async (root) => {
+    const store = baselineStore(api);
+    try {
+      await store.init();
+      const version = store.summary!.snapshotVersion;
+      const date = '2026-05-16';
+      store.openNewTransaction(date);
+      if (store.activeModal.kind !== 'transaction') throw Error('Expected a transaction draft');
+      const draft = store.activeModal;
+      store.setDraftSync(date, null, draft.seq);
+      await until(() => store.draftDatePreview?.totalCount === 1);
+      expect(store.draftDatePreview?.snapshotVersion).toBe(version);
+
+      const path = root + journal;
+      await writeFile(path, (await readFile(path, 'utf8')) + externalTransaction);
+      await until(() => store.draftDatePreview?.totalCount === 2);
+      expect(store.activePage).toBe('dashboard');
+      expect(store.activeModal).toBe(draft);
+      expect(store.summary!.snapshotVersion).toBeGreaterThan(version);
+      expect(store.draftDatePreview).toMatchObject({
+        date,
+        draftSeq: draft.seq,
+        snapshotVersion: store.summary!.snapshotVersion,
+        loading: false,
+      });
+      expect(store.draftDatePreview?.rows.map((row) => row.transaction?.memo)).toContain(
+        'External lunch',
+      );
+    } finally {
+      store.destroy();
+    }
   },
   'baseline',
 );
