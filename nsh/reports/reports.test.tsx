@@ -287,6 +287,18 @@ test('narrow 390px Sankey keeps compact amounts beside nodes across depths 1, 2,
     ),
   ).toMatch(/… · ¥77k$/);
 
+  expect(
+    formatSankeyNodeLabel(
+      {
+        id: 'expense:dining',
+        column: 'expense',
+        label: '𠮷野家',
+        total: { ...sampleTotal, amount: '305.59' },
+      },
+      true,
+    ),
+  ).toBe('𠮷… · ¥305.59');
+
   const app = await report('analytics', 390);
   for (const depth of [1, 2, 3] as const) {
     await app.press('id:sankey-depth-' + depth);

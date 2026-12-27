@@ -288,18 +288,16 @@ export function formatSankeyNodeLabel(
   const full = raw + suffix;
   if (approxTextWidth(full, fontSize) <= maxPx) return full;
   const avail = maxPx - approxTextWidth(suffix, fontSize) - fontSize * 0.7;
-  if (avail <= 0) {
-    return (raw.length > 0 ? raw[0] + '…' : '') + suffix;
-  }
   let out = '';
   let used = 0;
   for (const ch of raw) {
     const cw = ch.charCodeAt(0) > 0x2e80 ? fontSize : fontSize * 0.62;
-    if (used + cw > avail) break;
+    // Keep at least one whole code point even when the amount takes all the space.
+    if (out && used + cw > avail) break;
     out += ch;
     used += cw;
   }
-  return (out.length > 0 ? out.trimEnd() + '…' : (raw[0] ?? '') + '…') + suffix;
+  return (out ? out.trimEnd() + '…' : '') + suffix;
 }
 
 function sankeyNodeColor(item: SankeyNodeDto): string {

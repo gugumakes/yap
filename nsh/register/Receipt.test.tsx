@@ -5,9 +5,10 @@ async function printer(
   width = 1360,
   height = 860,
   page: 'transactions' | 'dashboard' = 'transactions',
+  bridge = mockLedgerModule(),
 ) {
   const app = await open('../App.tsx', {
-    modules: { 'yap-native': mockLedgerModule() },
+    modules: { 'yap-native': bridge },
     width,
     height,
     platform: 'linux',
@@ -131,6 +132,51 @@ test('the keyboard switches scroll regions without losing the active posting', a
   expect(app.layout('id:tx-balance-status')!.clipped).toBe(false);
   expect(app.layout('id:tx-postings')!.clipped).toBe(false);
 });
+
+for (const fails of [false, true]) {
+  test(`the focused posting stays above the keyboard when a delayed date preview ${fails ? 'fails' : 'succeeds'}`, async () => {
+    const bridge = mockLedgerModule();
+    const call = bridge['LedgerBridge.callSync'];
+    let previewRequested = false;
+    bridge['LedgerBridge.callSync'] = (command, json) => {
+      if (command === 'query_register') {
+        const { dateFrom, dateTo } = JSON.parse(json).request.filter;
+        if (dateFrom && dateFrom === dateTo) {
+          previewRequested = true;
+          if (fails)
+            throw new Error(
+              'The ledger could not load entries for this date. Please try again later.',
+            );
+        }
+      }
+      return call(command, json);
+    };
+    const app = await printer(390, 560, 'dashboard', bridge);
+    await app.press('id:posting-2-details');
+    await app.type('id:posting-2-memo', 'Dinner');
+    await app.setKeyboardHeight(240);
+    // Let the keyboard settle before the date preview debounce expires.
+    await app.wait(40);
+    expect(previewRequested).toBe(false);
+    expect(app.layout('id:posting-2-memo')!.clipped).toBe(false);
+    const initialHeight = app.layout('id:drawer-date-summary')!.height;
+    await app.waitUntil(() =>
+      app
+        .texts('id:drawer-date-summary')
+        .join('')
+        .includes(fails ? 'Preview unavailable' : 'on date'),
+    );
+    await app.wait(60);
+    expect(app.layout('id:drawer-date-summary')!.height > initialHeight).toBe(true);
+    const input = app.layout('id:posting-2-memo')!;
+    const base = app.layout('id:pos-printer-base')!;
+    expect(app.value('id:posting-2-memo')).toBe('Dinner');
+    expect(input.clipped).toBe(false);
+    expect(input.y >= app.layout('id:tx-receipt-scroll')!.y).toBe(true);
+    expect(input.y + input.height <= base.y).toBe(true);
+    expect(base.y + base.height <= 320).toBe(true);
+  });
+}
 
 test('a closed shelf previews the new month until the ticket is cancelled', async () => {
   const app = await printer();

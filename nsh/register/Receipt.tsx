@@ -12,6 +12,7 @@ import {
   View,
   windowSize,
   type JSX,
+  type ViewRef,
 } from 'nsh';
 import { Button } from 'nsh/base';
 import type { TxKind, TxStatus } from '../api/types';
@@ -250,6 +251,7 @@ export function Receipt(
     title: string;
     feed: number;
     header: JSX.Element;
+    focusedPosting: () => ViewRef | undefined;
     children: JSX.Element;
     footer: JSX.Element;
   },
@@ -263,6 +265,15 @@ export function Receipt(
   const postingSpace = () => paperHeight() - headerHeight() - footerHeight();
   // Keep both regions mounted when the keyboard moves. Only one owns scrolling.
   const scrollTicket = () => postingSpace() < 120;
+  effect(() => {
+    // Keyboard and measured header/footer changes can also switch the scroll owner.
+    void postingSpace();
+    if (!props.focusedPosting()) return;
+    const frame = requestAnimationFrame(() =>
+      props.focusedPosting()?.reveal({ vertical: 'nearest', animated: false }),
+    );
+    return () => cancelAnimationFrame(frame);
+  });
   const width = () => Math.min(windowSize().width >= 1200 ? 424 : 396, windowSize().width - 16);
   const left = () =>
     Math.floor(

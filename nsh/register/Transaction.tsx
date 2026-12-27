@@ -3,7 +3,6 @@ import {
   cleanup,
   computed,
   effect,
-  keyboardFrame,
   keymap,
   platform,
   signal,
@@ -132,16 +131,7 @@ export function Transaction(props: { modal: TransactionModal }) {
     ]);
   const baseline = signal(signature());
   const targets = new Map<number, Partial<Record<PostingFieldKey, FocusTarget>>>();
-  // The keyboard can resize the receipt after the input's focus event.
   let focusedPosting: ViewRef | undefined;
-  effect(() => {
-    void keyboardFrame().height;
-    if (!focusedPosting) return;
-    const frame = requestAnimationFrame(() =>
-      focusedPosting?.reveal({ vertical: 'nearest', animated: false }),
-    );
-    return () => cancelAnimationFrame(frame);
-  });
   const focusArea = signal<'date' | 'memo' | null>(null);
   let day: FocusTarget | undefined;
   let memoInput: FocusTarget | undefined;
@@ -590,6 +580,7 @@ export function Transaction(props: { modal: TransactionModal }) {
       title={title()}
       mode={mode()}
       header={header}
+      focusedPosting={() => focusedPosting}
       footer={<BalanceStamp />}
       feed={feed()}
       saving={saving()}
