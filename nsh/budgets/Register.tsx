@@ -1,8 +1,8 @@
 import { cleanup, computed, effect, keymap, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import { autoAllocationNotice, fmt } from '../../src/features/budgets/budgetSeries';
-import { isNegativeWire, isZeroWire } from '../../src/lib/decimal';
-import { formatCadenceLabel } from '../../src/lib/ledger/budget';
+import { autoAllocationNotice, fmt } from '../features/budgets/budgetSeries';
+import { isNegativeWire, isZeroWire } from '../lib/decimal';
+import { formatCadenceLabel } from '../lib/ledger/budget';
 import { blocked } from '../controls';
 import { ledger, t } from '../store';
 import { Button, colors, compact, Empty, Field, Hint, Icon, Panel } from '../ui';

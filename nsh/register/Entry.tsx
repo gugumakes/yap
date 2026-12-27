@@ -6,17 +6,17 @@ import type {
   PostingDto,
   RegisterRowDto,
   TransactionDto,
-} from '../../src/api/types';
+} from '../api/types';
 import {
   analyzeTransactionForAccount,
   computeRowDisplayRunningBalance,
   isFlowAccount,
   matchesAccountPrefix,
-} from '../../src/features/accounts/accountAnalysis';
-import { formatAmountDisplay, type ExactDecimal } from '../../src/lib/decimal';
-import { getRowDate, parsePostingAccountDisplay } from '../../src/lib/ledger/account';
-import { formatCompactCurrencyList, formatHeroAmount } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel, getBusinessPostings } from '../../src/lib/ledger/links';
+} from '../features/accounts/accountAnalysis';
+import { formatAmountDisplay, type ExactDecimal } from '../lib/decimal';
+import { getRowDate, parsePostingAccountDisplay } from '../lib/ledger/account';
+import { formatCompactCurrencyList, formatHeroAmount } from '../lib/ledger/currency';
+import { formatPostingLinkLabel, getBusinessPostings } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { Button, colors, Icon } from '../ui';
 

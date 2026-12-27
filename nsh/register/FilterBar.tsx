@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, signal, Text, View, type InputRef } from 'nsh';
 import { Input } from 'nsh/base';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { Button, compact, colors, contentWidth, Icon } from '../ui';
 import { Choice, DayInput, Suggest } from '../controls';

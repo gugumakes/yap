@@ -13,7 +13,7 @@ import {
   resolveDayColumnWidth,
   type BookshelfLedgerItem,
   type DayColumnDensity,
-} from '../../src/features/register/registerLayout';
+} from '../features/register/registerLayout';
 import { ledger } from '../store';
 
 export const selectedIndex = () =>

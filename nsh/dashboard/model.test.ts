@@ -1,5 +1,5 @@
 import { expect, test } from 'nsh/test';
-import type { DashboardMonthPointDto, ValuedTotalDto } from '../../src/api/types';
+import type { DashboardMonthPointDto, ValuedTotalDto } from '../api/types';
 import { breakdownRows, chartLayout, savingsRate } from './model';
 
 function total(amount: string | null): ValuedTotalDto {

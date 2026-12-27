@@ -1,6 +1,6 @@
 import { computed, Text, View } from 'nsh';
-import type { BudgetPreview } from '../../src/api/types';
-import { isNegativeWire } from '../../src/lib/decimal';
+import type { BudgetPreview } from '../api/types';
+import { isNegativeWire } from '../lib/decimal';
 import { ledger, t } from '../store';
 import { Button, Modal } from '../ui';
 import { money } from './controls';

@@ -8,10 +8,10 @@ import {
   type CanvasRenderingContext2D,
 } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import type { DashboardMonthPointDto, OverviewDto } from '../../src/api/types';
-import { formatAxisTick, formatValuedFull as money } from '../../src/lib/charts/format';
-import { formatShortMonthTick } from '../../src/lib/date';
-import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import type { DashboardMonthPointDto, OverviewDto } from '../api/types';
+import { formatAxisTick, formatValuedFull as money } from '../lib/charts/format';
+import { formatShortMonthTick } from '../lib/date';
+import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { toggleMonth } from '../reports/parts';
 import { ledger, t } from '../store';
 import { colors, contentWidth, Hint } from '../ui';
@@ -24,10 +24,16 @@ import {
 } from './model';
 import { Link, Tabs } from './Paper';
 
-// Keep the report tabs when the user drills down and returns to the ledger.
-const chartMode = signal<ChartMode>('cashflow');
-const showRate = signal(false);
-const breakdownMode = signal<BreakdownMode>('expenses');
+// Preserve chart choices across drill-downs but reset them with the workspace.
+function chartPreference<T>(initial: T) {
+  return linkedSignal(() => {
+    void ledger.workspaceEpoch;
+    return initial;
+  });
+}
+const chartMode = chartPreference<ChartMode>('cashflow');
+const showRate = chartPreference(false);
+const breakdownMode = chartPreference<BreakdownMode>('expenses');
 type Geometry = ReturnType<typeof chartLayout>;
 type Context = CanvasRenderingContext2D;
 

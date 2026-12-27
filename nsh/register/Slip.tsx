@@ -5,11 +5,11 @@ import type {
   PostingDto,
   RegisterRowDto,
   TransactionDto,
-} from '../../src/api/types';
-import { defaultDisplayDecimals, formatAmountDisplay } from '../../src/lib/decimal';
-import { parsePostingAccountDisplay } from '../../src/lib/ledger/account';
-import { formatHeroAmount } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+} from '../api/types';
+import { defaultDisplayDecimals, formatAmountDisplay } from '../lib/decimal';
+import { parsePostingAccountDisplay } from '../lib/ledger/account';
+import { formatHeroAmount } from '../lib/ledger/currency';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { colors, Icon, Hint } from '../ui';
 import { entryTitle, remove, writeLocked } from './Entry';

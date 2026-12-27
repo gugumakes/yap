@@ -1,6 +1,6 @@
 import { signal, Text, View, windowSize } from 'nsh';
-import { languagePreference, languages, setLanguage } from '../src/lib/i18n/index.svelte';
-import { formatCalendarDate, parseCompleteNativeDate, todayIso } from '../src/lib/date';
+import { languagePreference, languages, setLanguage } from './i18n';
+import { formatCalendarDate, parseCompleteNativeDate, todayIso } from './lib/date';
 import { overlay, workspaceName } from './Navigation';
 import { DayInput } from './controls';
 import { Choices } from './reports/parts';
@@ -16,7 +16,7 @@ function launch(action: () => void) {
 
 export function WorkspaceTools() {
   return (
-    <If when={ledger.api.mode === 'tauri'}>
+    <If when={ledger.api.mode === 'native'}>
       <Button
         icon="folder"
         label={t('Open folder')}
@@ -50,7 +50,7 @@ function Settings() {
         </Text>
       </If>
       <View class="flex-row flex-wrap items-center gap-2">
-        <If when={!!ledger.api.switchWorkspace}>
+        <If when={ledger.api.mode === 'native' && !!ledger.api.switchWorkspace}>
           <Button
             icon="arrow-left-right"
             label={t('Switch workspace')}
@@ -168,24 +168,6 @@ function Diagnostics() {
         </>
       }
     >
-      <If when={ledger.api.mode === 'demo'}>
-        <View class="gap-2 items-start">
-          <Text class="text-xs text-muted">{t('Simulate workspace health')}</Text>
-          <Choices
-            id="demo-health"
-            label={t('Simulate workspace health')}
-            value={ledger.demoHealthMode}
-            options={
-              [
-                ['healthy', t('Healthy')],
-                ['sync-conflict', t('Sync conflict')],
-                ['lkg-invalid', t('Invalid workspace')],
-              ] as const
-            }
-            onChange={(mode) => ledger.switchDemoHealthMode(mode)}
-          />
-        </View>
-      </If>
       <If when={ledger.refreshError}>
         <Text role="alert" class="text-negative text-sm">
           {ledger.refreshError}

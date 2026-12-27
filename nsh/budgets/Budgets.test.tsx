@@ -3,10 +3,10 @@ import { expect, open, test } from 'nsh/test';
 // Each test gets its own demo ledger. Keep the clock after December's allocations
 // but before month end so the forecast has both posted and future days.
 async function budgets(width = 1360) {
-  const app = await open('../App.tsx', {
+  const app = await open('../testing/App.tsx', {
     width,
     height: 860,
-    platform: 'web',
+    platform: 'linux',
     clock: { time: new Date('2026-12-26T12:00:00Z') },
     reducedMotion: true,
   });

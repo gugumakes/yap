@@ -1,6 +1,6 @@
 import { computed, signal, Text, View } from 'nsh';
 import { Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
-import { fmt, type Point } from '../../src/features/budgets/budgetSeries';
+import { fmt, type Point } from '../features/budgets/budgetSeries';
 import { amountTick } from '../axes';
 import { t } from '../store';
 import { colors, compact } from '../ui';

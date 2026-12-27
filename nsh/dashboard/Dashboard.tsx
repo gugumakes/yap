@@ -1,10 +1,10 @@
 import { computed, Scroll, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import type { OverviewDto, ValuedTotalDto } from '../../src/api/types';
-import { formatValuedFull as amount } from '../../src/lib/charts/format';
-import { formatShortMonth } from '../../src/lib/date';
-import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../src/lib/decimal';
-import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import type { OverviewDto, ValuedTotalDto } from '../api/types';
+import { formatValuedFull as amount } from '../lib/charts/format';
+import { formatShortMonth } from '../lib/date';
+import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
+import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { trackScroll } from '../runtime';
 import { ledger, t } from '../store';
 import { colors, contentWidth, Hint } from '../ui';

@@ -15,8 +15,8 @@ import type {
   CurrencyBudgetPoolDto,
   ProjectBudgetSummaryDto,
   ResolutionFilter,
-} from '../../src/api/types';
-import { isZeroWire } from '../../src/lib/decimal';
+} from '../api/types';
+import { isZeroWire } from '../lib/decimal';
 import { ledger, t } from '../store';
 
 export type Envelope = BudgetEnvelopeEvaluationDto;
@@ -49,7 +49,6 @@ export const locked = () =>
   ledger.isMutationsLocked || ledger.budgetSnapshotStale || ledger.budgetLoading || ledger.busy;
 
 export type Pane = 'envelopes' | 'cash' | 'history' | 'payments';
-let lastProjectRequest = 0;
 
 export interface Group {
   project: Project | null;
@@ -206,8 +205,8 @@ export function createSession() {
     const loaded = !!ledger.budgetOverview;
     untracked(() => {
       if (id != null) pane.set('envelopes');
-      if (loaded && request !== lastProjectRequest) {
-        lastProjectRequest = request;
+      if (loaded && request > 0) {
+        ledger.budgetProjectModalSignal = 0;
         dialog.set({ kind: 'project' });
       }
     });

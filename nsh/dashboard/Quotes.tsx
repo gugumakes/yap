@@ -1,8 +1,8 @@
 import { Canvas, computed, effect, resource, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import type { FxHistoryDto, OverviewDto } from '../../src/api/types';
-import { formatSignedPct } from '../../src/lib/charts/format';
-import { daysBetweenIso } from '../../src/lib/date';
+import type { FxHistoryDto, OverviewDto } from '../api/types';
+import { formatSignedPct } from '../lib/charts/format';
+import { daysBetweenIso } from '../lib/date';
 import { ledger, t } from '../store';
 import { colors, Hint, Icon } from '../ui';
 import { Stamp } from './Paper';
@@ -192,9 +192,8 @@ function History(props: { currency: string; asOfDate: string }) {
   );
 }
 
-const selected = signal<string | null>(null);
-
 export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
+  const selected = signal<string | null>(null);
   effect(() => {
     if (selected() !== null && !props.data.fxQuotes.some((quote) => quote.currency === selected()))
       selected.set(null);

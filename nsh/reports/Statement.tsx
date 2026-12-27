@@ -1,6 +1,6 @@
 import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
 import { Bar, Dot, Grid, Line, Plot } from 'nsh/base/plot';
-import type { AccountTreeNodeDto, CurrencyAmount, RegisterRowDto } from '../../src/api/types';
+import type { AccountTreeNodeDto, CurrencyAmount, RegisterRowDto } from '../api/types';
 import {
   canComputeExactOpeningBalance,
   computeAccountPeriodMetrics,
@@ -11,13 +11,10 @@ import {
   isFlowAccount,
   isDisplaySignFlipped,
   type AccountPeriodMetrics,
-} from '../../src/features/accounts/accountAnalysis';
-import { nudgeIsoDate } from '../../src/lib/date';
-import {
-  formatCompactCurrencyList as amounts,
-  formatCurrencyMap,
-} from '../../src/lib/ledger/currency';
-import { parsePostingAccountDisplay, rootLabel } from '../../src/lib/ledger/account';
+} from '../features/accounts/accountAnalysis';
+import { nudgeIsoDate } from '../lib/date';
+import { formatCompactCurrencyList as amounts, formatCurrencyMap } from '../lib/ledger/currency';
+import { parsePostingAccountDisplay, rootLabel } from '../lib/ledger/account';
 import { Register, type StatementAccount } from '../register';
 import { ledger, t } from '../store';
 import { Button, colors, compact, contentWidth, Icon, Modal, Section } from '../ui';

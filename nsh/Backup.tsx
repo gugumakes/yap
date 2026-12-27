@@ -1,5 +1,5 @@
 import { computed, effect, signal, Text, View } from 'nsh';
-import type { GitBackupStatusDto, GitResolutionAction } from '../src/api/types';
+import type { GitBackupStatusDto, GitResolutionAction } from './api/types';
 import { Choices } from './reports/parts';
 import { ledger, t } from './store';
 import { Button, compact, Field, Modal, Section } from './ui';

@@ -1,9 +1,9 @@
 import { computed, signal, Text, View, type ViewRef } from 'nsh';
 import { Area, Bar, Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
-import type { ValuedTotalDto } from '../../src/api/types';
+import type { ValuedTotalDto } from '../api/types';
 import { amountTick, monthTicks } from '../axes';
-import { valuationStampInfo } from '../../src/lib/charts/format';
-import { formatShortMonth, monthDateRange } from '../../src/lib/date';
+import { valuationStampInfo } from '../lib/charts/format';
+import { formatShortMonth, monthDateRange } from '../lib/date';
 import { ledger, t } from '../store';
 import { colors, compact, contentWidth, Icon } from '../ui';
 import { ticks } from './model';

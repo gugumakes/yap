@@ -1,5 +1,5 @@
 import { computed, resource, signal, Text, View, type Signal } from 'nsh';
-import type { ResolutionItem, ResolutionPart } from '../../src/api/types';
+import type { ResolutionItem, ResolutionPart } from '../api/types';
 import {
   chooseEnvelope,
   convertedTotal,
@@ -11,11 +11,11 @@ import {
   positiveAmount,
   remainder,
   setShare,
-} from '../../src/features/budgets/payment';
-import { isZeroWire } from '../../src/lib/decimal';
-import { excludedPart, pricePart } from '../../src/lib/ledger/budgetSettlement';
+} from '../features/budgets/payment';
+import { isZeroWire } from '../lib/decimal';
+import { excludedPart, pricePart } from '../lib/ledger/budgetSettlement';
 import { ledger, t } from '../store';
-import { todayIso } from '../../src/lib/date';
+import { todayIso } from '../lib/date';
 import { Button, Field } from '../ui';
 import { Choice, money } from './controls';
 import { linkRefund } from './paymentModel';

@@ -4,8 +4,8 @@ import {
   createWheelArbitrationState,
   resolveHorizontalWheelGesture,
   type IndexedRegisterRow,
-} from '../../src/features/register/registerLayout';
-import { formatIsoWeekday } from '../../src/lib/date';
+} from '../features/register/registerLayout';
+import { formatIsoWeekday } from '../lib/date';
 import { ledger, t } from '../store';
 import { Button, colors } from '../ui';
 import { afterLast, ensureRows, selectedIndex, type Day } from './shelfLayout';

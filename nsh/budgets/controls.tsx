@@ -1,7 +1,7 @@
 import { signal, Text, View, type Accessor, type JSX, type Resource } from 'nsh';
 import { Checkbox, Select, type SelectItem } from 'nsh/base';
-import { fmt } from '../../src/features/budgets/budgetSeries';
-import { isNegativeWire } from '../../src/lib/decimal';
+import { fmt } from '../features/budgets/budgetSeries';
+import { isNegativeWire } from '../lib/decimal';
 import { bindSubmit, saveWithFeedback } from '../controls';
 import { ledger, t } from '../store';
 import { Button, colors, Icon, Modal } from '../ui';

@@ -1,13 +1,13 @@
 import { trackScroll } from '../runtime';
 import { computed, linkedSignal, Scroll, signal, Text, View } from 'nsh';
 import { Plot, Sankey } from 'nsh/base/plot';
-import type { CashflowAnalyticsDto, NetWorthAnalyticsDto, SeriesKeyDto } from '../../src/api/types';
+import type { CashflowAnalyticsDto, NetWorthAnalyticsDto, SeriesKeyDto } from '../api/types';
 import {
   formatSignedPct,
   formatValuedCompact,
   formatValuedFull as money,
-} from '../../src/lib/charts/format';
-import { isNegativeWire } from '../../src/lib/decimal';
+} from '../lib/charts/format';
+import { isNegativeWire } from '../lib/decimal';
 import { ledger, systemLabel, t } from '../store';
 import { Button, colors, compact, Empty, Heading, Icon, Panel, Section } from '../ui';
 import { Activity } from './Activity';

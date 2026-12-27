@@ -13,10 +13,10 @@ import {
   type JSX,
 } from 'nsh';
 import { Button } from 'nsh/base';
-import type { TxKind, TxStatus } from '../../src/api/types';
-import type { ActiveModal } from '../../src/state/ledger.svelte';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
-import { DOUBLE_ESC_WINDOW_MS } from '../../src/lib/shortcuts';
+import type { TxKind, TxStatus } from '../api/types';
+import type { ActiveModal } from '../ledgerStore';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
+import { DOUBLE_ESC_WINDOW_MS } from '../lib/shortcuts';
 import { blocked } from '../controls';
 import { ledger, t } from '../store';
 import { colors, Hint, Icon } from '../ui';

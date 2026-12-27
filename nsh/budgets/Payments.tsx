@@ -1,11 +1,11 @@
 import { cleanup, computed, linkedSignal, resource, signal, Text, View } from 'nsh';
 import { Button as Pressable } from 'nsh/base';
-import type { ResolutionItem, ResolutionPart, ResolutionStatus } from '../../src/api/types';
-import { paymentBalance } from '../../src/features/budgets/payment';
-import { todayIso } from '../../src/lib/date';
-import { isZeroWire } from '../../src/lib/decimal';
-import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
-import { paymentPending } from '../../src/lib/ledger/budgetSettlement';
+import type { ResolutionItem, ResolutionPart, ResolutionStatus } from '../api/types';
+import { paymentBalance } from '../features/budgets/payment';
+import { todayIso } from '../lib/date';
+import { isZeroWire } from '../lib/decimal';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { paymentPending } from '../lib/ledger/budgetSettlement';
 import { DayInput, bindSubmit, saveWithFeedback } from '../controls';
 import { ledger, systemLabel, t } from '../store';
 import { Button, colors, Empty, Icon, Modal, Panel, Section } from '../ui';

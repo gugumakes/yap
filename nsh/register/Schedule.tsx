@@ -1,7 +1,7 @@
 import { computed, signal, Text, View, windowSize } from 'nsh';
-import type { TxStatus } from '../../src/api/types';
-import type { ActiveModal } from '../../src/state/ledger.svelte';
-import { buildCatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
+import type { TxStatus } from '../api/types';
+import type { ActiveModal } from '../ledgerStore';
+import { buildCatalogFuzzyItems } from '../features/entry-form/catalogItems';
 import {
   advanceDateByPayPeriod,
   buildInstallmentBatch,
@@ -16,9 +16,9 @@ import {
   type PayPeriodConfig,
   type PayPeriodPreset,
   type PayPeriodUnit,
-} from '../../src/features/entry-form/postingActions';
-import { parseCsvTags } from '../../src/features/entry-form/txFormModel';
-import { isValidIsoDate } from '../../src/lib/date';
+} from '../features/entry-form/postingActions';
+import { parseCsvTags } from '../features/entry-form/txFormModel';
+import { isValidIsoDate } from '../lib/date';
 import {
   absExact,
   addExact,
@@ -30,8 +30,8 @@ import {
   parsePostingAmount,
   ZERO_DECIMAL,
   type ExactDecimal,
-} from '../../src/lib/decimal';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+} from '../lib/decimal';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { Button, Field, Modal, Section } from '../ui';
 import { Amount } from './Entry';

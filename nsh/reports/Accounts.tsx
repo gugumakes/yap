@@ -1,6 +1,6 @@
 import { trackScroll } from '../runtime';
 import { computed, Scroll, signal, Text, View } from 'nsh';
-import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../../src/api/types';
+import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import {
   buildOwnerTabs,
   filterAccountRootsByQuery,
@@ -8,9 +8,9 @@ import {
   OWNER_TAB_ALL,
   RIGHT_COLUMN_ROOTS,
   sliceAccountTreeForOwner,
-} from '../../src/features/accounts/ownerTabs';
-import { rootLabel } from '../../src/lib/ledger/account';
-import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../src/lib/decimal';
+} from '../features/accounts/ownerTabs';
+import { rootLabel } from '../lib/ledger/account';
+import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import { ledger, t } from '../store';
 import { Button, colors, compact, contentWidth, Empty, Field, Icon } from '../ui';
 import { Choices } from './parts';

@@ -5,9 +5,9 @@ import {
   positive,
   type Movement,
   type Point,
-} from '../../src/features/budgets/budgetSeries';
-import { envelopePeriods, type PeriodScope } from '../../src/features/budgets/envelopePeriods';
-import { nudgeIsoDate } from '../../src/lib/date';
+} from '../features/budgets/budgetSeries';
+import { envelopePeriods, type PeriodScope } from '../features/budgets/envelopePeriods';
+import { nudgeIsoDate } from '../lib/date';
 import {
   addWireDecimals as add,
   isNegativeWire,
@@ -19,7 +19,7 @@ import {
   divRoundHalfToEven,
   formatExactDecimal,
   parseExactDecimal,
-} from '../../src/lib/decimal';
+} from '../lib/decimal';
 import type { Envelope, Snapshot } from './session';
 
 function average(value: string, count: number, currency: string) {
