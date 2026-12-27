@@ -7,7 +7,9 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    future::Future,
     path::{Path, PathBuf},
+    pin::Pin,
     rc::Rc,
     sync::{
         Arc, LazyLock, Mutex, RwLock,
@@ -18,7 +20,7 @@ use std::{
 use ledger_app::{AppEvent, EventSink, RestoreWarning, WorkspaceHost};
 use nsh_core::{
     element::Local,
-    prelude::{CallCx, Callback, Registry, Spawned, System, module, native_module, spawn},
+    prelude::{CallCx, Callback, Later, Registry, Spawned, System, module, native_module, spawn},
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -188,7 +190,7 @@ impl EventSink for BridgeEventSink {
 ///
 /// `Callback<String>` is `!Send` and must remain on the engine thread. Each VM
 /// with active listeners owns one engine-thread pump task reading JSON strings
-/// from `EVENT_HUB` and posting them to its JS callbacks.
+/// from `EVENT_HUB` and delivering them sequentially to JS callbacks.
 #[derive(Default)]
 struct VmSubscribers {
     listeners: RefCell<Vec<(u32, Callback<String>)>>,
@@ -249,19 +251,38 @@ impl VmSubscribers {
                     if subs.generation.get() != generation {
                         break;
                     }
-                    // Clone handles out before posting so we never hold a
-                    // RefCell borrow while invoking JS bridge hooks.
-                    let callbacks: Vec<Callback<String>> = subs
+                    // Snapshot `(id, Callback)` so we never hold a RefCell borrow
+                    // across `.await` or JS re-entrancy.
+                    let listeners: Vec<(u32, Callback<String>)> = subs
                         .listeners
                         .borrow()
                         .iter()
-                        .map(|(_, cb)| cb.clone())
+                        .map(|(id, cb)| (*id, cb.clone()))
                         .collect();
-                    for cb in callbacks {
+                    for (id, cb) in listeners {
                         if event.generation != ACTIVE_HOST_GENERATION.load(Ordering::Acquire) {
                             break;
                         }
-                        cb.post(event.json.clone());
+                        let Some(subs) = weak_loop.upgrade() else {
+                            break;
+                        };
+                        if subs.generation.get() != generation {
+                            break;
+                        }
+                        if !subs
+                            .listeners
+                            .borrow()
+                            .iter()
+                            .any(|(live_id, _)| *live_id == id)
+                        {
+                            continue;
+                        }
+                        // Await each listener turn sequentially (`Callback::call_async`
+                        // is the engine-thread async dispatch; `Callback::call` panics
+                        // outside a synchronous JS call) so if L1 switches or resets
+                        // the workspace (or unsubscribes L2), L2 never receives A's
+                        // stale event after B is active.
+                        let _ = cb.call_async(event.json.clone()).await;
                     }
                 }
             });
@@ -291,13 +312,14 @@ fn canonical_or_raw(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Checks whether a path string is non-blank while preserving legitimate
+/// leading/trailing whitespace in directory or file names (e.g. `"book "`).
 fn non_empty_path(value: Option<String>) -> Option<PathBuf> {
     value.and_then(|s| {
-        let trimmed = s.trim();
-        if trimmed.is_empty() {
+        if s.trim().is_empty() {
             None
         } else {
-            Some(PathBuf::from(trimmed))
+            Some(PathBuf::from(s))
         }
     })
 }
@@ -502,6 +524,16 @@ fn open_at_impl(
     default_currency: String,
     preference_path: PathBuf,
 ) -> Result<Arc<WorkspaceHost>, String> {
+    let is_blank =
+        root.as_os_str().is_empty() || root.to_str().is_some_and(|s| s.trim().is_empty());
+    if is_blank {
+        let err = "workspace root path cannot be empty".to_owned();
+        let mut guard = BRIDGE.write().unwrap_or_else(|e| e.into_inner());
+        retire_state(&mut guard);
+        *guard = BridgeState::Failed(err.clone());
+        return Err(err);
+    }
+
     let canonical_target = canonical_or_raw(&root);
     let canonical_pref = canonical_or_raw(&preference_path);
     let key = InitKey::Direct {
@@ -521,13 +553,6 @@ fn open_at_impl(
             == Some(canonical_target.clone())
     {
         return Ok(Arc::clone(&existing.host));
-    }
-
-    if root.as_os_str().is_empty() {
-        let err = "workspace root path cannot be empty".to_owned();
-        retire_state(&mut guard);
-        *guard = BridgeState::Failed(err.clone());
-        return Err(err);
     }
 
     let generation = retire_state(&mut guard);
@@ -591,42 +616,116 @@ fn record_workspace_switch(host: &Arc<WorkspaceHost>) {
     }
 }
 
-async fn switch_workspace_on_host(
+fn start_switch_workspace_on_host(
     host: Arc<WorkspaceHost>,
     target: PathBuf,
-) -> Result<bool, String> {
-    let host_for_task = Arc::clone(&host);
+) -> Pin<Box<dyn Future<Output = Result<bool, String>> + 'static>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     TOKIO_RT.spawn_blocking(move || {
-        let result = host_for_task.switch_workspace_to(&target);
+        let result = host.switch_workspace_to(&target);
+        // Commit generation & cache updates INSIDE the blocking worker before
+        // sending the reply, so even if the caller drops the awaiting Future,
+        // a committed switch never leaves generation or InitKey stale.
+        if matches!(result, Ok(true)) {
+            record_workspace_switch(&host);
+        }
         let _ = tx.send(result);
     });
-    let switched = rx
-        .await
-        .map_err(|_| "switch workspace worker terminated unexpectedly".to_owned())??;
-    if switched {
-        record_workspace_switch(&host);
-    }
-    Ok(switched)
+    Box::pin(async move {
+        rx.await
+            .map_err(|_| "switch workspace worker terminated unexpectedly".to_owned())?
+    })
 }
 
+fn start_switch_workspace(
+    path: String,
+    sys_data_dir: Option<PathBuf>,
+) -> Result<Pin<Box<dyn Future<Output = Result<bool, String>> + 'static>>, String> {
+    if path.trim().is_empty() {
+        return Err("switch_workspace: workspace path cannot be empty".to_owned());
+    }
+    let host = ensure_host(sys_data_dir)?;
+    Ok(start_switch_workspace_on_host(host, PathBuf::from(path)))
+}
+
+fn start_call_async(
+    command: String,
+    args_json: String,
+    sys_data_dir: Option<PathBuf>,
+) -> Result<Pin<Box<dyn Future<Output = Result<String, String>> + 'static>>, String> {
+    let host = ensure_host(sys_data_dir)?;
+    if command == "switch_workspace" {
+        let target = parse_switch_path(&args_json)?;
+        let fut = start_switch_workspace_on_host(host, target);
+        return Ok(Box::pin(async move {
+            let switched = fut.await?;
+            serde_json::to_string(&switched).map_err(|e| e.to_string())
+        }));
+    }
+
+    if !ledger_app::is_async_command(&command) {
+        return Err(format!("Unknown async command: {command}"));
+    }
+
+    // Pin the active session synchronously BEFORE enqueueing on Tokio and
+    // BEFORE returning a Promise to JS so subsequent sync calls (`openAt`,
+    // `callSync('switch_workspace', ...)`, `reset`) cannot race ahead of
+    // `begin_async_op()`.
+    let session = host.begin_async_op()?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = TOKIO_RT.spawn(async move {
+        let result = ledger_app::dispatch_async_pinned(session, &command, &args_json).await;
+        let _ = tx.send(result);
+    });
+    let abort_on_drop = AbortOnDrop(handle);
+    Ok(Box::pin(async move {
+        let _abort_on_drop = abort_on_drop;
+        rx.await
+            .map_err(|_| "async command worker terminated unexpectedly".to_owned())?
+    }))
+}
+
+/// Strictly validates `switch_workspace` JSON arguments matching `ledger-app`'s
+/// `#[serde(deny_unknown_fields)] struct SwitchArgs { path: PathBuf, locale: Option<String> }`.
 fn parse_switch_path(args_json: &str) -> Result<PathBuf, String> {
     let trimmed = args_json.trim();
     let trimmed = if trimmed.is_empty() { "{}" } else { trimmed };
+    if !trimmed.starts_with('{') {
+        return Err("switch_workspace: expected a JSON argument object".to_owned());
+    }
     let value: serde_json::Value =
         serde_json::from_str(trimmed).map_err(|e| format!("switch_workspace: {e}"))?;
     let obj = value
         .as_object()
         .ok_or_else(|| "switch_workspace: expected a JSON argument object".to_owned())?;
-    for key in obj.keys() {
-        if key != "path" && key != "locale" {
-            return Err(format!("switch_workspace: unknown field `{key}`"));
+    for (key, val) in obj {
+        match key.as_str() {
+            "path" => {
+                if !val.is_string() {
+                    return Err(
+                        "switch_workspace: invalid type for `path`, expected a string".to_owned(),
+                    );
+                }
+            }
+            "locale" => {
+                if !val.is_null() && !val.is_string() {
+                    return Err(
+                        "switch_workspace: invalid type for `locale`, expected a string or null"
+                            .to_owned(),
+                    );
+                }
+            }
+            other => {
+                return Err(format!(
+                    "switch_workspace: unknown field `{other}`, expected `path` or `locale`"
+                ));
+            }
         }
     }
     let path = obj
         .get("path")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "switch_workspace: missing string field `path`".to_owned())?;
+        .ok_or_else(|| "switch_workspace: missing field `path`".to_owned())?;
     Ok(PathBuf::from(path))
 }
 
@@ -661,7 +760,7 @@ impl LedgerBridge {
         default_currency: Option<String>,
         preference_path: Option<String>,
     ) -> Result<(), String> {
-        let root_path = PathBuf::from(root.trim());
+        let root_path = PathBuf::from(&root);
         let currency = default_currency
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "CNY".to_owned());
@@ -688,36 +787,21 @@ impl LedgerBridge {
     }
 
     /// Execute an asynchronous ledger command on the dedicated Tokio runtime.
-    pub async fn call_async(
+    pub fn call_async(
         command: String,
         args_json: String,
         sys: System,
-    ) -> Result<String, String> {
-        let host = ensure_host(sys.data_dir)?;
-        if command == "switch_workspace" {
-            let target = parse_switch_path(&args_json)?;
-            let switched = switch_workspace_on_host(host, target).await?;
-            return serde_json::to_string(&switched).map_err(|e| e.to_string());
-        }
-
-        // Pin the active session synchronously BEFORE enqueueing on Tokio so a
-        // queued task atomically blocks workspace switches and can never touch
-        // a subsequently opened ledger.
-        let session = host.begin_async_op()?;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let handle = TOKIO_RT.spawn(async move {
-            let result = ledger_app::dispatch_async_pinned(session, &command, &args_json).await;
-            let _ = tx.send(result);
-        });
-        let _abort_on_drop = AbortOnDrop(handle);
-        rx.await
-            .map_err(|_| "async command worker terminated unexpectedly".to_owned())?
+    ) -> Result<Later<String>, String> {
+        Ok(Later::new(start_call_async(
+            command,
+            args_json,
+            sys.data_dir,
+        )?))
     }
 
     /// Switch the active workspace to `path` on a blocking worker thread.
-    pub async fn switch_workspace(path: String, sys: System) -> Result<bool, String> {
-        let host = ensure_host(sys.data_dir)?;
-        switch_workspace_on_host(host, PathBuf::from(path)).await
+    pub fn switch_workspace(path: String, sys: System) -> Result<Later<bool>, String> {
+        Ok(Later::new(start_switch_workspace(path, sys.data_dir)?))
     }
 
     /// Consume the one-shot startup restore warning, or `null` when none occurred.
@@ -754,10 +838,10 @@ mod tests {
     use super::*;
     use std::{
         fs,
-        pin::Pin,
         sync::Barrier,
         task::{Context, Poll, Wake, Waker},
-        time::Duration,
+        thread,
+        time::{Duration, Instant},
     };
 
     /// Serialize tests that share the process-wide `BRIDGE` singleton.
@@ -818,16 +902,6 @@ mod tests {
                 release.wait();
             }
         }
-    }
-
-    fn poll_once<F: std::future::Future>(future: Pin<&mut F>) -> Poll<F::Output> {
-        struct NoopWaker;
-        impl Wake for NoopWaker {
-            fn wake(self: Arc<Self>) {}
-        }
-        let waker = Waker::from(Arc::new(NoopWaker));
-        let mut cx = Context::from_waker(&waker);
-        future.poll(&mut cx)
     }
 
     #[test]
@@ -1013,29 +1087,20 @@ mod tests {
         )
         .unwrap();
 
-        // Drive the `async fn` futures WITHOUT an ambient Tokio runtime (like
-        // a non-Tokio executor) to prove TOKIO_RT supplies the reactor.
-        let status_json = futures_block_on(LedgerBridge::call_async(
-            "get_git_backup_status".to_owned(),
-            "{}".to_owned(),
-            System::default(),
-        ))
-        .unwrap();
+        // Drive the returned futures WITHOUT an ambient Tokio runtime to prove
+        // TOKIO_RT supplies the reactor.
+        let status_fut =
+            start_call_async("get_git_backup_status".to_owned(), "{}".to_owned(), None).unwrap();
+        let status_json = futures_block_on(status_fut).unwrap();
         let status: serde_json::Value = serde_json::from_str(&status_json).unwrap();
         assert_eq!(status["repoInitialized"], false);
 
-        let switched = futures_block_on(LedgerBridge::switch_workspace(
-            second.display().to_string(),
-            System::default(),
-        ))
-        .unwrap();
+        let switch_fut = start_switch_workspace(second.display().to_string(), None).unwrap();
+        let switched = futures_block_on(switch_fut).unwrap();
         assert!(switched);
 
-        let switched_again = futures_block_on(LedgerBridge::switch_workspace(
-            second.display().to_string(),
-            System::default(),
-        ))
-        .unwrap();
+        let switch_again_fut = start_switch_workspace(second.display().to_string(), None).unwrap();
+        let switched_again = futures_block_on(switch_again_fut).unwrap();
         assert!(!switched_again);
 
         let summary_json = LedgerBridge::call_sync(
@@ -1079,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn b1_queued_async_command_blocks_switch_and_never_touches_second_ledger() {
+    fn b1_sync_start_pins_before_first_poll_and_blocks_immediate_switch() {
         let _test_guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let ledger_a = tmp.path().join("ledger-a");
@@ -1094,28 +1159,29 @@ mod tests {
         )
         .unwrap();
 
-        // Saturate both Tokio workers so the next spawned task stays queued.
+        // Saturate both Tokio workers so the spawned task stays queued.
         let saturation = WorkerSaturation::start();
 
-        let mut queued_git_init = Box::pin(LedgerBridge::call_async(
+        // NOTE: We DO NOT poll `queued_git_init` at all! `start_call_async`
+        // (called synchronously inside `LedgerBridge::call_async` before
+        // returning `Later<String>`) must already have pinned A.
+        let queued_git_init = start_call_async(
             "init_git_backup".to_owned(),
             r#"{"allowNested":true}"#.to_owned(),
-            System::default(),
-        ));
-        assert!(
-            matches!(poll_once(queued_git_init.as_mut()), Poll::Pending),
-            "task should be queued behind saturated Tokio workers"
-        );
+            None,
+        )
+        .unwrap();
 
-        // Switching while the async command is queued MUST be rejected atomically.
-        let switch_err = futures_block_on(LedgerBridge::switch_workspace(
-            ledger_b.display().to_string(),
+        // Immediate synchronous `switch_workspace` on the next line MUST fail!
+        let sync_switch_err = LedgerBridge::call_sync(
+            "switch_workspace".to_owned(),
+            serde_json::json!({ "path": ledger_b.display().to_string() }).to_string(),
             System::default(),
-        ))
-        .expect_err("switchWorkspace must reject while an async op is queued");
+        )
+        .expect_err("sync switch_workspace must reject before async Future is even polled");
         assert!(
-            switch_err.contains("Wait for the current workspace operation"),
-            "unexpected switch error: {switch_err}"
+            sync_switch_err.contains("Wait for the current workspace operation"),
+            "unexpected switch error: {sync_switch_err}"
         );
         assert!(!ledger_b.join("workspace.toml").exists());
         assert!(!ledger_b.join(".git").exists());
@@ -1154,13 +1220,13 @@ mod tests {
 
         let saturation = WorkerSaturation::start();
 
-        // Queue `init_git_backup` on A, then immediately drop the Future to cancel it.
-        let mut cancelled_init = Box::pin(LedgerBridge::call_async(
+        // Enqueue `init_git_backup` on A, then drop the unpolled Future immediately.
+        let cancelled_init = start_call_async(
             "init_git_backup".to_owned(),
             r#"{"allowNested":true}"#.to_owned(),
-            System::default(),
-        ));
-        assert!(matches!(poll_once(cancelled_init.as_mut()), Poll::Pending));
+            None,
+        )
+        .unwrap();
         drop(cancelled_init);
 
         // Simulate a stale event from A already sitting in EVENT_HUB before reset.
@@ -1235,7 +1301,7 @@ mod tests {
     }
 
     #[test]
-    fn b3_open_at_reopens_after_switch_and_failed_open_blocks_default_fallback() {
+    fn b2b_dropping_switch_future_still_advances_generation_and_updates_cache_key() {
         let _test_guard = lock_bridge();
         let tmp = tempfile::tempdir().unwrap();
         let ledger_a = tmp.path().join("ledger-a");
@@ -1243,20 +1309,30 @@ mod tests {
         fs::create_dir(&ledger_b).unwrap();
         let pref = tmp.path().join("last-workspace.json");
 
-        // 1. openAt(A) -> switchWorkspace(B) -> openAt(A) must actually return to A.
         LedgerBridge::open_at(
             ledger_a.display().to_string(),
             Some("CNY".to_owned()),
             Some(pref.display().to_string()),
         )
         .unwrap();
-        assert!(
-            futures_block_on(LedgerBridge::switch_workspace(
-                ledger_b.display().to_string(),
-                System::default(),
-            ))
-            .unwrap()
-        );
+        let gen_before = ACTIVE_HOST_GENERATION.load(Ordering::Acquire);
+
+        // Start switchWorkspace(B) and immediately DROP the returned Future.
+        let switch_fut = start_switch_workspace(ledger_b.display().to_string(), None).unwrap();
+        drop(switch_fut);
+
+        // Wait for the background blocking switch to commit B and advance generation.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ACTIVE_HOST_GENERATION.load(Ordering::Acquire) == gen_before {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for detached switchWorkspace to advance generation"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        // Verify the active workspace is now B and its cache key was updated so
+        // calling `openAt(A)` actually switches back to A instead of staying on B.
         let summary_b: serde_json::Value = serde_json::from_str(
             &LedgerBridge::call_sync(
                 "get_workspace_summary".to_owned(),
@@ -1272,6 +1348,50 @@ mod tests {
                 .unwrap(),
             ledger_b.canonicalize().unwrap()
         );
+
+        LedgerBridge::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let summary_a: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            PathBuf::from(summary_a["workspacePath"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            ledger_a.canonicalize().unwrap()
+        );
+
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn b3_open_at_reopens_after_switch_and_failed_open_blocks_default_fallback() {
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let ledger_a = tmp.path().join("ledger-a");
+        let ledger_b = tmp.path().join("ledger-b");
+        fs::create_dir(&ledger_b).unwrap();
+        let pref = tmp.path().join("last-workspace.json");
+
+        // 1. openAt(A) -> switchWorkspace(B) -> openAt(A) must actually return to A.
+        LedgerBridge::open_at(
+            ledger_a.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        let sw = start_switch_workspace(ledger_b.display().to_string(), None).unwrap();
+        assert!(futures_block_on(sw).unwrap());
 
         LedgerBridge::open_at(
             ledger_a.display().to_string(),
@@ -1313,20 +1433,11 @@ mod tests {
             "callSync must fail in Failed state instead of opening the default workspace"
         );
         assert!(
-            futures_block_on(LedgerBridge::call_async(
-                "get_git_backup_status".to_owned(),
-                "{}".to_owned(),
-                System::default(),
-            ))
-            .is_err(),
+            start_call_async("get_git_backup_status".to_owned(), "{}".to_owned(), None).is_err(),
             "callAsync must fail in Failed state instead of opening the default workspace"
         );
         assert!(
-            futures_block_on(LedgerBridge::switch_workspace(
-                ledger_b.display().to_string(),
-                System::default(),
-            ))
-            .is_err(),
+            start_switch_workspace(ledger_b.display().to_string(), None).is_err(),
             "switchWorkspace must fail in Failed state instead of opening the default workspace"
         );
         assert!(LedgerBridge::take_restore_warning().is_none());
@@ -1353,6 +1464,82 @@ mod tests {
                 .unwrap(),
             ledger_a.canonicalize().unwrap()
         );
+
+        LedgerBridge::reset();
+    }
+
+    #[test]
+    fn b3_preserves_trailing_spaces_in_paths_and_rejects_invalid_async_switch_locale() {
+        let _test_guard = lock_bridge();
+        let tmp = tempfile::tempdir().unwrap();
+        let spaced = tmp.path().join("book ");
+        let trimmed_sibling = tmp.path().join("book");
+        fs::create_dir(&spaced).unwrap();
+        let second = tmp.path().join("second ");
+        fs::create_dir(&second).unwrap();
+        let pref = tmp.path().join("pref .json");
+
+        LedgerBridge::open_at(
+            spaced.display().to_string(),
+            Some("CNY".to_owned()),
+            Some(pref.display().to_string()),
+        )
+        .unwrap();
+        assert!(spaced.join("workspace.toml").is_file());
+        assert!(
+            !trimmed_sibling.exists(),
+            "trailing space must not be stripped into sibling `book` directory"
+        );
+        let summary: serde_json::Value = serde_json::from_str(
+            &LedgerBridge::call_sync(
+                "get_workspace_summary".to_owned(),
+                "{}".to_owned(),
+                System::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            PathBuf::from(summary["workspacePath"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            spaced.canonicalize().unwrap()
+        );
+
+        // Async `switch_workspace` must reject non-string `locale: 42` just like `dispatch_sync`.
+        let bad_args = serde_json::json!({
+            "path": second.display().to_string(),
+            "locale": 42,
+        })
+        .to_string();
+        assert!(
+            LedgerBridge::call_sync(
+                "switch_workspace".to_owned(),
+                bad_args.clone(),
+                System::default()
+            )
+            .is_err()
+        );
+        let async_err = start_call_async("switch_workspace".to_owned(), bad_args, None)
+            .err()
+            .expect("callAsync switch_workspace must reject numeric locale");
+        assert!(
+            async_err.contains("locale"),
+            "unexpected async switch_workspace error: {async_err}"
+        );
+        assert!(!second.join("workspace.toml").exists());
+
+        // Valid `locale: "zh-CN"` with trailing-space path succeeds on async switch_workspace.
+        let ok_args = serde_json::json!({
+            "path": second.display().to_string(),
+            "locale": "zh-CN",
+        })
+        .to_string();
+        let fut = start_call_async("switch_workspace".to_owned(), ok_args, None).unwrap();
+        assert_eq!(futures_block_on(fut).unwrap(), "true");
+        assert!(second.join("workspace.toml").is_file());
+        assert!(!tmp.path().join("second").exists());
+        assert!(pref.is_file());
 
         LedgerBridge::reset();
     }
@@ -1386,11 +1573,8 @@ mod tests {
 
     /// Minimal single-threaded future poller with NO Tokio context entered,
     /// verifying our async bridge methods work on any executor.
-    fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
-        use std::{
-            pin::pin,
-            thread::{self, Thread},
-        };
+    fn futures_block_on<F: Future>(future: F) -> F::Output {
+        use std::{pin::pin, thread::Thread};
 
         struct ThreadWaker(Thread);
         impl Wake for ThreadWaker {
