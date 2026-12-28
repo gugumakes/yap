@@ -16,17 +16,13 @@ import { Window } from 'nsh/desktop';
 import { PageScope } from './runtime';
 import type { AppPage } from './ledgerStore';
 import { initLanguage } from './i18n';
-import {
-  loadPreferences,
-  readPreference,
-  THEME_KEY,
-  REGISTER_VIEW_STORAGE_KEY,
-} from './lib/preferences';
+import * as preferences from './lib/preferences';
 import { Dashboard } from './dashboard/Dashboard';
 import { Register, EntryDialogs } from './register';
 import { Analytics, Accounts } from './reports';
 import { Budgets, BudgetImpact } from './budgets';
-import { Header, overlay, filters } from './Navigation';
+import { Header, filters } from './Navigation';
+import { overlay } from './actions';
 import { ledger } from './store';
 import { Backup } from './Backup';
 import { bindCommands, Palette, Shortcuts } from './Commands';
@@ -35,9 +31,9 @@ import { WorkspaceDialogs, ToastStack } from './Workspace';
 function Root() {
   const ready = signal(false);
   const appearance = untracked(colorScheme);
-  void loadPreferences().then(() => {
-    const theme = readPreference(THEME_KEY);
-    const view = readPreference(REGISTER_VIEW_STORAGE_KEY);
+  void preferences.loadPreferences().then(() => {
+    const theme = preferences.readPreference(preferences.THEME_KEY);
+    const view = preferences.readPreference(preferences.REGISTER_VIEW_STORAGE_KEY);
     ledger.applyTheme(theme === 'dark' || theme === 'light' ? theme : appearance);
     if (view === 'books' || view === 'days') ledger.registerViewPref = view;
     ready.set(true);
@@ -82,15 +78,7 @@ function Workspace() {
     <View class="flex-1 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <View class="flex-1 min-w-0">
         <Header />
-        <Page
-          id="dashboard"
-          render={() => (
-            <Dashboard
-              showDate={() => overlay.set('date')}
-              showRates={() => overlay.set('rates')}
-            />
-          )}
-        />
+        <Page id="dashboard" render={() => <Dashboard />} />
         <Page id="transactions" render={() => <Register />} />
         <Page id="budgets" render={() => <Budgets />} />
         <Page id="accounts" render={() => <Accounts />} />

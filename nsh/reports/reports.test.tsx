@@ -1,21 +1,17 @@
-import { expect, open, test } from 'nsh/test';
+import { pressAll, pressAndWait, replaceInput } from '../testing/actions';
+import { openDemo } from '../testing/app';
+import { expect, test } from 'nsh/test';
+import { colorScheme, setColorScheme } from 'nsh';
 import { mockLedgerModule } from '../testing/mockBridge';
-import { formatAmountDisplay, isNegativeWire } from '../lib/decimal';
-import type { NetWorthAnalyticsDto, ValuedTotalDto } from '../api/types';
+import { formatAmountDisplay, isNegativeWire } from '../../src/lib/decimal';
+import { valued } from '../testing/fixture';
+import type { NetWorthAnalyticsDto } from '../api/types';
 import { buildRunwaySeries, heatmapPalette } from './Activity';
 import { formatSankeyNodeLabel } from './Analytics';
 import { calendar, change, netWorthRows, ticks } from './model';
 
 async function report(page: 'analytics' | 'accounts', width = 1360, language = 'en-US') {
-  const app = await open('../App.tsx', {
-    modules: { 'yap-native': mockLedgerModule() },
-    width,
-    height: 920,
-    platform: 'linux',
-    storage: { 'ledger-language': language },
-    clock: { time: new Date('2026-12-20T12:00:00Z') },
-    reducedMotion: true,
-  });
+  const app = await openDemo({ width, height: 920, storage: { 'ledger-language': language } });
   await app.press('id:nav-' + page);
   await app.waitFor(page === 'analytics' ? 'id:cashflow-plot' : 'id:account-open-Assets:Bank:CMB');
   return app;
@@ -23,16 +19,13 @@ async function report(page: 'analytics' | 'accounts', width = 1360, language = '
 
 test('Chinese reports translate totals and periods while keeping account names intact', async () => {
   const app = await report('analytics', 1360, 'zh-CN');
-  await app.press('id:sankey-details');
-  await app.waitFor('Income:Salary');
+  await pressAndWait(app, 'id:sankey-details', 'Income:Salary');
   const texts = app.texts();
   expect(texts).toContain('Expenses:Food:Dining');
   expect(texts.some((text) => text.startsWith('现金流总额 · '))).toBe(true);
   expect(texts).toContain('净储蓄');
-  await app.press('id:nav-accounts');
-  await app.waitFor('id:account-open-Assets:Bank:CMB');
-  await app.press('id:account-open-Assets:Bank:CMB');
-  await app.waitFor('id:account-period-30d');
+  await pressAndWait(app, 'id:nav-accounts', 'id:account-open-Assets:Bank:CMB');
+  await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:account-period-30d');
   for (const label of ['30 天', '90 天', '今年至今', '全部']) expect(app.texts()).toContain(label);
 });
 
@@ -59,14 +52,7 @@ test('large trees expand every level by default and recycle offscreen accounts',
     });
     return response;
   };
-  const app = await open('../App.tsx', {
-    modules: { 'yap-native': bridge },
-    width: 1360,
-    height: 920,
-    platform: 'linux',
-    reducedMotion: true,
-    clock: { time: new Date('2026-12-20T12:00:00Z') },
-  });
+  const app = await openDemo({ bridge, height: 920 });
   await app.press('id:nav-accounts');
   const toggle = 'id:account-toggle-Assets:Bank';
   const leaf = 'id:account-open-Assets:Bank:CMB';
@@ -94,13 +80,10 @@ test('large trees expand every level by default and recycle offscreen accounts',
   expect(app.enabled(toggle)).toBe(false);
   await app.press('id:accounts-clear');
   expect(app.shows(leaf)).toBe(false);
-  await app.press(toggle);
-  await app.waitFor(leaf);
-  await app.press('id:account-toggle-Assets');
-  await app.press('id:account-toggle-Assets');
+  await pressAndWait(app, toggle, leaf);
+  await pressAll(app, 'id:account-toggle-Assets', 'id:account-toggle-Assets');
   expect(app.shows(leaf)).toBe(true);
-  await app.press('id:account-assert-Assets:Bank:CMB');
-  await app.waitFor('id:assertion-account');
+  await pressAndWait(app, 'id:account-assert-Assets:Bank:CMB', 'id:assertion-account');
   expect(app.value('id:assertion-account')).toBe('Assets:Bank:CMB');
 });
 
@@ -110,9 +93,7 @@ test('compact accounts stack both columns and open the account bound after scrol
   await app.scroll('id:accounts-page', 975);
   await app.waitFor(salary);
   expect(app.layout(salary)?.clipped).toBe(false);
-  await app.press(salary);
-  await app.waitFor('id:account-statement');
-  await app.waitFor('November payroll deposit');
+  await pressAndWait(app, salary, 'id:account-statement', 'November payroll deposit');
   expect(app.texts()).toContain('Salary');
 });
 
@@ -151,8 +132,7 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
   await app.type('id:accounts-search', 'cmb');
   await app.waitFor('id:account-open-Assets:Bank:CMB');
   expect(app.shows('id:account-open-Assets:Broker')).toBe(false);
-  await app.press('id:account-open-Assets:Bank:CMB');
-  await app.waitFor('id:transaction-register');
+  await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:transaction-register');
   await app.waitFor('228,005.00 CNY');
   expect(app.shows('id:statement-kpi')).toBe(true);
   await app.press('id:statement-chart-toggle');
@@ -166,30 +146,20 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
   expect(app.shows('id:statement-kpi')).toBe(true);
   expect(app.texts('id:statement-kpi').join('')).toContain('228,005.00 CNY');
   await app.setViewport(1360, 920);
-  await app.press('id:account-period-30d');
-  await app.waitFor('3 entries');
-  await app.press('id:statement-details');
-  await app.waitFor('Opening balance');
+  await pressAndWait(app, 'id:account-period-30d', '3 entries');
+  await pressAndWait(app, 'id:statement-details', 'Opening balance');
   expect(app.texts()).toContain('204,505.00 CNY');
   expect(app.texts()).toContain('+23,500.00 CNY');
-  await app.press('label:Close');
-  await app.press('id:account-back');
+  await pressAll(app, 'label:Close', 'id:account-back');
   expect(app.value('id:accounts-search')).toBe('cmb');
-  await app.press('id:accounts-clear');
-  await app.press('id:accounts-expand');
-  await app.press('id:accounts-sign');
+  await pressAll(app, 'id:accounts-clear', 'id:accounts-expand', 'id:accounts-sign');
   expect(app.texts('id:account-open-Income:Salary').join('')).toContain('-38,500.00');
-  await app.press('id:account-open-Income:Salary');
-  await app.waitFor('id:statement-cumulative-all');
-  await app.press('id:statement-cumulative-all');
-  await app.press('id:statement-sign');
-  await app.waitFor('38,500.00 CNY');
+  await pressAndWait(app, 'id:account-open-Income:Salary', 'id:statement-cumulative-all');
+  await pressAndWait(app, ['id:statement-cumulative-all', 'id:statement-sign'], '38,500.00 CNY');
   expect(app.shows('TOP PAYEES')).toBe(true);
-  await app.press('id:statement-days');
-  await app.waitFor('Statement view');
+  await pressAndWait(app, 'id:statement-days', 'Statement view');
   expect(app.shows('id:account-statement')).toBe(false);
-  await app.press('Statement view');
-  await app.waitFor('id:account-statement');
+  await pressAndWait(app, 'Statement view', 'id:account-statement');
 });
 
 test('cashflow windows, Sankey depth, and monthly filters update the active report', async () => {
@@ -198,57 +168,35 @@ test('cashflow windows, Sankey depth, and monthly filters update the active repo
   // Every Sankey node label includes its compact amount even when >12 nodes are shown.
   expect(app.texts('id:sankey-plot').some((text) => text.includes('Salary · ¥'))).toBe(true);
   expect(app.texts('id:sankey-plot').some((text) => text.includes('Dining · ¥'))).toBe(true);
-  await app.press('id:cashflow-range-6');
-  await app.press('id:cashflow-prev');
-  await app.waitFor('Nov 2026');
+  await pressAndWait(app, ['id:cashflow-range-6', 'id:cashflow-prev'], 'Nov 2026');
   expect(app.texts('id:cashflow-detail').join('')).toContain('Savings Rate');
   await app.press('id:cashflow-rate');
   expect(app.texts('id:cashflow-detail').join('')).not.toContain('Savings Rate');
-  await app.press('id:sankey-depth-1');
-  await app.press('id:sankey-details');
-  await app.waitFor('Income:Salary');
-  await app.press('id:sankey-depth-2');
-  await app.waitFor('Expenses:Food:Dining');
+  await pressAndWait(app, ['id:sankey-depth-1', 'id:sankey-details'], 'Income:Salary');
+  await pressAndWait(app, 'id:sankey-depth-2', 'Expenses:Food:Dining');
   const inspected = app.texts('id:cashflow-detail');
   await app.press('id:sankey-depth-3');
   expect(app.texts('id:sankey-plot').some((text) => text.includes('Dining · ¥'))).toBe(true);
   await app.press('id:sankey-depth-2');
   expect(app.texts('id:cashflow-detail')).toEqual(inspected);
-  await app.press('id:cashflow-open');
-  await app.waitFor('id:analytics-filtered-stamp');
+  await pressAndWait(app, 'id:cashflow-open', 'id:analytics-filtered-stamp');
   expect(app.texts('id:analytics-filtered-stamp').join('')).toContain('FILTERED SCOPE');
   expect(app.shows('id:cashflow-range-6')).toBe(false);
   expect(app.texts('id:cashflow-open').join('')).toContain('Nov 2026');
 }, 60_000);
 
-test('Sankey labels keep compact amounts and hovering a node reveals the pointer tooltip with related flows', async () => {
-  const sampleTotal: ValuedTotalDto = {
-    displayCurrency: 'CNY',
-    amount: '77000.00',
-    status: 'complete',
-    missingCurrencies: [],
-    staleCurrencies: [],
-    nativeBreakdown: [],
-    oldestQuoteDate: null,
-  };
-  expect(
-    formatSankeyNodeLabel(
-      { id: 'income:salary', column: 'income', label: 'Salary', total: sampleTotal },
-      false,
-    ),
-  ).toBe('Salary · ¥77k');
-  expect(
-    formatSankeyNodeLabel(
-      {
-        id: 'expense:very-long',
-        column: 'expense',
-        label: 'VeryLongCategoryNameHere',
-        total: sampleTotal,
-      },
-      false,
-    ),
-  ).toMatch(/… · ¥77k$/);
+function checkSankeyLabels(compact: boolean) {
+  const label = (id: string, column: 'income' | 'expense', label: string, amount = '77000.00') =>
+    formatSankeyNodeLabel({ id, column, label, total: valued(amount) }, compact);
+  const salary = label('income:salary', 'income', 'Salary');
+  if (compact) expect(salary).toMatch(/· ¥77k$/);
+  else expect(salary).toBe('Salary · ¥77k');
+  expect(label('expense:very-long', 'expense', 'VeryLongCategoryNameHere')).toMatch(/… · ¥77k$/);
+  if (compact) expect(label('expense:dining', 'expense', '𠮷野家', '305.59')).toBe('𠮷… · ¥305.59');
+}
 
+test('Sankey labels keep compact amounts and hovering a node reveals the pointer tooltip with related flows', async () => {
+  checkSankeyLabels(false);
   const app = await report('analytics');
   await app.press('id:sankey-depth-1');
   await app.hover('label:Cashflow Sankey diagram');
@@ -260,45 +208,7 @@ test('Sankey labels keep compact amounts and hovering a node reveals the pointer
 });
 
 test('narrow 390px Sankey keeps compact amounts beside nodes across depths 1, 2, and 3', async () => {
-  const sampleTotal: ValuedTotalDto = {
-    displayCurrency: 'CNY',
-    amount: '77000.00',
-    status: 'complete',
-    missingCurrencies: [],
-    staleCurrencies: [],
-    nativeBreakdown: [],
-    oldestQuoteDate: null,
-  };
-  expect(
-    formatSankeyNodeLabel(
-      { id: 'income:salary', column: 'income', label: 'Salary', total: sampleTotal },
-      true,
-    ),
-  ).toMatch(/· ¥77k$/);
-  expect(
-    formatSankeyNodeLabel(
-      {
-        id: 'expense:very-long',
-        column: 'expense',
-        label: 'VeryLongCategoryNameHere',
-        total: sampleTotal,
-      },
-      true,
-    ),
-  ).toMatch(/… · ¥77k$/);
-
-  expect(
-    formatSankeyNodeLabel(
-      {
-        id: 'expense:dining',
-        column: 'expense',
-        label: '𠮷野家',
-        total: { ...sampleTotal, amount: '305.59' },
-      },
-      true,
-    ),
-  ).toBe('𠮷… · ¥305.59');
-
+  checkSankeyLabels(true);
   const app = await report('analytics', 390);
   for (const depth of [1, 2, 3] as const) {
     await app.press('id:sankey-depth-' + depth);
@@ -314,15 +224,13 @@ test('narrow 390px Sankey keeps compact amounts beside nodes across depths 1, 2,
 test('upcoming runway honors active date filters instead of reusing stale cashflow cache', async () => {
   // Load Cashflow first so ledger.cashflowAnalytics caches the full unfiltered 2026 series.
   const app = await report('analytics');
-  await app.press('id:analytics-tab-activity');
-  await app.waitFor('id:activity-weeks-0');
+  await pressAndWait(app, 'id:analytics-tab-activity', 'id:activity-weeks-0');
 
   // Filter to 2026-11-01..2026-11-20 while on Activity tab; entries after 2026-11-20 populate runway.
   await app.clear('id:filter-from');
   await app.type('id:filter-from', '2026-11-01');
   await app.submit('id:filter-from');
-  await app.clear('id:filter-to');
-  await app.type('id:filter-to', '2026-11-20');
+  await replaceInput(app, 'id:filter-to', '2026-11-20');
   await app.submit('id:filter-to');
   await app.waitFor('id:analytics-filtered-stamp');
   await app.waitFor('id:upcoming-plot');
@@ -346,43 +254,26 @@ test('upcoming runway honors active date filters instead of reusing stale cashfl
   expect(seenMonths.length).toBeGreaterThan(0);
 
   // Unit check: buildRunwaySeries filters dailyCalendar strictly to [dateFrom, asOfDate].
-  const amt = (amount: string): ValuedTotalDto => ({
-    displayCurrency: 'CNY',
-    amount,
-    status: 'complete',
-    missingCurrencies: [],
-    staleCurrencies: [],
-    nativeBreakdown: [],
-    oldestQuoteDate: null,
+  const day = (date: string, amount: string) => ({
+    date,
+    txCount: 1,
+    expenses: valued(amount),
+    income: valued('0'),
+    net: valued('-' + amount),
   });
   const series = buildRunwaySeries(
     {
       asOfDate: '2026-11-20',
       displayCurrency: 'CNY',
       year: 2026,
-      dailyCalendar: [
-        {
-          date: '2026-10-15',
-          txCount: 1,
-          expenses: amt('3219.76'),
-          income: amt('0'),
-          net: amt('-3219.76'),
-        },
-        {
-          date: '2026-11-10',
-          txCount: 1,
-          expenses: amt('500.00'),
-          income: amt('0'),
-          net: amt('-500.00'),
-        },
-      ],
+      dailyCalendar: [day('2026-10-15', '3219.76'), day('2026-11-10', '500.00')],
       upcomingCommitments: [
         {
           month: '2026-12',
-          installment: amt('1000.00'),
-          recurring: amt('0'),
-          other: amt('0'),
-          total: amt('1000.00'),
+          installment: valued('1000.00'),
+          recurring: valued('0'),
+          other: valued('0'),
+          total: valued('1000.00'),
           txCount: 1,
         },
       ],
@@ -395,13 +286,11 @@ test('upcoming runway honors active date filters instead of reusing stale cashfl
 
 test('net worth grouping and hierarchical breakdown support drill-downs to account statements', async () => {
   const app = await report('analytics');
-  await app.press('id:analytics-tab-networth');
-  await app.waitFor('id:networth-plot');
+  await pressAndWait(app, 'id:analytics-tab-networth', 'id:networth-plot');
   expect(app.texts('id:networth-asset0').join('')).toContain('Bank');
   await app.press('id:networth-group-currency');
   await app.waitUntil(() => app.texts('id:networth-asset0').join('').includes('CNY'));
-  await app.press('id:analytics-tab-breakdown');
-  await app.waitFor('id:breakdown-map');
+  await pressAndWait(app, 'id:analytics-tab-breakdown', 'id:breakdown-map');
   expect(app.shows('id:currency-exposure-panel')).toBe(true);
   // A touch press has no preceding hover event.
   await app.press('id:breakdown-map', { position: { x: 30, y: 70 } });
@@ -412,18 +301,15 @@ test('net worth grouping and hierarchical breakdown support drill-downs to accou
   await app.waitFor('id:breakdown-item-Expenses:Food:Dining');
   await app.press('id:breakdown-path-Expenses');
   expect(app.shows('id:breakdown-item-Expenses:Food:Dining')).toBe(false);
-  await app.press('id:breakdown-root-assets');
-  await app.waitFor('id:breakdown-item-Assets:Bank');
-  await app.press('id:breakdown-item-Assets:Bank');
-  await app.press('id:breakdown-item-Assets:Bank:CMB');
+  await pressAndWait(app, 'id:breakdown-root-assets', 'id:breakdown-item-Assets:Bank');
+  await pressAll(app, 'id:breakdown-item-Assets:Bank', 'id:breakdown-item-Assets:Bank:CMB');
   await app.waitFor('id:account-statement');
   expect(app.texts()).toContain('228,005.00 CNY');
 });
 
 test('compact activity view shows both half-years and filters by project', async () => {
   const app = await report('analytics', 390);
-  await app.press('id:analytics-tab-activity');
-  await app.waitFor('id:activity-weeks-0');
+  await pressAndWait(app, 'id:analytics-tab-activity', 'id:activity-weeks-0');
   expect(app.shows('id:activity-weeks-26')).toBe(true);
   const last = app.texts('id:activity-day-open');
   await app.press('id:activity-day-prev');
@@ -432,23 +318,35 @@ test('compact activity view shows both half-years and filters by project', async
   expect(app.texts('id:activity-day-open')).toEqual(last);
   await app.press('id:activity-dim-tag');
   expect(app.shows('id:dimension-row-Home Renovation 2026')).toBe(false);
-  await app.press('id:activity-dim-project');
-  await app.press('id:dimension-row-Home Renovation 2026');
+  await pressAll(app, 'id:activity-dim-project', 'id:dimension-row-Home Renovation 2026');
   await app.waitFor('id:activity-project-detail');
-  await app.press('id:activity-project-open');
-  await app.waitFor('id:transaction-register');
-  await app.waitFor('3 entries');
+  await pressAndWait(app, 'id:activity-project-open', 'id:transaction-register', '3 entries');
 });
 
 test('activity heatmap uses warm ochre-to-ink spending ramp, emerald income, and drills empty past dates', async () => {
-  const light = heatmapPalette('light');
-  // Index 2 is income-only (emerald), indices 4..7 are spending ramp (pale ochre -> ochre -> amber -> deep ink).
-  expect(light[2]?.toLowerCase().startsWith('#186246')).toBe(true);
-  expect(light.slice(4)).toEqual(['#ECD7B8', '#CE934E', '#9E5614', '#1C1916']);
+  const previous = colorScheme();
+  function check(mode: 'light' | 'dark', states: string[], spending: string[]) {
+    setColorScheme(mode);
+    const colors = heatmapPalette().map((c) => c.toUpperCase().replace(/^(#[0-9A-F]{6})FF$/, '$1'));
+    expect(colors).toEqual([...states, ...spending]);
+  }
+  try {
+    check(
+      'light',
+      ['#EFEBE0', '#E2DCD0', '#186246', '#B63024'],
+      ['#ECD7B8', '#CE934E', '#9E5614', '#1C1916'],
+    );
+    check(
+      'dark',
+      ['#1B1A18', '#2A2723', '#4EC493', '#EB6D60'],
+      ['#473521', '#8A5A28', '#E2A050', '#EFE9DC'],
+    );
+  } finally {
+    setColorScheme(previous);
+  }
 
   const app = await report('analytics');
-  await app.press('id:analytics-tab-activity');
-  await app.waitFor('id:activity-weeks-0');
+  await pressAndWait(app, 'id:analytics-tab-activity', 'id:activity-weeks-0');
   // Click an empty historical date in January 2026 (first column, row 4 -> 2026-01-02).
   const grid = app.layout('id:activity-weeks-0')!;
   await app.press('id:activity-weeks-0', {
@@ -464,8 +362,7 @@ test('pressing a cashflow band narrows the window and tapping an income node ope
     position: { x: (bars.width * 9.5) / 12, y: bars.height / 2 },
   });
   await app.waitFor('Oct 2026');
-  await app.press('id:cashflow-open');
-  await app.waitFor('id:cashflow-range-12');
+  await pressAndWait(app, 'id:cashflow-open', 'id:cashflow-range-12');
   const flows = app.layout('id:sankey-plot')!;
   await app.press('id:sankey-plot', { position: { x: 152, y: flows.height * 0.4 } });
   await app.waitFor('id:transaction-register');
@@ -482,17 +379,7 @@ test('leap-day positions use Monday-first weeks and a cutoff never marks tomorro
 });
 
 test('the chart keeps debt below zero, exact decimal changes, and unvalued gaps', () => {
-  function total(amount: string | null): ValuedTotalDto {
-    return {
-      displayCurrency: 'USD',
-      amount,
-      status: amount === null ? 'unvalued' : 'complete',
-      missingCurrencies: [],
-      staleCurrencies: [],
-      nativeBreakdown: [],
-      oldestQuoteDate: null,
-    };
-  }
+  const total = (value: string | null) => valued(value, 'USD');
   const report: NetWorthAnalyticsDto = {
     asOfDate: '2026-03-31',
     displayCurrency: 'USD',

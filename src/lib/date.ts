@@ -1,4 +1,4 @@
-import { currentLocale } from './i18n/index.svelte';
+import { currentLocale } from '#yap-i18n';
 import type { IsoDate } from '../api/types';
 
 export function todayIso(): IsoDate {

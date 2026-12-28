@@ -1,24 +1,13 @@
-import {
-  Canvas,
-  computed,
-  linkedSignal,
-  signal,
-  Text,
-  View,
-  type CanvasRenderingContext2D,
-} from 'nsh';
+import { token, Canvas, computed, signal, Text, View, type CanvasRenderingContext2D } from 'nsh';
+import { Block, Row, FinePrint, Meta, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type { DashboardMonthPointDto, OverviewDto, ValuedTotalDto } from '../api/types';
-import {
-  formatAxisTick,
-  formatValuedFull as money,
-  valuationStampInfo,
-} from '../lib/charts/format';
-import { formatShortMonthTick } from '../lib/date';
-import { formatCompactCurrencyList } from '../lib/ledger/currency';
-import { toggleMonth } from '../reports/parts';
-import { ledger, t } from '../store';
-import { colors, contentWidth } from '../ui';
+import { formatAxisTick, formatValuedFull as money } from '../../src/lib/charts/format';
+import { formatShortMonthTick } from '../../src/lib/date';
+import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import { Choices, Gauge, monthOptions, toggleMonth, Valuation } from '../reports/parts';
+import { choices, ledger, resetOn, t } from '../store';
+import { contentWidth } from '../ui';
 import {
   breakdownRows,
   chartLayout,
@@ -26,14 +15,11 @@ import {
   type BreakdownMode,
   type ChartMode,
 } from './model';
-import { axisFont, ChartTooltip, Link, Tabs } from './Paper';
+import { axisFont, ChartTooltip, Link } from './Paper';
 
 // Preserve chart choices across drill-downs but reset them with the workspace.
 function chartPreference<T>(initial: T) {
-  return linkedSignal(() => {
-    void ledger.workspaceEpoch;
-    return initial;
-  });
+  return resetOn(() => ledger.workspaceEpoch, initial);
 }
 const chartMode = chartPreference<ChartMode>('cashflow');
 const showRate = chartPreference(false);
@@ -46,7 +32,7 @@ function hatch(cx: Context, x: number, y: number, w: number, h: number) {
   cx.beginPath();
   cx.rect(x, y, w, h);
   cx.clip();
-  cx.strokeStyle = colors().ink;
+  cx.strokeStyle = token('ink');
   cx.lineWidth = 1.2;
   cx.beginPath();
   // Five points perpendicular to a 45-degree line.
@@ -67,19 +53,19 @@ function bar(
   dim: boolean,
 ) {
   if (!bar.height) return;
-  const color = colors();
+
   cx.save();
   cx.globalAlpha = dim ? 0.35 : expense ? 1 : 0.92;
   const { top, height, missing, stale } = bar;
   if (!missing) {
     if (expense) hatch(cx, x, top, width, height);
     else {
-      cx.fillStyle = color.positive;
+      cx.fillStyle = token('positive');
       cx.fillRect(x, top, width, height);
     }
   }
   if (missing || stale || expense) {
-    cx.strokeStyle = missing ? color.negative : expense ? color.ink : color.warning;
+    cx.strokeStyle = token(missing ? 'negative' : expense ? 'ink' : 'warning');
     cx.setLineDash(missing ? [2, 2] : stale ? [3, 2] : []);
     cx.strokeRect(x, top, width, height);
   }
@@ -87,32 +73,31 @@ function bar(
 }
 
 function draw(cx: Context, geo: Geometry, active: number | null) {
-  const c = colors();
   const { width, left, right, ticks, rateTicks, columns, worth, gap, barWidth } = geo;
   cx.font = axisFont;
   cx.textBaseline = 'middle';
   cx.textAlign = 'right';
   for (const tick of ticks) {
     const baseline = !worth && tick.value === 0;
-    cx.strokeStyle = baseline ? c.strong : c.line;
+    cx.strokeStyle = token(baseline ? 'strong' : 'line');
     cx.setLineDash(baseline ? [] : [2, 3]);
     cx.beginPath();
     cx.moveTo(left, tick.y);
     cx.lineTo(width - right, tick.y);
     cx.stroke();
-    cx.fillStyle = c.muted;
+    cx.fillStyle = token('muted');
     cx.fillText(formatAxisTick(tick.value), left - 8, tick.y, left - 9);
   }
   cx.setLineDash([]);
   cx.textAlign = 'left';
-  cx.fillStyle = c.accent;
+  cx.fillStyle = token('accent');
   for (const tick of rateTicks)
     cx.fillText(Math.round(tick.value) + '%', width - right + 6, tick.y, right - 6);
   cx.textAlign = 'center';
   columns.forEach((col, i) => {
     if (!worth) {
       if (i === active) {
-        cx.fillStyle = c.hover;
+        cx.fillStyle = token('hover');
         cx.globalAlpha = 0.45;
         cx.fillRect(col.left, 14, col.right - col.left, 152);
         cx.globalAlpha = 1;
@@ -122,16 +107,16 @@ function draw(cx: Context, geo: Geometry, active: number | null) {
       bar(cx, col.x + gap, barWidth, col.expenses, true, dim);
     }
     if (col.label) {
-      cx.fillStyle = i === active ? c.ink : c.muted;
+      cx.fillStyle = token(i === active ? 'ink' : 'muted');
       cx.fillText(formatShortMonthTick(col.point.month), col.x, 155);
     }
     if (worth && col.worthY === null) {
-      cx.fillStyle = c.negative;
+      cx.fillStyle = token('negative');
       cx.fillText('?', col.x, 83);
     }
   });
   if (!worth && !rateTicks.length) return;
-  const line = worth ? c.ink : c.accent;
+  const line = token(worth ? 'ink' : 'accent');
   cx.strokeStyle = line;
   cx.lineWidth = 1.75;
   cx.setLineDash(worth ? [] : [4, 2]);
@@ -151,38 +136,22 @@ function draw(cx: Context, geo: Geometry, active: number | null) {
   columns.forEach((col, i) => {
     const y = worth ? col.worthY : col.rateY;
     if (y === null) return;
-    cx.fillStyle = i === active ? line : c.paper;
+    cx.fillStyle = i === active ? line : token('paper');
     cx.fillRect(col.x - 3, y - 3, 6, 6);
     cx.strokeRect(col.x - 3, y - 3, 6, 6);
   });
 }
 
 function ValuationLine(props: { label: string; total: ValuedTotalDto; plus?: boolean }) {
-  const stamp = () =>
-    valuationStampInfo(
-      props.total.status,
-      props.total.missingCurrencies,
-      props.total.staleCurrencies,
-    );
   return (
     <View class="gap-[2px]">
-      <View class="flex-row items-center justify-between gap-[14px]">
-        <Text class="text-[13px] text-secondary">{props.label}</Text>
+      <Row class="justify-between gap-[14px]">
+        <Secondary>{props.label}</Secondary>
         <Text class="text-[13px] tabular-nums text-right font-bold text-ink">
           {money(props.total, { showPlus: props.plus })}
         </Text>
-      </View>
-      <If when={stamp()}>
-        {(mark) => (
-          <Text
-            class={
-              mark().tone === 'negative' ? 'text-[12px] text-negative' : 'text-[12px] text-warning'
-            }
-          >
-            {mark().detail ?? mark().label}
-          </Text>
-        )}
-      </If>
+      </Row>
+      <Valuation plain total={props.total} />
     </View>
   );
 }
@@ -199,12 +168,10 @@ function MonthTooltip(props: { point: DashboardMonthPointDto; cash: boolean }) {
         <ValuationLine label={t('Expenses')} total={props.point.expenses} />
         <View class="h-[3px] border-y border-line" />
         <ValuationLine label={t('Net Savings')} total={props.point.netSavings} plus />
-        <If when={rate()}>
-          <View class="flex-row justify-between gap-[14px]">
-            <Text class="text-[13px] text-secondary">{t('Savings Rate')}</Text>
-            <Text class="text-[13px] text-accent font-bold tabular-nums">{rate()}</Text>
-          </View>
-        </If>
+        <Block when={rate()} class="flex-row justify-between gap-[14px]">
+          <Secondary>{t('Savings Rate')}</Secondary>
+          <Text class="text-[13px] text-accent font-bold tabular-nums">{rate()}</Text>
+        </Block>
       </If>
     </ChartTooltip>
   );
@@ -228,44 +195,32 @@ export function Trends(props: { data: OverviewDto }) {
   const mode = () => (props.data.isFiltered ? 'cashflow' : chartMode());
   const cash = () => mode() === 'cashflow';
   const width = signal(0);
-  const active = linkedSignal<number | null>(() => {
-    void props.data.monthlySeries;
-    return null;
-  });
+  const active = resetOn<number | null>(() => props.data.monthlySeries, null);
   const hovered = () => props.data.monthlySeries[active() ?? -1];
   const graph = computed(() => chartLayout(props.data.monthlySeries, mode(), width(), showRate()));
   return (
     <View class="border-b border-dashed border-line py-[12.5px] gap-[8px]">
-      <View class="flex-row flex-wrap justify-between items-center gap-[8px]">
-        <View class="flex-row flex-wrap gap-[6px] items-center max-w-full">
-          <Tabs
+      <Row class="flex-wrap justify-between gap-[8px]">
+        <Row class="flex-wrap gap-[6px] max-w-full">
+          <Choices
+            size="small"
             id="dashboard-mode"
             label={t('Dashboard')}
-            current={mode()}
-            change={chartMode.set}
-            options={
-              props.data.isFiltered
-                ? [['cashflow', t('Monthly Cashflow')]]
-                : [
-                    ['cashflow', t('Monthly Cashflow')],
-                    ['networth', t('Net Worth')],
-                  ]
-            }
+            value={mode()}
+            onChange={chartMode.set}
+            options={choices({
+              cashflow: 'Monthly Cashflow',
+              networth: !props.data.isFiltered && 'Net Worth',
+            })}
           />
           <If when={!ledger.filter.dateFrom}>
-            <Tabs
+            <Choices
+              size="dense"
               id="dashboard-range"
               label={t('Dashboard chart range')}
-              current={ledger.dashboardRangeMonths}
-              change={(m) => void ledger.setDashboardRangeMonths(m)}
-              dense
-              options={
-                [
-                  [6, t('6M')],
-                  [12, t('1Y')],
-                  [60, t('ALL')],
-                ] as const
-              }
+              value={ledger.dashboardRangeMonths}
+              onChange={(m) => void ledger.setDashboardRangeMonths(m)}
+              options={monthOptions(6, 12, 60)}
             />
           </If>
           <If when={cash()}>
@@ -288,47 +243,45 @@ export function Trends(props: { data: OverviewDto }) {
               </Text>
             </Pressable>
           </If>
-        </View>
-        <View class="flex-row items-center flex-wrap gap-[9px] max-w-full">
+        </Row>
+        <Row class="flex-wrap gap-[9px] max-w-full">
           <If
             when={cash()}
             else={
-              <Text class="text-[12px] text-muted uppercase">
+              <FinePrint class="uppercase">
                 {hovered()
                   ? legendText(hovered()!, true)
                   : t('Month-end ({0})', props.data.displayCurrency)}
-              </Text>
+              </FinePrint>
             }
           >
-            <View class="flex-row items-center gap-[5px]">
+            <Row class="gap-[5px]">
               <View class="size-2 bg-positive" />
-              <Text class="text-[12px] text-muted">{t('Income')}</Text>
-            </View>
-            <View class="flex-row items-center gap-[5px]">
+              <FinePrint>{t('Income')}</FinePrint>
+            </Row>
+            <Row class="gap-[5px]">
               <Canvas
                 class="size-[10px]"
                 draw={(cx) => {
                   hatch(cx, 0, 0, 10, 10);
-                  cx.strokeStyle = colors().ink;
+                  cx.strokeStyle = token('ink');
                   cx.strokeRect(0.5, 0.5, 9, 9);
                 }}
               />
-              <Text class="text-[12px] text-muted">{t('Expenses (45° hatch)')}</Text>
-            </View>
-            <If when={showRate()}>
-              <View class="flex-row items-center gap-1">
-                <View class="size-[5px] border border-accent" />
-                <Text class="text-[12px] text-accent">{t('Save %')}</Text>
-              </View>
-            </If>
+              <FinePrint>{t('Expenses (45° hatch)')}</FinePrint>
+            </Row>
+            <Row when={showRate()} class="gap-1">
+              <View class="size-[5px] border border-accent" />
+              <Text class="text-[12px] text-accent">{t('Save %')}</Text>
+            </Row>
           </If>
           <Link
             label={t('Analytics →')}
             testID="dashboard-analytics-link"
             onPress={() => void ledger.openAnalytics(mode())}
           />
-        </View>
-      </View>
+        </Row>
+      </Row>
       <View
         class="h-[166px]"
         testID="dashboard-trend"
@@ -372,7 +325,6 @@ export function Trends(props: { data: OverviewDto }) {
   );
 }
 
-const cells = Array.from({ length: 20 }, (_, i) => i);
 export function Breakdown(props: { data: OverviewDto; title: string }) {
   const assets = () => !props.data.isFiltered || !!props.data.assetAllocation.length;
   const mode = () => (assets() ? breakdownMode() : 'expenses');
@@ -383,25 +335,19 @@ export function Breakdown(props: { data: OverviewDto; title: string }) {
   const small = () => contentWidth() < 620;
   return (
     <View class="pt-[12px] gap-[9px]">
-      <View class="flex-row flex-wrap items-center justify-between gap-[6px]">
-        <Tabs
+      <Row class="flex-wrap justify-between gap-[6px]">
+        <Choices
+          size="small"
           id="dashboard-breakdown"
           label={t('Breakdown')}
-          current={mode()}
-          change={breakdownMode.set}
-          options={
-            assets()
-              ? [
-                  ['expenses', t('Top Expenses')],
-                  ['assets', t('Assets')],
-                ]
-              : [['expenses', t('Top Expenses')]]
-          }
+          value={mode()}
+          onChange={breakdownMode.set}
+          options={choices({ expenses: 'Top Expenses', assets: assets() && 'Assets' })}
         />
-        <View class="flex-row items-center flex-wrap gap-[9px]">
-          <Text class="text-[12px] uppercase text-muted shrink">
+        <Row class="flex-wrap gap-[9px]">
+          <FinePrint class="uppercase shrink">
             {expenses() ? props.title : t('as of {0}', props.data.asOfDate)}
-          </Text>
+          </FinePrint>
           <Link
             label={t('Treemap →')}
             testID="dashboard-treemap-link"
@@ -410,12 +356,12 @@ export function Breakdown(props: { data: OverviewDto; title: string }) {
               void ledger.openAnalytics('breakdown');
             }}
           />
-        </View>
-      </View>
+        </Row>
+      </Row>
       <If
         when={rows().length}
         else={
-          <Text class="text-[15px] text-muted py-[18.75px]" style={{ lineHeight: 22 }}>
+          <Text class="text-[15px] text-muted py-[18.75px] leading-[22px]">
             {expenses()
               ? t('No expenses in this period.')
               : t('No positive asset balances in this scope.')}
@@ -432,9 +378,9 @@ export function Breakdown(props: { data: OverviewDto; title: string }) {
                 tooltip={
                   <ChartTooltip title={row().account}>
                     <ValuationLine label={t('Total')} total={row().total} />
-                    <Text class="text-[12px] text-muted tabular-nums">
+                    <FinePrint class="tabular-nums">
                       {formatCompactCurrencyList(row().total.nativeBreakdown)}
-                    </Text>
+                    </FinePrint>
                   </ChartTooltip>
                 }
                 onPress={() =>
@@ -444,49 +390,25 @@ export function Breakdown(props: { data: OverviewDto; title: string }) {
                 }
               >
                 <Text
-                  class="text-[15px] text-ink"
+                  class="text-[15px] text-ink leading-[22px] line-clamp-2"
                   classList={{ 'flex-1': small() }}
                   style={{
                     minWidth: small() ? undefined : 140,
                     maxWidth: small() ? undefined : '38%',
-                    lineHeight: 22,
-                    numberOfLines: 2,
                   }}
                 >
                   {row().label}
                 </Text>
-                <View
-                  class="flex-row gap-[2px]"
-                  classList={{
-                    'absolute bottom-[3px] left-0 right-0': small(),
-                    'flex-1': !small(),
-                  }}
-                >
-                  <Each of={cells}>
-                    {(cell) => (
-                      <View
-                        class="flex-1 h-[9px]"
-                        classList={{
-                          'bg-ink group-hover:bg-warning': cell() < row().filled,
-                          'border border-line/80 bg-slip': cell() >= row().filled,
-                        }}
-                      />
-                    )}
-                  </Each>
-                </View>
+                <Gauge below={small()} filled={row().filled} />
                 <Text
-                  class="text-[15px] font-bold text-ink text-right shrink max-w-[42%]"
+                  class="text-[15px] font-bold text-ink text-right shrink max-w-[42%] line-clamp-1"
                   adjustsFontSizeToFit
-                  style={{ numberOfLines: 1 }}
                 >
                   {money(row().total)}
                 </Text>
-                <Text
-                  class="text-[13px] text-muted text-right"
-                  style={{ width: small() ? 30 : 40 }}
-                >
+                <Meta class="text-right" style={{ width: small() ? 30 : 40 }}>
                   {row().pct === null ? '--' : row().pct + '%'}
-                </Text>
+                </Meta>
               </Pressable>
             )}
           </Each>

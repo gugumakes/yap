@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type {
   BudgetLeg,
   BudgetResolution,

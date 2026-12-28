@@ -1,4 +1,4 @@
-import { currentLocale } from '../../lib/i18n/index.svelte';
+import { currentLocale } from '#yap-i18n';
 import type {
   AccountRootType,
   AccountTreeNodeDto,
@@ -150,15 +150,18 @@ export function analyzeTransactionForAccount(
   selection: string | ReadonlySet<number>,
   showAutoTrading = false,
 ): AnalyzedAccountTx {
-  const visiblePostings = showAutoTrading ? tx.postings : tx.postings.filter((p) => !p.autoTrading);
-  const analyzed: AnalyzedPosting[] = visiblePostings.map((posting, index) => ({
-    posting,
-    isSelf:
-      typeof selection === 'string'
-        ? matchesAccountPrefix(posting.account, selection)
-        : selection.has(index),
-    exactAmount: parsePostingAmount(posting.amount)?.sum ?? ZERO_DECIMAL,
-  }));
+  // Match against original offsets before applying the visibility preference.
+  const analyzed: AnalyzedPosting[] = tx.postings
+    .map((posting, index) => ({
+      posting,
+      isSelf:
+        typeof selection === 'string'
+          ? matchesAccountPrefix(posting.account, selection)
+          : selection.has(index),
+      exactAmount: parsePostingAmount(posting.amount)?.sum ?? ZERO_DECIMAL,
+    }))
+    .filter(({ posting }) => showAutoTrading || !posting.autoTrading);
+  const visiblePostings = analyzed.map(({ posting }) => posting);
 
   const selfPostings = analyzed.filter((a) => a.isSelf);
   const otherPostings = analyzed.filter((a) => !a.isSelf);

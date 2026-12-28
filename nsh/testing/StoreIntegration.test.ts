@@ -1,11 +1,12 @@
+import { countSummaryReads } from './stores';
+import { counted, gate } from './fixture';
 import { expect, test } from 'nsh/test';
 import type { LedgerStoreApi } from '../api/types';
-import { LedgerStore } from '../ledgerStore';
-import { createMockLedgerApi, createMockTypedModules } from './mockBridge';
+import { testStore, createMockLedgerApi, createMockTypedModules } from './mockBridge';
 
 test('dashboard, catalog, analytics and budget reject a different response snapshot', async () => {
   const api = createMockLedgerApi();
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   await store.init();
   const overview = store.overview;
   const catalog = store.catalog;
@@ -32,12 +33,11 @@ test('dashboard, catalog, analytics and budget reject a different response snaps
   api.readCashflowAnalyticsVersioned = cashflow;
   await store.navigate('analytics');
   expect(!!store.cashflowAnalytics).toBe(true);
-  store.destroy();
 });
 
 test('summary failure still publishes diagnostics and a late subscription is stopped once', async () => {
   const api = createMockLedgerApi();
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   const health = await api.getWorkspaceHealth!();
   api.getWorkspaceHealth = async () => ({ ...health, mutationsLocked: true });
   api.getWorkspaceSummary = async () => {
@@ -47,45 +47,42 @@ test('summary failure still publishes diagnostics and a late subscription is sto
   expect(store.isMutationsLocked).toBe(true);
   expect(store.refreshError).toContain('invalid ledger');
   let stopped = 0;
-  let release!: () => void;
-  api.subscribeEvents = () =>
-    new Promise((resolve) => {
-      release = () =>
-        resolve(() => {
-          stopped++;
-        });
-    });
+  const { pending, release } = gate<() => void>();
+  api.subscribeEvents = () => pending;
   const mounting = store.init();
   store.destroy();
   store.destroy();
-  release();
+  release(() => {
+    stopped++;
+  });
   await mounting;
   expect(stopped).toBe(1);
 });
 
-test('duplicate events coalesce and same-version health updates without refreshing views', async () => {
-  const api = createMockLedgerApi();
-  let handlers!: Parameters<LedgerStoreApi['subscribeEvents']>[0];
-  api.subscribeEvents = async (h) => {
-    handlers = h;
+function interceptEvents(api: LedgerStoreApi) {
+  const handlers: Parameters<LedgerStoreApi['subscribeEvents']>[0] = {};
+  api.subscribeEvents = async (listener) => {
+    Object.assign(handlers, listener);
     return () => {};
   };
-  const store = new LedgerStore(api);
+  return handlers;
+}
+
+test('duplicate events coalesce and same-version health updates without refreshing views', async () => {
+  const api = createMockLedgerApi();
+  const handlers = interceptEvents(api);
+  const store = testStore(api);
   const summary = await api.getWorkspaceSummary();
-  let reads = 0;
-  api.getWorkspaceSummary = async () => {
-    reads++;
-    return summary;
-  };
+  const reads = countSummaryReads(api);
   await store.init();
   handlers.onSnapshotPublished?.({ snapshotVersion: summary.snapshotVersion });
   handlers.onValidityChanged?.({ ...summary.health, mutationsLocked: true });
   expect(store.isMutationsLocked).toBe(true);
-  expect(reads).toBe(1);
+  expect(reads()).toBe(1);
   const event = { snapshotVersion: summary.snapshotVersion + 1 };
   handlers.onSnapshotPublished?.(event);
   handlers.onSnapshotPublished?.(event);
-  expect(reads).toBe(2);
+  expect(reads()).toBe(2);
   store.destroy();
   handlers.onValidityChanged?.({ ...summary.health, mutationsLocked: false });
   expect(store.isMutationsLocked).toBe(true);
@@ -93,7 +90,7 @@ test('duplicate events coalesce and same-version health updates without refreshi
 
 test('six checked writes forward their source version and stale form and close submit do not write', async () => {
   const api = createMockLedgerApi();
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   await store.init();
   await store.refreshBudgetOverview();
   const version = store.budgetOverview!.snapshotVersion;
@@ -132,7 +129,6 @@ test('six checked writes forward their source version and stale form and close s
   expect(await store.upsertProjectWithCaps(input, undefined, version)).toBe(false);
   expect(seen.length).toBe(7);
   expect(store.activeModal.kind).toBe('balance');
-  store.destroy();
 });
 
 test('a delayed echo cannot repeat individual reads without composite API support', async () => {
@@ -147,24 +143,14 @@ test('a delayed echo cannot repeat individual reads without composite API suppor
     modules.Catalog.read({ includeAutocompleteCatalog: true }).autocompleteCatalog!;
   api.getRegisterFilterOptions = async (filter, asOfDate) =>
     modules.Catalog.read({ filter, asOfDate, includeFilterOptions: true }).filterOptions!;
-  let listener!: Parameters<LedgerStoreApi['subscribeEvents']>[0];
-  api.subscribeEvents = async (handlers) => {
-    listener = handlers;
-    return () => {};
-  };
-  const store = new LedgerStore(api);
-  const read = api.getWorkspaceSummary.bind(api);
-  let calls = 0;
-  api.getWorkspaceSummary = () => {
-    calls++;
-    return read();
-  };
+  const listener = interceptEvents(api);
+  const store = testStore(api);
+  const calls = countSummaryReads(api);
   await store.init();
   const snapshotVersion = store.summary!.snapshotVersion;
   listener.onSnapshotPublished?.({ snapshotVersion });
-  expect(calls).toBe(1);
+  expect(calls()).toBe(1);
   expect(!!store.overview).toBe(true);
-  store.destroy();
 });
 
 test('typed modules share one snapshot, reject six stale writes and publish only committed changes', async () => {
@@ -213,10 +199,10 @@ test('typed modules share one snapshot, reject six stale writes and publish only
 test('budget sources cannot cross workspaces even when snapshot versions match', async () => {
   const api = createMockLedgerApi();
   api.switchWorkspaceOutcome = async () => 'switched';
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   await store.init();
   await store.refreshBudgetOverview();
-  const source = store.budgets.captureSource(store.budgetOverview!);
+  const source = store.captureSource(store.budgetOverview!);
   await store.switchWorkspace();
   await store.refreshBudgetOverview();
   expect(store.budgetOverview!.snapshotVersion).toBe(source.sourceVersion);
@@ -251,22 +237,20 @@ test('budget sources cannot cross workspaces even when snapshot versions match',
   expect(await store.setBudgetStartDate(null, source)).toBe(false);
   expect(await store.setAccountsOnBudget([], source)).toBe(false);
   expect(writes).toEqual([]);
-  store.destroy();
 });
 
 test('a refresh during budget impact review invalidates the second confirmation', async () => {
   const api = createMockLedgerApi();
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   await store.init();
   await store.refreshBudgetOverview();
   const snapshot = store.budgetOverview!;
-  const source = store.budgets.captureSource(snapshot);
+  const source = store.captureSource(snapshot);
   store.summary = { ...store.summary!, hasBudgetResolutions: true };
-  let writes = 0;
-  api.setBudgetStartDate = async () => {
-    writes++;
+  const write = counted(async () => {
     throw Error('unexpected write');
-  };
+  });
+  api.setBudgetStartDate = write;
   api.previewBudgetImpact = async (req) => ({
     snapshotVersion: req.expectedVersion,
     asOfDate: req.asOfDate,
@@ -281,7 +265,6 @@ test('a refresh during budget impact review invalidates the second confirmation'
   store.budgetOverview = { ...snapshot, snapshotVersion: source.sourceVersion + 1 };
   store.finishBudgetImpact(true);
   expect(await saving).toBe(false);
-  expect(writes).toBe(0);
+  expect(write.calls).toBe(0);
   expect(store.toasts.at(-1)?.message).toContain('STALE_SNAPSHOT');
-  store.destroy();
 });

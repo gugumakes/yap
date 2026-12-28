@@ -1,19 +1,21 @@
-import { computed, Scroll, Text, View } from 'nsh';
+import { overlay } from '../actions';
+import { token, computed, Scroll, Text, View } from 'nsh';
+import { Block, Row, ConditionalText, FinePrint, Meta, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type { OverviewDto, ValuedTotalDto } from '../api/types';
-import { formatValuedFull as amount } from '../lib/charts/format';
-import { formatShortMonth } from '../lib/date';
-import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
-import { formatCompactCurrencyList } from '../lib/ledger/currency';
+import { formatValuedFull as amount } from '../../src/lib/charts/format';
+import { formatShortMonth } from '../../src/lib/date';
+import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../src/lib/decimal';
+import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
 import { trackScroll } from '../runtime';
 import { ledger, t } from '../store';
-import { colors, contentWidth, Hint } from '../ui';
+import { Swatch, contentWidth, Hint } from '../ui';
 import { Breakdown, Trends } from './Charts';
 import { Notes } from './Notes';
 import { Stamp } from './Paper';
 import { savingsRate } from './model';
 
-type Data = { data: OverviewDto; showDate?: () => void };
+type Data = { data: OverviewDto };
 
 function Balances(props: Data) {
   const filtered = () => props.data.isFiltered;
@@ -26,7 +28,7 @@ function Balances(props: Data) {
   });
   return (
     <View class="min-w-0" style={{ flex: splitSummary() ? 1.35 : undefined }}>
-      <View class="flex-row items-center flex-wrap justify-between gap-1.5">
+      <Row class="flex-wrap justify-between gap-1.5">
         <Stamp
           muted
           tracked
@@ -39,7 +41,7 @@ function Balances(props: Data) {
           else={
             <Pressable
               testID="as-of-date"
-              onPress={() => props.showDate?.()}
+              onPress={() => overlay.set('date')}
               class="hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
             >
               <Stamp muted>{t('as of {0}', props.data.asOfDate)}</Stamp>
@@ -54,89 +56,88 @@ function Balances(props: Data) {
             )}
           </Stamp>
         </If>
-      </View>
+      </Row>
       <View class="mt-[6px] flex-row flex-wrap items-baseline gap-x-[6px]">
         <Text
           testID="dashboard-total"
           adjustsFontSizeToFit
-          class="font-display text-[34px] max-w-full"
-          style={{
-            color: unvalued() ? colors().muted : colors().ink,
-            numberOfLines: 1,
-            lineHeight: 36,
-            letterSpacing: 0.34,
-          }}
+          class="font-display text-[34px] max-w-full line-clamp-1 leading-[36px] tracking-[0.34px]"
+          style={{ color: token(unvalued() ? 'muted' : 'ink') }}
         >
           {split()[0]}
           <Text class="text-[22px] font-display text-secondary">{split()[1]}</Text>
         </Text>
-        <If when={!unvalued()}>
-          <Text class="text-[13px] uppercase font-bold text-muted">{hero().displayCurrency}</Text>
-        </If>
+        <Meta when={!unvalued()} class="uppercase font-bold">
+          {hero().displayCurrency}
+        </Meta>
       </View>
-      <If when={!filtered()}>
-        <View class="mt-[9px] flex-row flex-wrap items-center gap-x-4 gap-y-1">
-          <Balance
-            label={t('Assets')}
-            color={colors().accent}
-            total={props.data.assets}
-            title={t(
-              'Assets native: {0}',
-              formatCompactCurrencyList(props.data.assets.nativeBreakdown),
-            )}
-          />
-          <Balance
-            label={t('Liabilities')}
-            color={colors().negative}
-            total={props.data.liabilities}
-            title={t(
-              'Liabilities native: {0}',
-              formatCompactCurrencyList(props.data.liabilities.nativeBreakdown),
-            )}
-          />
-        </View>
-      </If>
-      <If when={hero().missingCurrencies.length}>
-        <Text class="text-negative text-[13px] font-bold mt-1">
-          {t('Excluding unpriced: {0}', hero().missingCurrencies.join(', '))}
-        </Text>
-      </If>
-      <If when={hero().nativeBreakdown.length}>
-        <View
-          testID="dashboard-hero-native-breakdown"
-          class="flex-row flex-wrap items-baseline mt-[6px] gap-x-[6px] gap-y-[3px]"
-        >
-          <Each of={hero().nativeBreakdown} key={(leg) => leg.currency}>
-            {(leg) => (
-              <View class="flex-row items-baseline gap-[3px] bg-subtle/80 px-[5px] py-px rounded-[1.5px]">
-                <Text style={{ lineHeight: 17 }} class="text-[13px] text-secondary">
-                  {formatAmountDisplay(leg().amount, {
-                    minDecimals: defaultDisplayDecimals(leg().currency),
-                  })}
-                </Text>
-                <Text class="text-[12px] text-muted">{leg().currency}</Text>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
+      <Row when={!filtered()} class="mt-[9px] flex-wrap gap-x-4 gap-y-1">
+        <Balance kind="Assets" total={props.data.assets} />
+        <Balance kind="Liabilities" total={props.data.liabilities} />
+      </Row>
+      <ConditionalText
+        when={hero().missingCurrencies.length}
+        class="text-negative text-[13px] font-bold mt-1"
+      >
+        {t('Excluding unpriced: {0}', hero().missingCurrencies.join(', '))}
+      </ConditionalText>
+      <Block
+        when={hero().nativeBreakdown.length}
+        testID="dashboard-hero-native-breakdown"
+        class="flex-row flex-wrap items-baseline mt-[6px] gap-x-[6px] gap-y-[3px]"
+      >
+        <Each of={hero().nativeBreakdown} key={(leg) => leg.currency}>
+          {(leg) => (
+            <View class="flex-row items-baseline gap-[3px] bg-subtle/80 px-[5px] py-px rounded-[1.5px]">
+              <Secondary class="leading-[17px]">
+                {formatAmountDisplay(leg().amount, {
+                  minDecimals: defaultDisplayDecimals(leg().currency),
+                })}
+              </Secondary>
+              <FinePrint>{leg().currency}</FinePrint>
+            </View>
+          )}
+        </Each>
+      </Block>
     </View>
   );
 }
 
-function Balance(props: { label: string; color: string; total: ValuedTotalDto; title: string }) {
+function Balance(props: { kind: 'Assets' | 'Liabilities'; total: ValuedTotalDto }) {
+  const assets = () => props.kind === 'Assets';
+  const title = () =>
+    t(
+      assets() ? 'Assets native: {0}' : 'Liabilities native: {0}',
+      formatCompactCurrencyList(props.total.nativeBreakdown),
+    );
   return (
     <Pressable
       class="flex-row items-center gap-[5px] hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
-      tooltip={<Hint text={props.title} />}
+      tooltip={<Hint text={title()} />}
       onPress={() => void ledger.navigate('accounts')}
     >
-      <View class="size-[5px] rounded-[1px]" style={{ backgroundColor: props.color }} />
-      <Text class="text-[14px] text-muted" style={{ lineHeight: 20 }}>
-        {props.label}
-      </Text>
+      <Swatch color={token(assets() ? 'accent' : 'negative')} />
+      <Text class="text-[14px] text-muted leading-[20px]">{t(props.kind)}</Text>
       <Text class="text-[14px] font-bold text-ink">{amount(props.total)}</Text>
     </Pressable>
+  );
+}
+
+function FlowAmount(props: { total: ValuedTotalDto; kind: 'Income' | 'Expenses' | 'Net Savings' }) {
+  const color = () => {
+    if (props.kind === 'Expenses') return 'ink';
+    if (props.kind === 'Net Savings' && isNegativeWire(props.total.amount ?? '0'))
+      return 'negative';
+    return 'positive';
+  };
+  return (
+    <Text
+      class="text-[17px] font-display shrink line-clamp-1 leading-[24px]"
+      adjustsFontSizeToFit
+      style={{ color: token(color()) }}
+    >
+      {amount(props.total, { showPlus: props.kind !== 'Expenses' })}
+    </Text>
   );
 }
 
@@ -149,32 +150,18 @@ function FlowRow(props: { kind: 'Income' | 'Expenses'; total: ValuedTotalDto }) 
       testID={'dashboard-flow-' + props.kind.toLowerCase()}
       tooltip={
         <Hint
-          text={
-            income()
-              ? t('View income transactions ({0})', native())
-              : t('View expense transactions ({0})', native())
-          }
+          text={t(
+            income() ? 'View income transactions ({0})' : 'View expense transactions ({0})',
+            native(),
+          )}
         />
       }
       onPress={() => void ledger.drillToTransactions({ accountPrefix: props.kind })}
     >
-      <View
-        class="size-[5px] rounded-[1px]"
-        style={{ backgroundColor: income() ? colors().positive : colors().warning }}
-      />
+      <Swatch color={token(income() ? 'positive' : 'warning')} />
       <Text class="text-[15px] text-secondary">{t(props.kind)}</Text>
       <View class="flex-1 min-w-[10px] self-end mb-[6px] border-b border-dashed border-strong" />
-      <Text
-        class="text-[17px] font-display shrink"
-        adjustsFontSizeToFit
-        style={{
-          numberOfLines: 1,
-          lineHeight: 24,
-          color: income() ? colors().positive : colors().ink,
-        }}
-      >
-        {amount(props.total, { showPlus: income() })}
-      </Text>
+      <FlowAmount total={props.total} kind={props.kind} />
     </Pressable>
   );
 }
@@ -186,50 +173,28 @@ function Summary(props: Data & { title: string }) {
   return (
     <>
       <View class="gap-4 pb-[13px]" classList={{ 'flex-row': splitSummary() }}>
-        <Balances data={props.data} showDate={props.showDate} />
+        <Balances data={props.data} />
         <View
-          class="gap-[6px] justify-between min-w-0 border-line"
-          style={{
-            borderStyle: 'dashed',
-            borderLeftWidth: splitSummary() ? 1 : 0,
-            flex: splitSummary() ? 1 : undefined,
-          }}
+          class="gap-[6px] justify-between min-w-0 border-line border-dashed"
+          style={{ borderLeftWidth: splitSummary() ? 1 : 0, flex: splitSummary() ? 1 : undefined }}
         >
-          <View
-            class="flex-row items-center gap-[6px] justify-between flex-wrap"
-            classList={{ 'ml-4': splitSummary() }}
-          >
+          <Row class="gap-[6px] justify-between flex-wrap" classList={{ 'ml-4': splitSummary() }}>
             <Stamp muted>{props.title}</Stamp>
             <If when={saved()}>
               {(rate) => (
-                <Text
-                  class="rounded-[1.5px] border border-positive/50 bg-positive-soft px-[5px] py-px text-[12px] font-bold text-positive uppercase"
-                  style={{ borderStyle: 'dashed' }}
-                >
+                <Text class="rounded-[1.5px] border border-positive/50 bg-positive-soft px-[5px] py-px text-[12px] font-bold text-positive uppercase border-dashed">
                   {t('{0}% saved', rate().slice(0, -1))}
                 </Text>
               )}
             </If>
-          </View>
+          </Row>
           <View class="gap-[3px] mt-[3px]" classList={{ 'ml-4': splitSummary() }}>
             <FlowRow kind="Income" total={props.data.monthlyIncome} />
             <FlowRow kind="Expenses" total={props.data.monthlyExpenses} />
-            <View class="border-t border-line pt-[5px] flex-row items-center justify-between gap-[6px]">
+            <Row class="border-t border-line pt-[5px] justify-between gap-[6px]">
               <Text class="text-[15px] text-secondary font-bold">{t('Net Savings')}</Text>
-              <Text
-                class="text-[17px] font-display shrink"
-                adjustsFontSizeToFit
-                style={{
-                  lineHeight: 24,
-                  numberOfLines: 1,
-                  color: isNegativeWire(props.data.monthlyNetSavings.amount ?? '0')
-                    ? colors().negative
-                    : colors().positive,
-                }}
-              >
-                {amount(props.data.monthlyNetSavings, { showPlus: true })}
-              </Text>
-            </View>
+              <FlowAmount total={props.data.monthlyNetSavings} kind="Net Savings" />
+            </Row>
           </View>
         </View>
       </View>
@@ -253,7 +218,7 @@ function Sheet(props: Data) {
       classList={{ 'flex-1': sideBySide() }}
     >
       <View class="absolute top-0 bottom-0 left-0 w-[14px] bg-linear-to-r from-ink/5 to-transparent border-r border-margin pointer-events-none" />
-      <Summary data={props.data} title={title()} showDate={props.showDate} />
+      <Summary data={props.data} title={title()} />
       <If when={props.data.monthlySeries.length}>
         <Trends data={props.data} />
       </If>
@@ -264,14 +229,13 @@ function Sheet(props: Data) {
 
 const sideBySide = () => contentWidth() >= 1024;
 
-export function Dashboard(props: { showRates?: () => void; showDate?: () => void }) {
+export function Dashboard() {
   const scroll = trackScroll('dashboard');
   return (
     <Scroll
       class="flex-1 bg-canvas"
       testID="dashboard-page"
-      ref={scroll.ref}
-      onScroll={scroll.onScroll}
+      {...scroll}
       contentClass="items-center"
     >
       <View
@@ -299,9 +263,9 @@ export function Dashboard(props: { showRates?: () => void; showDate?: () => void
         >
           {(data) => (
             <>
-              <Sheet data={data()} showDate={props.showDate} />
+              <Sheet data={data()} />
               <View class="min-w-0 gap-[11px]" classList={{ 'w-[300px]': sideBySide() }}>
-                <Notes data={data()} showRates={props.showRates} />
+                <Notes data={data()} />
               </View>
             </>
           )}

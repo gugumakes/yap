@@ -2,17 +2,11 @@
 import { cleanup, mount, signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
 import { Window } from 'nsh/desktop';
-import {
-  Workspace,
-  Catalog,
-  Transactions,
-  Analytics as NativeAnalytics,
-  Dashboard as NativeDashboard,
-  GitBackup,
-  Register as NativeRegister,
-} from 'yap-native';
+import * as native from 'yap-native';
 import { createNativeLedgerClient } from '../api/nativeClient';
 import { Dashboard } from '../dashboard/Dashboard';
+import { buildTransactionInput } from '../../src/lib/ledger/links';
+import { until } from './fixture';
 import { ledger } from '../ledgerStore';
 import { Register } from '../register';
 import { Analytics } from '../reports';
@@ -20,52 +14,41 @@ import { Analytics } from '../reports';
 const date = '2026-05-20';
 const typed: { command: string; request: object }[] = [];
 let sync = 0;
-function timed<T>(command: string, request: object, read: () => T): T {
-  const start = performance.now();
-  const result = read();
-  sync += performance.now() - start;
-  typed.push({ command, request });
-  return result;
+// Only the native call is timed. Keep argument encoding outside the measured interval.
+function timed<T extends [(object | null)?], R>(command: string, call: (...args: T) => R) {
+  return (...args: T) => {
+    const start = performance.now();
+    const result = call(...args);
+    if (command !== 'GitBackup.getStatus') sync += performance.now() - start;
+    typed.push({ command, request: args[0] ?? {} });
+    return result;
+  };
 }
-const client = createNativeLedgerClient(undefined, {
+const client = createNativeLedgerClient({
   modules: {
     Workspace: {
-      ...Workspace,
-      // The driver already called Workspace.openAt with explicit temp paths.
+      ...native.Workspace,
+      // The driver already called native.Workspace.openAt with explicit temp paths.
       init() {},
-      getSummary: () => timed('Workspace.getSummary', {}, () => Workspace.getSummary()),
+      getSummary: timed('Workspace.getSummary', native.Workspace.getSummary),
     },
-    Catalog: {
-      ...Catalog,
-      read: (req) => timed('Catalog.read', req ?? {}, () => Catalog.read(req)),
-    },
-    Dashboard: {
-      ...NativeDashboard,
-      read: (req) => timed('Dashboard.read', req ?? {}, () => NativeDashboard.read(req)),
-    },
+    Catalog: { ...native.Catalog, read: timed('Catalog.read', native.Catalog.read) },
+    Dashboard: { ...native.Dashboard, read: timed('Dashboard.read', native.Dashboard.read) },
     Analytics: {
-      ...NativeAnalytics,
-      readCashflow: (req) =>
-        timed('Analytics.readCashflow', req ?? {}, () => NativeAnalytics.readCashflow(req)),
+      ...native.Analytics,
+      readCashflow: timed('Analytics.readCashflow', native.Analytics.readCashflow),
     },
     Transactions: {
-      ...Transactions,
-      upsert: (req) => timed('Transactions.upsert', req, () => Transactions.upsert(req)),
+      ...native.Transactions,
+      upsert: timed('Transactions.upsert', native.Transactions.upsert),
     },
     GitBackup: {
-      ...GitBackup,
-      getStatus: () => {
-        typed.push({ command: 'GitBackup.getStatus', request: {} });
-        return GitBackup.getStatus();
-      },
+      ...native.GitBackup,
+      getStatus: timed('GitBackup.getStatus', native.GitBackup.getStatus),
     },
     Register: {
-      queryRegister(req) {
-        return timed('Register.queryRegister', req, () => NativeRegister.queryRegister(req));
-      },
-      readWindow(req) {
-        return timed('Register.readWindow', req, () => NativeRegister.readWindow(req));
-      },
+      queryRegister: timed('Register.queryRegister', native.Register.queryRegister),
+      readWindow: timed('Register.readWindow', native.Register.readWindow),
     },
   },
 });
@@ -102,35 +85,21 @@ async function edit() {
   const row = ledger.getRowAt(0)?.transaction;
   if (!row) throw Error('Missing write target');
   const memo = row.memo === 'Edit A' ? 'Edit B' : 'Edit A';
-  const input = {
-    id: row.id,
-    date: row.date,
-    kind: row.kind,
-    status: row.status,
-    project: row.project,
-    tags: row.tags,
-    memo,
-    postings: row.postings.map(({ account, currency, amount, payee, tags, memo }) => ({
-      account,
-      currency,
-      amount,
-      payee,
-      tags,
-      memo,
-    })),
-  };
+  const input = { ...buildTransactionInput(row), memo };
   const saved = await ledger.saveTransaction(input, ledger.transactionSource(row));
   if (!saved) throw Error(JSON.stringify(ledger.toasts));
   // saveTransaction returns before the store refresh. Wait for the published row.
-  const start = performance.now();
-  while (
-    ledger.registerLoadedVersion !== ledger.summary?.snapshotVersion ||
-    ledger.getRowAt(0)?.transaction?.memo !== memo
-  ) {
-    if (ledger.refreshError || performance.now() - start > 5000)
-      throw Error(ledger.refreshError ?? 'Write did not reach the register');
-    await new Promise<void>((resolve) => setTimeout(resolve, 1));
-  }
+  await until(
+    () => {
+      if (ledger.refreshError) throw Error(ledger.refreshError);
+      return (
+        ledger.registerLoadedVersion === ledger.summary?.snapshotVersion &&
+        ledger.getRowAt(0)?.transaction?.memo === memo
+      );
+    },
+    5000,
+    1,
+  );
 }
 
 const actions = {

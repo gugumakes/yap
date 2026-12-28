@@ -1,7 +1,10 @@
-import { computed, Scroll, Text, View, token, windowSize, type JSX } from 'nsh';
+import { Scroll, Text, View, token, windowSize, type Signal, type JSX } from 'nsh';
+import { Row, Caption, ConditionalText, Note, whenVisible } from './primitives';
 import { Button as Pressable, Dialog, Input, Tooltip } from 'nsh/base';
 import { Icon } from './icons';
 import { t } from './store';
+
+import type { AccountRootType } from './api/types';
 
 export { Icon };
 
@@ -13,42 +16,26 @@ export function compact() {
   return contentWidth() < 700;
 }
 
-const palette = computed(() => ({
-  slip: token('slip'),
-  hover: token('hover'),
-  bezel: token('bezel'),
-  bezelLine: token('bezel-line'),
-  bookCloth: token('book-cloth'),
-  bookClothHover: token('book-cloth-hover'),
-  bookOpenCover: token('book-open-cover'),
-  bookOpenInk: token('book-open-ink'),
-  strong: token('strong'),
-  ruled: token('ruled'),
-  margin: token('margin'),
-  ink: token('ink'),
-  secondary: token('secondary'),
-  positiveSoft: token('positive-soft'),
-  negativeSoft: token('negative-soft'),
-  warningSoft: token('warning-soft'),
-  muted: token('muted'),
-  canvas: token('canvas'),
-  paper: token('paper'),
-  line: token('line'),
-  subtle: token('subtle'),
-  selected: token('selected'),
-  accent: token('accent'),
-  barSpent: token('bar-spent'),
-  barAssigned: token('bar-assigned'),
-  barOpen: token('bar-open'),
-  barMarker: token('bar-marker'),
-  spentInk: token('spent-ink'),
-  positive: token('positive'),
-  negative: token('negative'),
-  warning: token('warning'),
-}));
+const accountInk = {
+  assets: 'accent',
+  liabilities: 'negative',
+  equity: 'muted',
+  income: 'positive',
+  expenses: 'warning',
+} as const;
 
-export function colors() {
-  return palette();
+export function rootColor(type: AccountRootType | null | undefined) {
+  return token(type ? accountInk[type] : 'strong');
+}
+
+export function Swatch(props: { color: string; fixed?: boolean }) {
+  return (
+    <View
+      class="size-[5px] rounded-[1px]"
+      classList={{ 'shrink-0': !!props.fixed }}
+      style={{ backgroundColor: props.color }}
+    />
+  );
 }
 
 export function Hint(props: { text: string }) {
@@ -56,6 +43,53 @@ export function Hint(props: { text: string }) {
     <Tooltip class="px-2.5 py-1.5 max-w-[340px] rounded-[3px] bg-ink shadow-lg">
       <Text class="text-xs text-paper">{props.text}</Text>
     </Tooltip>
+  );
+}
+
+/** The page and budget tabs share a paper edge. Top-level tabs also
+ * identify the current page and advertise their keyboard chord. */
+export function PaperTab(props: {
+  testID: string;
+  label: string;
+  active: boolean;
+  chord?: string;
+  onPress: () => void;
+}) {
+  const page = 'chord' in props;
+  const narrow = () => contentWidth() < 400;
+  return (
+    <Pressable
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      accessibilityState={
+        page ? { current: props.active ? 'page' : false } : { selected: props.active }
+      }
+      tooltip={
+        props.chord ? (
+          <Hint text={props.label + ' (G ' + props.chord.toUpperCase() + ')'} />
+        ) : undefined
+      }
+      onPress={props.onPress}
+      class="rounded-t-[3px] border items-center justify-center focus-visible:ring-2 focus-visible:ring-accent"
+      classList={{
+        'shrink-0': page,
+        '-mb-px border-line border-t-2 border-t-ink border-b-paper bg-paper': props.active,
+        'border-transparent hover:bg-hover': !props.active,
+      }}
+      style={{
+        height: page ? (props.active ? 34 : 31) : 30,
+        paddingHorizontal: page ? Math.min(9, contentWidth() * 0.01) : narrow() ? 3 : 8,
+      }}
+    >
+      <Text
+        class={props.active ? 'font-bold text-ink' : 'text-secondary'}
+        style={{
+          fontSize: page ? Math.max(11, Math.min(15, contentWidth() * 0.03)) : narrow() ? 11 : 12,
+        }}
+      >
+        {props.label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -68,23 +102,28 @@ const buttonClasses = {
   stamp: 'border border-dashed border-ink/55 bg-subtle hover:bg-hover',
 };
 
-export function Button(props: {
-  label: string;
+type ButtonProps = {
   onPress: () => void;
   tone?: keyof typeof buttonClasses;
   disabled?: boolean;
-  small?: boolean;
   class?: string;
   testID?: string;
   icon?: string;
-  accessibilityLabel?: string;
-}) {
+} & (
+  | { label: string; accessibilityLabel?: string }
+  | { label?: string; icon: string; accessibilityLabel: string }
+);
+
+export const Button = whenVisible((props: ButtonProps) => button(props, false));
+export const ToolButton = whenVisible((props: ButtonProps) => button(props, true));
+
+function button(props: ButtonProps, small: boolean) {
   const foreground = () =>
     props.tone === 'danger' || props.tone === 'primary'
-      ? token('slip')
+      ? 'slip'
       : props.tone === 'selected'
-        ? token('accent')
-        : token('ink');
+        ? 'accent'
+        : 'ink';
   return (
     <Pressable
       testID={props.testID}
@@ -96,48 +135,70 @@ export function Button(props: {
       }
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`flex-row items-center justify-center gap-2 rounded-[3px] active:opacity-70 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent ${buttonClasses[props.tone ?? 'default']} ${props.small ? 'h-6 px-2' : 'h-8 px-3'} ${props.label ? '' : props.small ? 'w-6 px-0' : 'w-8 px-0'} ${props.class ?? ''}`}
+      class={`flex-row items-center justify-center gap-2 rounded-[3px] active:opacity-70 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent ${buttonClasses[props.tone ?? 'default']} ${small ? 'h-6 px-2' : 'h-8 px-3'} ${props.label ? '' : small ? 'w-6 px-0' : 'w-8 px-0'} ${props.class ?? ''}`}
     >
       <If when={props.icon}>
-        {(name) => <Icon name={name()} size={props.small ? 12 : 16} color={foreground()} />}
+        {(name) => <Icon name={name()} size={small ? 12 : 16} tone={foreground()} />}
       </If>
-      <If when={props.label}>
-        <Text
-          class="font-semibold min-w-0 shrink truncate"
-          style={{ color: foreground(), fontSize: props.small ? 12 : 14, numberOfLines: 1 }}
-        >
-          {props.label}
-        </Text>
-      </If>
+      <ConditionalText
+        when={props.label}
+        class="font-semibold min-w-0 shrink truncate line-clamp-1"
+        style={{ color: token(foreground()), fontSize: small ? 12 : 14 }}
+      >
+        {props.label}
+      </ConditionalText>
     </Pressable>
   );
 }
 
-export function Field(props: {
-  value: string;
-  onChange: (text: string) => void;
+// A field can edit one signal or delegate to a form that validates and
+// transforms input. Read both paths lazily to keep parent updates live.
+export type FieldOptions = {
   label?: string;
+  accessibilityLabel?: string;
   placeholder?: string;
   class?: string;
   inputClass?: string;
-  onSubmit?: () => void;
   disabled?: boolean;
   autoFocus?: boolean;
   testID?: string;
-  accessibilityLabel?: string;
-}) {
+} & ({ model: Signal<string> } | { value: string; onChange: (text: string) => void });
+
+export function textBinding(props: FieldOptions) {
+  return {
+    get label() {
+      return props.accessibilityLabel ?? props.label ?? props.placeholder ?? '';
+    },
+    get value() {
+      return 'model' in props ? props.model() : props.value;
+    },
+    set(value: string) {
+      if ('model' in props) props.model.set(value);
+      else props.onChange(value);
+    },
+  };
+}
+
+export const Field = whenVisible(function Field(
+  props: FieldOptions & { amount?: boolean; onSubmit?: () => void },
+) {
+  const field = textBinding(props);
   return (
-    <View class={`gap-1.5 min-w-0 ${props.class ?? ''}`}>
-      <If when={props.label}>
-        <Text class="text-xs text-muted font-medium">{props.label}</Text>
-      </If>
+    <View class={`min-w-0 ${props.amount ? 'gap-1' : 'gap-1.5'} ${props.class ?? ''}`}>
+      <Caption when={props.label} class="font-medium">
+        {props.label}
+      </Caption>
       <Input
         testID={props.testID}
-        class={`h-8 rounded-[2px] border border-line bg-slip px-3 text-sm text-ink placeholder:text-muted focus:border-accent ${props.inputClass ?? ''}`}
-        accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
+        class={
+          props.amount
+            ? 'h-8 rounded-[2px] border border-strong bg-slip px-2 text-right text-[13px] font-bold tabular-nums text-ink placeholder:text-muted focus:border-accent'
+            : `h-8 rounded-[2px] border border-line bg-slip px-3 text-sm text-ink placeholder:text-muted focus:border-accent ${props.inputClass ?? ''}`
+        }
+        accessibilityLabel={field.label}
         autoFocus={props.autoFocus}
-        value={props.value}
-        onChange={({ value }) => props.onChange(value)}
+        value={field.value}
+        onChange={({ value }) => field.set(value)}
         onSubmit={props.onSubmit}
         readonly={props.disabled}
         autoCorrect={false}
@@ -146,13 +207,11 @@ export function Field(props: {
       />
     </View>
   );
-}
+});
 
-export function Panel(props: { class?: string; children?: JSX.Element }) {
+export function Panel(props: { children?: JSX.Element }) {
   return (
-    <View
-      class={`rounded-[3px] bg-paper border border-line p-4 gap-3 shadow-sm ${props.class ?? ''}`}
-    >
+    <View class="rounded-[3px] bg-paper border border-line p-4 gap-3 shadow-sm">
       {props.children}
     </View>
   );
@@ -160,38 +219,20 @@ export function Panel(props: { class?: string; children?: JSX.Element }) {
 
 type Title = { title: string; children?: JSX.Element };
 
-export function Heading(props: Title & { subtitle?: string }) {
-  return (
-    <View class={compact() ? 'gap-3' : 'flex-row items-center gap-4'}>
-      <View class={compact() ? 'gap-1' : 'flex-1 gap-1'}>
-        <Text class="text-[23px] font-display text-ink" role="header">
-          {props.title}
-        </Text>
-        <If when={props.subtitle}>
-          <Text class="text-muted text-sm">{props.subtitle}</Text>
-        </If>
-      </View>
-      <If when={'children' in props}>
-        <View class="flex-row flex-wrap items-center gap-2">{props.children}</View>
-      </If>
-    </View>
-  );
-}
-
 export function Section(props: Title) {
   return (
-    <View class="flex-row items-center gap-2 flex-wrap">
+    <Row class="gap-2 flex-wrap">
       <Text class="grow text-[16px] text-ink font-bold" role="header">
         {props.title}
       </Text>
       {props.children}
-    </View>
+    </Row>
   );
 }
 
-export function Empty(props: { text: string }) {
-  return <Text class="py-6 text-sm text-muted text-center">{props.text}</Text>;
-}
+export const Empty = whenVisible((props: { text: string }) => (
+  <Note class="py-6 text-center">{props.text}</Note>
+));
 
 export function Modal(
   props: Title & { width?: number; onClose: () => void; footer?: JSX.Element },
@@ -200,7 +241,7 @@ export function Modal(
     <Dialog
       accessibilityLabel={props.title}
       animation="fade"
-      backdropClass="bg-black/40"
+      backdropClass="bg-scrim/40"
       class="m-auto bg-slip rounded-[3px] border border-strong border-t-2 border-t-ink shadow-xl"
       style={{
         width: Math.min(props.width ?? 520, windowSize().width - 24),
@@ -211,26 +252,21 @@ export function Modal(
       closeOnSwipe={false}
       onCancel={() => props.onClose()}
     >
-      <View class="flex-row items-center pl-[12px] pr-[6px] py-[4px] border-b border-dashed border-line shrink-0">
+      <Row class="pl-[12px] pr-[6px] py-[4px] border-b border-dashed border-line shrink-0">
         <Text role="header" class="flex-1 text-[17px] font-display text-ink">
           {props.title}
         </Text>
-        <Button
-          label=""
-          accessibilityLabel={t('Close')}
-          icon="x"
-          tone="ghost"
-          onPress={props.onClose}
-        />
-      </View>
+        <Button accessibilityLabel={t('Close')} icon="x" tone="ghost" onPress={props.onClose} />
+      </Row>
       <Scroll class="shrink" contentClass="gap-[10px] p-[12px]" keyboardShouldPersistTaps="handled">
         {props.children}
       </Scroll>
-      <If when={'footer' in props}>
-        <View class="shrink-0 flex-row flex-wrap items-center justify-end gap-2 px-[12px] py-[8px] border-t border-line">
-          {props.footer}
-        </View>
-      </If>
+      <Row
+        when={'footer' in props}
+        class="shrink-0 flex-wrap justify-end gap-2 px-[12px] py-[8px] border-t border-line"
+      >
+        {props.footer}
+      </Row>
     </Dialog>
   );
 }

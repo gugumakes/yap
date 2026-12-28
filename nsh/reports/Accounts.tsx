@@ -1,5 +1,6 @@
 import { trackScroll } from '../runtime';
-import { computed, List, signal, Text, View } from 'nsh';
+import { token, computed, List, signal, Text, View } from 'nsh';
+import { Row, ConditionalText, Meta } from '../primitives';
 import { Button as Pressable, Input } from 'nsh/base';
 import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import {
@@ -9,12 +10,12 @@ import {
   OWNER_TAB_ALL,
   RIGHT_COLUMN_ROOTS,
   sliceAccountTreeForOwner,
-} from '../features/accounts/ownerTabs';
-import { rootLabel } from '../lib/ledger/account';
-import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
+} from '../../src/features/accounts/ownerTabs';
+import { rootLabel } from '../../src/lib/ledger/account';
+import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../src/lib/decimal';
 import { ledger, t } from '../store';
-import { colors, compact, contentWidth, Empty, Icon } from '../ui';
-import { Choices, rootColor, rootTitleColor } from './parts';
+import { Swatch, rootColor, compact, contentWidth, Empty, Icon } from '../ui';
+import { Choices, rootTitleColor } from './parts';
 import { Statement } from './Statement';
 
 type AccountRow = {
@@ -149,7 +150,7 @@ export function Accounts() {
                 />
               )}
             </If>
-            <View class="flex-row flex-wrap items-center gap-1.5 pb-1.5 ml-auto">
+            <Row class="flex-wrap gap-1.5 pb-1.5 ml-auto">
               <View class={compact() ? 'w-36' : 'w-44'}>
                 <Input
                   testID="accounts-search"
@@ -164,7 +165,7 @@ export function Accounts() {
                   autoCapitalize="none"
                 />
                 <View class="absolute left-2 top-0 bottom-0 justify-center pointer-events-none">
-                  <Icon name="search" size={12} color={colors().muted} />
+                  <Icon name="search" size={12} tone="muted" />
                 </View>
                 <If when={query()}>
                   <Pressable
@@ -175,7 +176,7 @@ export function Accounts() {
                     }}
                     class="absolute right-1 top-0 bottom-0 w-5 items-center justify-center rounded-[1.5px] hover:bg-hover"
                   >
-                    <Icon name="x" size={11.5} color={colors().muted} />
+                    <Icon name="x" size={11.5} tone="muted" />
                   </Pressable>
                 </If>
               </View>
@@ -225,16 +226,15 @@ export function Accounts() {
                 onPress={() => ledger.openNewBalanceAssertion()}
                 class="h-[26px] flex-row items-center gap-1 rounded-[1.5px] border border-line bg-slip px-2 hover:border-strong hover:bg-hover disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
               >
-                <Icon name="scale" size={12} color={colors().ink} />
+                <Icon name="scale" size={12} />
                 <Text class="text-[12px] font-bold text-ink">{t('Assert EOD')}</Text>
               </Pressable>
-            </View>
+            </Row>
           </View>
           <List
             class="flex-1 bg-canvas"
             testID="accounts-page"
-            ref={scroll.ref}
-            onScroll={scroll.onScroll}
+            {...scroll}
             contentStyle={{
               paddingHorizontal: compact() ? 10 : 14,
               paddingTop: 14,
@@ -298,43 +298,42 @@ function AccountEntry(props: { row: AccountRow; raw: boolean; searching: boolean
       [node().name]: !expanded(),
     };
   };
+  const Toggle = () => (
+    <Pressable
+      testID={'account-toggle-' + node().name}
+      disabled={props.searching}
+      accessibilityLabel={
+        expanded() ? t('Collapse {0}', node().name) : t('Expand {0}', node().name)
+      }
+      accessibilityState={{ expanded: expanded() }}
+      onPress={toggle}
+      class="size-4 items-center justify-center rounded-[1.5px] hover:bg-subtle disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      <Text class="text-[11px] text-muted">{expanded() ? '▾' : '▸'}</Text>
+    </Pressable>
+  );
   return (
     <If
       when={root()}
       else={
-        <View
-          class="flex-row items-center gap-1 rounded-[1.5px] py-1 pr-1 hover:bg-hover/80"
+        <Row
+          class="gap-1 rounded-[1.5px] py-1 pr-1 hover:bg-hover/80"
           style={{ paddingLeft: Math.min(props.row.depth - 1, 5) * (compact() ? 10 : 14) }}
         >
           <If when={node().children.length} else={<View class="w-4 shrink-0" />}>
-            <Pressable
-              testID={'account-toggle-' + node().name}
-              disabled={props.searching}
-              accessibilityLabel={
-                expanded() ? t('Collapse {0}', node().name) : t('Expand {0}', node().name)
-              }
-              accessibilityState={{ expanded: expanded() }}
-              onPress={toggle}
-              class="size-4 items-center justify-center rounded-[1.5px] hover:bg-subtle disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <Text class="text-[11px] text-muted">{expanded() ? '▾' : '▸'}</Text>
-            </Pressable>
+            <Toggle />
           </If>
-          <View
-            class="flex-1 min-w-0 flex-row items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-accent"
+          <Row
+            class="flex-1 min-w-0 gap-1.5 focus-visible:outline-2 focus-visible:outline-accent"
             role="button"
             testID={'account-open-' + node().name}
             accessibilityLabel={node().name}
             onPress={() => void ledger.openAccountView(node().name)}
           >
-            <View
-              class="size-[5px] rounded-[1px] shrink-0"
-              style={{ backgroundColor: rootColor(node().rootType) }}
-            />
+            <Swatch fixed color={rootColor(node().rootType)} />
             <View class="flex-1 min-w-0">
               <Text
-                style={{ numberOfLines: 2 }}
-                class="text-[14px]"
+                class="text-[14px] line-clamp-2"
                 classList={{
                   'font-bold text-secondary': node().isVirtual,
                   'text-ink': !node().isVirtual,
@@ -343,28 +342,26 @@ function AccountEntry(props: { row: AccountRow; raw: boolean; searching: boolean
               >
                 {label()}
               </Text>
-              <If when={node().isClosed}>
-                <Text class="text-[11px] text-muted">
-                  {t('closed {0}', node().closeDate ?? '')}
-                </Text>
-              </If>
+              <ConditionalText when={node().isClosed} class="text-[11px] text-muted">
+                {t('closed {0}', node().closeDate ?? '')}
+              </ConditionalText>
             </View>
             <If when={node().latestAssertion}>
               {(assertion) => (
                 <Text
                   class="text-[13px] font-bold"
-                  style={{ color: assertion().passed ? colors().positive : colors().negative }}
+                  style={{ color: token(assertion().passed ? 'positive' : 'negative') }}
                 >
                   {assertion().passed ? '✓' : '!'}
                 </Text>
               )}
             </If>
             <Balances items={balances()} strong={!node().isVirtual} />
-          </View>
+          </Row>
           <If when={canAssert()} else={<View class="w-5 shrink-0" />}>
             <AssertionButton name={node().name} />
           </If>
-        </View>
+        </Row>
       }
     >
       <View
@@ -373,46 +370,32 @@ function AccountEntry(props: { row: AccountRow; raw: boolean; searching: boolean
         }}
       >
         <View class="flex-row items-baseline justify-between gap-2 pb-1.5">
-          <View class="flex-row items-center gap-1.5 min-w-0 shrink">
+          <Row class="gap-1.5 min-w-0 shrink">
             <If when={node().children.length}>
-              <Pressable
-                testID={'account-toggle-' + node().name}
-                disabled={props.searching}
-                accessibilityLabel={
-                  expanded() ? t('Collapse {0}', node().name) : t('Expand {0}', node().name)
-                }
-                accessibilityState={{ expanded: expanded() }}
-                onPress={toggle}
-                class="size-4 items-center justify-center rounded-[1.5px] hover:bg-subtle disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <Text class="text-[11px] text-muted">{expanded() ? '▾' : '▸'}</Text>
-              </Pressable>
+              <Toggle />
             </If>
-            <View
+            <Row
               role="button"
               testID={'account-open-' + node().name}
               accessibilityLabel={node().name}
               onPress={() => void ledger.openAccountView(node().name)}
-              class="flex-row items-center gap-2 rounded-[1.5px] hover:bg-hover/60 px-0.5 focus-visible:outline-2 focus-visible:outline-accent"
+              class="gap-2 rounded-[1.5px] hover:bg-hover/60 px-0.5 focus-visible:outline-2 focus-visible:outline-accent"
             >
-              <View
-                class="size-[5px] rounded-[1px] shrink-0"
-                style={{ backgroundColor: rootColor(node().rootType) }}
-              />
+              <Swatch fixed color={rootColor(node().rootType)} />
               <Text
-                class="font-display text-[19px]"
-                style={{ color: rootTitleColor(node().rootType), lineHeight: 22 }}
+                class="font-display text-[19px] leading-[22px]"
+                style={{ color: rootTitleColor(node().rootType) }}
               >
                 {label()}
               </Text>
-            </View>
-          </View>
-          <RootBalances items={balances()} />
+            </Row>
+          </Row>
+          <Balances items={balances()} root />
         </View>
         <View class="h-[3px] border-t border-b border-line mb-1.5" />
-        <If when={expanded() && !node().children.length}>
-          <Text class="py-1.5 text-[13px] text-muted">{t('No accounts')}</Text>
-        </If>
+        <Meta when={expanded() && !node().children.length} class="py-1.5">
+          {t('No accounts')}
+        </Meta>
       </View>
     </If>
   );
@@ -421,9 +404,9 @@ function AccountEntry(props: { row: AccountRow; raw: boolean; searching: boolean
 function AssertionButton(props: { name: string }) {
   const label = () => t('Add End-of-Day Balance Assertion for {0}', props.name);
   return (
-    <Text
+    <Meta
       role="button"
-      class="size-5 text-center text-[13px] leading-5 text-muted rounded-[1.5px] hover:bg-hover hover:text-accent disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
+      class="size-5 text-center leading-5 rounded-[1.5px] hover:bg-hover hover:text-accent disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
       disabled={ledger.isMutationsLocked}
       testID={'account-assert-' + props.name}
       accessibilityLabel={label()}
@@ -435,21 +418,35 @@ function AssertionButton(props: { name: string }) {
       }
     >
       ⚖︎
-    </Text>
+    </Meta>
   );
 }
 
-function RootBalances(props: { items: CurrencyAmount[] }) {
+function Balances(props: { items: CurrencyAmount[]; strong?: boolean; root?: boolean }) {
   return (
-    <View class="flex-row flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5 max-w-[66%]">
-      <If when={!props.items.length}>
-        <Text class="text-muted text-[14px] tabular-nums">0.00</Text>
-      </If>
+    <View
+      class={
+        props.root
+          ? 'flex-row flex-wrap items-baseline justify-end gap-x-3 gap-y-0.5 max-w-[66%]'
+          : 'items-end gap-0.5 max-w-[54%]'
+      }
+    >
+      <ConditionalText
+        when={!props.items.length}
+        class={props.root ? 'text-muted text-[14px] tabular-nums' : 'text-[13px] text-muted'}
+      >
+        {props.root ? '0.00' : '--'}
+      </ConditionalText>
       <Each of={props.items} key={(item) => item.currency}>
         {(item) => (
           <Text
-            class="font-display text-[17px] tabular-nums text-right"
-            style={{ color: isNegativeWire(item().amount) ? colors().negative : colors().ink }}
+            class="tabular-nums text-right"
+            classList={{
+              'font-display text-[17px]': props.root,
+              'text-[14px]': !props.root,
+              'font-bold': props.strong,
+            }}
+            style={{ color: token(isNegativeWire(item().amount) ? 'negative' : 'ink') }}
           >
             {formatAmountDisplay(item().amount, {
               minDecimals: defaultDisplayDecimals(item().currency),
@@ -457,34 +454,6 @@ function RootBalances(props: { items: CurrencyAmount[] }) {
             <Text class="text-[11px] font-bold uppercase text-muted">{' ' + item().currency}</Text>
           </Text>
         )}
-      </Each>
-    </View>
-  );
-}
-
-function Balance(props: { item: CurrencyAmount; strong: boolean }) {
-  return (
-    <Text
-      class="text-[14px] tabular-nums text-right"
-      classList={{ 'font-bold': props.strong }}
-      style={{ color: isNegativeWire(props.item.amount) ? colors().negative : colors().ink }}
-    >
-      {formatAmountDisplay(props.item.amount, {
-        minDecimals: defaultDisplayDecimals(props.item.currency),
-      })}
-      <Text class="text-[11px] font-bold uppercase text-muted">{' ' + props.item.currency}</Text>
-    </Text>
-  );
-}
-
-function Balances(props: { items: CurrencyAmount[]; strong: boolean }) {
-  return (
-    <View class="items-end gap-0.5 max-w-[54%]">
-      <If when={!props.items.length}>
-        <Text class="text-muted text-[13px]">--</Text>
-      </If>
-      <Each of={props.items} key={(item) => item.currency}>
-        {(item) => <Balance item={item()} strong={props.strong} />}
       </Each>
     </View>
   );

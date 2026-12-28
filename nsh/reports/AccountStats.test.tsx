@@ -1,19 +1,16 @@
-import { mkdir, readFile, readdir, writeFile } from 'fs/promises';
-import { expect, open, test } from 'nsh/test';
-import process from 'process';
-import { Workspace } from 'yap-native';
-import { createNativeLedgerClient } from '../api/nativeClient';
+import { transaction } from '../testing/fixture';
+import { pressAndWait } from '../testing/actions';
+import { openDemo } from '../testing/app';
+import { computeAccountPeriodMetrics } from './period';
+import { expect, test } from 'nsh/test';
+import { storeTest } from '../testing/workspace';
 import {
   EMPTY_REGISTER_FILTER,
   type RegisterAccountStatsDto,
   type UpsertTransactionInput,
 } from '../api/types';
-import {
-  analyzeTransactionForAccount,
-  computeAccountPeriodMetrics,
-} from '../features/accounts/accountAnalysis';
-import { LedgerStore } from '../ledgerStore';
-import { parseExactDecimal } from '../lib/decimal';
+import { analyzeTransactionForAccount } from '../../src/features/accounts/accountAnalysis';
+import { parseExactDecimal } from '../../src/lib/decimal';
 import { createMockLedgerApi, mockLedgerModule } from '../testing/mockBridge';
 
 const date = '2026-12-20';
@@ -21,13 +18,8 @@ const food = 'Expenses:Food:Dining';
 function split(): UpsertTransactionInput {
   const base = { currency: 'USD', tags: ['lunch'], memo: null };
   return {
-    id: null,
-    date,
-    kind: 'standard',
-    status: 'cleared',
-    project: null,
+    ...transaction(date, 'Split meal'),
     tags: ['trip'],
-    memo: 'Split meal',
     postings: [
       { ...base, account: food, amount: '10', payee: 'A', links: ['group'] },
       { ...base, account: food, amount: '20', payee: 'B' },
@@ -89,14 +81,7 @@ async function statement(transactions: UpsertTransactionInput[], payee: string) 
   const window = bridge['Register.readWindow'];
   bridge['Register.readWindow'] = (request) =>
     window({ ...request, filter: { ...request.filter, payee } });
-  const app = await open('../App.tsx', {
-    width: 1360,
-    height: 920,
-    platform: 'linux',
-    reducedMotion: true,
-    clock: { time: new Date(date + 'T12:00:00Z') },
-    modules: { 'yap-native': bridge },
-  });
+  const app = await openDemo({ bridge, height: 920, date });
   await app.press('id:nav-accounts');
   return app;
 }
@@ -104,8 +89,7 @@ async function statement(transactions: UpsertTransactionInput[], payee: string) 
 test('account stats statement displays filtered delta, full detail and only one matched leg', async () => {
   const app = await statement([split()], 'A');
   await app.type('id:accounts-search', 'Dining');
-  await app.press('id:account-open-' + food);
-  await app.waitFor('id:register-row-0');
+  await pressAndWait(app, 'id:account-open-' + food, 'id:register-row-0');
   const row = app.texts('id:register-row-0').join(' ');
   expect(row).toContain('+10.00 USD');
   expect(row).toContain('Cumul 10.00 USD');
@@ -132,8 +116,7 @@ test('account stats statement toggles raw income for a full period with only 200
   });
   const app = await statement(transactions, 'Employer');
   await app.type('id:accounts-search', 'Salary');
-  await app.press('id:account-open-Income:Salary');
-  await app.waitFor('id:register-row-0');
+  await pressAndWait(app, 'id:account-open-Income:Salary', 'id:register-row-0');
   const kpi = () => app.texts('id:statement-kpi').join(' ');
   const chart = () => app.texts('id:statement-chart').join(' ');
   expect(kpi()).toContain('200 / 1002');
@@ -142,14 +125,12 @@ test('account stats statement toggles raw income for a full period with only 200
   await app.press('id:statement-sign');
   expect(chart()).toContain('2026-12 · -100.00 CNY');
   expect(kpi().replace(/\s/g, '')).toContain('Monthlyavg-100.00CNY');
-  await app.press('label:Next page');
-  await app.waitFor('id:register-row-1000');
+  await pressAndWait(app, 'label:Next page', 'id:register-row-1000');
   expect(kpi()).toContain('2 / 1002');
   expect(kpi()).toContain('1002 POSTINGS');
   expect(chart()).toContain('2026-12 · -100.00 CNY');
   expect(kpi()).toContain('Employer');
-  await app.press('id:statement-details');
-  await app.waitFor('Offsets / refunds');
+  await pressAndWait(app, 'id:statement-details', 'Offsets / refunds');
   expect(app.texts().join(' ')).toContain('Offsets / refunds 0.00');
 });
 
@@ -183,27 +164,9 @@ test('account stats signs preserve tiny and negative monthly amounts and full-pe
 });
 
 // The test launcher makes and removes the parent directory and T00 fixture.
-async function copyFixture(source: string, target: string) {
-  await mkdir(target, { recursive: true });
-  for (const file of await readdir(source, { withFileTypes: true })) {
-    const from = source + '/' + file.name,
-      to = target + '/' + file.name;
-    if (file.isDirectory()) await copyFixture(from, to);
-    else await writeFile(to, await readFile(from));
-  }
-}
-
-test('account stats real QuickJS preserves matches, EOD, signs and both currencies across 1002 rows', async () => {
-  const dir = process.env.YAP_TEST_DIR;
-  if (!dir) throw Error('Use bun run test:nsh for temporary workspaces');
-  const root = dir + '-stats';
-  await copyFixture(dir + '-fixture', root);
-  const api = createNativeLedgerClient(undefined, {
-    modules: { Workspace: { ...Workspace, init() {} } },
-  });
-  const store = new LedgerStore(api);
-  try {
-    Workspace.openAt(root, 'CNY', dir + '-stats-prefs.json');
+storeTest(
+  'account stats real QuickJS preserves matches, EOD, signs and both currencies across 1002 rows',
+  async (store, api) => {
     const page = { offset: 0, limit: 1, sortDirection: 'asc' as const };
     const result = await api.queryRegister({
       ...page,
@@ -330,8 +293,5 @@ test('account stats real QuickJS preserves matches, EOD, signs and both currenci
     await store.setFilter({ payee: 'Missing' });
     expect(store.registerTotalCount).toBe(0);
     expect(store.registerAccountStats).toEqual({ txCount: 0, postingCount: 0, currencies: [] });
-  } finally {
-    store.destroy();
-    Workspace.reset();
-  }
-});
+  },
+);

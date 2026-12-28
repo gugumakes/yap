@@ -1,9 +1,21 @@
-import { computed, linkedSignal, resource, signal, Text, View, windowSize } from 'nsh';
+import { computeAccountPeriodMetrics } from './period';
+import { token, computed, resource, signal, Text, View, windowSize, type Signal } from 'nsh';
+import {
+  Block,
+  Row,
+  Body,
+  Caption,
+  ConditionalText,
+  Figure,
+  FinePrint,
+  Meta,
+  Note,
+  Problem,
+} from '../primitives';
 import { Bar, Dot, Grid, Line, Plot } from 'nsh/base/plot';
 import type { AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import {
   canComputeExactOpeningBalance,
-  computeAccountPeriodMetrics,
   computeOpeningBalanceMap,
   computeRowDisplayRunningBalance,
   findAccountTreeNode,
@@ -11,26 +23,21 @@ import {
   isDisplaySignFlipped,
   isFlowAccount,
   type AccountPeriodMetrics,
-} from '../features/accounts/accountAnalysis';
-import { nudgeIsoDate } from '../lib/date';
-import { formatCompactCurrencyList as amounts, formatCurrencyMap } from '../lib/ledger/currency';
-import { parsePostingAccountDisplay, rootLabel } from '../lib/ledger/account';
+} from '../../src/features/accounts/accountAnalysis';
+import { nudgeIsoDate } from '../../src/lib/date';
+import {
+  formatCompactCurrencyList as amounts,
+  formatCurrencyMap,
+} from '../../src/lib/ledger/currency';
+import { parsePostingAccountDisplay, rootLabel } from '../../src/lib/ledger/account';
 import { Register, type StatementAccount } from '../register';
-import { ledger, t } from '../store';
-import { Button, colors, compact, contentWidth, Icon, Modal, Section } from '../ui';
-import { Choices, gold, rootColor } from './parts';
-
-const GAUGE_CELLS = Array.from({ length: 10 }, (_, idx) => idx);
+import { choices, ledger, resetOn, t } from '../store';
+import { Swatch, rootColor, ToolButton, compact, contentWidth, Icon, Modal, Section } from '../ui';
+import { ReportLabel, Choices, Gauge } from './parts';
 
 export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: () => void }) {
-  const showDetails = linkedSignal(() => {
-    void props.prefix;
-    return false;
-  });
-  const lifetime = linkedSignal(() => {
-    void props.prefix;
-    return false;
-  });
+  const showDetails = resetOn(() => props.prefix, false);
+  const lifetime = resetOn(() => props.prefix, false);
   // Estimate the header and filter bar until the actual bounds arrive.
   const height = signal(windowSize().height - 80);
   // The shared tree reflects every register filter. Under a date window its
@@ -126,6 +133,20 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
     });
     return { current, net, opening };
   });
+  const progress = () => loaded() + ' / ' + ledger.registerTotalCount;
+  const summaryRows = computed<[string, string, 'ink' | 'positive' | 'negative'][]>(() => {
+    const m = metrics();
+    if (flow())
+      return [
+        [t('Monthly avg'), m.monthlyAvgFormatted + ' ' + m.primaryCurrency, 'ink'],
+        [t('Entries loaded'), progress(), 'ink'],
+      ];
+    const { inflowByCurrency: received, outflowByCurrency: paid } = m;
+    return [
+      [t('Inflow'), received.length ? amounts(received, { showPlus: true }) : '0.00', 'positive'],
+      [t('Outflow'), paid.length ? amounts(paid) : '0.00', 'negative'],
+    ];
+  });
   const hero = () => (flow() ? balances().net : balances().current);
   const label = () =>
     !flow()
@@ -160,45 +181,40 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
       onLayout={({ bounds }) => height.set(bounds.size.height)}
     >
       <View class="px-4 py-2.5 gap-1.5 bg-paper">
-        <View class="flex-row flex-wrap items-center justify-between gap-2">
+        <Row class="flex-wrap justify-between gap-2">
           <View class="min-w-0 flex-1 gap-0.5">
-            <View class="flex-row flex-wrap items-center gap-1">
-              <View
+            <Row class="flex-wrap gap-1">
+              <Row
                 role="button"
                 accessibilityLabel={t('Clear account filter and show all accounts')}
-                class="flex-row gap-0.5 px-1 py-0.5 items-center hover:bg-hover rounded-[1.5px] focus-visible:outline-2 focus-visible:outline-accent"
+                class="gap-0.5 px-1 py-0.5 hover:bg-hover rounded-[1.5px] focus-visible:outline-2 focus-visible:outline-accent"
                 testID="account-back"
                 onPress={() => void ledger.setFilter({ accountPrefix: null })}
               >
-                <Icon name="chevron-left" size={12} color={colors().secondary} />
+                <Icon name="chevron-left" size={12} tone="secondary" />
                 <Text class="text-[12px] text-secondary font-bold">{t('Accounts')}</Text>
-              </View>
+              </Row>
               <If when={!small()}>
                 <Each of={paths().slice(0, -1)} key={(part) => part.prefix}>
                   {(part) => (
-                    <View
+                    <Row
                       role="button"
                       onPress={() => open(part().prefix)}
-                      class="flex-row items-center gap-1 px-0.5 py-0.5 shrink rounded-[1.5px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                      class="gap-1 px-0.5 py-0.5 shrink rounded-[1.5px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       <Text class="text-[12px] text-muted/60">/</Text>
-                      <Text class="text-[12px] text-muted" style={{ numberOfLines: 1 }}>
-                        {part().label}
-                      </Text>
-                    </View>
+                      <FinePrint class="line-clamp-1">{part().label}</FinePrint>
+                    </Row>
                   )}
                 </Each>
               </If>
-            </View>
-            <View class="flex-row flex-wrap items-center gap-2">
-              <View
-                class="size-[5px] rounded-[1px] shrink-0"
-                style={{ backgroundColor: rootColor(root()) }}
-              />
+            </Row>
+            <Row class="flex-wrap gap-2">
+              <Swatch fixed color={rootColor(root())} />
               <Text
                 role="header"
-                class="font-display text-ink shrink"
-                style={{ numberOfLines: 1, fontSize: small() ? 19 : 22 }}
+                class="font-display text-ink shrink line-clamp-1"
+                style={{ fontSize: small() ? 19 : 22 }}
               >
                 {name()}
               </Text>
@@ -209,105 +225,94 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
                   'border-accent/55 bg-selected': !flow(),
                 }}
               >
-                <Text
-                  class="text-[11px] font-bold uppercase"
-                  style={{
-                    letterSpacing: 0.66,
-                    color: flow() ? colors().warning : colors().accent,
-                  }}
-                >
+                <ReportLabel tone={flow() ? 'warning' : 'accent'}>
                   {rootLabel(root())} · {flow() ? t('FLOW') : t('STOCK')}
-                </Text>
+                </ReportLabel>
               </View>
-              <If when={node()?.openDate && !small()}>
-                <View class="rounded-[1.5px] border border-line bg-slip px-1.5 py-[1px]">
-                  <Text class="text-[11px] text-secondary tabular-nums">
-                    {t('open {0}', node()?.openDate)}
-                  </Text>
-                </View>
-              </If>
-              <If when={node()?.isClosed}>
-                <View class="rounded-[1.5px] border border-dashed border-negative/55 bg-negative-soft px-1.5 py-[1px]">
-                  <Text class="text-[11px] font-bold uppercase text-negative tabular-nums">
-                    {t('closed {0}', node()?.closeDate ?? '')}
-                  </Text>
-                </View>
-              </If>
-            </View>
+              <Block
+                when={node()?.openDate && !small()}
+                class="rounded-[1.5px] border border-line bg-slip px-1.5 py-[1px]"
+              >
+                <Text class="text-[11px] text-secondary tabular-nums">
+                  {t('open {0}', node()?.openDate)}
+                </Text>
+              </Block>
+              <Block
+                when={node()?.isClosed}
+                class="rounded-[1.5px] border border-dashed border-negative/55 bg-negative-soft px-1.5 py-[1px]"
+              >
+                <Text class="text-[11px] font-bold uppercase text-negative tabular-nums">
+                  {t('closed {0}', node()?.closeDate ?? '')}
+                </Text>
+              </Block>
+            </Row>
           </View>
-          <View class="flex-row flex-wrap items-center gap-1.5">
+          <Row class="flex-wrap gap-1.5">
             <Period />
             <If when={flow() && exact() && !small()}>
-              <Cumulative value={lifetime()} onChange={lifetime.set} />
+              <Cumulative lifetime={lifetime} />
             </If>
-            <Button
+            <ToolButton
               label={props.raw ? t('Raw ±') : t('Display ±')}
               tone={props.raw ? 'selected' : 'default'}
-              small
               testID="statement-sign"
               onPress={props.onToggleRaw}
               accessibilityLabel={t('Toggle Display Sign vs Raw Double-Entry Sign')}
             />
-            <If when={chartFits()}>
-              <Button
-                label={iconButtons() ? '' : showChart() ? t('Hide chart') : t('Show chart')}
-                icon="chart-no-axes-combined"
-                small
-                accessibilityLabel={showChart() ? t('Hide chart') : t('Show chart')}
-                testID="statement-chart-toggle"
-                tone={showChart() ? 'selected' : 'default'}
-                onPress={() => chartExpanded.update((v) => !v)}
-              />
-            </If>
-            <Button
+            <ToolButton
+              when={chartFits()}
+              label={iconButtons() ? '' : showChart() ? t('Hide chart') : t('Show chart')}
+              icon="chart-no-axes-combined"
+              accessibilityLabel={showChart() ? t('Hide chart') : t('Show chart')}
+              testID="statement-chart-toggle"
+              tone={showChart() ? 'selected' : 'default'}
+              onPress={() => chartExpanded.update((v) => !v)}
+            />
+            <ToolButton
               label={iconButtons() ? '' : t('Details')}
-              small
               icon={small() ? 'chart-no-axes-combined' : 'sliders'}
               accessibilityLabel={t('Account details')}
               testID="statement-details"
               onPress={() => showDetails.set(true)}
             />
-            <Button
+            <ToolButton
               label={iconButtons() ? '' : t('Day Cards')}
               accessibilityLabel={t('Day Cards')}
               testID="statement-days"
               icon="list"
-              small
               onPress={() => void ledger.drillToTransactions({ accountPrefix: props.prefix })}
             />
-            <If when={!flow() && node() && !node()!.isVirtual}>
-              <Button
-                label={small() ? '' : t('Assert EOD')}
-                icon="scale"
-                small
-                testID="statement-assert"
-                accessibilityLabel={t('Add End-of-Day Balance Assertion for {0}', props.prefix)}
-                disabled={ledger.isMutationsLocked}
-                onPress={() => ledger.openNewBalanceAssertion(props.prefix)}
-              />
-            </If>
-            <Button
+            <ToolButton
+              when={!flow() && node() && !node()!.isVirtual}
+              label={small() ? '' : t('Assert EOD')}
+              icon="scale"
+              testID="statement-assert"
+              accessibilityLabel={t('Add End-of-Day Balance Assertion for {0}', props.prefix)}
+              disabled={ledger.isMutationsLocked}
+              onPress={() => ledger.openNewBalanceAssertion(props.prefix)}
+            />
+            <ToolButton
               label={small() ? '' : flow() ? t('Record Flow') : t('Record Entry')}
               icon="plus"
-              small
               tone="primary"
               testID="statement-entry"
               accessibilityLabel={t('Record new entry for {0}', props.prefix)}
               disabled={ledger.isMutationsLocked}
               onPress={() => ledger.openNewTransaction(ledger.getSelectedRowDate(), props.prefix)}
             />
-          </View>
-        </View>
+          </Row>
+        </Row>
       </View>
       <View class="h-[3px] border-t border-b border-line" />
-      <If when={sliced() && snapshot.error()}>
-        <View class="flex-row items-center gap-2 px-4 py-1.5 border-b border-dashed border-negative/60 bg-negative-soft">
-          <Text role="alert" class="text-sm text-negative flex-1">
-            {t('Failed to load workspace as of {0}', ledger.effectiveAsOfDate)}
-          </Text>
-          <Button small label={t('Retry')} onPress={snapshot.refetch} />
-        </View>
-      </If>
+      <Row
+        when={sliced() && snapshot.error()}
+        class="gap-2 px-4 py-1.5 border-b border-dashed border-negative/60 bg-negative-soft"
+      >
+        <Problem role="alert" class="flex-1">
+          {t('Failed to load workspace as of {0}', ledger.effectiveAsOfDate)}
+        </Problem>
+        <ToolButton label={t('Retry')} onPress={snapshot.refetch} />
+      </Row>
       <View
         testID="statement-kpi"
         class="border-b border-dashed border-line bg-paper px-4"
@@ -315,75 +320,39 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
       >
         <View class={compact() ? 'gap-2' : 'flex-row items-start gap-4'}>
           <View class="flex-1 min-w-0 gap-0.5">
+            <ReportLabel>{label()}</ReportLabel>
             <Text
-              class="text-[11px] font-bold uppercase text-muted"
-              style={{ letterSpacing: 0.66 }}
-            >
-              {label()}
-            </Text>
-            <Text
-              class="font-display text-ink tabular-nums"
-              style={{ fontSize: hero().length > 1 || small() ? 17 : 22, numberOfLines: 2 }}
+              class="font-display text-ink tabular-nums line-clamp-2"
+              style={{ fontSize: hero().length > 1 || small() ? 17 : 22 }}
             >
               {flow() ? amounts(hero()) : currentAmount()}
             </Text>
-            <Text class="text-[12px] text-muted tabular-nums" style={{ numberOfLines: 1 }}>
+            <FinePrint class="tabular-nums line-clamp-1">
               {flow()
                 ? t('Lifetime: {0}', currentAmount())
                 : t('Net Δ') + '  ' + amounts(balances().net, { showPlus: true })}
-            </Text>
+            </FinePrint>
           </View>
           <If when={!compact()}>
             <View class="w-px self-stretch bg-line" />
             <View class="flex-1 min-w-0 gap-0.5">
-              <If
-                when={flow()}
-                else={
-                  <>
-                    <Text
-                      class="text-[11px] font-bold uppercase text-muted"
-                      style={{ letterSpacing: 0.66 }}
-                    >
-                      {t('Entries loaded')} · {loaded()} / {ledger.registerTotalCount}
+              <ReportLabel>
+                {flow()
+                  ? ledger.registerAccountStats
+                    ? t('{0} postings', metrics().postingCount)
+                    : '—'
+                  : t('Entries loaded') + ' · ' + progress()}
+              </ReportLabel>
+              <Each of={summaryRows()} key="index">
+                {(row) => (
+                  <View class="flex-row justify-between gap-2">
+                    <FinePrint>{row()[0]}</FinePrint>
+                    <Text class={`text-[12px] font-bold tabular-nums text-${row()[2]}`}>
+                      {row()[1]}
                     </Text>
-                    <View class="flex-row justify-between gap-2">
-                      <Text class="text-[12px] text-muted">{t('Inflow')}</Text>
-                      <Text class="text-[12px] font-bold text-positive tabular-nums">
-                        {metrics().inflowByCurrency.length
-                          ? amounts(metrics().inflowByCurrency, { showPlus: true })
-                          : '0.00'}
-                      </Text>
-                    </View>
-                    <View class="flex-row justify-between gap-2">
-                      <Text class="text-[12px] text-muted">{t('Outflow')}</Text>
-                      <Text class="text-[12px] font-bold text-negative tabular-nums">
-                        {metrics().outflowByCurrency.length
-                          ? amounts(metrics().outflowByCurrency)
-                          : '0.00'}
-                      </Text>
-                    </View>
-                  </>
-                }
-              >
-                <Text
-                  class="text-[11px] font-bold uppercase text-muted"
-                  style={{ letterSpacing: 0.66 }}
-                >
-                  {ledger.registerAccountStats ? t('{0} postings', metrics().postingCount) : '—'}
-                </Text>
-                <View class="flex-row justify-between gap-2">
-                  <Text class="text-[12px] text-muted">{t('Monthly avg')}</Text>
-                  <Text class="text-[12px] font-bold text-ink tabular-nums">
-                    {metrics().monthlyAvgFormatted} {metrics().primaryCurrency}
-                  </Text>
-                </View>
-                <View class="flex-row justify-between gap-2">
-                  <Text class="text-[12px] text-muted">{t('Entries loaded')}</Text>
-                  <Text class="text-[12px] font-bold text-ink tabular-nums">
-                    {loaded()} / {ledger.registerTotalCount}
-                  </Text>
-                </View>
-              </If>
+                  </View>
+                )}
+              </Each>
             </View>
           </If>
           <If when={contentWidth() >= 760}>
@@ -394,14 +363,13 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
           </If>
         </View>
       </View>
-      <If when={showChart()}>
-        <View
-          testID="statement-chart"
-          class="border-b border-dashed border-line bg-paper px-4 py-2.5"
-        >
-          <History metrics={metrics()} flow={flow()} includeOpening={account().includeOpening} />
-        </View>
-      </If>
+      <Block
+        when={showChart()}
+        testID="statement-chart"
+        class="border-b border-dashed border-line bg-paper px-4 py-2.5"
+      >
+        <History metrics={metrics()} flow={flow()} includeOpening={account().includeOpening} />
+      </Block>
       <View class="flex-1 min-h-0 px-3 py-2">
         <Register account={account()} />
       </View>
@@ -409,7 +377,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
         <Modal title={t('Account details')} onClose={() => showDetails.set(false)} width={585}>
           <View class="gap-1">
             <Text class="text-ink font-semibold">{props.prefix}</Text>
-            <Text class="text-muted text-sm">
+            <Note>
               {[
                 flow() ? t('FLOW') : t('STOCK'),
                 node()?.openDate && t('open {0}', node()?.openDate),
@@ -418,22 +386,19 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
               ]
                 .filter(Boolean)
                 .join(' · ')}
-            </Text>
-            <If when={paths().length > 1}>
-              <View class="flex-row flex-wrap gap-1">
-                <Each of={paths().slice(0, -1)} key={(part) => part.prefix}>
-                  {(part) => (
-                    <Button
-                      small
-                      label={part().label}
-                      tone="ghost"
-                      icon="chevron-left"
-                      onPress={() => open(part().prefix)}
-                    />
-                  )}
-                </Each>
-              </View>
-            </If>
+            </Note>
+            <Block when={paths().length > 1} class="flex-row flex-wrap gap-1">
+              <Each of={paths().slice(0, -1)} key={(part) => part.prefix}>
+                {(part) => (
+                  <ToolButton
+                    label={part().label}
+                    tone="ghost"
+                    icon="chevron-left"
+                    onPress={() => open(part().prefix)}
+                  />
+                )}
+              </Each>
+            </Block>
           </View>
           <View class="gap-2">
             <If when={node()}>
@@ -443,31 +408,27 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
               <Amount title={t('Opening balance')} items={balances().opening} />
             </If>
             <Amount title={t('Net Δ')} items={balances().net} signed />
-            <If when={flow() && exact()}>
-              <View class="items-start">
-                <Cumulative value={lifetime()} onChange={lifetime.set} />
-              </View>
-            </If>
+            <Block when={flow() && exact()} class="items-start">
+              <Cumulative lifetime={lifetime} />
+            </Block>
           </View>
           <View class="border-t border-dashed border-line pt-3 gap-2">
-            <Text class="text-xs font-medium text-muted">
+            <Caption class="font-medium">
               {t('Entries loaded')} · {loaded()} / {ledger.registerTotalCount}
               {ledger.registerAccountStats &&
                 ' · ' +
                   t('{0} transactions', metrics().txCount) +
                   ' · ' +
                   t('{0} postings', metrics().postingCount)}
-            </Text>
+            </Caption>
             <Amount title={t('Inflow')} items={metrics().inflowByCurrency} />
             <Amount
               title={flow() ? t('Offsets / refunds') : t('Outflow')}
               items={flow() ? metrics().refundByCurrency : metrics().outflowByCurrency}
             />
-            <If when={flow() && metrics().primaryCurrency}>
-              <Text class="text-sm text-muted">
-                {t('Monthly avg')} · {metrics().monthlyAvgFormatted} {metrics().primaryCurrency}
-              </Text>
-            </If>
+            <Note when={flow() && metrics().primaryCurrency}>
+              {t('Monthly avg')} · {metrics().monthlyAvgFormatted} {metrics().primaryCurrency}
+            </Note>
           </View>
           <History metrics={metrics()} flow={flow()} includeOpening={account().includeOpening} />
           <Aside flow={flow()} node={node()} metrics={metrics()} />
@@ -475,17 +436,17 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
             <Section title={t('Rollup across {0} sub-accounts', node()?.children.length)} />
             <Each of={node()?.children ?? []} key={(child) => child.name}>
               {(child) => (
-                <View
+                <Row
                   role="button"
-                  class="flex-row items-center gap-2 border-t border-dashed border-line pt-3 hover:bg-hover/60"
+                  class="gap-2 border-t border-dashed border-line pt-3 hover:bg-hover/60"
                   onPress={() => open(child().name)}
                 >
-                  <Text class="text-ink font-medium text-sm flex-1">{child().segment}</Text>
-                  <Text class="text-muted text-[13px] tabular-nums max-w-[60%]">
+                  <Body class="font-medium flex-1">{child().segment}</Body>
+                  <Meta class="tabular-nums max-w-[60%]">
                     {amounts(props.raw ? child().rollupBalances : child().displayRollupBalances)}
-                  </Text>
-                  <Icon name="chevron-right" size={14} color={colors().accent} />
-                </View>
+                  </Meta>
+                  <Icon name="chevron-right" size={14} tone="accent" />
+                </Row>
               )}
             </Each>
           </If>
@@ -502,19 +463,15 @@ function Period() {
     ytd: ledger.effectiveAsOfDate.slice(0, 4) + '-01-01',
     all: null,
   });
-  const ranges = [
-    ['30d', '30D'],
-    ['90d', '90D'],
-    ['ytd', 'YTD'],
-    ['all', 'ALL'],
-  ] as const;
-  const chosen = () => ranges.find(([key]) => start()[key] === ledger.filter.dateFrom)?.[0] ?? null;
+  const ranges = computed(() => choices({ '30d': '30D', '90d': '90D', ytd: 'YTD', all: 'ALL' }));
+  const chosen = () =>
+    ranges().find(([key]) => start()[key] === ledger.filter.dateFrom)?.[0] ?? null;
   return (
     <Choices
       id="account-period"
       label={t('Account time range')}
       value={chosen()}
-      options={ranges.map(([key, label]) => [key, t(label)] as const)}
+      options={ranges()}
       onChange={(key) =>
         void ledger.setFilter({ dateFrom: start()[key], dateTo: ledger.defaultDateTo })
       }
@@ -522,19 +479,14 @@ function Period() {
   );
 }
 
-function Cumulative(props: { value: boolean; onChange: (value: boolean) => void }) {
+function Cumulative(props: { lifetime: Signal<boolean> }) {
   return (
     <Choices
       id="statement-cumulative"
       label={t('Running balance')}
-      value={props.value ? 'all' : 'period'}
-      options={
-        [
-          ['period', t('Period')],
-          ['all', t('Lifetime')],
-        ] as const
-      }
-      onChange={(key) => props.onChange(key === 'all')}
+      value={props.lifetime() ? 'all' : 'period'}
+      options={choices({ period: 'Period', all: 'Lifetime' })}
+      onChange={(key) => props.lifetime.set(key === 'all')}
     />
   );
 }
@@ -542,10 +494,8 @@ function Cumulative(props: { value: boolean; onChange: (value: boolean) => void 
 function Amount(props: { title: string; items: CurrencyAmount[]; signed?: boolean }) {
   return (
     <View class="flex-row flex-wrap gap-2 justify-between">
-      <Text class="text-sm text-muted">{props.title}</Text>
-      <Text class="text-sm font-semibold text-ink tabular-nums">
-        {amounts(props.items, { showPlus: props.signed })}
-      </Text>
+      <Note>{props.title}</Note>
+      <Figure class="font-semibold">{amounts(props.items, { showPlus: props.signed })}</Figure>
     </View>
   );
 }
@@ -557,19 +507,17 @@ function Aside(props: {
 }) {
   return (
     <View class="gap-1">
-      <Text class="text-[11px] font-bold uppercase text-muted" style={{ letterSpacing: 0.66 }}>
-        {props.flow ? t('Top Payees') : t('EOD Reconciliation')}
-      </Text>
+      <ReportLabel>{props.flow ? t('Top Payees') : t('EOD Reconciliation')}</ReportLabel>
       <If
         when={props.flow}
         else={
           <If
             when={props.node?.latestAssertion}
-            else={<Text class="text-[12px] text-muted">{t('No EOD assertion recorded')}</Text>}
+            else={<FinePrint>{t('No EOD assertion recorded')}</FinePrint>}
           >
             {(a) => (
               <View class="gap-1">
-                <View class="flex-row items-center gap-1.5 flex-wrap">
+                <Row class="gap-1.5 flex-wrap">
                   <View
                     class="rounded-[1.5px] border border-dashed px-1.5 py-[1px]"
                     classList={{
@@ -579,56 +527,42 @@ function Aside(props: {
                   >
                     <Text
                       class="text-[11px] font-bold uppercase tabular-nums"
-                      style={{ color: a().passed ? colors().positive : colors().negative }}
+                      style={{ color: token(a().passed ? 'positive' : 'negative') }}
                     >
                       {a().passed ? t('Passed') : t('Failed')}
                     </Text>
                   </View>
                   <Text class="text-[12px] text-ink font-bold tabular-nums">{a().date}</Text>
-                </View>
+                </Row>
                 <Text class="text-[12px] text-ink tabular-nums">
                   {amounts([{ amount: a().actual, currency: a().currency }])}
                 </Text>
-                <If when={!a().passed}>
-                  <Text class="text-negative text-[12px] tabular-nums">
-                    {t('Expected')} {amounts([{ amount: a().expected, currency: a().currency }])} ·
-                    Δ {a().difference}
-                  </Text>
-                </If>
+                <ConditionalText when={!a().passed} class="text-negative text-[12px] tabular-nums">
+                  {t('Expected')} {amounts([{ amount: a().expected, currency: a().currency }])} · Δ{' '}
+                  {a().difference}
+                </ConditionalText>
               </View>
             )}
           </If>
         }
       >
-        <If when={!props.metrics.topPayees.length}>
-          <Text class="text-[12px] text-muted">{t('No payee breakdown in current window')}</Text>
-        </If>
+        <FinePrint when={!props.metrics.topPayees.length}>
+          {t('No payee breakdown in current window')}
+        </FinePrint>
         <Each of={props.metrics.topPayees} key={(p) => p.payee}>
           {(payee) => {
             const filled = () =>
               Math.max(payee().sharePct > 0 ? 1 : 0, Math.round(payee().sharePct / 10));
             return (
-              <View class="flex-row items-center gap-1.5">
-                <Text class="text-[12px] text-secondary w-20" style={{ numberOfLines: 1 }}>
+              <Row class="gap-1.5">
+                <Text class="text-[12px] text-secondary w-20 line-clamp-1">
                   {payee().payee || t('(Unattributed)')}
                 </Text>
-                <View class="flex-1 flex-row gap-[2px]">
-                  <Each of={GAUGE_CELLS}>
-                    {(idx) => (
-                      <View
-                        class="flex-1 h-[6px]"
-                        classList={{
-                          'bg-ink': idx() < filled(),
-                          'border border-line/80 bg-slip': idx() >= filled(),
-                        }}
-                      />
-                    )}
-                  </Each>
-                </View>
+                <Gauge dense filled={filled()} />
                 <Text class="text-[11px] text-muted tabular-nums w-8 text-right">
                   {payee().sharePct}%
                 </Text>
-              </View>
+              </Row>
             );
           }}
         </Each>
@@ -648,10 +582,7 @@ function History(props: { metrics: AccountPeriodMetrics; flow: boolean; includeO
         }))
       : props.metrics.stepPoints,
   );
-  const selected = linkedSignal<number | null>(() => {
-    series();
-    return null;
-  });
+  const selected = resetOn<number | null>(series, null);
   const focus = () => series()[selected() ?? series().length - 1];
   const title = () =>
     props.flow
@@ -671,9 +602,7 @@ function History(props: { metrics: AccountPeriodMetrics; flow: boolean; includeO
   return (
     <View class="gap-1">
       <View class="flex-row items-baseline justify-between gap-2">
-        <Text class="text-[11px] font-bold uppercase text-muted" style={{ letterSpacing: 0.66 }}>
-          {title()}
-        </Text>
+        <ReportLabel>{title()}</ReportLabel>
         <Text class="text-[12px] text-ink tabular-nums font-semibold">{value()}</Text>
       </View>
       <If when={series().length}>
@@ -682,7 +611,7 @@ function History(props: { metrics: AccountPeriodMetrics; flow: boolean; includeO
           colorScale={{
             type: 'ordinal',
             domain: ['pass', 'fail', 'none'],
-            range: [colors().positive, colors().negative, colors().accent],
+            range: [token('positive'), token('negative'), token('accent')],
           }}
           style={{ height: 58, marginHorizontal: 4 }}
           accessibilityLabel={title()}
@@ -703,11 +632,11 @@ function History(props: { metrics: AccountPeriodMetrics; flow: boolean; includeO
               <Line
                 y="value"
                 curve="stepAfter"
-                style={{ stroke: colors().accent, strokeWidth: 2 }}
+                style={{ stroke: token('accent'), strokeWidth: 2 }}
               />
             }
           >
-            <Bar value="value" cornerRadii={0} style={{ fill: gold }} inactiveOpacity={0.6} />
+            <Bar value="value" cornerRadii={0} class="fill-series-expenses" inactiveOpacity={0.6} />
           </If>
           <If when={props.flow}>
             <Grid

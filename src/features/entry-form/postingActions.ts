@@ -1,4 +1,4 @@
-import { t, type Message } from '../../lib/i18n/index.svelte';
+import { t, type Message } from '#yap-i18n';
 import type {
   CreateTransactionsBatchInput,
   IsoDate,

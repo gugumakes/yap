@@ -1,13 +1,18 @@
-import { computed, linkedSignal, signal, Text, View } from 'nsh';
+import { token, computed, signal, Text, View } from 'nsh';
+import { Block, Row, Body, Caption, ConditionalText, Figure, FinePrint, Meta } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import { Plot, Treemap } from 'nsh/base/plot';
 import type { HierarchyBreakdownDto, HierarchyBreakdownNodeDto } from '../api/types';
-import { formatPct, formatValuedCompact, formatValuedFull as money } from '../lib/charts/format';
-import { rootLabel } from '../lib/ledger/account';
-import { formatCompactCurrencyList } from '../lib/ledger/currency';
-import { ledger, t } from '../store';
-import { colors, compact, contentWidth, Empty, Icon } from '../ui';
-import { ChartFrame, Choices, motion, palette, Valuation } from './parts';
+import {
+  formatPct,
+  formatValuedCompact,
+  formatValuedFull as money,
+} from '../../src/lib/charts/format';
+import { rootLabel } from '../../src/lib/ledger/account';
+import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import { choices, ledger, resetOn, t } from '../store';
+import { Swatch, compact, contentWidth, Empty, Icon } from '../ui';
+import { ChartFrame, Choices, DottedRow, motion, palette, Valuation } from './parts';
 import { tileIndex, tileSpacing } from './hit';
 import { branchPath, plotValue } from './model';
 
@@ -19,11 +24,7 @@ function Exposure(props: { data: HierarchyBreakdownDto }) {
       class="rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-3 gap-2.5 shadow-sm"
     >
       <View class="flex-row items-baseline justify-between gap-2 border-b border-dashed border-line pb-1.5">
-        <Text
-          role="header"
-          class="text-[12px] font-bold uppercase text-ink"
-          style={{ letterSpacing: 0.96 }}
-        >
+        <Text role="header" class="text-[12px] font-bold uppercase text-ink tracking-[0.96px]">
           {t('CURRENCY EXPOSURE')}
         </Text>
         <Text class="text-[11px] text-muted tabular-nums">
@@ -31,23 +32,23 @@ function Exposure(props: { data: HierarchyBreakdownDto }) {
         </Text>
       </View>
       <If when={rows().length} else={<Empty text={t('No currency exposure in scope.')} />}>
-        <If when={rows().some((row) => (row.sharePct ?? 0) > 0)}>
-          <View class="flex-row h-[12px] overflow-hidden border border-ink bg-paper">
-            <Each of={rows()}>
-              {(item, i) => (
-                <If when={(item().sharePct ?? 0) > 0}>
-                  <View
-                    classList={{ 'border-l border-paper': i() > 0 }}
-                    style={{
-                      flexGrow: item().sharePct ?? 0,
-                      backgroundColor: palette()[i() % palette().length],
-                    }}
-                  />
-                </If>
-              )}
-            </Each>
-          </View>
-        </If>
+        <Block
+          when={rows().some((row) => (row.sharePct ?? 0) > 0)}
+          class="flex-row h-[12px] overflow-hidden border border-ink bg-paper"
+        >
+          <Each of={rows()}>
+            {(item, i) => (
+              <Block
+                when={(item().sharePct ?? 0) > 0}
+                classList={{ 'border-l border-paper': i() > 0 }}
+                style={{
+                  flexGrow: item().sharePct ?? 0,
+                  backgroundColor: palette()[i() % palette().length],
+                }}
+              />
+            )}
+          </Each>
+        </Block>
         <View class="gap-2">
           <Each of={rows()} key={(item) => item.currency}>
             {(item, i) => (
@@ -55,32 +56,22 @@ function Exposure(props: { data: HierarchyBreakdownDto }) {
                 class="gap-1 pt-2"
                 classList={{ 'border-t border-dashed border-line': i() > 0 }}
               >
-                <View class="flex-row items-center gap-1.5">
-                  <View
-                    class="size-[5px] rounded-[1px] shrink-0"
-                    style={{ backgroundColor: palette()[i() % palette().length] }}
-                  />
+                <Row class="gap-1.5">
+                  <Swatch fixed color={palette()[i() % palette().length]} />
                   <Text class="text-[13px] font-bold text-ink flex-1 tabular-nums">
                     {item().currency}
                   </Text>
                   <Text class="text-[13px] font-bold text-ink tabular-nums">
                     {formatPct(item().sharePct)}
                   </Text>
-                </View>
-                <View class="flex-row items-baseline gap-1.5">
-                  <Text class="text-[12px] text-muted tabular-nums">
-                    {formatCompactCurrencyList([
-                      { amount: item().nativeAmount, currency: item().currency },
-                    ])}
-                  </Text>
-                  <View
-                    class="flex-1 min-w-[8px] border-b border-line"
-                    style={{ borderStyle: 'dotted' }}
-                  />
-                  <Text class="text-[12px] text-secondary tabular-nums">
-                    {money(item().valuedTotal)}
-                  </Text>
-                </View>
+                </Row>
+                <DottedRow
+                  kind="exposure"
+                  label={formatCompactCurrencyList([
+                    { amount: item().nativeAmount, currency: item().currency },
+                  ])}
+                  value={money(item().valuedTotal)}
+                />
                 <Valuation total={item().valuedTotal} />
               </View>
             )}
@@ -114,10 +105,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
   );
   const valued = computed(() => tiles().filter((tile) => (tile.value ?? 0) > 0));
   const unvaluedCount = computed(() => tiles().length - valued().length);
-  const hover = linkedSignal<number | null>(() => {
-    valued();
-    return null;
-  });
+  const hover = resetOn<number | null>(valued, null);
   const width = signal(0);
   const height = () => (compact() ? 218 : 270);
   const shown = () => valued()[hover() ?? -1]?.node ?? branch();
@@ -135,18 +123,16 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
   return (
     <View class="gap-3">
       <View class="gap-2.5">
-        <View class="flex-row flex-wrap items-center justify-between gap-2.5">
+        <Row class="flex-wrap justify-between gap-2.5">
           <Choices
             id="breakdown-root"
             label={t('Breakdown root category')}
-            options={
-              [
-                ['expenses', t('Expenses')],
-                ['assets', t('Assets')],
-                ['liabilities', t('Liabilities')],
-                ['income', t('Income')],
-              ] as const
-            }
+            options={choices({
+              expenses: 'Expenses',
+              assets: 'Assets',
+              liabilities: 'Liabilities',
+              income: 'Income',
+            })}
             value={ledger.analyticsBreakdownRoot}
             onChange={(root) => {
               zoom.set(null);
@@ -154,17 +140,12 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
             }}
           />
           <View class="flex-row flex-wrap items-baseline gap-2.5">
-            <Text
-              class="text-muted text-[12px] uppercase tabular-nums"
-              style={{ letterSpacing: 0.66 }}
-            >
-              {period()}
-            </Text>
+            <FinePrint class="uppercase tabular-nums tracking-[0.66px]">{period()}</FinePrint>
             <Text class="font-display text-[22px] text-ink tabular-nums">
               {money(data().root.total)}
             </Text>
           </View>
-        </View>
+        </Row>
         <View class="h-[3px] border-t border-b border-line" />
       </View>
       <View class={wide() ? 'flex-row gap-4 items-start' : 'gap-4'}>
@@ -174,8 +155,8 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
             bordered={false}
             total={branch().total}
           >
-            <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-[1.5px] border border-dashed border-line bg-slip px-2.5 py-1.5">
-              <View class="flex-row items-center gap-1 flex-wrap min-w-0 shrink">
+            <Row class="flex-wrap justify-between gap-2 rounded-[1.5px] border border-dashed border-line bg-slip px-2.5 py-1.5">
+              <Row class="gap-1 flex-wrap min-w-0 shrink">
                 <If when={parentBranch()}>
                   {(parent) => (
                     <Pressable
@@ -184,7 +165,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                       onPress={() => zoom.set(parent().account)}
                       class="flex-row items-center gap-1 rounded-[1.5px] border border-line bg-paper px-1.5 py-0.5 mr-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
                     >
-                      <Icon name="arrow-left" size={12} color={colors().accent} />
+                      <Icon name="arrow-left" size={12} tone="accent" />
                       <Text class="text-[12px] font-bold text-accent">
                         {path().length === 2 ? rootLabel(data().rootType) : parent().segment}
                       </Text>
@@ -194,9 +175,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                 <Each of={path()} key={(node) => node.account}>
                   {(node, index) => (
                     <>
-                      <If when={index() > 0}>
-                        <Text class="text-[12px] text-muted">/</Text>
-                      </If>
+                      <FinePrint when={index() > 0}>/</FinePrint>
                       <View
                         role="button"
                         testID={'breakdown-path-' + node().account}
@@ -216,8 +195,8 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                     </>
                   )}
                 </Each>
-              </View>
-              <View class="flex-row items-center gap-2">
+              </Row>
+              <Row class="gap-2">
                 <Text class="text-[13px] tabular-nums text-ink font-bold">
                   {formatValuedCompact(branch().total)}
                 </Text>
@@ -230,18 +209,17 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                     <Text class="text-[11px] font-bold text-accent">{t('Drill branch →')}</Text>
                   </Pressable>
                 </If>
-              </View>
-            </View>
-            <If when={unvaluedCount() > 0}>
-              <View
-                testID="breakdown-unvalued-note"
-                class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1"
-              >
-                <Text class="text-[12px] font-bold text-negative tabular-nums">
-                  {t('Unvalued')}: {unvaluedCount()}
-                </Text>
-              </View>
-            </If>
+              </Row>
+            </Row>
+            <Block
+              when={unvaluedCount() > 0}
+              testID="breakdown-unvalued-note"
+              class="rounded-[1.5px] border border-dashed border-negative/60 bg-negative-soft px-2 py-1"
+            >
+              <Text class="text-[12px] font-bold text-negative tabular-nums">
+                {t('Unvalued')}: {unvaluedCount()}
+              </Text>
+            </Block>
             <If
               when={tiles().length}
               else={
@@ -297,52 +275,48 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                       inactiveOpacity={0.62}
                       label="label"
                       valueLabel={(_, _total, i) => valued()[i]?.formatted ?? ''}
-                      labelClass="p-2 text-[#17241f] data-dark:text-white font-semibold text-[13px]"
+                      labelClass="p-2 text-tile-ink data-dark:text-tile-contrast font-semibold text-[13px]"
                       valueLabelClass="font-medium text-[12px] tabular-nums"
-                      hoverStyle={{ outlineWidth: 2, outlineColor: colors().ink, borderRadius: 0 }}
+                      hoverStyle={{ outlineWidth: 2, outlineColor: token('ink'), borderRadius: 0 }}
                     />
                   </Plot>
                 </View>
-                <Text class="text-muted text-xs tabular-nums">
+                <Caption class="tabular-nums">
                   {shown().account} · {money(shown().total)} · {formatPct(shown().sharePct)}{' '}
                   {t('of total')}
-                </Text>
+                </Caption>
               </If>
               <View>
                 <Each of={tiles()} key={(tile) => tile.id}>
                   {(tile) => (
-                    <View
+                    <Row
                       role="button"
                       accessibilityLabel={t('Open {0}', tile().node.account)}
                       testID={'breakdown-item-' + tile().id}
-                      class="flex-row items-center border-t border-dashed border-line hover:bg-hover/60 gap-2 px-1 py-2 focus-visible:outline-2 focus-visible:outline-accent"
+                      class="border-t border-dashed border-line hover:bg-hover/60 gap-2 px-1 py-2 focus-visible:outline-2 focus-visible:outline-accent"
                       onPress={() => open(tile().node)}
                     >
-                      <View
-                        class="size-[5px] rounded-[1px] shrink-0"
-                        style={{ backgroundColor: tile().color }}
-                      />
+                      <Swatch fixed color={tile().color} />
                       <View class="flex-1 gap-0.5 min-w-0">
-                        <Text class="text-ink font-medium text-sm">{tile().label}</Text>
-                        <If when={tile().node.total.status === 'unvalued'}>
-                          <Text class="text-negative text-xs">
-                            {t('Unvalued')} ·{' '}
-                            {formatCompactCurrencyList(tile().node.total.nativeBreakdown)}
-                          </Text>
-                        </If>
+                        <Body class="font-medium">{tile().label}</Body>
+                        <ConditionalText
+                          when={tile().node.total.status === 'unvalued'}
+                          class="text-negative text-xs"
+                        >
+                          {t('Unvalued')} ·{' '}
+                          {formatCompactCurrencyList(tile().node.total.nativeBreakdown)}
+                        </ConditionalText>
                       </View>
-                      <Text class="tabular-nums text-ink text-sm font-semibold">
-                        {money(tile().node.total)}
-                      </Text>
-                      <Text class="tabular-nums text-muted text-[13px] text-right w-14">
+                      <Figure class="font-semibold">{money(tile().node.total)}</Figure>
+                      <Meta class="tabular-nums text-right w-14">
                         {formatPct(tile().node.sharePct)}
-                      </Text>
+                      </Meta>
                       <Icon
                         name={tile().node.children.length ? 'chevron-right' : 'arrow-up-right'}
                         size={15}
-                        color={colors().accent}
+                        tone="accent"
                       />
-                    </View>
+                    </Row>
                   )}
                 </Each>
               </View>

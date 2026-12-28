@@ -160,15 +160,7 @@
   }
 
   const zeroSpendText = $derived(
-    formatValuedFull({
-      amount: '0',
-      displayCurrency,
-      oldestQuoteDate: null,
-      status: 'complete',
-      nativeBreakdown: [],
-      missingCurrencies: [],
-      staleCurrencies: [],
-    }),
+    formatValuedFull({ amount: '0', displayCurrency, status: 'complete' }),
   );
 
   const tooltipRows = $derived.by<TooltipMetricRow[]>(() => {

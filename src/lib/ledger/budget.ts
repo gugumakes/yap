@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type { BudgetResolution, ResolutionItem, TrueBalance } from '../../api/types';
 import { resolveItems, countPending } from './budgetSettlement';
 import { parseExactDecimal } from '../decimal';

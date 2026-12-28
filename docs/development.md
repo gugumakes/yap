@@ -20,15 +20,13 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 ```
 :::
 
-## Compare frontends
+## Native Shell
 
-The browser demo, documentation site and Tauri app use Svelte by default. Stop Vite on port 1420 before starting the [Native Shell](https://nsh.dev/) port with `bun run dev:nsh`. The launcher finds NSH 0.11.1 or downloads the official CLI and web renderer, checks their digests and extracts them under `.nsh/tools` with `tar`.
+The browser demo, documentation site and Tauri app use Svelte by default. NSH reads and writes a local ledger through an in-process Rust module. Install Rust and the [NSH platform dependencies](https://nsh.dev/docs/installation). The launcher looks for NSH 0.11.1 and, if needed, verifies and unpacks the official release under `.nsh/tools` with `tar`.
 
-Run `bun run verify:nsh` to check, test and package NSH. Run `bun run preview:nsh` to serve `dist/YAP`. Svelte builds into `dist/svelte`. Use a local server for packaged builds because browsers block manifest and module requests from `file://`.
+In a POSIX shell, run `YAP_WORKSPACE="$(mktemp -d)" bun run dev:nsh` for hot reload with a temporary ledger. Substitute `dev:native` to run without hot reload. Omitting the override uses the workspace preferences.
 
-For the NSH web renderer in Tauri, add `--config src-tauri/tauri.nsh.conf.json` to `cargo tauri dev` or `cargo tauri build`. For a sample ledger with native desktop controls, install the [platform dependencies](https://nsh.dev/docs/installation) and run `bun run dev:native`.
-
-With Node.js 22.14+ and Bun installed, set `CHROME_BIN` to your Chrome or Chromium executable and run `bun run bench:frontend`. This builds both production sites and alternates them for 30 pairs using the same sample ledger, date and viewport. The raw samples and summary are saved to `dist/frontend-benchmark.json`.
+`bun run verify:nsh` checks types, runs tests and builds the QuickJS bundle under `.nsh/out`. Run `bun run nsh bench` to measure native calls against temporary ledgers with 1,000 and 10,000 transactions.
 
 ## Build for macOS
 
@@ -43,7 +41,9 @@ On macOS use `cargo tauri build --bundles app` for just the application. Open `t
 | `src/features` | Svelte screens and forms |
 | `src/lib/i18n` | Interface translations |
 | `src/api/mockBackend.ts` | In-memory demo |
-| `src-tauri` | Desktop commands, Git and exchange rates |
+| `src-tauri` | Tauri commands and window setup |
+| `ext/yap-native` | Typed NSH modules and workspace events |
+| `crates/ledger-app` | Shared workspace sessions, Git and exchange rates |
 | `crates/ledger-core` | Accounting rules and queries |
 | `crates/ledger-workspace` | TOML, validation and file operations |
 

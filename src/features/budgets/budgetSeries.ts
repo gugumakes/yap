@@ -1,4 +1,4 @@
-import { t } from '../../lib/i18n/index.svelte';
+import { t } from '#yap-i18n';
 import {
   EMPTY_REGISTER_FILTER,
   type LedgerApi,
@@ -60,7 +60,7 @@ export function autoAllocationNotice(env: BudgetEnvelopeEvaluationDto) {
   return null;
 }
 
-function automaticMovements(
+export function automaticMovements(
   env: BudgetEnvelopeEvaluationDto,
   from: string,
   to: string,
@@ -73,7 +73,7 @@ function automaticMovements(
 // Only request the displayed forecast horizon. An unbounded history query
 // would also replay every daily rule through year 9999.
 export async function projectedAllocations(
-  api: LedgerApi,
+  api: Pick<LedgerApi, 'getBudgetOverview'>,
   overview: BudgetOverviewDto,
   envelopeId: number,
   through: string,
@@ -147,7 +147,7 @@ export function cashMovements(tx: TransactionDto, accounts: Set<string>): [strin
   return rows;
 }
 
-function assignment(a: BudgetAllocationDto, into: boolean, name: string): Movement {
+export function assignment(a: BudgetAllocationDto, into: boolean, name: string): Movement {
   return { date: a.date, name: a.memo || name, amount: into ? a.amount : neg(a.amount), series: 1 };
 }
 
@@ -174,7 +174,7 @@ export type CashActivityPage = {
 };
 
 export async function loadCashActivity(
-  api: LedgerApi,
+  api: Pick<LedgerApi, 'getBudgetCashActivity'>,
   input: BudgetCashActivityRequest,
   activity: Movement[],
   signal: AbortSignal,
@@ -246,7 +246,10 @@ export function cashSeries(
 }
 
 export async function loadCashFlow(
-  api: LedgerApi,
+  api: Pick<
+    LedgerApi,
+    'getBudgetCashFlow' | 'getBudgetAllocations' | 'queryRegister' | 'getBudgetResolutionItems'
+  >,
   overview: BudgetOverviewDto,
   horizon: number,
   signal: AbortSignal,
@@ -362,7 +365,7 @@ export async function loadCashFlow(
 }
 
 export async function loadEnvelopeSeries(
-  api: LedgerApi,
+  api: Pick<LedgerApi, 'getBudgetAllocations' | 'getBudgetResolutionItems'>,
   overview: BudgetOverviewDto,
   env: BudgetEnvelopeEvaluationDto,
   signal: AbortSignal,
@@ -491,7 +494,7 @@ export function groupActivityRows(rows: readonly Movement[]) {
 }
 
 export async function loadActivityTransactions(
-  api: LedgerApi,
+  api: Pick<LedgerApi, 'queryRegister'>,
   rows: readonly Movement[],
   expectedVersion: number,
   signal: AbortSignal,

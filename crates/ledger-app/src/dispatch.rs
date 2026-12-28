@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{dto::*, PinnedAsyncSession, WorkspaceHost};
+use crate::{dto::*, service::ledger_commands, PinnedAsyncSession, WorkspaceHost};
 
 fn decode<'a, T: Deserialize<'a>>(cmd: &str, args: &'a str) -> Result<T, String> {
     let args = args.trim();
@@ -40,13 +40,25 @@ struct SwitchArgs {
 // deserializer. The typed call checks argument order and types at compile time.
 macro_rules! commands {
     (
-        sync { $( $sync:ident ( $( $skey:ident : $sty:ty ),* ); )* }
-        async { $( $async:ident ( $( $akey:ident : $aty:ty ),* ); )* }
+        sync { $( $sync:ident ( $( $skey:ident : $sty:ty ),* ) -> $sout:ty; )* }
+        async { $( $async:ident ( $( $akey:ident : $aty:ty ),* ) -> $aout:ty; )* }
     ) => {
         #[cfg(test)]
         const SYNC_COMMANDS: &[&str] = &["get_workspace_summary", "switch_workspace", $(stringify!($sync)),*];
         #[cfg(test)]
         const ASYNC_COMMANDS: &[&str] = &[$(stringify!($async)),*];
+
+        impl WorkspaceHost {
+            // Pin on the caller thread, even when the future waits in a task queue.
+            $(
+                pub fn $async(
+                    &self, $( $akey: $aty ),*
+                ) -> impl Future<Output = Result<$aout, String>> + Send {
+                    let session = self.begin_async_op();
+                    async move { session?.$async($( $akey ),*).await }
+                }
+            )*
+        }
 
         pub fn is_async_command(cmd: &str) -> bool {
             matches!(cmd, $(stringify!($async))|*)
@@ -67,7 +79,8 @@ macro_rules! commands {
                     #[serde(rename_all = "camelCase", deny_unknown_fields)]
                     struct Args { $( $skey: $sty, )* }
                     let Args { $( $skey, )* } = decode(cmd, args_json)?;
-                    encode(host.$sync($( $skey ),*)?)
+                    let result: $sout = host.$sync($( $skey ),*)?;
+                    encode(result)
                 })*
                 _ if is_async_command(cmd) => Err(format!("{cmd} requires dispatch_async")),
                 _ => Err(format!("Unknown command: {cmd}")),
@@ -86,7 +99,8 @@ macro_rules! commands {
                     #[serde(rename_all = "camelCase", deny_unknown_fields)]
                     struct Args { $( $akey: $aty, )* }
                     let Args { $( $akey, )* } = decode(cmd, args_json)?;
-                    encode(session.$async($( $akey ),*).await?)
+                    let result: $aout = session.$async($( $akey ),*).await?;
+                    encode(result)
                 })*
                 _ => Err(format!("Unknown async command: {cmd}")),
             }
@@ -115,95 +129,7 @@ pub fn dispatch_async<'a>(
     }
 }
 
-commands! {
-    sync {
-        get_overview(
-            as_of_date: Option<IsoDate>,
-            month: Option<String>,
-            filter: Option<RegisterFilter>,
-            range_months: Option<u32>
-        );
-        get_cashflow_analytics(
-            as_of_date: Option<IsoDate>,
-            filter: Option<RegisterFilter>,
-            range_months: Option<u32>,
-            sankey_depth: Option<u8>
-        );
-        get_hierarchy_breakdown(
-            as_of_date: Option<IsoDate>,
-            filter: Option<RegisterFilter>,
-            root_type: AccountRootTypeDto
-        );
-        get_net_worth_analytics(
-            as_of_date: Option<IsoDate>,
-            filter: Option<RegisterFilter>,
-            range_months: Option<u32>,
-            group_by: NetWorthGroupByDto
-        );
-        get_activity_analytics(
-            as_of_date: Option<IsoDate>,
-            filter: Option<RegisterFilter>,
-            year: Option<i32>,
-            dimension: ActivityDimensionDto,
-            selected_project: Option<String>,
-            upcoming_months: Option<u32>
-        );
-        get_fx_history(currency: String, as_of_date: Option<IsoDate>, range_months: Option<u32>);
-        get_account_tree(as_of_date: Option<IsoDate>, filter: Option<RegisterFilter>);
-        query_register(request: RegisterPageRequestDto);
-        get_register_archive_index(request: RegisterArchiveIndexRequestDto);
-        get_register_filter_options(filter: RegisterFilter, as_of_date: Option<IsoDate>);
-        get_autocomplete_catalog();
-        upsert_transaction(expected_version: u64, input: RawTransaction);
-        create_transactions_batch(expected_version: u64, input: CreateTransactionsBatchInputDto);
-        delete_transaction(expected_version: u64, id: EntityIdDto);
-        create_balance_assertion(input: RawBalanceAssertion);
-        delete_balance_assertion(id: EntityIdDto);
-        undo_last_action();
-        redo_last_action();
-        reload_workspace();
-        auto_balance_postings(request: AutoBalanceRequestDto);
-        open_workspace_in_terminal();
-        open_workspace_in_folder();
-        get_budget_overview(as_of_date: Option<IsoDate>);
-        get_budget_cash_flow(input: BudgetCashFlowRequest);
-        get_budget_cash_activity(input: BudgetCashActivityRequest);
-        get_budget_allocations(filter: Option<BudgetAllocationFilterDto>);
-        upsert_project(input: RawProject);
-        upsert_project_with_caps(input: UpsertProjectWithCapsInputDto);
-        preview_close_project(input: PreviewCloseProjectInputDto);
-        close_project(expected_version: u64, input: CloseProjectInputDto);
-        set_accounts_on_budget(
-            expected_version: u64,
-            updates: Vec<AccountOnBudgetUpdateDto>,
-            budget_start_date: Option<IsoDate>
-        );
-        set_budget_start_date(expected_version: u64, start_date: Option<IsoDate>);
-        upsert_budget_envelope(expected_version: u64, input: RawBudgetEnvelope);
-        delete_budget_envelope(expected_version: u64, id: EntityIdDto);
-        upsert_project_budget_cap(input: RawProjectBudgetCap);
-        delete_project_budget_cap(project: String, currency: String);
-        upsert_budget_allocation(expected_version: u64, input: RawBudgetAllocation);
-        delete_budget_allocation(expected_version: u64, id: EntityIdDto);
-        create_budget_allocations_batch(
-            expected_version: u64,
-            allocations: Vec<RawBudgetAllocation>,
-            description: Option<String>
-        );
-        get_budget_resolution_items(input: ResolutionFilter);
-        preview_budget_resolution(input: ResolutionRequest);
-        apply_budget_resolution(input: ResolutionRequest);
-        preview_budget_impact(input: BudgetImpact);
-    }
-    async {
-        sync_latest_fx_rates();
-        get_git_backup_status();
-        init_git_backup(allow_nested: bool);
-        update_git_backup_settings(settings: GitBackupSettingsDto);
-        sync_git_backup_now();
-        resolve_git_conflict(action: GitResolutionActionDto);
-    }
-}
+ledger_commands!(commands);
 
 #[cfg(test)]
 mod tests;

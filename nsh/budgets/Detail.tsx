@@ -1,31 +1,34 @@
-import {
-  computed,
-  effect,
-  keymap,
-  linkedSignal,
-  resource,
-  signal,
-  Text,
-  untracked,
-  View,
-} from 'nsh';
+import { positiveAmount } from '../../src/features/budgets/payment';
+import { computed, linkedSignal, resource, signal, Text, untracked, View, type Signal } from 'nsh';
+import { Block, Row, Body, Caption, Figure, Note, Problem, Warning } from '../primitives';
 import {
   autoAllocationNotice,
   buildSeries,
   loadEnvelopeSeries,
   projectedAllocations,
   type Movement,
-} from '../features/budgets/budgetSeries';
-import { envelopeHorizon, type PeriodScope } from '../features/budgets/envelopePeriods';
-import { nudgeIsoDate } from '../lib/date';
-import { formatExactDecimal, isNegativeWire, isZeroWire, parseExactDecimal } from '../lib/decimal';
-import { formatCadenceLabel, isValidPersistedIsoDate } from '../lib/ledger/budget';
-import { DayInput, blocked } from '../controls';
-import { ledger, t } from '../store';
-import { Button, contentWidth, Empty, Field, Section } from '../ui';
-import { AmountField, balanceColor, Data, money, Pager, Tick, Value } from './controls';
+} from '../../src/features/budgets/budgetSeries';
+import { envelopeHorizon, type PeriodScope } from '../../src/features/budgets/envelopePeriods';
+import { nudgeIsoDate } from '../../src/lib/date';
+import { formatExactDecimal, isZeroWire, parseExactDecimal } from '../../src/lib/decimal';
+import { formatCadenceLabel, isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+import { DayInput, bindKeys } from '../controls';
+import { choices, ledger, resetOn, t } from '../store';
+import { Button, ToolButton, contentWidth, Empty, Field, Section } from '../ui';
+import {
+  EditButton,
+  EditTool,
+  balanceColor,
+  Data,
+  Filters,
+  money,
+  Pager,
+  Tick,
+  Values,
+  type Metric,
+} from './controls';
 import { forecast, type Forecast } from './forecast';
-import { budget, locked, type Envelope, type Snapshot } from './session';
+import { budget, type Envelope, type Snapshot } from './session';
 import { Timeline } from './Timeline';
 
 type Detail = { env: Envelope; snapshot: Snapshot };
@@ -71,40 +74,32 @@ function Estimate(props: {
           label={t('Payment')}
           autoFocus
           testID="estimate-name"
-          value={name()}
-          onChange={name.set}
+          model={name}
         />
         <DayInput
-          accessibilityLabel={t('Due date')}
           class="min-w-[142px] flex-1"
           max={props.last}
           label={t('Due date')}
           testID="estimate-date"
-          value={date()}
-          onChange={date.set}
+          model={date}
         />
-        <AmountField
+        <Field
+          amount
           class="flex-1 min-w-[122px]"
           label={t('Amount · {0}', props.code)}
           testID="estimate-amount"
-          value={amount()}
-          onChange={amount.set}
+          model={amount}
         />
       </View>
-      <Text class="text-xs text-muted">
-        {t('Preview only. Cleared when you leave this envelope.')}
-      </Text>
-      <If when={error()}>
-        <Text class="text-sm text-negative">
-          {t('Enter a name, a future date in this period and a positive amount.')}
-        </Text>
-      </If>
+      <Caption>{t('Preview only. Cleared when you leave this envelope.')}</Caption>
+      <Problem when={error()}>
+        {t('Enter a name, a future date in this period and a positive amount.')}
+      </Problem>
       <View class="flex-row gap-2 justify-end">
-        <Button label={t('Cancel')} small onPress={props.close} />
-        <Button
+        <ToolButton label={t('Cancel')} onPress={props.close} />
+        <ToolButton
           label={t('Preview')}
           testID="estimate-preview"
-          small
           tone="primary"
           onPress={preview}
         />
@@ -124,30 +119,24 @@ function PeriodPicker(props: { timeline: Periods; jump: (date: string) => void }
     picking.set(false);
     props.jump(date());
   }
-  effect(() => {
-    if (!picking() || session.dialog() || blocked()) return;
-    return keymap.bind(
-      { enter: apply, escape: () => picking.set(false) },
-      { when: 'always', overFocused: true },
-    );
+  bindKeys({ when: 'always', overFocused: true }, () => {
+    if (!picking() || session.dialog()) return;
+    return { enter: apply, escape: () => picking.set(false) };
   });
   return (
-    <View class="flex-row max-w-full flex-wrap items-center gap-1">
+    <Row class="max-w-full flex-wrap gap-1">
       <If
         when={picking()}
         else={
           <>
-            <Button
-              small
+            <ToolButton
               icon="arrow-left"
-              label=""
               testID="period-previous"
               accessibilityLabel={t('Previous period')}
               disabled={!props.timeline.previous}
               onPress={() => props.jump(props.timeline.previous!)}
             />
-            <Button
-              small
+            <ToolButton
               tone="ghost"
               label={props.timeline.from + ' – ' + props.timeline.to}
               testID="period-jump"
@@ -158,10 +147,8 @@ function PeriodPicker(props: { timeline: Periods; jump: (date: string) => void }
                 picking.set(true);
               }}
             />
-            <Button
-              small
+            <ToolButton
               icon="arrow-right"
-              label=""
               testID="period-next"
               accessibilityLabel={t('Next period')}
               disabled={!props.timeline.next}
@@ -172,76 +159,66 @@ function PeriodPicker(props: { timeline: Periods; jump: (date: string) => void }
       >
         <DayInput
           class="w-[146px]"
-          value={date()}
+          model={date}
           testID="period-date"
           accessibilityLabel={t('Jump to period')}
           autoFocus
-          onChange={date.set}
         />
-        <Button
-          small
+        <ToolButton
           label={t('Apply')}
           testID="period-apply"
           tone="selected"
           disabled={!valid()}
           onPress={apply}
         />
-        <Button
-          small
+        <ToolButton
           icon="x"
-          label=""
           accessibilityLabel={t('Cancel')}
           tone="ghost"
           onPress={() => picking.set(false)}
         />
       </If>
-    </View>
+    </Row>
   );
 }
 
 function Targets(props: { timeline: Periods; env: Envelope; jump: (date: string) => void }) {
   const size = 12;
-  const offset = linkedSignal(() =>
-    Math.max(
-      0,
-      Math.min(
-        props.timeline.last - props.timeline.first - size + 1,
-        props.timeline.period.k - props.timeline.first - 3,
-      ),
-    ),
-  );
+  const total = () => props.timeline.last - props.timeline.first + 1;
+  const offset = linkedSignal(() => {
+    const current = props.timeline.period.k - props.timeline.first;
+    return Math.max(0, Math.min(total() - size, current - 3));
+  });
   const rows = computed(() =>
-    Array.from(
-      { length: Math.min(size, props.timeline.last - props.timeline.first - offset() + 1) },
-      (_, i) => props.timeline.summary(props.timeline.first + offset() + i),
+    Array.from({ length: Math.min(size, total() - offset()) }, (_, i) =>
+      props.timeline.summary(props.timeline.first + offset() + i),
     ),
   );
   return (
     <>
-      <Text class="text-xs text-muted">
+      <Caption>
         {t('Current target applied to each period')} · {money(props.env.target, props.env.currency)}
-      </Text>
+      </Caption>
       <Each of={rows()} key={(r) => r.k}>
         {(row) => (
-          <View class="flex-row flex-wrap gap-3 border-t border-line pt-2 items-center">
-            <Button
-              small
+          <Row class="flex-wrap gap-3 border-t border-line pt-2">
+            <ToolButton
               tone="ghost"
               label={row().start + ' – ' + row().end}
               onPress={() => props.jump(row().start)}
             />
-            <Value label={t('Net assigned')} amount={row().net} currency={props.env.currency} />
-            <Value label={t('Spent')} amount={row().used} currency={props.env.currency} />
-            <Value label={t('To target')} amount={row().gap} currency={props.env.currency} />
-          </View>
+            <Values
+              currency={props.env.currency}
+              items={[
+                [t('Net assigned'), row().net],
+                [t('Spent'), row().used],
+                [t('To target'), row().gap],
+              ]}
+            />
+          </Row>
         )}
       </Each>
-      <Pager
-        size={size}
-        total={props.timeline.last - props.timeline.first + 1}
-        offset={offset()}
-        change={offset.set}
-      />
+      <Pager size={size} total={total()} offset={offset} />
     </>
   );
 }
@@ -250,10 +227,8 @@ function Activity(
   props: Detail & {
     data: Forecast;
     jump: (date: string) => void;
-    estimates: Movement[];
-    setEstimates: (items: Movement[]) => void;
-    included: boolean;
-    toggle: (value: boolean) => void;
+    estimates: Signal<Movement[]>;
+    included: Signal<boolean>;
     highlight: (date: string | null) => void;
   },
 ) {
@@ -277,74 +252,63 @@ function Activity(
           .reverse(),
   );
   const size = 20;
-  const offset = linkedSignal(() => {
-    void rows();
-    return 0;
-  });
-  const draft = linkedSignal<Movement | null>(() => {
-    // A period change can move the due date outside the newly selected range.
-    void period();
-    return null;
-  });
-  effect(() => {
-    if (!draft() || session.dialog() || blocked()) return;
-    return keymap.bind({ escape: () => draft.set(null) }, { when: 'always', overFocused: true });
+  function amounts(row: ReturnType<typeof rows>[number]) {
+    const items: Metric[] = [[t('Amount'), row.pending ? null : row.amount]];
+    const day = props.data.byDay.get(row.date);
+    if (props.data.complete && day) items.push([t('Day-end balance'), props.data.balance(day)]);
+    return items;
+  }
+  const offset = resetOn(rows, 0);
+  // A period change can move the due date outside the newly selected range.
+  const draft = resetOn<Movement | null>(period, null);
+  bindKeys({ when: 'always', overFocused: true }, () => {
+    if (!draft() || session.dialog()) return;
+    return { escape: () => draft.set(null) };
   });
   const first = () => [props.data.from, nudgeIsoDate(props.snapshot.asOfDate, 1)].sort()[1]!;
   function edit(row?: Movement) {
-    const id = Math.max(0, ...props.estimates.map((r) => r.estimate ?? 0)) + 1;
+    const id = Math.max(0, ...props.estimates().map((r) => r.estimate ?? 0)) + 1;
     draft.set(row ?? { date: first(), name: '', amount: '', series: 0, estimate: id });
   }
   function remove(row: Movement) {
-    props.setEstimates(props.estimates.filter((e) => e.estimate !== row.estimate));
+    props.estimates.update((rows) => rows.filter((e) => e.estimate !== row.estimate));
   }
   function save(row: Movement) {
-    props.setEstimates([...props.estimates.filter((e) => e.estimate !== row.estimate), row]);
-    props.toggle(true);
+    props.estimates.update((rows) => [...rows.filter((e) => e.estimate !== row.estimate), row]);
+    props.included.set(true);
   }
   const code = () => props.env.currency;
   return (
     <View class="border-t border-line pt-2 gap-2">
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="flex-row flex-wrap max-w-full gap-1">
-          <Each of={names()} key="index">
-            {(name, index) => (
-              <Button
-                small
-                testID={'activity-tab-' + index()}
-                label={name()}
-                tone={tab() === index() ? 'selected' : 'ghost'}
-                onPress={() => {
-                  tab.set(index());
-                  draft.set(null);
-                }}
-              />
-            )}
-          </Each>
-        </View>
-        <If when={tab() === 0 && props.data.to > props.snapshot.asOfDate && !props.env.archived}>
-          <Button
-            small
-            icon="plus"
-            label={t('Expected expense')}
-            testID="expected-expense"
-            onPress={() => edit()}
-          />
-        </If>
-        <If when={tab() === 2}>
-          <Button
-            small
-            label={t('Allocation history')}
-            icon="history"
-            onPress={() => session.history(props.env)}
-          />
-        </If>
-      </View>
-      <If when={props.estimates.length}>
+      <Row class="flex-wrap justify-between gap-2">
+        <Filters
+          id="activity-tab"
+          value={tab()}
+          options={names().map((name, i) => [i, name] as const)}
+          onChange={(next) => {
+            tab.set(next);
+            draft.set(null);
+          }}
+        />
+        <ToolButton
+          when={tab() === 0 && props.data.to > props.snapshot.asOfDate && !props.env.archived}
+          icon="plus"
+          label={t('Expected expense')}
+          testID="expected-expense"
+          onPress={() => edit()}
+        />
+        <ToolButton
+          when={tab() === 2}
+          label={t('Allocation history')}
+          icon="history"
+          onPress={() => session.history(props.env)}
+        />
+      </Row>
+      <If when={props.estimates().length}>
         <Tick
           label={t('Include expected expenses')}
-          checked={props.included}
-          onChange={props.toggle}
+          checked={props.included()}
+          onChange={props.included.set}
         />
       </If>
       <If when={draft()}>
@@ -363,57 +327,41 @@ function Activity(
         when={tab() === 3}
         else={
           <>
-            <If when={!rows().length}>
-              <Empty text={t('No {0} this period.', label())} />
-            </If>
+            <Empty when={!rows().length} text={t('No {0} this period.', label())} />
             <Each of={rows().slice(offset(), offset() + size)}>
               {(row) => (
-                <View
-                  class="flex-row flex-wrap items-center gap-1.5 border-t border-line pt-2"
+                <Row
+                  class="flex-wrap gap-1.5 border-t border-line pt-2"
                   onMouseEnter={() => props.highlight(row().date)}
                   onMouseLeave={() => props.highlight(null)}
                 >
                   <View class="flex-1 min-w-[148px] gap-1">
-                    <Text class="text-sm font-medium text-ink">
+                    <Body class="font-medium">
                       {row().estimate ? t('{0} · Expected', row().name) : row().name}
-                    </Text>
-                    <Text class="text-xs text-muted">{row().date}</Text>
+                    </Body>
+                    <Caption>{row().date}</Caption>
                   </View>
-                  <Value
-                    label={t('Amount')}
-                    currency={code()}
-                    amount={row().pending ? null : row().amount}
-                  />
-                  <If when={props.data.complete && props.data.byDay.has(row().date)}>
-                    <Value
-                      label={t('Day-end balance')}
-                      currency={code()}
-                      amount={props.data.balance(props.data.byDay.get(row().date)!)}
-                    />
-                  </If>
+                  <Values currency={code()} items={amounts(row())} />
                   <If when={row().estimate}>
-                    <Button small label={t('Edit')} onPress={() => edit(row())} />
-                    <Button small label={t('Remove')} tone="ghost" onPress={() => remove(row())} />
+                    <ToolButton label={t('Edit')} onPress={() => edit(row())} />
+                    <ToolButton label={t('Remove')} tone="ghost" onPress={() => remove(row())} />
                   </If>
-                  <If when={row().transactionId && row().date <= props.snapshot.asOfDate}>
-                    <Button
-                      label=""
-                      icon="arrow-right"
-                      small
-                      accessibilityLabel={t('View transaction')}
-                      onPress={() => void ledger.openBudgetTransaction(row().transactionId!)}
-                    />
-                  </If>
-                </View>
+                  <ToolButton
+                    when={row().transactionId && row().date <= props.snapshot.asOfDate}
+                    icon="arrow-right"
+                    accessibilityLabel={t('View transaction')}
+                    onPress={() => void ledger.openBudgetTransaction(row().transactionId!)}
+                  />
+                </Row>
               )}
             </Each>
-            <Pager size={size} offset={offset()} total={rows().length} change={offset.set} />
+            <Pager size={size} offset={offset} total={rows().length} />
           </>
         }
       >
         <If
           when={props.data.timeline}
-          else={<Value label={t('Target')} amount={props.env.target} currency={code()} />}
+          else={<Values currency={code()} items={[[t('Target'), props.env.target]]} />}
         >
           {(timeline) => <Targets timeline={timeline()} env={props.env} jump={props.jump} />}
         </If>
@@ -438,111 +386,70 @@ function Outlook(props: Detail & { data: Forecast }) {
         : past()
           ? t('Period close')
           : t('Period forecast');
+  const metrics = computed<Metric[]>(() => {
+    const { averages, current, timeline, toTarget, scheduled, expected, afterPayments, closing } =
+      props.data;
+    const items: Metric[] = [];
+    if (averages) {
+      items.push(
+        [t('Average spending'), averages.spent],
+        [t('Average funding'), averages.assigned],
+        [t('Target'), props.env.target],
+        [t('Target less spending'), averages.difference],
+      );
+    } else {
+      if (!current && timeline) {
+        items.push([t('Carry-in'), timeline.carry], [t('Net allocations'), timeline.period.net]);
+      }
+      items.push([t('To reach target'), toTarget]);
+      if (!past()) {
+        items.push([t('Scheduled'), scheduled]);
+        if (!isZeroWire(expected)) items.push([t('Expected'), expected]);
+        items.push([t('After payments'), afterPayments]);
+      }
+      items.push([past() ? t('Closing balance') : t('Projected balance'), closing, true]);
+    }
+    items.push([t('Ready to Assign'), ready()]);
+    return items;
+  });
   return (
     <View class="border-t border-line pt-2 gap-2">
       <Section title={title()}>
-        <If when={props.data.firstGap && props.data.complete}>
-          <Text class="text-sm font-semibold text-negative">
-            {t('Shortfall')} · {props.data.firstGap} · {money(props.data.gap, code())}
-          </Text>
-        </If>
+        <Problem when={props.data.firstGap && props.data.complete} class="font-semibold">
+          {t('Shortfall')} · {props.data.firstGap} · {money(props.data.gap, code())}
+        </Problem>
       </Section>
       <View class="flex-row flex-wrap gap-3">
-        <If
-          when={props.data.averages}
-          else={
-            <>
-              <If when={!props.data.current && props.data.timeline}>
-                <Value
-                  label={t('Carry-in')}
-                  currency={code()}
-                  amount={props.data.timeline?.carry ?? null}
-                />
-                <Value
-                  label={t('Net allocations')}
-                  currency={code()}
-                  amount={props.data.timeline?.period.net ?? null}
-                />
-              </If>
-              <Value label={t('To reach target')} currency={code()} amount={props.data.toTarget} />
-              <If when={!past()}>
-                <Value label={t('Scheduled')} currency={code()} amount={props.data.scheduled} />
-                <If when={!isZeroWire(props.data.expected)}>
-                  <Value label={t('Expected')} currency={code()} amount={props.data.expected} />
-                </If>
-                <Value
-                  label={t('After payments')}
-                  currency={code()}
-                  amount={props.data.afterPayments}
-                />
-              </If>
-              <Value
-                label={past() ? t('Closing balance') : t('Projected balance')}
-                currency={code()}
-                amount={props.data.closing}
-                accent
-              />
-            </>
-          }
-        >
-          {(averages) => (
-            <>
-              <Value label={t('Average spending')} currency={code()} amount={averages().spent} />
-              <Value label={t('Average funding')} currency={code()} amount={averages().assigned} />
-              <Value label={t('Target')} currency={code()} amount={props.env.target} />
-              <Value
-                label={t('Target less spending')}
-                currency={code()}
-                amount={averages().difference}
-              />
-            </>
-          )}
-        </If>
-        <Value label={t('Ready to Assign')} currency={code()} amount={ready()} />
+        <Values currency={code()} items={metrics()} />
       </View>
       <If when={notice()}>
         {(n) => (
-          <Text class="text-sm text-warning">
+          <Warning>
             {n().label} · {money(n().amount, code())}
-          </Text>
+          </Warning>
         )}
       </If>
-      <If
+      <Button
         when={!props.data.complete}
-        else={
-          <If
-            when={
-              props.data.current &&
-              !props.env.archived &&
-              amount() &&
-              !isZeroWire(amount()!) &&
-              !isNegativeWire(amount()!)
-            }
-          >
-            <View class="flex-row">
-              <Button
-                label={t('Allocate {0}', money(amount(), code()))}
-                tone="selected"
-                disabled={locked()}
-                onPress={() =>
-                  session.open({
-                    kind: 'allocation',
-                    to: props.env.id,
-                    currency: code(),
-                    amount: amount()!,
-                  })
-                }
-              />
-            </View>
-          </If>
+        label={t('Review pending payments')}
+        tone="selected"
+        onPress={() => session.review({ envelopeId: props.env.id })}
+      />
+      <Block
+        when={
+          props.data.complete &&
+          props.data.current &&
+          !props.env.archived &&
+          positiveAmount(amount())
         }
+        class="flex-row"
       >
-        <Button
-          label={t('Review pending payments')}
+        <EditButton
+          label={t('Allocate {0}', money(amount(), code()))}
           tone="selected"
-          onPress={() => session.review({ envelopeId: props.env.id })}
+          onPress={() => session.allocate(props.env, code(), amount()!)}
         />
-      </If>
+      </Block>
     </View>
   );
 }
@@ -598,23 +505,18 @@ function ForecastPanel(props: Detail & { events: Movement[] }) {
     const last = [to, nudgeIsoDate(asOf(), span)].sort()[0]!;
     return buildSeries(rows, first, asOf(), last, ['0', '0', props.env.target]);
   });
-  const modes = () => [
-    { key: 'period', name: t('Period') },
-    { key: 'history', name: t('History') },
-    { key: 'all', name: t('All periods') },
-  ];
   const split = () => contentWidth() >= 820;
   return (
     <View class={split() ? 'flex-row items-stretch' : 'gap-2'}>
       <View class={split() ? 'min-w-0 flex-1 pr-3 gap-2' : 'gap-2'}>
         <View class="border-t border-line pt-2 gap-2">
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <Row class="flex-wrap justify-between gap-2">
             <If
               when={scope() === 'period' ? data().timeline : null}
               else={
-                <Text class="text-sm font-medium text-ink tabular-nums">
+                <Figure class="font-medium">
                   {data().from} – {data().to}
-                </Text>
+                </Figure>
               }
             >
               {(timeline) => <PeriodPicker timeline={timeline()} jump={jump} />}
@@ -622,45 +524,38 @@ function ForecastPanel(props: Detail & { events: Movement[] }) {
             <If
               when={data().timeline}
               else={
-                <View class="flex-row flex-wrap max-w-full gap-1">
-                  <Each of={[0, 90, 30]}>
-                    {(span) => (
-                      <Button
-                        label={span() ? t('± {0} days', span()) : t('Full period')}
-                        small
-                        testID={'chart-days-' + span()}
-                        tone={range() === span() ? 'selected' : 'ghost'}
-                        onPress={() => range.set(span())}
-                      />
-                    )}
-                  </Each>
-                </View>
+                <Filters
+                  id="chart-days"
+                  value={range()}
+                  onChange={range.set}
+                  options={[0, 90, 30].map(
+                    (span) => [span, span ? t('± {0} days', span) : t('Full period')] as const,
+                  )}
+                />
               }
             >
-              <View class="flex-row flex-wrap max-w-full gap-1">
-                <Each of={modes()} key={(m) => m.key}>
-                  {(mode) => (
-                    <Button
-                      label={mode().name}
-                      testID={'period-' + mode().key}
-                      small
-                      tone={scope() === mode().key ? 'selected' : 'ghost'}
-                      onPress={() => {
-                        jump(asOf());
-                        scope.set(mode().key as PeriodScope);
-                      }}
-                    />
-                  )}
-                </Each>
-              </View>
+              <Filters
+                id="period"
+                value={scope()}
+                options={choices({ period: 'Period', history: 'History', all: 'All periods' })}
+                onChange={(next) => {
+                  jump(asOf());
+                  scope.set(next);
+                }}
+              />
             </If>
-          </View>
+          </Row>
           <View class="flex-row flex-wrap gap-2 border-b border-line pb-2">
-            <Value label={t('Spent')} currency={code()} amount={data().spent} />
-            <Value label={t('Assigned')} currency={code()} amount={data().assigned} />
-            <Value label={t('Target')} currency={code()} amount={data().target} />
+            <Values
+              currency={code()}
+              items={[
+                [t('Spent'), data().spent],
+                [t('Assigned'), data().assigned],
+                [t('Target'), data().target],
+              ]}
+            />
             <View class="min-w-[160px] grow gap-1">
-              <Text class="text-xs text-muted">{t('Available')}</Text>
+              <Caption>{t('Available')}</Caption>
               <Text
                 class="text-[22px] font-display tabular-nums"
                 style={{ color: balanceColor(data().remaining) }}
@@ -670,57 +565,52 @@ function ForecastPanel(props: Detail & { events: Movement[] }) {
             </View>
           </View>
           <Timeline points={points()} asOf={asOf()} currency={code()} highlight={highlight()} />
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="text-xs text-muted">
+          <Row class="flex-wrap justify-between gap-2">
+            <Caption>
               {!data().complete
                 ? t('Known amounts only')
                 : data().to > asOf()
                   ? t('Projected')
                   : t('Posted')}
-            </Text>
-            <Button
-              small
+            </Caption>
+            <ToolButton
               label={t('View period transactions')}
               icon="arrow-right"
               testID="envelope-transactions"
               disabled={!data().transactions.periodActivityTxIds.length}
               onPress={() => void ledger.drillBudgetEnvelopeToTransactions(data().transactions)}
             />
-          </View>
+          </Row>
         </View>
         <If
           when={projection.error()}
           else={
-            <If
-              when={projection.loading()}
-              else={<Outlook env={props.env} snapshot={props.snapshot} data={data()} />}
-            >
-              <Text class="text-sm text-muted">{t('Loading…')}</Text>
+            <If when={projection.loading()} else={<Outlook {...props} data={data()} />}>
+              <Note>{t('Loading…')}</Note>
             </If>
           }
         >
-          <Text class="text-sm text-negative">{String(projection.error())}</Text>
+          <Problem>{String(projection.error())}</Problem>
           <Button label={t('Retry')} onPress={() => projection.refetch()} />
         </If>
-        <EnvelopeDetails env={props.env} snapshot={props.snapshot} />
+        <EnvelopeDetails {...props} />
       </View>
-      <If when={split()}>
-        <View class="shrink-0 w-[3px] border-l border-r border-line" testID="detail-spine" />
-      </If>
+      <Block
+        when={split()}
+        class="shrink-0 w-[3px] border-l border-r border-line"
+        testID="detail-spine"
+      />
       <View
         testID="detail-activity"
         classList={{ 'pl-3': split() }}
         style={{ width: split() ? Math.max(310, Math.min(380, contentWidth() * 0.26)) : undefined }}
       >
         <Activity
-          env={props.env}
-          snapshot={props.snapshot}
+          {...props}
           data={data()}
           jump={jump}
-          estimates={estimates()}
-          setEstimates={estimates.set}
-          included={included()}
-          toggle={included.set}
+          estimates={estimates}
+          included={included}
           highlight={highlight.set}
         />
       </View>
@@ -747,20 +637,17 @@ export function DetailPage(props: Detail) {
     const next = visible()[position() + by];
     if (next) session.details(next);
   };
-  effect(() => {
-    if (session.dialog() || ledger.activeModal.kind !== 'none' || blocked()) return;
-    return keymap.bind(
-      {
-        left: () => step(-1),
-        right: () => step(1),
-        escape: () => session.show('envelopes'),
-      },
-      { when: 'notEditing' },
-    );
+  bindKeys({ when: 'notEditing' }, () => {
+    if (session.dialog() || ledger.activeModal.kind !== 'none') return;
+    return {
+      left: () => step(-1),
+      right: () => step(1),
+      escape: () => session.show('envelopes'),
+    };
   });
   return (
     <>
-      <View class="flex-row flex-wrap items-center gap-2">
+      <Row class="flex-wrap gap-2">
         <Button
           label={props.env.project ?? t('General')}
           tone="ghost"
@@ -768,17 +655,13 @@ export function DetailPage(props: Detail) {
           testID="envelope-back"
           onPress={() => session.show('envelopes')}
         />
-        <Button
-          small
-          label=""
+        <ToolButton
           icon="chevron-left"
           accessibilityLabel={t('Previous envelope')}
           disabled={position() <= 0}
           onPress={() => step(-1)}
         />
-        <Button
-          small
-          label=""
+        <ToolButton
           icon="chevron-right"
           accessibilityLabel={t('Next envelope')}
           disabled={position() < 0 || position() + 1 >= visible().length}
@@ -788,60 +671,53 @@ export function DetailPage(props: Detail) {
           <Text class="text-lg font-semibold text-ink" testID="envelope-detail">
             {props.env.name}
           </Text>
-          <Text class="text-xs text-muted">
+          <Caption>
             {code()} · {cadence().badge}
             {props.env.archived ? ' · ' + t('Archived') : ''}
-          </Text>
+          </Caption>
         </View>
-        <Button
+        <EditButton
           label={t('Edit')}
           icon="pencil"
-          disabled={locked()}
           testID="edit-envelope"
           onPress={() =>
             session.open(
               { kind: 'envelope', initial: props.env },
-              ledger.budgets.captureSource(props.snapshot),
+              ledger.captureSource(props.snapshot),
             )
           }
         />
-        <If when={!props.env.archived}>
-          <Button
-            label={t('Allocate funds')}
-            tone="primary"
-            disabled={locked()}
-            testID="allocate-envelope"
-            onPress={() => session.allocate(props.env)}
-          />
-        </If>
-      </View>
+        <EditButton
+          when={!props.env.archived}
+          label={t('Allocate funds')}
+          tone="primary"
+          testID="allocate-envelope"
+          onPress={() => session.allocate(props.env)}
+        />
+      </Row>
       <If
         when={before()}
         else={
-          <Data value={activity}>
-            {(rows) => <ForecastPanel env={props.env} snapshot={props.snapshot} events={rows()} />}
-          </Data>
+          <Data value={activity}>{(rows) => <ForecastPanel {...props} events={rows()} />}</Data>
         }
       >
         <View class="border-t border-line pt-2 gap-2">
-          <Text class="text-sm text-ink">
-            {t('Budget tracking begins {0}.', props.snapshot.budgetStartDate)}
-          </Text>
-          <EnvelopeDetails env={props.env} snapshot={props.snapshot} />
+          <Body>{t('Budget tracking begins {0}.', props.snapshot.budgetStartDate)}</Body>
+          <EnvelopeDetails {...props} />
         </View>
       </If>
     </>
   );
 }
 
-function EnvelopeDetails(props: { env: Envelope; snapshot: Snapshot }) {
+function EnvelopeDetails(props: Detail) {
   const session = budget();
   const code = () => props.env.currency;
   async function archive() {
     if (
       await ledger.archiveBudgetEnvelope(
         props.env,
-        ledger.budgets.captureSource(props.snapshot),
+        ledger.captureSource(props.snapshot),
         !props.env.archived,
       )
     )
@@ -849,7 +725,7 @@ function EnvelopeDetails(props: { env: Envelope; snapshot: Snapshot }) {
   }
   function remove() {
     const env = props.env;
-    const source = ledger.budgets.captureSource(props.snapshot);
+    const source = ledger.captureSource(props.snapshot);
     session.open(
       {
         kind: 'confirm',
@@ -867,69 +743,60 @@ function EnvelopeDetails(props: { env: Envelope; snapshot: Snapshot }) {
   return (
     <View class="border-t border-line pt-2 gap-2">
       <Section title={t('Envelope details')} />
-      <Text class="text-sm text-muted">
+      <Note>
         {props.env.matchAllOutflows
           ? t('All outflows')
           : props.env.categories.join(' · ') || t('Savings')}
-      </Text>
+      </Note>
       <View class="flex-row flex-wrap gap-3">
-        <Value label={t('Carry-in')} currency={code()} amount={props.env.carryoverIn} />
-        <Value
-          label={t('Assigned to date')}
+        <Values
           currency={code()}
-          amount={props.env.cumulativeAssigned}
+          items={[
+            [t('Carry-in'), props.env.carryoverIn],
+            [t('Assigned to date'), props.env.cumulativeAssigned],
+            [t('Spent to date'), props.env.cumulativeActivity],
+            [t('Reserved'), props.env.reserved],
+          ]}
         />
-        <Value label={t('Spent to date')} currency={code()} amount={props.env.cumulativeActivity} />
-        <Value label={t('Reserved')} currency={code()} amount={props.env.reserved} />
       </View>
       <Each of={props.env.trueBalances.filter((balance) => balance.currency !== code())}>
         {(balance) => (
           <View class="flex-row flex-wrap gap-3">
-            <Value
-              label={t('Assigned')}
+            <Values
               currency={balance().currency}
-              amount={balance().assigned}
-            />
-            <Value label={t('Spent')} currency={balance().currency} amount={balance().spent} />
-            <Value
-              label={t('Unpriced')}
-              currency={balance().currency}
-              amount={balance().overflow}
+              items={[
+                [t('Assigned'), balance().assigned],
+                [t('Spent'), balance().spent],
+                [t('Unpriced'), balance().overflow],
+              ]}
             />
           </View>
         )}
       </Each>
       <View class="flex-row flex-wrap gap-2">
-        <Button
+        <ToolButton
           label={t('All payments')}
-          small
           testID="envelope-payments"
           onPress={() => session.review({ envelopeId: props.env.id })}
         />
-        <Button
+        <ToolButton
           label={t('Allocation history')}
-          small
           testID="envelope-history"
           onPress={() => session.history(props.env)}
         />
-        <Button
+        <EditTool
           label={t('{0} envelope', props.env.archived ? t('Restore') : t('Archive'))}
-          small
-          disabled={locked()}
           testID="archive-envelope"
           onPress={archive}
         />
-        <If when={isZeroWire(props.env.cumulativeAssigned)}>
-          <Button
-            label={t('Delete envelope')}
-            small
-            tone="ghost"
-            icon="trash-2"
-            testID="delete-envelope"
-            onPress={remove}
-            disabled={locked()}
-          />
-        </If>
+        <EditTool
+          when={isZeroWire(props.env.cumulativeAssigned)}
+          label={t('Delete envelope')}
+          tone="ghost"
+          icon="trash-2"
+          testID="delete-envelope"
+          onPress={remove}
+        />
       </View>
     </View>
   );

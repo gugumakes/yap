@@ -1,4 +1,6 @@
-import { expect, open, test } from 'nsh/test';
+import { keyAndWait, pressAndWait, replaceInput } from '../testing/actions';
+import { openDemo } from '../testing/app';
+import { expect, test } from 'nsh/test';
 import { mockLedgerModule } from '../testing/mockBridge';
 
 async function printer(
@@ -7,21 +9,12 @@ async function printer(
   page: 'transactions' | 'dashboard' = 'transactions',
   bridge = mockLedgerModule(),
 ) {
-  const app = await open('../App.tsx', {
-    modules: { 'yap-native': bridge },
-    width,
-    height,
-    platform: 'linux',
-    reducedMotion: true,
-    clock: { time: new Date('2026-12-20T12:00:00Z') },
-  });
-  await app.waitFor('id:nav-transactions');
+  const app = await openDemo({ bridge, width, height });
   if (page === 'transactions') {
-    await app.press('id:nav-transactions');
-    await app.waitFor('id:month-2026-11');
+    await pressAndWait(app, 'id:nav-transactions', 'id:month-2026-11');
   }
-  await app.press('id:new-transaction');
-  await app.waitFor('id:transaction-form');
+  await app.waitUntil(() => app.enabled('id:new-transaction'));
+  await pressAndWait(app, 'id:new-transaction', 'id:transaction-form');
   return app;
 }
 
@@ -33,8 +26,7 @@ test('the active receipt row expands and other rows keep their details in a summ
   expect(app.layout('id:pos-rising-receipt')!.width).toBe(408);
   expect(app.shows('id:posting-2-memo')).toBe(false);
   await app.type('id:posting-1-memo', 'Team dinner');
-  await app.keyboard.press('down');
-  await app.waitFor('id:posting-2-memo');
+  await keyAndWait(app, 'down', 'id:posting-2-memo');
   expect(app.texts('id:posting-collapsed-summary-1')).toContain('Team dinner');
   await app.press('id:posting-collapsed-summary-1');
   expect(app.value('id:posting-1-memo')).toBe('Team dinner');
@@ -55,13 +47,10 @@ test('Escape leaves the field and a second Escape requests guarded dismissal', a
   await app.wait(500);
   await app.keyboard.press('escape');
   expect(app.shows('Discard changes?')).toBe(false);
-  await app.keyboard.press('escape');
-  await app.waitFor('Discard changes?');
+  await keyAndWait(app, 'escape', 'Discard changes?');
   await app.press('Keep editing');
   expect(app.value('id:transaction-memo')).toBe('Trip');
-  await app.press('Cancel');
-  await app.press('Discard');
-  await app.waitFor('id:transaction-form', { state: 'gone' });
+  await pressAndWait(app, ['Cancel', 'Discard'], { gone: 'id:transaction-form' });
 });
 
 test('the printer keys and validation stay in view on a long narrow receipt', async () => {
@@ -86,8 +75,7 @@ test('the printer keys and validation stay in view on a long narrow receipt', as
   expect(app.layout('id:posting-1-account')!.y < first).toBe(true);
   expect(app.layout('id:transaction-memo')!.y).toBe(memo.y);
   expect(app.layout('id:tx-balance-status')!.y).toBe(checksum.y);
-  await app.keyboard.press('ctrl+enter');
-  await app.waitFor('At least 2 postings are required.');
+  await keyAndWait(app, 'ctrl+enter', 'At least 2 postings are required.');
   expect(app.layout('id:tx-balance-status')?.clipped).toBe(false);
   expect(app.layout('id:entry-submit')?.clipped).toBe(false);
   expect(app.layout('id:pos-printer-base')?.width).toBe(374);
@@ -180,19 +168,15 @@ test('a closed shelf previews the new month until the ticket is cancelled', asyn
   const app = await printer();
   await app.waitFor('id:month-2026-12');
   expect(app.texts('id:month-2026-12').join('')).toContain('NEW VOL');
-  await app.press('Cancel');
-  await app.waitFor('id:month-2026-12', { state: 'gone' });
+  await pressAndWait(app, 'Cancel', { gone: 'id:month-2026-12' });
   expect(app.shows('21 entries')).toBe(true);
 });
 
 test('a ticket dated outside the open month switches books after it is saved', async () => {
   const app = await printer();
-  await app.press('Cancel');
-  await app.press('id:month-2026-11');
-  await app.waitFor('id:register-row-3');
+  await pressAndWait(app, ['Cancel', 'id:month-2026-11'], 'id:register-row-3');
   await app.press('id:new-transaction');
-  await app.clear('id:transaction-date');
-  await app.type('id:transaction-date', '2026-12-18');
+  await replaceInput(app, 'id:transaction-date', '2026-12-18');
   expect(app.shows('id:register-row-3')).toBe(true);
   await app.type('id:transaction-memo', 'December lunch');
   await app.type('id:posting-1-account', 'Bank:USD');

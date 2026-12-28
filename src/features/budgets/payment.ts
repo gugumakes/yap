@@ -1,4 +1,4 @@
-import { t } from '../../lib/i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type {
   BudgetEnvelopeEvaluationDto,
   BudgetOverviewDto,
@@ -171,7 +171,7 @@ export function remainder(parts: ResolutionPart[], pay: boolean, index: number, 
 // Undo activity newer than the selected payment, keeping the selected snapshot's
 // settlement versions. Allocations apply before payments on the same day.
 export async function paymentBalance(
-  api: LedgerApi,
+  api: Pick<LedgerApi, 'getBudgetAllocations' | 'getBudgetResolutionItems'>,
   overview: BudgetOverviewDto,
   env: BudgetEnvelopeEvaluationDto,
   item: ResolutionItem,

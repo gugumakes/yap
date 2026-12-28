@@ -774,6 +774,12 @@ impl From<String> for WireDecimal {
     }
 }
 
+impl From<WireDecimal> for String {
+    fn from(value: WireDecimal) -> Self {
+        value.into_inner()
+    }
+}
+
 impl From<&str> for WireDecimal {
     #[inline]
     fn from(value: &str) -> Self {

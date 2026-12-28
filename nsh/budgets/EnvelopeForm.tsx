@@ -1,9 +1,11 @@
-import { computed, signal, Text, View } from 'nsh';
-import { rankFuzzyItems, type FuzzyItem } from '../lib/fuzzy';
+import { computed, signal, View } from 'nsh';
+import { Block, Row, Caption, Warning } from '../primitives';
+import { rankFuzzyItems, type FuzzyItem } from '../../src/lib/fuzzy';
+import type { Label } from '../i18n';
 import { DayInput, Suggest } from '../controls';
-import { ledger, t } from '../store';
-import { Button, Field } from '../ui';
-import { AmountField, Choice, Editor, Tick } from './controls';
+import { selectItems, ledger, t } from '../store';
+import { Button, ToolButton, Field } from '../ui';
+import { Choice, Editor, Tick } from './controls';
 import {
   envelopeDraft,
   envelopeInput,
@@ -25,6 +27,19 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
     ),
   );
   const change = (patch: Partial<EnvelopeDraft>) => draft.update((d) => ({ ...d, ...patch }));
+  type TextKey = Exclude<keyof EnvelopeDraft, 'automatic' | 'categories' | 'kind' | 'mode'>;
+  function field(key: TextKey, label: Label, prefix = 'envelope') {
+    return {
+      testID: key === 'start' || key === 'end' ? undefined : prefix + '-' + key,
+      get label() {
+        return t(label);
+      },
+      get value() {
+        return draft()[key];
+      },
+      onChange: (value: string) => change({ [key]: value }),
+    };
+  }
   const grant = computed(() => funding(draft(), source.snapshot, env));
   const prefixes = computed(() => {
     const blocked = new Set(source.snapshot.onBudgetAccounts);
@@ -71,56 +86,44 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
     >
       <View class="flex-row flex-wrap gap-3">
         <Field
-          label={t('Name')}
           autoFocus
-          testID="envelope-name"
           class="min-w-[172px] flex-1"
           placeholder={t('e.g. Groceries & Dining')}
-          value={draft().name}
-          onChange={(name) => change({ name })}
+          {...field('name', 'Name')}
         />
         <Choice
-          label={t('Project')}
-          testID="envelope-project"
-          options={[
+          items={[
             { value: '', title: t('General (Everyday)') },
             ...source.snapshot.projects
               .filter((p) => p.status === 'active' || p.name === draft().project)
               .map((p) => ({ value: p.name, title: p.name })),
           ]}
-          value={draft().project}
-          onChange={(project) => change({ project })}
+          {...field('project', 'Project')}
         />
       </View>
       <View class="flex-row flex-wrap gap-3">
-        <AmountField
-          label={t('Target')}
+        <Field
+          amount
           class="min-w-[116px] flex-1"
-          testID="envelope-target"
           placeholder="0.00"
-          value={draft().target}
-          onChange={(target) => change({ target })}
+          {...field('target', 'Target')}
         />
         <Suggest
           items={ledger.catalog.currencies.map((value) => ({ value }))}
-          accessibilityLabel={t('Currency')}
-          label={t('Currency')}
           class="w-[110px]"
-          testID="envelope-currency"
-          value={draft().currency}
-          onChange={(currency) => change({ currency })}
+          {...field('currency', 'Currency')}
         />
         <Choice
           label={t('Period')}
           testID="envelope-period"
           value={draft().kind}
-          options={[
-            { value: 'months', title: t('Months') },
-            { value: 'weeks', title: t('Weeks') },
-            { value: 'days', title: t('days') },
-            { value: 'years', title: t('Years') },
-            { value: 'total', title: t('Total') },
-          ]}
+          items={selectItems({
+            months: 'Months',
+            weeks: 'Weeks',
+            days: 'days',
+            years: 'Years',
+            total: 'Total',
+          })}
           onChange={(kind) => change({ kind: kind as EnvelopeDraft['kind'] })}
         />
       </View>
@@ -129,21 +132,8 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
         else={
           <View class="gap-1.5 rounded-[1.5px] bg-subtle p-2.5">
             <View class="flex-row flex-wrap gap-3">
-              <Field
-                label={t('Every')}
-                class="w-[98px]"
-                testID="cadence-count"
-                value={draft().count}
-                onChange={(count) => change({ count })}
-              />
-              <DayInput
-                accessibilityLabel={t('Starting')}
-                label={t('Starting')}
-                class="min-w-[140px] flex-1"
-                testID="cadence-anchor"
-                value={draft().anchor}
-                onChange={(anchor) => change({ anchor })}
-              />
+              <Field class="w-[98px]" {...field('count', 'Every', 'cadence')} />
+              <DayInput class="min-w-[140px] flex-1" {...field('anchor', 'Starting', 'cadence')} />
             </View>
             <Tick
               label={t('Autoallocate')}
@@ -156,38 +146,24 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
               }
               onChange={(automatic) => change({ automatic })}
             />
-            <Text class="text-xs text-muted">
+            <Caption>
               {t(
                 'Fill to target once per period from available funds. Manual adjustments apply afterward.',
               )}
-            </Text>
+            </Caption>
           </View>
         }
       >
         <View class="flex-row flex-wrap gap-3">
-          <DayInput
-            accessibilityLabel={t('Start')}
-            label={t('Start')}
-            class="min-w-[136px] flex-1"
-            value={draft().start}
-            onChange={(start) => change({ start })}
-          />
-          <DayInput
-            accessibilityLabel={t('End')}
-            label={t('End')}
-            class="min-w-[136px] flex-1"
-            value={draft().end}
-            onChange={(end) => change({ end })}
-          />
+          <DayInput class="min-w-[136px] flex-1" {...field('start', 'Start')} />
+          <DayInput class="min-w-[136px] flex-1" {...field('end', 'End')} />
         </View>
-        <If when={env?.autoAllocateRules?.length}>
-          <Text class="text-sm text-warning">
-            {t('Switching to Total removes all Autoallocate rules and recalculates past funding.')}
-          </Text>
-        </If>
+        <Warning when={env?.autoAllocateRules?.length}>
+          {t('Switching to Total removes all Autoallocate rules and recalculates past funding.')}
+        </Warning>
       </If>
       <View class="gap-2">
-        <Text class="text-xs font-medium text-muted">{t('Track')}</Text>
+        <Caption class="font-medium">{t('Track')}</Caption>
         <View class="flex-row flex-wrap gap-2">
           <Each
             of={[
@@ -208,32 +184,29 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
           </Each>
         </View>
         <If when={draft().mode === 'categories'}>
-          <If when={draft().categories.length}>
-            <View class="flex-row flex-wrap gap-1">
-              <Each of={draft().categories}>
-                {(category) => (
-                  <Button
-                    small
-                    class="max-w-full"
-                    icon="x"
-                    label={category()}
-                    tone="selected"
-                    accessibilityLabel={t('Remove {0}', category())}
-                    onPress={() =>
-                      change({
-                        categories: draft().categories.filter((item) => item !== category()),
-                      })
-                    }
-                  />
-                )}
-              </Each>
-            </View>
-          </If>
-          <View class="flex-row items-center gap-2">
+          <Block when={draft().categories.length} class="flex-row flex-wrap gap-1">
+            <Each of={draft().categories}>
+              {(category) => (
+                <ToolButton
+                  class="max-w-full"
+                  icon="x"
+                  label={category()}
+                  tone="selected"
+                  accessibilityLabel={t('Remove {0}', category())}
+                  onPress={() =>
+                    change({
+                      categories: draft().categories.filter((item) => item !== category()),
+                    })
+                  }
+                />
+              )}
+            </Each>
+          </Block>
+          <Row class="gap-2">
             <Field
               class="flex-1"
-              testID="envelope-category"
               placeholder={t('Expense category')}
+              testID="envelope-category"
               value={draft().category}
               onChange={(category) => change({ category })}
               onSubmit={() => addCategory(draft().category)}
@@ -244,12 +217,11 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
               onPress={() => addCategory(draft().category)}
               disabled={!draft().category.trim()}
             />
-          </View>
+          </Row>
           <View class="flex-row flex-wrap gap-1">
             <Each of={suggestions()}>
               {(name) => (
-                <Button
-                  small
+                <ToolButton
                   class="max-w-full"
                   tone="ghost"
                   label={name()}

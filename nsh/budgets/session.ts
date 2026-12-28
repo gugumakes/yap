@@ -1,13 +1,13 @@
+import type { BudgetDialog, BudgetSource } from '../../src/state/budget';
 import { computed, context, linkedSignal, signal, type ViewRef } from 'nsh';
 import type {
-  BudgetAllocationDto,
   BudgetEnvelopeEvaluationDto,
   BudgetOverviewDto,
   CurrencyBudgetPoolDto,
   ProjectBudgetSummaryDto,
   ResolutionFilter,
 } from '../api/types';
-import { isZeroWire } from '../lib/decimal';
+import { isZeroWire } from '../../src/lib/decimal';
 import { ledger, t } from '../store';
 
 export type Envelope = BudgetEnvelopeEvaluationDto;
@@ -16,37 +16,22 @@ export type Pool = CurrencyBudgetPoolDto;
 export type Project = ProjectBudgetSummaryDto;
 export type PaymentFilter = Pick<ResolutionFilter, 'envelopeId' | 'transactionId' | 'status'>;
 
-// Keep the overview that supplied the fields, even while the page refreshes.
-export interface BudgetSource {
-  readonly workspaceEpoch: number;
-  readonly sourceVersion: number;
-  readonly snapshot: Snapshot;
-}
-
-export type OpenBudgetDialog = BudgetDialog & { source: BudgetSource };
-
-export type BudgetDialog =
-  | { kind: 'project'; project?: Project }
-  | { kind: 'close'; project: Project }
-  | {
-      kind: 'envelope';
-      initial?: Envelope;
-      preset?: Partial<Pick<Envelope, 'currency' | 'name' | 'categories' | 'matchAllOutflows'>>;
-    }
-  | {
-      kind: 'allocation';
-      initial?: BudgetAllocationDto;
-      to?: number;
-      currency: string;
-      amount?: string;
-    }
-  | { kind: 'settings' }
-  | { kind: 'accounts' }
-  | { kind: 'payment'; id: number }
-  | { kind: 'confirm'; title: string; message: string; submit: () => Promise<boolean> };
+export type { BudgetDialog, OpenBudgetDialog, BudgetSource } from '../../src/state/budget';
 
 export const locked = () =>
   ledger.isMutationsLocked || ledger.budgetSnapshotStale || ledger.budgetLoading || ledger.busy;
+
+// Lists, history and refund candidates can load concurrently. Each read
+// belongs to the overview which supplied the filter, not a later one.
+export async function paymentPage(snapshot: Snapshot, filter: Omit<ResolutionFilter, 'asOfDate'>) {
+  const page = await ledger.api.getBudgetResolutionItems({
+    ...filter,
+    asOfDate: snapshot.asOfDate,
+  });
+  if (page.snapshotVersion !== snapshot.snapshotVersion || page.asOfDate !== snapshot.asOfDate)
+    throw Error(t('Refresh payments'));
+  return page;
+}
 
 export type Pane = 'envelopes' | 'cash' | 'history' | 'payments';
 
@@ -101,9 +86,8 @@ function registerGroups(snap: Snapshot, currency: string | null, archived: boole
 
 export function createSession() {
   const selectedPane = signal<Pane>('envelopes');
-  const dialog = ledger.budgetDialog;
-  const open = (input: BudgetDialog, source?: BudgetSource) =>
-    ledger.budgets.openDialog(input, source);
+  const dialog = ledger.budgetDialog.get;
+  const open = (input: BudgetDialog, source?: BudgetSource) => ledger.openDialog(input, source);
   const opened = () => ledger.openBudgetEnvelope;
   const payments = signal<PaymentFilter>({});
   const historyEnvelope = signal<number | undefined>();
@@ -209,12 +193,19 @@ export function createSession() {
       false,
     );
   }
-  function allocate(env?: Envelope, code?: string) {
+  function newEnvelope(
+    project: string | null = null,
+    preset?: Extract<BudgetDialog, { kind: 'envelope' }>['preset'],
+  ) {
+    ledger.selectedBudgetProject = project;
+    open({ kind: 'envelope', preset });
+  }
+  function allocate(env?: Envelope, code?: string, amount?: string) {
     open({
       kind: 'allocation',
       currency: code ?? env?.currency ?? currency(),
       to: env?.id,
-      amount: env && !isZeroWire(env.underfunded) ? env.underfunded : '',
+      amount: amount ?? (env && !isZeroWire(env.underfunded) ? env.underfunded : ''),
     });
   }
 
@@ -241,8 +232,9 @@ export function createSession() {
     history,
     details,
     reveal,
+    newEnvelope,
     allocate,
-    dismiss: () => dialog.set(null),
+    dismiss: () => ledger.budgetDialog.set(null),
   };
 }
 

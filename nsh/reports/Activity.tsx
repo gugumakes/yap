@@ -1,50 +1,42 @@
-import { computed, linkedSignal, signal, Text, View } from 'nsh';
-import { Area, Bar, Cell, Grid, Line, Plot, PlotAxis, PlotLabel } from 'nsh/base/plot';
-import type {
-  ActivityAnalyticsDto,
-  DimensionBreakdownItemDto,
-  ProjectDetailSeriesDto,
-  ValuedTotalDto,
-} from '../api/types';
-import { amountTick, monthTicks } from '../axes';
-import { formatValuedFull as money } from '../lib/charts/format';
-import { formatIsoWeekday, formatShortMonth, monthName } from '../lib/date';
-import { sumWireDecimals } from '../lib/decimal';
-import { ledger, t } from '../store';
-import { Button, colors, compact, Empty, Icon } from '../ui';
-import { calendar, plotValue, ticks } from './model';
+import { token, computed, linkedSignal, signal, Text, View } from 'nsh';
+import { Block, Row, Body, Caption, ConditionalText, Figure, FinePrint } from '../primitives';
+import { Area, Cell, Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
+import type * as api from '../api/types';
+import { amountTick } from '../axes';
+import { formatValuedFull as money } from '../../src/lib/charts/format';
+import { formatIsoWeekday, monthName } from '../../src/lib/date';
+import { sumWireDecimals } from '../../src/lib/decimal';
+import { choices, ledger, t } from '../store';
+import { Swatch, ToolButton, compact, Empty, Icon } from '../ui';
+import { calendar, plotValue } from './model';
 import {
+  ReportLabel,
   Arrow,
   axisLabel,
   ChartFrame,
   Choices,
-  coral,
-  gold,
-  Key,
-  motion,
+  MonthChart,
   toggleMonth,
+  trend,
   Valuation,
 } from './parts';
 
-type Report = { data: ActivityAnalyticsDto };
+type Report = { data: api.ActivityAnalyticsDto };
 type Calendar = ReturnType<typeof calendar>;
 const weekdays = Array.from({ length: 7 }, (_, i) => String(i));
 const levels = ['future', 'empty', 'income', 'unvalued', '1', '2', '3', '4'];
 
 /** Paper -> warm ochre -> deep ink for spending intensity, emerald for income-only days. */
-export function heatmapPalette(theme: string) {
-  const c = colors();
-  return [
-    theme === 'dark' ? '#1B1A18' : '#EFEBE0',
-    theme === 'dark' ? '#2A2723' : '#E2DCD0',
-    c.positive,
-    c.negative,
-    ...(theme === 'dark'
-      ? ['#473521', '#8A5A28', '#E2A050', '#EFE9DC']
-      : ['#ECD7B8', '#CE934E', '#9E5614', '#1C1916']),
-  ];
-}
-const scale = () => heatmapPalette(ledger.theme);
+export const heatmapPalette = computed(() => [
+  token('heat-future'),
+  token('heat-empty'),
+  token('positive'),
+  token('negative'),
+  token('heat-1'),
+  token('heat-2'),
+  token('heat-3'),
+  token('heat-4'),
+]);
 
 function CalendarGrid(props: {
   calendar: Calendar;
@@ -103,7 +95,7 @@ function CalendarGrid(props: {
         data={rows()}
         xScale={{ type: 'band', domain: domain(), paddingInner: 0.16, paddingOuter: 0.08 }}
         yScale={{ type: 'band', domain: weekdays, paddingInner: 0.16, paddingOuter: 0.08 }}
-        colorScale={{ type: 'ordinal', domain: levels, range: scale() }}
+        colorScale={{ type: 'ordinal', domain: levels, range: heatmapPalette() }}
         accessibilityLabel={t('Annual Daily Spending Heatmap')}
         accessibilityValue={{ text: props.description }}
         onHoverChange={({ index }) => props.onHover(index === null ? null : offset() + index)}
@@ -114,7 +106,7 @@ function CalendarGrid(props: {
           y="day"
           color="level"
           cornerRadii={0}
-          hoverCellStyle={{ outlineWidth: 1.5, outlineColor: colors().accent, borderRadius: 0 }}
+          hoverCellStyle={{ outlineWidth: 1.5, outlineColor: token('accent'), borderRadius: 0 }}
         />
         <PlotAxis
           placement="top"
@@ -178,7 +170,7 @@ function CalendarPanel(props: Report) {
       subtitle={`${data().year} · ${t('{0} active days', active().length)}`}
       bordered={false}
       controls={
-        <View class="flex-row items-center gap-1">
+        <Row class="gap-1">
           <Arrow
             prev
             label={t('Previous year')}
@@ -191,23 +183,20 @@ function CalendarPanel(props: Report) {
             disabled={yearIndex() >= years().length - 1}
             onPress={() => ledger.setAnalyticsActivityYear(years()[yearIndex() + 1]!)}
           />
-        </View>
+        </Row>
       }
     >
-      <View class="flex-row flex-wrap items-center gap-2 justify-between">
-        <Text class="text-muted text-[12px]">{t('{0} active days', active().length)}</Text>
-        <View class="flex-row items-center gap-1" testID="activity-heatmap-legend">
-          <View
-            class="size-[9px] rounded-[1px] border border-positive"
-            style={{ backgroundColor: colors().positive }}
-          />
-          <Text class="text-muted text-xs mr-3">{t('Income only')}</Text>
-          <Text class="text-muted text-xs">{t('Less')}</Text>
+      <Row class="flex-wrap gap-2 justify-between">
+        <FinePrint>{t('{0} active days', active().length)}</FinePrint>
+        <Row class="gap-1" testID="activity-heatmap-legend">
+          <View class="size-[9px] rounded-[1px] border border-positive bg-positive" />
+          <Caption class="mr-3">{t('Income only')}</Caption>
+          <Caption>{t('Less')}</Caption>
           <View
             class="size-[9px] rounded-[1px] border border-line"
-            style={{ backgroundColor: scale()[1] }}
+            style={{ backgroundColor: heatmapPalette()[1] }}
           />
-          <Each of={scale().slice(-4)}>
+          <Each of={heatmapPalette().slice(-4)}>
             {(color) => (
               <View
                 class="size-[9px] rounded-[1px] border border-line"
@@ -215,9 +204,9 @@ function CalendarPanel(props: Report) {
               />
             )}
           </Each>
-          <Text class="text-muted text-xs">{t('More')}</Text>
-        </View>
-      </View>
+          <Caption>{t('More')}</Caption>
+        </Row>
+      </Row>
       <Each of={compact() ? [0, half()] : [0]}>
         {(first) => (
           <CalendarGrid
@@ -231,40 +220,37 @@ function CalendarPanel(props: Report) {
           />
         )}
       </Each>
-      <View class="flex-row items-center gap-2 flex-wrap justify-between border-t border-dashed border-line pt-2">
-        <If when={active().length}>
-          <View class="flex-row items-center">
-            <Arrow
-              prev
-              label={t('Previous active day')}
-              testID="activity-day-prev"
-              disabled={previous() == null}
-              onPress={() => cursor.set(previous()!)}
-            />
-            <Button
-              small
-              label={day()?.date ?? ''}
-              disabled={!day() || day()?.level === 'future'}
-              tone="ghost"
-              icon="arrow-up-right"
-              testID="activity-day-open"
-              onPress={() => choose(current())}
-            />
-            <Arrow
-              label={t('Next active day')}
-              testID="activity-day-next"
-              disabled={next() == null}
-              onPress={() => cursor.set(next()!)}
-            />
-          </View>
-        </If>
+      <Row class="gap-2 flex-wrap justify-between border-t border-dashed border-line pt-2">
+        <Row when={active().length}>
+          <Arrow
+            prev
+            label={t('Previous active day')}
+            testID="activity-day-prev"
+            disabled={previous() == null}
+            onPress={() => cursor.set(previous()!)}
+          />
+          <ToolButton
+            label={day()?.date ?? ''}
+            disabled={!day() || day()?.level === 'future'}
+            tone="ghost"
+            icon="arrow-up-right"
+            testID="activity-day-open"
+            onPress={() => choose(current())}
+          />
+          <Arrow
+            label={t('Next active day')}
+            testID="activity-day-next"
+            disabled={next() == null}
+            onPress={() => cursor.set(next()!)}
+          />
+        </Row>
         <Text class="text-[13px] tabular-nums text-ink max-w-full">{label()}</Text>
-      </View>
+      </Row>
     </ChartFrame>
   );
 }
 
-function Project(props: { detail: ProjectDetailSeriesDto }) {
+function Project(props: { detail: api.ProjectDetailSeriesDto }) {
   const detail = () => props.detail;
   const points = computed(() =>
     detail().cumulativeSeries.map((point) => ({
@@ -282,33 +268,27 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
       class="p-3 bg-slip border border-dashed border-line rounded-[2px] gap-2.5"
       testID="activity-project-detail"
     >
-      <View class="flex-row items-center flex-wrap gap-2">
-        <Text class="text-ink text-sm font-bold grow">{detail().project}</Text>
-        <Text class="text-muted text-[12px] tabular-nums">
+      <Row class="flex-wrap gap-2">
+        <Body class="font-bold grow">{detail().project}</Body>
+        <FinePrint class="tabular-nums">
           {[detail().startDate, detail().endDate].filter(Boolean).join(' → ')}
-        </Text>
-        <Button
-          small
+        </FinePrint>
+        <ToolButton
           label={t('Transactions')}
           icon="arrow-up-right"
           testID="activity-project-open"
           onPress={() => ledger.drillToTransactions({ project: detail().project })}
         />
-      </View>
+      </Row>
       <If when={point()}>
         {(p) => (
           <>
-            <View class="flex-row flex-wrap items-center justify-between gap-1">
-              <Text
-                class="text-[11px] font-bold uppercase text-muted"
-                style={{ letterSpacing: 0.66 }}
-              >
-                {t('Cumulative Net Spend Curve')}
-              </Text>
+            <Row class="flex-wrap justify-between gap-1">
+              <ReportLabel>{t('Cumulative Net Spend Curve')}</ReportLabel>
               <Text class="tabular-nums text-[12px] text-ink max-w-full">
                 {p().date} · {p().total} · {t('Daily Spend')} {p().daily}
               </Text>
-            </View>
+            </Row>
             <Plot
               data={points()}
               x="time"
@@ -341,9 +321,9 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
       </If>
       <Each of={detail().categoryBreakdown} key={(category) => category.account}>
         {(category) => (
-          <View
+          <Row
             role="button"
-            class="flex-row items-center gap-2 py-1 px-1 rounded-[1.5px] hover:bg-hover/60"
+            class="gap-2 py-1 px-1 rounded-[1.5px] hover:bg-hover/60"
             onPress={() =>
               ledger.drillToTransactions({
                 project: detail().project,
@@ -351,16 +331,11 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
               })
             }
           >
-            <View
-              class="size-[5px] rounded-[1px] shrink-0"
-              style={{ backgroundColor: colors().warning }}
-            />
-            <Text class="flex-1 text-sm text-ink">{category().label}</Text>
-            <Text class="tabular-nums text-sm text-ink font-semibold">
-              {money(category().total)}
-            </Text>
-            <Icon name="arrow-up-right" size={14} color={colors().accent} />
-          </View>
+            <Swatch fixed color={token('warning')} />
+            <Body class="flex-1">{category().label}</Body>
+            <Figure class="font-semibold">{money(category().total)}</Figure>
+            <Icon name="arrow-up-right" size={14} tone="accent" />
+          </Row>
         )}
       </Each>
     </View>
@@ -370,7 +345,7 @@ function Project(props: { detail: ProjectDetailSeriesDto }) {
 function Dimensions(props: Report) {
   const data = () => props.data;
   const project = () => data().dimension === 'project';
-  const expanded = (item: DimensionBreakdownItemDto) =>
+  const expanded = (item: api.DimensionBreakdownItemDto) =>
     project() && item.key === ledger.analyticsSelectedProject;
   const max = computed(() =>
     data().dimensionItems.reduce(
@@ -379,11 +354,11 @@ function Dimensions(props: Report) {
       1,
     ),
   );
-  function activate(item: DimensionBreakdownItemDto) {
+  function activate(item: api.DimensionBreakdownItemDto) {
     if (project()) void ledger.setAnalyticsSelectedProject(expanded(item) ? null : item.key);
     else void ledger.drillToTransactions({ [data().dimension]: item.key });
   }
-  function label(item: DimensionBreakdownItemDto) {
+  function label(item: api.DimensionBreakdownItemDto) {
     return (project() ? '' : data().dimension === 'tag' ? '#' : '@') + item.label;
   }
 
@@ -395,21 +370,16 @@ function Dimensions(props: Report) {
         <Choices
           id="activity-dim"
           label={t('Activity breakdown dimension')}
-          options={
-            [
-              ['project', t('Projects')],
-              ['tag', t('Tags')],
-              ['payee', t('Payees')],
-            ] as const
-          }
+          options={choices({ project: 'Projects', tag: 'Tags', payee: 'Payees' })}
           value={data().dimension}
           onChange={(key) => ledger.setAnalyticsActivityDimension(key)}
         />
       }
     >
-      <If when={!data().dimensionItems.length}>
-        <Empty text={t('No {0} activity recorded in this scope.', t(data().dimension))} />
-      </If>
+      <Empty
+        when={!data().dimensionItems.length}
+        text={t('No {0} activity recorded in this scope.', t(data().dimension))}
+      />
       <View class="gap-1">
         <Each of={data().dimensionItems} key={(item) => item.key}>
           {(item) => {
@@ -425,11 +395,9 @@ function Dimensions(props: Report) {
                   accessibilityState={project() ? { expanded: expanded(item()) } : undefined}
                   onPress={() => activate(item())}
                 >
-                  <View class="flex-row items-center gap-2">
-                    <Text class="flex-1 text-sm text-ink font-bold">{label(item())}</Text>
-                    <Text class="tabular-nums text-sm text-ink font-bold">
-                      {money(item().netExpenses)}
-                    </Text>
+                  <Row class="gap-2">
+                    <Body class="flex-1 font-bold">{label(item())}</Body>
+                    <Figure class="font-bold">{money(item().netExpenses)}</Figure>
                     <Icon
                       name={
                         project()
@@ -439,38 +407,39 @@ function Dimensions(props: Report) {
                           : 'arrow-up-right'
                       }
                       size={14}
-                      color={colors().accent}
+                      tone="accent"
                     />
-                  </View>
+                  </Row>
                   <View class="h-[9px] bg-slip border border-line/80 overflow-hidden">
-                    <If when={gross() > net()}>
-                      <View
-                        class="absolute left-0 top-0 bottom-0 bg-selected border-r border-accent"
-                        style={{ width: (100 * gross() + '%') as `${number}%` }}
-                      />
-                    </If>
+                    <Block
+                      when={gross() > net()}
+                      class="absolute left-0 top-0 bottom-0 bg-selected border-r border-accent"
+                      style={{ width: (100 * gross() + '%') as `${number}%` }}
+                    />
                     <View
                       class="h-full bg-ink"
                       style={{ width: (100 * net() + '%') as `${number}%` }}
                     />
                   </View>
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="tabular-nums text-muted text-xs grow">
+                  <Row class="flex-wrap gap-2">
+                    <Caption class="tabular-nums grow">
                       {t('{0} transactions', item().txCount)}
                       {item().status ? ' · ' + t(item().status!) : ''}
-                    </Text>
-                    <If when={gross() > net()}>
-                      <Text class="tabular-nums text-accent text-xs font-bold">
-                        {t('Gross {0}', money(item().grossExpenses))}
-                      </Text>
-                    </If>
-                    <If when={(plotValue(item().income) ?? 0) > 0}>
-                      <Text class="tabular-nums text-positive text-xs">
-                        {t('Income')} {money(item().income)}
-                      </Text>
-                    </If>
+                    </Caption>
+                    <ConditionalText
+                      when={gross() > net()}
+                      class="tabular-nums text-accent text-xs font-bold"
+                    >
+                      {t('Gross {0}', money(item().grossExpenses))}
+                    </ConditionalText>
+                    <ConditionalText
+                      when={(plotValue(item().income) ?? 0) > 0}
+                      class="tabular-nums text-positive text-xs"
+                    >
+                      {t('Income')} {money(item().income)}
+                    </ConditionalText>
                     <Valuation total={item().netExpenses} />
-                  </View>
+                  </Row>
                 </View>
                 <If
                   when={
@@ -490,165 +459,96 @@ function Dimensions(props: Report) {
   );
 }
 
-type RunwayRow = {
-  month: string;
-  kind: 'actual' | 'future';
-  actual: number | null;
-  forecast: number | null;
-  installment: number | null;
-  recurring: number | null;
-  other: number | null;
-  detailText: string;
-};
+type RunwayData = Pick<
+  api.ActivityAnalyticsDto,
+  'asOfDate' | 'displayCurrency' | 'year' | 'dailyCalendar' | 'upcomingCommitments'
+>;
 
-function aggregateCalendarExpensesByMonth(
-  data: Pick<ActivityAnalyticsDto, 'asOfDate' | 'displayCurrency' | 'year' | 'dailyCalendar'>,
-  filterDateFrom: string | null,
-): Map<string, ValuedTotalDto> {
-  const result = new Map<string, ValuedTotalDto>();
-  // Only derive recent actuals when dailyCalendar covers the asOfDate year;
-  // never reuse stale cross-tab Cashflow/Overview caches that may not match active filters.
-  if (data.year !== Number(data.asOfDate.slice(0, 4))) return result;
-  const buckets = new Map<
-    string,
-    {
-      amounts: string[];
-      unvaluedCount: number;
-      partialCount: number;
-      staleCount: number;
-      missing: Set<string>;
-      stale: Set<string>;
-    }
-  >();
-  for (const day of data.dailyCalendar) {
-    if (day.date > data.asOfDate) continue;
-    if (filterDateFrom && day.date < filterDateFrom) continue;
-    const month = day.date.slice(0, 7);
-    let bucket = buckets.get(month);
-    if (!bucket) {
-      bucket = {
-        amounts: [],
-        unvaluedCount: 0,
-        partialCount: 0,
-        staleCount: 0,
-        missing: new Set(),
-        stale: new Set(),
-      };
-      buckets.set(month, bucket);
-    }
-    const exp = day.expenses;
-    for (const c of exp.missingCurrencies) bucket.missing.add(c);
-    for (const c of exp.staleCurrencies) bucket.stale.add(c);
-    if (exp.status === 'unvalued' || exp.amount === null) {
-      bucket.unvaluedCount += 1;
-    } else {
-      bucket.amounts.push(exp.amount);
-      if (exp.status === 'partial') bucket.partialCount += 1;
-      if (exp.status === 'stale') bucket.staleCount += 1;
-    }
+// Use only this report. Other tabs may have been read with a different filter.
+// Keep months with no valued days, so the chart shows a gap instead of zero.
+function monthlyExpenses(data: RunwayData, from: string | null) {
+  const months = new Map<string, api.ValuedTotalDto[]>();
+  if (data.year !== Number(data.asOfDate.slice(0, 4))) return months;
+  for (const { date, expenses } of data.dailyCalendar) {
+    if (date > data.asOfDate || (from && date < from)) continue;
+    const month = date.slice(0, 7);
+    const days = months.get(month);
+    if (days) days.push(expenses);
+    else months.set(month, [expenses]);
   }
-  for (const [month, bucket] of buckets.entries()) {
-    const status =
-      bucket.amounts.length === 0 && bucket.unvaluedCount > 0
-        ? 'unvalued'
-        : bucket.unvaluedCount > 0 || bucket.partialCount > 0
-          ? 'partial'
-          : bucket.staleCount > 0
-            ? 'stale'
-            : 'complete';
-    result.set(month, {
-      displayCurrency: data.displayCurrency,
-      amount: status === 'unvalued' ? null : sumWireDecimals(bucket.amounts),
-      status,
-      missingCurrencies: [...bucket.missing],
-      staleCurrencies: [...bucket.stale],
-      nativeBreakdown: [],
-      oldestQuoteDate: null,
-    });
-  }
-  return result;
+  return months;
 }
 
-export function buildRunwaySeries(
-  data: Pick<
-    ActivityAnalyticsDto,
-    'asOfDate' | 'displayCurrency' | 'year' | 'dailyCalendar' | 'upcomingCommitments'
-  >,
-  filterDateFrom: string | null,
-) {
+export function buildRunwaySeries(data: RunwayData, filterDateFrom: string | null) {
   const future = data.upcomingCommitments;
-  if (!future.length) return { rows: [] as RunwayRow[], boundary: -1, ceiling: 100 };
-  const asOfMonth = data.asOfDate.slice(0, 7);
-  const firstFuture = future[0]!.month;
-  const minMonth = filterDateFrom ? filterDateFrom.slice(0, 7) : null;
-  const byMonth = aggregateCalendarExpensesByMonth(data, filterDateFrom);
-  const pastMonths = [...byMonth.keys()]
-    .filter(
-      (month) => month <= asOfMonth && month < firstFuture && (!minMonth || month >= minMonth),
-    )
+  const byMonth = monthlyExpenses(data, filterDateFrom);
+  const past = [...byMonth.keys()]
+    .filter((month) => future.length && month < future[0]!.month)
     .sort()
     .slice(-3);
-  const rows: RunwayRow[] = pastMonths.map((month, idx) => {
-    const total = byMonth.get(month)!;
-    const value = plotValue(total);
+  const boundary = Math.max(0, past.length - 1);
+
+  function actual(month: string) {
+    const days = byMonth.get(month);
+    if (!days) return { value: null, detail: '' };
+    const amounts = days.flatMap((d) =>
+      d.status === 'unvalued' || d.amount === null ? [] : [d.amount],
+    );
+    const partial = amounts.length < days.length || days.some((d) => d.status === 'partial');
+    const stale = days.some((d) => d.status === 'stale');
+    const total: Pick<api.ValuedTotalDto, 'amount' | 'status' | 'displayCurrency'> = {
+      displayCurrency: data.displayCurrency,
+      amount: amounts.length ? sumWireDecimals(amounts) : null,
+      status: !amounts.length ? 'unvalued' : partial ? 'partial' : stale ? 'stale' : 'complete',
+    };
+    return { value: plotValue(total), detail: t('Expenses') + ' ' + money(total) };
+  }
+
+  const rows = [...past, ...future].map((point, index) => {
+    const projected = typeof point !== 'string';
+    const month = projected ? point.month : point;
+    const spent = !projected || month === data.asOfDate.slice(0, 7) ? actual(month) : null;
+    const value = spent?.value ?? null;
+    const detail = spent?.detail ? [spent.detail] : [];
+    if (projected) {
+      detail.push(
+        t('Installment') + ' ' + money(point.installment),
+        t('Recurring') + ' ' + money(point.recurring),
+        t('Other') + ' ' + money(point.other),
+        t('Total') + ' ' + money(point.total),
+      );
+    }
     return {
       month,
-      kind: 'actual',
+      kind: projected ? ('future' as const) : ('actual' as const),
       actual: value,
-      forecast: idx === pastMonths.length - 1 ? value : null,
-      installment: null,
-      recurring: null,
-      other: null,
-      detailText: t('Expenses') + ' ' + money(total),
+      forecast: projected ? plotValue(point.total) : index === boundary ? value : null,
+      installment: projected ? plotValue(point.installment) : null,
+      recurring: projected ? plotValue(point.recurring) : null,
+      other: projected ? plotValue(point.other) : null,
+      detailText: detail.join('   ·   '),
     };
   });
-  const boundary = pastMonths.length > 0 ? pastMonths.length - 1 : 0;
-  for (const point of future) {
-    const sameMonthActual = point.month === asOfMonth ? byMonth.get(point.month) : undefined;
-    const detailParts = [
-      ...(sameMonthActual ? [t('Expenses') + ' ' + money(sameMonthActual)] : []),
-      t('Installment') + ' ' + money(point.installment),
-      t('Recurring') + ' ' + money(point.recurring),
-      t('Other') + ' ' + money(point.other),
-      t('Total') + ' ' + money(point.total),
-    ];
-    rows.push({
-      month: point.month,
-      kind: 'future',
-      actual: sameMonthActual ? plotValue(sameMonthActual) : null,
-      forecast: plotValue(point.total),
-      installment: plotValue(point.installment),
-      recurring: plotValue(point.recurring),
-      other: plotValue(point.other),
-      detailText: detailParts.join('   ·   '),
-    });
-  }
+  if (!rows.length) return { rows, boundary: -1, ceiling: 100 };
   const ceiling = Math.max(1, ...rows.map((r) => Math.max(r.actual ?? 0, r.forecast ?? 0)));
   return { rows, boundary, ceiling };
 }
 
 function Upcoming(props: Report) {
+  function commitment(key: string, label: string, color: string) {
+    return { key, label, color, stack: 'commitments' };
+  }
   const runway = computed(() => buildRunwaySeries(props.data, ledger.filter.dateFrom));
-  const hovered = signal<number | null>(null);
-  const chosen = signal<string | undefined>(undefined);
-  const selected = computed(() => {
-    const list = runway().rows;
-    const index = list.findIndex((item) => item.month === chosen());
-    return index === -1 ? list.length - 1 : index;
-  });
-  const current = () =>
-    Math.max(0, Math.min(hovered() ?? selected(), Math.max(0, runway().rows.length - 1)));
-  const currentRow = () => runway().rows[current()];
-  const tickLabel = computed(() => monthTicks(runway().rows));
-  const width = signal(0);
-  const openMonth = (row?: RunwayRow) => {
+  function openMonth(month: string, index: number) {
+    const row = runway().rows[index];
     if (!row) return;
-    if (row.kind === 'future') void ledger.drillToFutureMonth(row.month);
-    else toggleMonth(row.month);
-  };
+    if (row.kind === 'future') void ledger.drillToFutureMonth(month);
+    else toggleMonth(month);
+  }
 
   return (
     <ChartFrame
+      empty={!runway().rows.length && t('No upcoming commitments in this period.')}
       title={t('Upcoming Commitments Runway')}
       subtitle={t(
         'Scheduled after {0} · {1}M horizon',
@@ -660,172 +560,29 @@ function Upcoming(props: Report) {
           id="upcoming-months"
           label={t('Upcoming runway horizon')}
           value={ledger.analyticsUpcomingMonths}
-          options={
-            [
-              [6, t('{0}M', 6)],
-              [12, t('{0}M', 12)],
-            ] as const
-          }
+          options={[
+            [6, t('{0}M', 6)],
+            [12, t('{0}M', 12)],
+          ]}
           onChange={(count) => ledger.setAnalyticsUpcomingMonths(count)}
         />
       }
     >
-      <If
-        when={runway().rows.length}
-        else={<Empty text={t('No upcoming commitments in this period.')} />}
-      >
-        <View class="gap-2.5">
-          <View class="flex-row items-center flex-wrap gap-3">
-            <Key line color={colors().ink} label={t('Expenses')} />
-            <Key line dashed color={colors().accent} label={t('Scheduled Outflow')} />
-            <Key color={colors().accent} label={t('Installment')} />
-            <Key color={gold} label={t('Recurring')} />
-            <Key color={coral} label={t('Other')} />
-          </View>
-          <View
-            class="mt-2 mb-5 ml-[50px] mr-[22px]"
-            testID="upcoming-plot"
-            onLayout={({ bounds }) => width.set(bounds.size.width)}
-            onPress={({ position, clickCount }) => {
-              const rows = runway().rows;
-              const index =
-                clickCount && width() > 0
-                  ? Math.floor((position.x / width()) * rows.length)
-                  : current();
-              openMonth(rows[index]);
-            }}
-          >
-            <Plot
-              data={runway().rows}
-              accessibilityLabel={t('Upcoming scheduled commitments runway')}
-              accessibilityValue={{
-                text: (currentRow()?.month ?? '') + ' · ' + (currentRow()?.detailText ?? ''),
-              }}
-              xScale={{
-                type: 'band',
-                paddingInner: 0.3,
-                paddingOuter: 0.15,
-                groupPadding: 0.1,
-                maxBandWidth: 58,
-              }}
-              motion={motion}
-              appearGeneration="upcoming"
-              crossLineClass="bg-hover/50 w-full h-full"
-              dotClass="size-2 rounded-[1px] border border-ink bg-paper"
-              onHoverChange={({ index }) => hovered.set(index)}
-              class="focus-visible:outline-2 focus-visible:outline-accent"
-              style={{ height: compact() ? 165 : 205 }}
-            >
-              <Grid ticks={4} class="stroke-line" />
-              <Grid y={[0]} class="stroke-strong" />
-              <If when={runway().boundary >= 0}>
-                <Grid
-                  x={[runway().boundary]}
-                  class="stroke-strong"
-                  style={{ strokeDasharray: '4 3' }}
-                />
-                <PlotLabel
-                  texts={[
-                    {
-                      text: props.data.asOfDate,
-                      x: runway().boundary,
-                      y: runway().ceiling,
-                      align: 'center',
-                      class: 'text-[10px] font-bold uppercase text-muted bg-paper px-1',
-                    },
-                  ]}
-                />
-              </If>
-              <Bar
-                value="installment"
-                stack="commitments"
-                style={{ fill: colors().accent }}
-                inactiveOpacity={0.6}
-                cornerRadii={0}
-              />
-              <Bar
-                value="recurring"
-                stack="commitments"
-                style={{ fill: gold }}
-                inactiveOpacity={0.6}
-                cornerRadii={0}
-              />
-              <Bar
-                value="other"
-                stack="commitments"
-                style={{ fill: coral }}
-                inactiveOpacity={0.6}
-                cornerRadii={0}
-              />
-              <Line
-                y="actual"
-                curve="linear"
-                dot
-                dotStyle={{ width: 5, height: 5, borderRadius: 0, backgroundColor: colors().ink }}
-                style={{ stroke: colors().ink, strokeWidth: 2 }}
-              />
-              <Line
-                y="forecast"
-                curve="linear"
-                dot
-                dotStyle={{
-                  width: 5,
-                  height: 5,
-                  borderRadius: 0,
-                  backgroundColor: colors().accent,
-                }}
-                style={{ stroke: colors().accent, strokeWidth: 2, strokeDasharray: '5 3' }}
-              />
-              <PlotAxis
-                placement="left"
-                ticks={4}
-                format={amountTick()}
-                labelClass={axisLabel + ' w-[50px] pr-2 text-right'}
-              />
-              <PlotAxis
-                tickValues={ticks(runway().rows.length, width())}
-                format={tickLabel()}
-                labelClass={axisLabel + ' pt-2'}
-              />
-            </Plot>
-          </View>
-          <View class="flex-row flex-wrap gap-2 items-center justify-between border-t border-dashed border-line pt-2">
-            <View class="flex-row items-center">
-              <Arrow
-                prev
-                label={t('Previous period')}
-                testID="upcoming-prev"
-                disabled={current() <= 0}
-                onPress={() => chosen.set(runway().rows[current() - 1]?.month)}
-              />
-              <View
-                role="button"
-                class="flex-row items-center gap-1 rounded-[2px] hover:bg-selected px-1.5 py-1"
-                accessibilityLabel={t('Filter journal to {0}', currentRow()?.month ?? '')}
-                testID="upcoming-open"
-                onPress={() => openMonth(currentRow())}
-              >
-                <Text class="text-accent text-[13px] font-bold tabular-nums">
-                  {formatShortMonth(currentRow()?.month ?? '')}
-                </Text>
-                <Icon name="arrow-up-right" size={13} color={colors().accent} />
-              </View>
-              <Arrow
-                label={t('Next period')}
-                testID="upcoming-next"
-                disabled={current() >= runway().rows.length - 1}
-                onPress={() => chosen.set(runway().rows[current() + 1]?.month)}
-              />
-            </View>
-            <Text
-              class="text-[13px] tabular-nums text-ink font-medium max-w-full"
-              testID="upcoming-detail"
-            >
-              {currentRow()?.detailText ?? ''}
-            </Text>
-          </View>
-        </View>
-      </If>
+      <MonthChart
+        id="upcoming"
+        title={t('Upcoming scheduled commitments runway')}
+        rows={runway().rows}
+        boundary={{ x: runway().boundary, y: runway().ceiling, label: props.data.asOfDate }}
+        series={[
+          trend('actual', 'Expenses', 'ink', { dots: true }),
+          trend('forecast', 'Scheduled Outflow', 'accent', { dots: true, dashed: true }),
+          commitment('installment', t('Installment'), token('accent')),
+          commitment('recurring', t('Recurring'), token('series-expenses')),
+          commitment('other', t('Other'), token('series-other')),
+        ]}
+        detail={(i) => runway().rows[i]?.detailText ?? ''}
+        onSelect={openMonth}
+      />
     </ChartFrame>
   );
 }

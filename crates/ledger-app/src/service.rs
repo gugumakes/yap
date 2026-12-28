@@ -1,7 +1,6 @@
 //! Ledger operations, snapshot-scoped caches and typed host methods.
 mod refund;
 
-use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{Local, NaiveDate};
@@ -14,17 +13,17 @@ use crate::budget_cash_flow::{self, CashFlowIndex};
 use crate::dto::{
     validate_safe_int, AccountOnBudgetUpdateDto, AccountRootTypeDto, AccountTreeNodeDto,
     ActivityAnalyticsDto, ActivityDimensionDto, AutoBalanceOutcomeDto, AutoBalanceRequestDto,
-    AutocompleteCatalogDto, BatchMutationResultDto, BudgetAllocationDto, BudgetAllocationFilterDto,
-    BudgetCashActivityRequest, BudgetCashActivityResponse, BudgetCashFlowRequest,
-    BudgetCashFlowResponse, BudgetEnvelopeEvaluationDto, BudgetOverviewDto, CashflowAnalyticsDto,
-    CloseProjectInputDto, CreateTransactionsBatchInputDto, EntityIdDto, FxHistoryDto,
-    GitBackupSettingsDto, GitBackupStatusDto, GitResolutionActionDto, HierarchyBreakdownDto,
-    IsoDate, MutationResultDto, NetWorthAnalyticsDto, NetWorthGroupByDto, OverviewDto,
-    PreviewCloseProjectInputDto, RawBalanceAssertion, RawBudgetAllocation, RawBudgetEnvelope,
-    RawProject, RawProjectBudgetCap, RawTransaction, RegisterArchiveIndexDto,
-    RegisterArchiveIndexRequestDto, RegisterFilter, RegisterFilterOptionsDto,
-    RegisterPageRequestDto, RegisterPageResponseDto, SyncFxRatesResultDto, UndoRedoResultDto,
-    UpsertProjectWithCapsInputDto, WorkspaceSummaryDto,
+    AutocompleteCatalogDto, BatchMutationResultDto, BudgetAllocationDto,
+    BudgetAllocationFilterDto, BudgetCashActivityRequest, BudgetCashActivityResponse,
+    BudgetCashFlowRequest, BudgetCashFlowResponse, BudgetEnvelopeEvaluationDto, BudgetOverviewDto,
+    CashflowAnalyticsDto, CloseProjectInputDto, CreateTransactionsBatchInputDto, EntityIdDto,
+    FxHistoryDto, GitBackupSettingsDto, GitBackupStatusDto, GitResolutionActionDto,
+    HierarchyBreakdownDto, IsoDate, MutationResultDto, NetWorthAnalyticsDto, NetWorthGroupByDto,
+    OverviewDto, PreviewCloseProjectInputDto, RawBalanceAssertion, RawBudgetAllocation,
+    RawBudgetEnvelope, RawProject, RawProjectBudgetCap, RawTransaction,
+    RegisterArchiveIndexDto, RegisterArchiveIndexRequestDto, RegisterFilter,
+    RegisterFilterOptionsDto, RegisterPageRequestDto, RegisterPageResponseDto,
+    SyncFxRatesResultDto, UndoRedoResultDto, UpsertProjectWithCapsInputDto, WorkspaceSummaryDto,
 };
 use crate::fx_sync::{collect_workspace_fx_currencies, fetch_latest_fx_rates, FetchedFxBatch};
 use crate::git_backup::external::{
@@ -424,10 +423,7 @@ fn with_readable_ledger<R>(
                 return Err(if msgs.is_empty() {
                     "workspace has no readable ledger".to_string()
                 } else {
-                    format!(
-                        "workspace invalid with no LKG snapshot: {}",
-                        msgs.join("; ")
-                    )
+                    format!("workspace invalid with no LKG snapshot: {}", msgs.join("; "))
                 });
             }
         };
@@ -509,17 +505,11 @@ pub(crate) fn overview_with_cache(
     range_months: Option<u32>,
     cache: Option<&DashboardCache>,
 ) -> Result<OverviewDto, String> {
-    with_readable_ledger(manager, |version, ledger, cfg| {
+    with_dashboard(manager, cache, |view| {
         let date = resolve_as_of_date(as_of_date.as_deref())?;
-        DashboardView {
-            version,
-            ledger,
-            cfg,
-            date,
-            filter,
-            cache,
-        }
-        .overview(month, range_months)
+        Ok(view
+            .read(date, month, filter, range_months, false)?
+            .overview)
     })
 }
 
@@ -527,77 +517,63 @@ struct DashboardView<'a> {
     version: u64,
     ledger: &'a Ledger,
     cfg: &'a WorkspaceConfig,
-    date: NaiveDate,
-    filter: Option<&'a RegisterFilter>,
     cache: Option<&'a DashboardCache>,
 }
 
-impl DashboardView<'_> {
-    fn overview(
-        &self,
-        month: Option<String>,
-        range_months: Option<u32>,
-    ) -> Result<OverviewDto, String> {
-        let Self {
+fn with_dashboard<T>(
+    manager: &WorkspaceManager,
+    cache: Option<&DashboardCache>,
+    read: impl FnOnce(DashboardView<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    with_readable_ledger(manager, |version, ledger, cfg| {
+        read(DashboardView {
             version,
             ledger,
             cfg,
-            date,
-            filter,
             cache,
-        } = *self;
+        })
+    })
+}
+
+impl DashboardView<'_> {
+    fn read(
+        &self,
+        date: NaiveDate,
+        month: Option<String>,
+        filter: Option<&RegisterFilter>,
+        range_months: Option<u32>,
+        include_account_tree: bool,
+    ) -> Result<DashboardReadResponse, String> {
         let as_of = filter.and_then(|filter| filter.date_to).unwrap_or(date);
-        let (aggregation, currencies) = match cache {
+        let (aggregation, currencies) = match self.cache {
             Some(cache) => (
-                cache.get(version, ledger, as_of, filter, range_months, true)?,
-                Some(cache.fx_currencies(version, ledger, &cfg.display_currency)),
+                cache.get(self.version, self.ledger, as_of, filter, range_months, true)?,
+                Some(cache.fx_currencies(self.version, self.ledger, &self.cfg.display_currency)),
             ),
             None => (None, None),
         };
-        let valuation = valuation_config_from_workspace(cfg);
-        build_overview_with_aggregation(
-            ledger,
+        // Keep this exact aggregation even if a concurrent read replaces the cache entry.
+        let shared = aggregation
+            .as_deref()
+            .map(CachedDashboardAggregation::summary);
+        let overview = build_overview_with_aggregation(
+            self.ledger,
             date,
             month,
             filter,
             range_months,
-            &valuation,
-            aggregation
-                .as_deref()
-                .map(CachedDashboardAggregation::summary),
+            &valuation_config_from_workspace(self.cfg),
+            shared,
             currencies.as_deref(),
-        )
-    }
-
-    fn account_tree(&self) -> Result<Vec<AccountTreeNodeDto>, String> {
-        let Self {
-            version,
-            ledger,
-            date,
-            filter,
-            cache,
-            ..
-        } = *self;
-        let effective_as_of = filter.and_then(|f| f.date_to).unwrap_or(date);
-        let tree =
-            if let (Some(cache), Some(filter)) = (cache, filter) {
-                if let Some(aggregation) =
-                    cache.get(version, ledger, effective_as_of, Some(filter), None, false)?
-                {
-                    match aggregation.summary() {
-                        DashboardAggregation::Filtered(slice) => ledger
-                            .build_account_tree_for_slice(effective_as_of, filter, &slice.balances),
-                        DashboardAggregation::Period(activity) => {
-                            ledger.build_account_tree_for_period(effective_as_of, &activity.period)
-                        }
-                    }
-                } else {
-                    ledger.build_account_tree_filtered(effective_as_of, Some(filter))
-                }
-            } else {
-                ledger.build_account_tree_filtered(effective_as_of, filter)
-            };
-        tree.map_err(|e| format!("failed to build account tree at {effective_as_of}: {e}"))
+        )?;
+        let account_tree = include_account_tree
+            .then(|| dashboard_tree(self.ledger, as_of, filter, shared))
+            .transpose()?;
+        Ok(DashboardReadResponse {
+            snapshot_version: self.version,
+            overview,
+            account_tree,
+        })
     }
 }
 
@@ -622,18 +598,36 @@ fn account_tree_with_cache(
     filter: Option<&RegisterFilter>,
     cache: Option<&DashboardCache>,
 ) -> Result<Vec<AccountTreeNodeDto>, String> {
-    with_readable_ledger(manager, |version, ledger, cfg| {
-        let date = resolve_as_of_date(as_of_date.as_deref())?;
-        DashboardView {
-            version,
-            ledger,
-            cfg,
-            date,
-            filter,
-            cache,
-        }
-        .account_tree()
+    with_readable_ledger(manager, |version, ledger, _| {
+        let fallback = resolve_as_of_date(as_of_date.as_deref())?;
+        let as_of = filter.and_then(|f| f.date_to).unwrap_or(fallback);
+        let aggregation = match cache {
+            Some(cache) => cache.get(version, ledger, as_of, filter, None, false)?,
+            None => None,
+        };
+        let shared = aggregation
+            .as_deref()
+            .map(CachedDashboardAggregation::summary);
+        dashboard_tree(ledger, as_of, filter, shared)
     })
+}
+
+fn dashboard_tree(
+    ledger: &Ledger,
+    date: NaiveDate,
+    filter: Option<&RegisterFilter>,
+    aggregation: Option<&DashboardAggregation>,
+) -> Result<Vec<AccountTreeNodeDto>, String> {
+    let tree = match (filter, aggregation) {
+        (Some(filter), Some(DashboardAggregation::Filtered(slice))) => {
+            ledger.build_account_tree_for_slice(date, filter, &slice.balances)
+        }
+        (_, Some(DashboardAggregation::Period(activity))) => {
+            ledger.build_account_tree_for_period(date, &activity.period)
+        }
+        _ => ledger.build_account_tree_filtered(date, filter),
+    };
+    tree.map_err(|e| format!("failed to build account tree at {date}: {e}"))
 }
 
 pub fn register_page(
@@ -976,13 +970,6 @@ pub fn remove_transaction(
     })
 }
 
-pub fn add_balance_assertion(
-    manager: &WorkspaceManager,
-    input: RawBalanceAssertion,
-) -> Result<MutationResultDto, String> {
-    add_balance_assertion_checked(manager, input, None)
-}
-
 fn add_balance_assertion_checked(
     manager: &WorkspaceManager,
     mut input: RawBalanceAssertion,
@@ -993,13 +980,6 @@ fn add_balance_assertion_checked(
         .upsert_balance_assertion_checked(input, expected_version)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
-}
-
-pub fn remove_balance_assertion(
-    manager: &WorkspaceManager,
-    id: EntityIdDto,
-) -> Result<MutationResultDto, String> {
-    remove_balance_assertion_checked(manager, id, None)
 }
 
 fn remove_balance_assertion_checked(
@@ -1095,7 +1075,25 @@ pub fn apply_synced_fx_batch(
     })
 }
 
-pub async fn sync_fx_rates(manager: &WorkspaceManager) -> Result<SyncFxRatesResultDto, String> {
+struct FxUpdate {
+    date: NaiveDate,
+    currency: String,
+    batch: FetchedFxBatch,
+}
+
+impl FxUpdate {
+    fn apply(self, manager: &WorkspaceManager) -> Result<SyncFxRatesResultDto, String> {
+        apply_synced_fx_batch(manager, self.date, &self.currency, self.batch)
+    }
+
+    fn apply_in_state(self, state: &AppState) -> Result<SyncFxRatesResultDto, String> {
+        // Git may have entered a conflict during the network request.
+        state.git_backup.ensure_writable()?;
+        self.apply(&state.manager)
+    }
+}
+
+async fn fetch_fx_update(manager: &WorkspaceManager) -> Result<FxUpdate, String> {
     let (display_currency, target_currencies) = manager.with_state(|state| {
         if !state.status.is_valid {
             return Err("workspace is invalid; mutations are locked".to_string());
@@ -1111,60 +1109,11 @@ pub async fn sync_fx_rates(manager: &WorkspaceManager) -> Result<SyncFxRatesResu
 
     let today = default_as_of_date();
     let batch = fetch_latest_fx_rates(&display_currency, &target_currencies, today).await?;
-    apply_synced_fx_batch(manager, today, &display_currency, batch)
+    Ok(FxUpdate { date: today, currency: display_currency, batch })
 }
 
-pub fn upsert_transaction_in_state(
-    state: &AppState,
-    expected_version: u64,
-    input: RawTransaction,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_transaction(&state.manager, expected_version, input)
-}
-
-pub fn create_transactions_batch_in_state(
-    state: &AppState,
-    expected_version: u64,
-    input: CreateTransactionsBatchInputDto,
-) -> Result<BatchMutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_transactions_batch(&state.manager, expected_version, input)
-}
-
-pub fn delete_transaction_in_state(
-    state: &AppState,
-    expected_version: u64,
-    id: EntityIdDto,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    remove_transaction(&state.manager, expected_version, id)
-}
-
-pub fn create_balance_assertion_in_state(
-    state: &AppState,
-    input: RawBalanceAssertion,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    add_balance_assertion(&state.manager, input)
-}
-
-pub fn delete_balance_assertion_in_state(
-    state: &AppState,
-    id: EntityIdDto,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    remove_balance_assertion(&state.manager, id)
-}
-
-pub fn undo_in_state(state: &AppState) -> Result<UndoRedoResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    undo(&state.manager)
-}
-
-pub fn redo_in_state(state: &AppState) -> Result<UndoRedoResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    redo(&state.manager)
+pub async fn sync_fx_rates(manager: &WorkspaceManager) -> Result<SyncFxRatesResultDto, String> {
+    fetch_fx_update(manager).await?.apply(manager)
 }
 
 pub fn reload_in_state(state: &AppState) -> Result<WorkspaceSummaryDto, String> {
@@ -1175,23 +1124,7 @@ pub fn reload_in_state(state: &AppState) -> Result<WorkspaceSummaryDto, String> 
 
 pub async fn sync_fx_rates_in_state(state: &AppState) -> Result<SyncFxRatesResultDto, String> {
     state.git_backup.ensure_writable()?;
-    let (display_currency, target_currencies) = state.manager.with_state(|ws| {
-        if !ws.status.is_valid {
-            return Err("workspace is invalid; mutations are locked".to_string());
-        }
-        let (ledger, config) = match (ws.ledger.as_ref(), ws.config.as_ref()) {
-            (Some(l), Some(c)) => (l, c),
-            _ => return Err("workspace has no readable ledger".to_string()),
-        };
-        let display_currency = config.display_currency.clone();
-        let currencies = collect_workspace_fx_currencies(ledger, &display_currency);
-        Ok((display_currency, currencies))
-    })?;
-
-    let today = default_as_of_date();
-    let batch = fetch_latest_fx_rates(&display_currency, &target_currencies, today).await?;
-    state.git_backup.ensure_writable()?;
-    apply_synced_fx_batch(&state.manager, today, &display_currency, batch)
+    fetch_fx_update(&state.manager).await?.apply_in_state(state)
 }
 
 // ============================================================================
@@ -1240,11 +1173,13 @@ pub fn budget_allocations(
     })
 }
 
-pub fn save_project(
-    manager: &WorkspaceManager,
-    input: RawProject,
-) -> Result<MutationResultDto, String> {
-    save_project_checked(manager, input, None)
+fn normalize_project(input: &mut RawProject) {
+    input.name = input.name.trim().to_owned();
+    input.description = input
+        .description
+        .take()
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty());
 }
 
 fn save_project_checked(
@@ -1252,23 +1187,11 @@ fn save_project_checked(
     mut input: RawProject,
     expected_version: Option<u64>,
 ) -> Result<MutationResultDto, String> {
-    input.name = input.name.trim().to_owned();
-    input.description = input
-        .description
-        .take()
-        .map(|d| d.trim().to_owned())
-        .filter(|d| !d.is_empty());
+    normalize_project(&mut input);
     let outcome = manager
         .upsert_project_checked(input, expected_version)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
-}
-
-pub fn save_project_with_caps(
-    manager: &WorkspaceManager,
-    input: UpsertProjectWithCapsInputDto,
-) -> Result<MutationResultDto, String> {
-    save_project_with_caps_checked(manager, input, None)
 }
 
 fn save_project_with_caps_checked(
@@ -1276,13 +1199,7 @@ fn save_project_with_caps_checked(
     mut input: UpsertProjectWithCapsInputDto,
     expected_version: Option<u64>,
 ) -> Result<MutationResultDto, String> {
-    input.project.name = input.project.name.trim().to_owned();
-    input.project.description = input
-        .project
-        .description
-        .take()
-        .map(|d| d.trim().to_owned())
-        .filter(|d| !d.is_empty());
+    normalize_project(&mut input.project);
     for cap in &mut input.caps {
         cap.project = cap.project.trim().to_owned();
         cap.currency = cap.currency.trim().to_ascii_uppercase();
@@ -1349,7 +1266,10 @@ pub fn update_accounts_on_budget(
     updates: Vec<AccountOnBudgetUpdateDto>,
     budget_start_date: Option<IsoDate>,
 ) -> Result<MutationResultDto, String> {
-    let pairs: Vec<(String, bool)> = updates.into_iter().map(|u| (u.name, u.on_budget)).collect();
+    let pairs: Vec<(String, bool)> = updates
+        .into_iter()
+        .map(|u| (u.name, u.on_budget))
+        .collect();
     let target_sd: Option<Option<NaiveDate>> = budget_start_date
         .as_deref()
         .map(str::trim)
@@ -1401,13 +1321,6 @@ pub fn remove_budget_envelope(
         .delete_budget_envelope(expected_version, eid)
         .map_err(|e| e.to_string())?;
     mutation_result_from_outcome(manager, outcome)
-}
-
-pub fn save_project_budget_cap(
-    manager: &WorkspaceManager,
-    input: RawProjectBudgetCap,
-) -> Result<MutationResultDto, String> {
-    save_project_budget_cap_checked(manager, input, None)
 }
 
 fn save_project_budget_cap_checked(
@@ -1493,76 +1406,6 @@ pub fn save_budget_allocations_batch(
     })
 }
 
-pub fn upsert_project_in_state(
-    state: &AppState,
-    input: RawProject,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_project(&state.manager, input)
-}
-
-pub fn upsert_project_with_caps_in_state(
-    state: &AppState,
-    input: UpsertProjectWithCapsInputDto,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_project_with_caps(&state.manager, input)
-}
-
-pub fn close_project_in_state(
-    state: &AppState,
-    expected_version: u64,
-    input: CloseProjectInputDto,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    close_project_action(&state.manager, expected_version, input)
-}
-
-pub fn set_accounts_on_budget_in_state(
-    state: &AppState,
-    expected_version: u64,
-    updates: Vec<AccountOnBudgetUpdateDto>,
-    budget_start_date: Option<IsoDate>,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    update_accounts_on_budget(&state.manager, expected_version, updates, budget_start_date)
-}
-
-pub fn set_budget_start_date_in_state(
-    state: &AppState,
-    expected_version: u64,
-    start_date: Option<IsoDate>,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    update_budget_start_date(&state.manager, expected_version, start_date)
-}
-
-pub fn upsert_budget_envelope_in_state(
-    state: &AppState,
-    expected_version: u64,
-    input: RawBudgetEnvelope,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_budget_envelope(&state.manager, expected_version, input)
-}
-
-pub fn delete_budget_envelope_in_state(
-    state: &AppState,
-    expected_version: u64,
-    id: EntityIdDto,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    remove_budget_envelope(&state.manager, expected_version, id)
-}
-
-pub fn upsert_project_budget_cap_in_state(
-    state: &AppState,
-    input: RawProjectBudgetCap,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_project_budget_cap(&state.manager, input)
-}
-
 pub fn delete_project_budget_cap_in_state(
     state: &AppState,
     project: &str,
@@ -1570,34 +1413,6 @@ pub fn delete_project_budget_cap_in_state(
 ) -> Result<MutationResultDto, String> {
     state.git_backup.ensure_writable()?;
     remove_project_budget_cap(&state.manager, project, currency)
-}
-
-pub fn upsert_budget_allocation_in_state(
-    state: &AppState,
-    expected_version: u64,
-    input: RawBudgetAllocation,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_budget_allocation(&state.manager, expected_version, input)
-}
-
-pub fn delete_budget_allocation_in_state(
-    state: &AppState,
-    expected_version: u64,
-    id: EntityIdDto,
-) -> Result<MutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    remove_budget_allocation(&state.manager, expected_version, id)
-}
-
-pub fn create_budget_allocations_batch_in_state(
-    state: &AppState,
-    expected_version: u64,
-    allocations: Vec<RawBudgetAllocation>,
-    description: Option<String>,
-) -> Result<BatchMutationResultDto, String> {
-    state.git_backup.ensure_writable()?;
-    save_budget_allocations_batch(&state.manager, expected_version, allocations, description)
 }
 
 fn cash_flow_date(
@@ -1612,6 +1427,55 @@ fn cash_flow_date(
     validate_safe_int(version, "snapshotVersion")?;
     budget_cash_flow::validate_horizon(horizon)?;
     parse_iso_date(date, "asOfDate")
+}
+
+fn get_budget_cash_flow(
+    state: &AppState,
+    input: BudgetCashFlowRequest,
+) -> Result<BudgetCashFlowResponse, String> {
+    with_readable_ledger(&state.manager, |version, ledger, cfg| {
+        let date = cash_flow_date(version, input.expected_version, &input.as_of_date, input.horizon)?;
+        let cached = state
+            .dashboard_cache
+            .budget(version, ledger, date, &cfg.display_currency)?;
+        let index = cached.cash_flow.as_ref().map_err(Clone::clone)?;
+        Ok(BudgetCashFlowResponse {
+            snapshot_version: version,
+            as_of_date: input.as_of_date,
+            series: index.series(input.horizon)?,
+        })
+    })
+}
+
+fn get_budget_cash_activity(
+    state: &AppState,
+    input: BudgetCashActivityRequest,
+) -> Result<BudgetCashActivityResponse, String> {
+    with_readable_ledger(&state.manager, |version, ledger, cfg| {
+        let date = cash_flow_date(version, input.expected_version, &input.as_of_date, input.horizon)?;
+        if !ledger_core::is_valid_currency_code(&input.currency) || !(1..=200).contains(&input.limit)
+        {
+            return Err("invalid cash flow currency or page size".into());
+        }
+        let cached = state
+            .dashboard_cache
+            .budget(version, ledger, date, &cfg.display_currency)?;
+        let (rows, total) = budget_cash_flow::activity(
+            ledger,
+            &cached.overview.envelopes,
+            date,
+            input.horizon,
+            &input.currency,
+            input.offset,
+            input.limit,
+        )?;
+        Ok(BudgetCashActivityResponse {
+            snapshot_version: version,
+            as_of_date: input.as_of_date,
+            total,
+            rows,
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1642,6 +1506,115 @@ use ledger_core::budget::{
     ResolutionRequest,
 };
 
+fn get_budget_resolution_items(
+    state: &AppState,
+    input: ResolutionFilter,
+) -> Result<ResolutionPage, String> {
+    with_readable_ledger(&state.manager, |version, ledger, _| {
+        let date = parse_iso_date(&input.as_of_date, "asOfDate")?;
+        let mut items = ledger_core::budget::budget_resolution_items(ledger, date)
+            .map_err(|e| e.to_string())?;
+        if let Some(ids) = input.history_envelope_ids {
+            let ids: std::collections::HashSet<_> = ids.into_iter().collect();
+            let latest = |item: &ledger_core::budget::ResolutionItem| {
+                item.history
+                    .iter()
+                    .rev()
+                    .find(|r| {
+                        r.parts
+                            .iter()
+                            .any(|p| p.envelope_id.is_some_and(|id| ids.contains(&id.raw())))
+                    })
+                    .map(|r| (r.date, r.id))
+            };
+            items.retain(|i| latest(i).is_some());
+            items.sort_by_cached_key(|i| std::cmp::Reverse(latest(i)));
+        }
+        if let Some(id) = input.refund_for {
+            let refund = items
+                .iter()
+                .find(|i| i.transaction_id.raw() == id)
+                .ok_or("SOURCE_CHANGED missing refund")?;
+            let date = refund.date;
+            let links = refund
+                .payments
+                .iter()
+                .chain(&refund.expenses)
+                .flat_map(|l| &l.links)
+                .filter(|s| s.starts_with("rf-"))
+                .cloned()
+                .collect::<std::collections::HashSet<_>>();
+            let selected = refund
+                .parts
+                .iter()
+                .filter_map(|p| p.original_transaction_id)
+                .collect::<std::collections::HashSet<_>>();
+            items.retain(|i| {
+                i.date <= date
+                    && i.transaction_id.raw() != id
+                    && i.conflict.is_none()
+                    && i.parts.iter().any(|p| {
+                        p.kind == ledger_core::budget::PartKind::Expense
+                            && p.paid_amount.is_some()
+                            && p.envelope_id.is_some()
+                            && (p.id.is_some() || i.parts.len() == 1)
+                    })
+            });
+            items.sort_by_key(|i| {
+                let linked = i
+                    .payments
+                    .iter()
+                    .chain(&i.expenses)
+                    .flat_map(|l| &l.links)
+                    .any(|l| links.contains(l));
+                (!selected.contains(&i.transaction_id), !linked)
+            });
+        }
+        items.retain(|i| {
+            input
+                .transaction_id
+                .is_none_or(|id| id == i.transaction_id.raw())
+                && input.envelope_id.is_none_or(|id| {
+                    i.parts
+                        .iter()
+                        .chain(i.history.iter().flat_map(|r| &r.parts))
+                        .any(|p| p.envelope_id.map(EntityId::raw) == Some(id))
+                })
+                && input.status.as_ref().is_none_or(|s| i.statuses.contains(s))
+        });
+        // Count transactions, not parts, before applying the tab and pagination.
+        let matched_total = items.len();
+        let mut pending_count = 0;
+        items.retain(|item| {
+            let pending = item.statuses.iter().any(|s| {
+                matches!(s.as_str(), "needsSplit" | "needsValue" | "needsReview")
+            });
+            pending_count += usize::from(pending);
+            input.pending.is_none_or(|required| required == pending)
+        });
+        let total = items.len();
+        let items: Vec<_> = items
+            .into_iter()
+            .skip(input.offset.unwrap_or(0))
+            .take(input.limit.unwrap_or(100).min(200))
+            .collect();
+        let memos = items
+            .iter()
+            .filter_map(|item| ledger.transaction_by_id(item.transaction_id))
+            .map(|tx| (tx.id.raw(), tx.memo.clone()))
+            .collect();
+        Ok(ResolutionPage {
+            memos,
+            matched_total,
+            pending_count,
+            snapshot_version: validate_safe_int(version, "snapshotVersion")?,
+            as_of_date: input.as_of_date,
+            total,
+            items,
+        })
+    })
+}
+
 fn preview_result(
     ledger: &Ledger,
     version: u64,
@@ -1657,8 +1630,7 @@ fn preview_result(
         .map(|item| item.transaction_id)
         .collect();
     // Release the candidate history before evaluating a cold baseline.
-    let after =
-        crate::mapper::map_budget_snapshot(ledger, version, &config.display_currency, after)?;
+    let after = crate::mapper::map_budget_snapshot(ledger, version, &config.display_currency, after)?;
     let previous = cache.budget(version, ledger, date, &config.display_currency)?;
     let affected = conflicts
         .into_iter()
@@ -1672,6 +1644,34 @@ fn preview_result(
         before: previous.overview.clone(),
         after,
     })
+}
+
+fn preview_budget_resolution(
+    state: &AppState,
+    input: ResolutionRequest,
+) -> Result<BudgetPreview, String> {
+    with_readable_ledger(&state.manager, |version, ledger, config| {
+        if input.expected_version != version {
+            return Err("STALE_SNAPSHOT refresh before preview".into());
+        }
+        let (_, after) = prepare_resolutions(ledger, &input, default_as_of_date())?;
+        preview_result(ledger, version, config, after, &state.dashboard_cache)
+    })
+}
+
+fn apply_budget_resolution(
+    state: &AppState,
+    input: ResolutionRequest,
+) -> Result<MutationResultDto, String> {
+    state.git_backup.ensure_writable()?;
+    let outcome = state
+        .manager
+        .apply_budget_resolution(&input, default_as_of_date())
+        .map_err(|e| match e {
+            WorkspaceError::ValidationFailed(message) => message,
+            other => other.to_string(),
+        })?;
+    mutation_result_from_outcome(&state.manager, outcome)
 }
 
 pub fn preview_budget_impact_in_state(
@@ -1803,6 +1803,251 @@ pub fn preview_budget_impact_in_state(
     })
 }
 
+// Declare each signature once. The public adapter sees only command names,
+// arguments and results. Conversions and guards stay in the service.
+macro_rules! host_commands {
+    (
+        sync { $(
+            $name:ident ($($arg:ident: $ty:ty $(=> $borrow:ident)?),*) -> $out:ty
+                => $kind:ident $call:tt;
+        )* }
+        async $async:tt
+    ) => {
+        $(
+            host_commands!(@$kind $name($($arg: $ty $(=> $borrow)?),*) -> $out => $call);
+        )*
+
+        /// All classic commands except the two that use a desktop dialog.
+        #[macro_export]
+        macro_rules! ledger_commands {
+            ($adapter:ident) => {
+                $adapter! {
+                    sync { $($name($($arg: $ty),*) -> $out;)* }
+                    async $async
+                }
+            };
+        }
+        pub(crate) use ledger_commands;
+    };
+    (@host $name:ident ($($arg:ident: $ty:ty),*) -> $out:ty => (|$host:ident| $call:expr)) => {
+        impl WorkspaceHost {
+            pub fn $name(&$host, $($arg: $ty),*) -> Result<$out, String> { $call }
+        }
+    };
+    // Hold the read guard until the entire operation (including cache access) completes.
+    (@with_state $name:ident $params:tt -> $out:ty => (|$state:ident| $call:expr)) => {
+        host_commands!(@host $name $params -> $out => (|self| {
+            let $state = &*self.current()?;
+            $call
+        }));
+    };
+    // Both clients share the checked write. Unit tests can also use it with an owned AppState.
+    (@write $name:ident ($($arg:ident: $ty:ty),*) -> $out:ty => ($in_state:ident, $write:ident)) => {
+        pub fn $in_state(state: &AppState, $($arg: $ty),*) -> Result<$out, String> {
+            state.git_backup.ensure_writable()?;
+            $write(&state.manager, $($arg),*)
+        }
+        host_commands!(@with_state $name($($arg: $ty),*) -> $out => (|state| $in_state(state, $($arg),*)));
+    };
+    // Legacy callers omit the version. Native editors may require it.
+    (@optional_version $name:ident ($arg:ident: $ty:ty) -> $out:ty =>
+        ($in_state:ident, $checked:ident, $write:ident, $save:ident)) => {
+        host_commands!(@write $name($arg: $ty) -> $out => ($in_state, $write));
+        pub fn $write(manager: &WorkspaceManager, input: $ty) -> Result<$out, String> {
+            $save(manager, input, None)
+        }
+        host_commands!(@with_state $checked(input: $ty, version: Option<u64>) -> $out => (|state| {
+            state.git_backup.ensure_writable()?;
+            $save(&state.manager, input, version)
+        }));
+    };
+    // Only the classic interface unwraps the snapshot and stringifies errors.
+    (@report $name:ident ($($arg:ident: $ty:ty $(=> $borrow:ident)?),*) -> $out:ty =>
+        ($versioned:ident, $read:ident)) => {
+        host_commands!(@host $name($($arg: $ty),*) -> $out => (|self| {
+            self.$versioned($($arg),*).map(|read| read.data).map_err(|error| error.to_string())
+        }));
+        impl WorkspaceHost {
+            pub fn $versioned(&self, $($arg: $ty),*) -> Result<VersionedRead<$out>, AppError> {
+                let state = self.current().map_err(AppError::Workspace)?;
+                $read(&state.manager, $($arg$(.$borrow())?,)* Some(&state.analytics_cache))
+                    .map_err(AppError::Query)
+            }
+        }
+    };
+}
+
+host_commands! {
+    sync {
+        get_overview(
+            as_of_date: Option<IsoDate>, month: Option<String>, filter: Option<RegisterFilter>,
+            range_months: Option<u32>
+        ) -> OverviewDto =>
+            with_state(|state| overview_with_cache(
+                &state.manager, as_of_date, month, filter.as_ref(), range_months, Some(&state.dashboard_cache)
+            ));
+        get_cashflow_analytics(
+            as_of_date: Option<IsoDate>, filter: Option<RegisterFilter> => as_ref,
+            range_months: Option<u32>, sankey_depth: Option<u8>
+        ) -> CashflowAnalyticsDto =>
+            report(read_analytics_cashflow, cashflow_analytics_with_cache);
+        get_hierarchy_breakdown(
+            as_of_date: Option<IsoDate>, filter: Option<RegisterFilter> => as_ref,
+            root_type: AccountRootTypeDto
+        ) -> HierarchyBreakdownDto =>
+            report(read_analytics_hierarchy, hierarchy_breakdown_with_cache);
+        get_net_worth_analytics(
+            as_of_date: Option<IsoDate>, filter: Option<RegisterFilter> => as_ref,
+            range_months: Option<u32>, group_by: NetWorthGroupByDto
+        ) -> NetWorthAnalyticsDto =>
+            report(read_analytics_net_worth, net_worth_analytics_with_cache);
+        get_activity_analytics(
+            as_of_date: Option<IsoDate>, filter: Option<RegisterFilter> => as_ref, year: Option<i32>,
+            dimension: ActivityDimensionDto, selected_project: Option<String>,
+            upcoming_months: Option<u32>
+        ) -> ActivityAnalyticsDto =>
+            report(read_analytics_activity, activity_analytics_with_cache);
+        get_fx_history(
+            currency: String, as_of_date: Option<IsoDate>, range_months: Option<u32>
+        ) -> FxHistoryDto =>
+            report(read_analytics_fx_history, fx_history_with_cache);
+        get_account_tree(
+            as_of_date: Option<IsoDate>, filter: Option<RegisterFilter>
+        ) -> Vec<AccountTreeNodeDto> =>
+            with_state(|state| account_tree_with_cache(
+                &state.manager, as_of_date, filter.as_ref(), Some(&state.dashboard_cache)
+            ));
+        query_register(request: RegisterPageRequestDto) -> RegisterPageResponseDto =>
+            with_state(|state| register_page(&state.manager, &request));
+        get_register_archive_index(
+            request: RegisterArchiveIndexRequestDto
+        ) -> RegisterArchiveIndexDto =>
+            with_state(|state| register_archive_index(&state.manager, &request));
+        get_register_filter_options(
+            filter: RegisterFilter, as_of_date: Option<IsoDate>
+        ) -> RegisterFilterOptionsDto =>
+            host(|self| {
+                let cutoff = as_of_date
+                    .as_deref()
+                    .map(|s| parse_iso_date(s, "asOfDate"))
+                    .transpose()?;
+                with_readable_ledger(&self.current()?.manager, |_, ledger, _| {
+                    Ok(crate::mapper::register_filter_options(ledger, &filter, cutoff))
+                })
+            });
+        get_autocomplete_catalog() -> AutocompleteCatalogDto =>
+            with_state(|state| autocomplete_catalog(&state.manager));
+        upsert_transaction(expected_version: u64, input: RawTransaction) -> MutationResultDto =>
+            write(upsert_transaction_in_state, save_transaction);
+        create_transactions_batch(
+            expected_version: u64, input: CreateTransactionsBatchInputDto
+        ) -> BatchMutationResultDto =>
+            write(create_transactions_batch_in_state, save_transactions_batch);
+        delete_transaction(expected_version: u64, id: EntityIdDto) -> MutationResultDto =>
+            write(delete_transaction_in_state, remove_transaction);
+        create_balance_assertion(input: RawBalanceAssertion) -> MutationResultDto =>
+            optional_version(
+                create_balance_assertion_in_state, create_balance_assertion_checked,
+                add_balance_assertion, add_balance_assertion_checked
+            );
+        delete_balance_assertion(id: EntityIdDto) -> MutationResultDto =>
+            optional_version(
+                delete_balance_assertion_in_state, delete_balance_assertion_checked,
+                remove_balance_assertion, remove_balance_assertion_checked
+            );
+        undo_last_action() -> UndoRedoResultDto =>
+            write(undo_in_state, undo);
+        redo_last_action() -> UndoRedoResultDto =>
+            write(redo_in_state, redo);
+        reload_workspace() -> WorkspaceSummaryDto =>
+            with_state(|state| reload_in_state(state));
+        auto_balance_postings(request: AutoBalanceRequestDto) -> AutoBalanceOutcomeDto =>
+            host(|self| match request {
+                AutoBalanceRequestDto::Draft(draft) => Ok(auto_balance(&draft)),
+                AutoBalanceRequestDto::Exchange { exchange_preflight: postings } => {
+                    Ok(AutoBalanceOutcomeDto::ExchangePreview { postings: exchange_preflight(postings)? })
+                }
+            });
+        open_workspace_in_terminal() -> () =>
+            with_state(|state| launch_workspace_terminal(state.manager.root()));
+        open_workspace_in_folder() -> () =>
+            with_state(|state| launch_workspace_folder(state.manager.root()));
+        get_budget_overview(as_of_date: Option<IsoDate>) -> BudgetOverviewDto =>
+            with_state(|state| budget_overview_with_cache(&state.manager, as_of_date, Some(&state.dashboard_cache)));
+        get_budget_cash_flow(input: BudgetCashFlowRequest) -> BudgetCashFlowResponse =>
+            with_state(|state| get_budget_cash_flow(state, input));
+        get_budget_cash_activity(input: BudgetCashActivityRequest) -> BudgetCashActivityResponse =>
+            with_state(|state| get_budget_cash_activity(state, input));
+        get_budget_allocations(
+            filter: Option<BudgetAllocationFilterDto>
+        ) -> Vec<BudgetAllocationDto> =>
+            with_state(|state| budget_allocations(&state.manager, filter.as_ref()));
+        upsert_project(input: RawProject) -> MutationResultDto =>
+            optional_version(
+                upsert_project_in_state, upsert_project_checked,
+                save_project, save_project_checked
+            );
+        upsert_project_with_caps(input: UpsertProjectWithCapsInputDto) -> MutationResultDto =>
+            optional_version(
+                upsert_project_with_caps_in_state, upsert_project_with_caps_checked,
+                save_project_with_caps, save_project_with_caps_checked
+            );
+        preview_close_project(
+            input: PreviewCloseProjectInputDto
+        ) -> Vec<BudgetEnvelopeEvaluationDto> =>
+            with_state(|state| close_project_preview(&state.manager, input));
+        close_project(expected_version: u64, input: CloseProjectInputDto) -> MutationResultDto =>
+            write(close_project_in_state, close_project_action);
+        set_accounts_on_budget(
+            expected_version: u64, updates: Vec<AccountOnBudgetUpdateDto>,
+            budget_start_date: Option<IsoDate>
+        ) -> MutationResultDto =>
+            write(set_accounts_on_budget_in_state, update_accounts_on_budget);
+        set_budget_start_date(
+            expected_version: u64, start_date: Option<IsoDate>
+        ) -> MutationResultDto =>
+            write(set_budget_start_date_in_state, update_budget_start_date);
+        upsert_budget_envelope(expected_version: u64, input: RawBudgetEnvelope) -> MutationResultDto =>
+            write(upsert_budget_envelope_in_state, save_budget_envelope);
+        delete_budget_envelope(expected_version: u64, id: EntityIdDto) -> MutationResultDto =>
+            write(delete_budget_envelope_in_state, remove_budget_envelope);
+        upsert_project_budget_cap(input: RawProjectBudgetCap) -> MutationResultDto =>
+            optional_version(
+                upsert_project_budget_cap_in_state, upsert_project_budget_cap_checked,
+                save_project_budget_cap, save_project_budget_cap_checked
+            );
+        delete_project_budget_cap(project: String, currency: String) -> MutationResultDto =>
+            with_state(|state| delete_project_budget_cap_in_state(state, &project, &currency));
+        upsert_budget_allocation(
+            expected_version: u64, input: RawBudgetAllocation
+        ) -> MutationResultDto =>
+            write(upsert_budget_allocation_in_state, save_budget_allocation);
+        delete_budget_allocation(expected_version: u64, id: EntityIdDto) -> MutationResultDto =>
+            write(delete_budget_allocation_in_state, remove_budget_allocation);
+        create_budget_allocations_batch(
+            expected_version: u64, allocations: Vec<RawBudgetAllocation>,
+            description: Option<String>
+        ) -> BatchMutationResultDto =>
+            write(create_budget_allocations_batch_in_state, save_budget_allocations_batch);
+        get_budget_resolution_items(input: ResolutionFilter) -> ResolutionPage =>
+            with_state(|state| get_budget_resolution_items(state, input));
+        preview_budget_resolution(input: ResolutionRequest) -> BudgetPreview =>
+            with_state(|state| preview_budget_resolution(state, input));
+        apply_budget_resolution(input: ResolutionRequest) -> MutationResultDto =>
+            with_state(|state| apply_budget_resolution(state, input));
+        preview_budget_impact(input: BudgetImpact) -> BudgetPreview =>
+            with_state(|state| preview_budget_impact_in_state(state, input));
+    }
+    async {
+        sync_latest_fx_rates() -> SyncFxRatesResultDto;
+        get_git_backup_status() -> GitBackupStatusDto;
+        init_git_backup(allow_nested: bool) -> GitBackupStatusDto;
+        update_git_backup_settings(settings: GitBackupSettingsDto) -> GitBackupStatusDto;
+        sync_git_backup_now() -> GitBackupStatusDto;
+        resolve_git_conflict(action: GitResolutionActionDto) -> GitBackupStatusDto;
+    }
+}
+
 impl WorkspaceHost {
     pub fn get_workspace_summary(&self) -> Result<WorkspaceSummaryDto, String> {
         Ok(workspace_summary(&self.current()?.manager))
@@ -1815,27 +2060,15 @@ impl WorkspaceHost {
         let state = self.current().map_err(AppError::Workspace)?;
         let date =
             resolve_as_of_date(req.as_of_date.as_deref()).map_err(AppError::InvalidRequest)?;
-        with_readable_ledger(&state.manager, |version, ledger, cfg| {
-            validate_safe_int(version, "snapshotVersion")?;
-            let view = DashboardView {
-                version,
-                ledger,
-                cfg,
+        with_dashboard(&state.manager, Some(&state.dashboard_cache), |view| {
+            validate_safe_int(view.version, "snapshotVersion")?;
+            view.read(
                 date,
-                filter: req.filter.as_ref(),
-                cache: Some(&state.dashboard_cache),
-            };
-            // The tree can consume the period aggregation populated by overview.
-            let overview = view.overview(req.month, req.range_months)?;
-            let account_tree = req
-                .include_account_tree
-                .then(|| view.account_tree())
-                .transpose()?;
-            Ok(DashboardReadResponse {
-                snapshot_version: version,
-                overview,
-                account_tree,
-            })
+                req.month,
+                req.filter.as_ref(),
+                req.range_months,
+                req.include_account_tree,
+            )
         })
         .map_err(AppError::Query)
     }
@@ -1846,207 +2079,6 @@ impl WorkspaceHost {
             crate::mapper::read_catalog(ledger, version, &cfg.display_currency, &req)
         })
         .map_err(AppError::Query)
-    }
-
-    pub fn get_overview(
-        &self,
-        as_of_date: Option<IsoDate>,
-        month: Option<String>,
-        filter: Option<RegisterFilter>,
-        range_months: Option<u32>,
-    ) -> Result<OverviewDto, String> {
-        let state = self.current()?;
-        overview_with_cache(
-            &state.manager,
-            as_of_date,
-            month,
-            filter.as_ref(),
-            range_months,
-            Some(&state.dashboard_cache),
-        )
-    }
-
-    pub fn get_cashflow_analytics(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        range_months: Option<u32>,
-        sankey_depth: Option<u8>,
-    ) -> Result<CashflowAnalyticsDto, String> {
-        self.read_analytics_cashflow(as_of_date, filter, range_months, sankey_depth)
-            .map(|result| result.data)
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn read_analytics_cashflow(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        range_months: Option<u32>,
-        sankey_depth: Option<u8>,
-    ) -> Result<VersionedRead<CashflowAnalyticsDto>, AppError> {
-        let state = self.current().map_err(AppError::Workspace)?;
-        cashflow_analytics_with_cache(
-            &state.manager,
-            as_of_date,
-            filter.as_ref(),
-            range_months,
-            sankey_depth,
-            Some(&state.analytics_cache),
-        )
-        .map_err(AppError::Query)
-    }
-
-    pub fn get_hierarchy_breakdown(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        root_type: AccountRootTypeDto,
-    ) -> Result<HierarchyBreakdownDto, String> {
-        self.read_analytics_hierarchy(as_of_date, filter, root_type)
-            .map(|result| result.data)
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn read_analytics_hierarchy(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        root_type: AccountRootTypeDto,
-    ) -> Result<VersionedRead<HierarchyBreakdownDto>, AppError> {
-        let state = self.current().map_err(AppError::Workspace)?;
-        hierarchy_breakdown_with_cache(
-            &state.manager,
-            as_of_date,
-            filter.as_ref(),
-            root_type,
-            Some(&state.analytics_cache),
-        )
-        .map_err(AppError::Query)
-    }
-
-    pub fn get_net_worth_analytics(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        range_months: Option<u32>,
-        group_by: NetWorthGroupByDto,
-    ) -> Result<NetWorthAnalyticsDto, String> {
-        self.read_analytics_net_worth(as_of_date, filter, range_months, group_by)
-            .map(|result| result.data)
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn read_analytics_net_worth(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        range_months: Option<u32>,
-        group_by: NetWorthGroupByDto,
-    ) -> Result<VersionedRead<NetWorthAnalyticsDto>, AppError> {
-        let state = self.current().map_err(AppError::Workspace)?;
-        net_worth_analytics_with_cache(
-            &state.manager,
-            as_of_date,
-            filter.as_ref(),
-            range_months,
-            group_by,
-            Some(&state.analytics_cache),
-        )
-        .map_err(AppError::Query)
-    }
-
-    pub fn get_activity_analytics(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        year: Option<i32>,
-        dimension: ActivityDimensionDto,
-        selected_project: Option<String>,
-        upcoming_months: Option<u32>,
-    ) -> Result<ActivityAnalyticsDto, String> {
-        self.read_analytics_activity(
-            as_of_date,
-            filter,
-            year,
-            dimension,
-            selected_project,
-            upcoming_months,
-        )
-        .map(|result| result.data)
-        .map_err(|error| error.to_string())
-    }
-
-    pub fn read_analytics_activity(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-        year: Option<i32>,
-        dimension: ActivityDimensionDto,
-        selected_project: Option<String>,
-        upcoming_months: Option<u32>,
-    ) -> Result<VersionedRead<ActivityAnalyticsDto>, AppError> {
-        let state = self.current().map_err(AppError::Workspace)?;
-        activity_analytics_with_cache(
-            &state.manager,
-            as_of_date,
-            filter.as_ref(),
-            year,
-            dimension,
-            selected_project,
-            upcoming_months,
-            Some(&state.analytics_cache),
-        )
-        .map_err(AppError::Query)
-    }
-
-    pub fn get_fx_history(
-        &self,
-        currency: String,
-        as_of_date: Option<IsoDate>,
-        range_months: Option<u32>,
-    ) -> Result<FxHistoryDto, String> {
-        self.read_analytics_fx_history(currency, as_of_date, range_months)
-            .map(|result| result.data)
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn read_analytics_fx_history(
-        &self,
-        currency: String,
-        as_of_date: Option<IsoDate>,
-        range_months: Option<u32>,
-    ) -> Result<VersionedRead<FxHistoryDto>, AppError> {
-        let state = self.current().map_err(AppError::Workspace)?;
-        fx_history_with_cache(
-            &state.manager,
-            currency,
-            as_of_date,
-            range_months,
-            Some(&state.analytics_cache),
-        )
-        .map_err(AppError::Query)
-    }
-
-    pub fn get_account_tree(
-        &self,
-        as_of_date: Option<IsoDate>,
-        filter: Option<RegisterFilter>,
-    ) -> Result<Vec<AccountTreeNodeDto>, String> {
-        let state = self.current()?;
-        account_tree_with_cache(
-            &state.manager,
-            as_of_date,
-            filter.as_ref(),
-            Some(&state.dashboard_cache),
-        )
-    }
-
-    pub fn query_register(
-        &self,
-        request: RegisterPageRequestDto,
-    ) -> Result<RegisterPageResponseDto, String> {
-        register_page(&self.current()?.manager, &request)
     }
 
     pub fn read_register_window(
@@ -2060,178 +2092,6 @@ impl WorkspaceHost {
         .map_err(crate::AppError::Workspace)?
     }
 
-    pub fn get_register_archive_index(
-        &self,
-        request: RegisterArchiveIndexRequestDto,
-    ) -> Result<RegisterArchiveIndexDto, String> {
-        register_archive_index(&self.current()?.manager, &request)
-    }
-
-    pub fn get_register_filter_options(
-        &self,
-        filter: RegisterFilter,
-        as_of_date: Option<IsoDate>,
-    ) -> Result<RegisterFilterOptionsDto, String> {
-        let cutoff = as_of_date
-            .as_deref()
-            .map(|s| parse_iso_date(s, "asOfDate"))
-            .transpose()?;
-        with_readable_ledger(&self.current()?.manager, |_, ledger, _| {
-            Ok(crate::mapper::register_filter_options(
-                ledger, &filter, cutoff,
-            ))
-        })
-    }
-
-    pub fn get_autocomplete_catalog(&self) -> Result<AutocompleteCatalogDto, String> {
-        autocomplete_catalog(&self.current()?.manager)
-    }
-
-    pub fn upsert_transaction(
-        &self,
-        expected_version: u64,
-        input: RawTransaction,
-    ) -> Result<MutationResultDto, String> {
-        upsert_transaction_in_state(&*self.current()?, expected_version, input)
-    }
-
-    pub fn create_transactions_batch(
-        &self,
-        expected_version: u64,
-        input: CreateTransactionsBatchInputDto,
-    ) -> Result<BatchMutationResultDto, String> {
-        create_transactions_batch_in_state(&*self.current()?, expected_version, input)
-    }
-
-    pub fn delete_transaction(
-        &self,
-        expected_version: u64,
-        id: EntityIdDto,
-    ) -> Result<MutationResultDto, String> {
-        delete_transaction_in_state(&*self.current()?, expected_version, id)
-    }
-
-    pub fn create_balance_assertion(
-        &self,
-        input: RawBalanceAssertion,
-    ) -> Result<MutationResultDto, String> {
-        create_balance_assertion_in_state(&*self.current()?, input)
-    }
-
-    pub fn create_balance_assertion_checked(
-        &self,
-        input: RawBalanceAssertion,
-        expected_version: Option<u64>,
-    ) -> Result<MutationResultDto, String> {
-        let state = self.current()?;
-        state.git_backup.ensure_writable()?;
-        add_balance_assertion_checked(&state.manager, input, expected_version)
-    }
-
-    pub fn delete_balance_assertion(&self, id: EntityIdDto) -> Result<MutationResultDto, String> {
-        delete_balance_assertion_in_state(&*self.current()?, id)
-    }
-
-    pub fn delete_balance_assertion_checked(
-        &self,
-        id: EntityIdDto,
-        expected_version: Option<u64>,
-    ) -> Result<MutationResultDto, String> {
-        let state = self.current()?;
-        state.git_backup.ensure_writable()?;
-        remove_balance_assertion_checked(&state.manager, id, expected_version)
-    }
-
-    pub fn undo_last_action(&self) -> Result<UndoRedoResultDto, String> {
-        undo_in_state(&*self.current()?)
-    }
-
-    pub fn redo_last_action(&self) -> Result<UndoRedoResultDto, String> {
-        redo_in_state(&*self.current()?)
-    }
-
-    pub fn reload_workspace(&self) -> Result<WorkspaceSummaryDto, String> {
-        reload_in_state(&*self.current()?)
-    }
-
-    pub fn auto_balance_postings(
-        &self,
-        request: AutoBalanceRequestDto,
-    ) -> Result<AutoBalanceOutcomeDto, String> {
-        match request {
-            AutoBalanceRequestDto::Draft(draft) => Ok(auto_balance(&draft)),
-            AutoBalanceRequestDto::Exchange {
-                exchange_preflight: postings,
-            } => Ok(AutoBalanceOutcomeDto::ExchangePreview {
-                postings: exchange_preflight(postings)?,
-            }),
-        }
-    }
-
-    // Register at call time even if the resulting future waits in a queue.
-    pub fn sync_latest_fx_rates(
-        &self,
-    ) -> impl Future<Output = Result<SyncFxRatesResultDto, String>> + Send {
-        let session = self.begin_async_op();
-        async move { session?.sync_latest_fx_rates().await }
-    }
-
-    pub fn get_git_backup_status(
-        &self,
-    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
-        let session = self.begin_async_op();
-        async move { session?.get_git_backup_status().await }
-    }
-
-    pub fn init_git_backup(
-        &self,
-        allow_nested: bool,
-    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
-        let session = self.begin_async_op();
-        async move { session?.init_git_backup(allow_nested).await }
-    }
-
-    pub fn update_git_backup_settings(
-        &self,
-        settings: GitBackupSettingsDto,
-    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
-        let session = self.begin_async_op();
-        async move { session?.update_git_backup_settings(settings).await }
-    }
-
-    pub fn sync_git_backup_now(
-        &self,
-    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
-        let session = self.begin_async_op();
-        async move { session?.sync_git_backup_now().await }
-    }
-
-    pub fn resolve_git_conflict(
-        &self,
-        action: GitResolutionActionDto,
-    ) -> impl Future<Output = Result<GitBackupStatusDto, String>> + Send {
-        let session = self.begin_async_op();
-        async move { session?.resolve_git_conflict(action).await }
-    }
-
-    pub fn open_workspace_in_terminal(&self) -> Result<(), String> {
-        let current = self.current()?;
-        launch_workspace_terminal(current.manager.root())
-    }
-
-    pub fn open_workspace_in_folder(&self) -> Result<(), String> {
-        let current = self.current()?;
-        launch_workspace_folder(current.manager.root())
-    }
-
-    pub fn get_budget_overview(
-        &self,
-        as_of_date: Option<IsoDate>,
-    ) -> Result<BudgetOverviewDto, String> {
-        let state = self.current()?;
-        budget_overview_with_cache(&state.manager, as_of_date, Some(&state.dashboard_cache))
-    }
-
     /// BudgetOverviewDto already carries the cache snapshot version.
     pub fn read_budget_overview(
         &self,
@@ -2241,194 +2101,12 @@ impl WorkspaceHost {
             .map_err(AppError::Query)
     }
 
-    pub fn get_budget_cash_flow(
-        &self,
-        input: BudgetCashFlowRequest,
-    ) -> Result<BudgetCashFlowResponse, String> {
-        let state = self.current()?;
-        with_readable_ledger(&state.manager, |version, ledger, cfg| {
-            let date = cash_flow_date(
-                version,
-                input.expected_version,
-                &input.as_of_date,
-                input.horizon,
-            )?;
-            let cached =
-                state
-                    .dashboard_cache
-                    .budget(version, ledger, date, &cfg.display_currency)?;
-            let index = cached.cash_flow.as_ref().map_err(Clone::clone)?;
-            Ok(BudgetCashFlowResponse {
-                snapshot_version: version,
-                as_of_date: input.as_of_date,
-                series: index.series(input.horizon)?,
-            })
-        })
-    }
-
-    pub fn get_budget_cash_activity(
-        &self,
-        input: BudgetCashActivityRequest,
-    ) -> Result<BudgetCashActivityResponse, String> {
-        let state = self.current()?;
-        with_readable_ledger(&state.manager, |version, ledger, cfg| {
-            let date = cash_flow_date(
-                version,
-                input.expected_version,
-                &input.as_of_date,
-                input.horizon,
-            )?;
-            if !ledger_core::is_valid_currency_code(&input.currency)
-                || !(1..=200).contains(&input.limit)
-            {
-                return Err("invalid cash flow currency or page size".into());
-            }
-            let cached =
-                state
-                    .dashboard_cache
-                    .budget(version, ledger, date, &cfg.display_currency)?;
-            let (rows, total) = budget_cash_flow::activity(
-                ledger,
-                &cached.overview.envelopes,
-                date,
-                input.horizon,
-                &input.currency,
-                input.offset,
-                input.limit,
-            )?;
-            Ok(BudgetCashActivityResponse {
-                snapshot_version: version,
-                as_of_date: input.as_of_date,
-                total,
-                rows,
-            })
-        })
-    }
-
-    pub fn get_budget_allocations(
-        &self,
-        filter: Option<BudgetAllocationFilterDto>,
-    ) -> Result<Vec<BudgetAllocationDto>, String> {
-        let state = self.current()?;
-        budget_allocations(&state.manager, filter.as_ref())
-    }
-
-    pub fn upsert_project(&self, input: RawProject) -> Result<MutationResultDto, String> {
-        upsert_project_in_state(&*self.current()?, input)
-    }
-
-    pub fn upsert_project_checked(
-        &self,
-        input: RawProject,
-        expected_version: Option<u64>,
-    ) -> Result<MutationResultDto, String> {
-        let state = self.current()?;
-        state.git_backup.ensure_writable()?;
-        save_project_checked(&state.manager, input, expected_version)
-    }
-
-    pub fn upsert_project_with_caps(
-        &self,
-        input: UpsertProjectWithCapsInputDto,
-    ) -> Result<MutationResultDto, String> {
-        upsert_project_with_caps_in_state(&*self.current()?, input)
-    }
-
-    pub fn upsert_project_with_caps_checked(
-        &self,
-        input: UpsertProjectWithCapsInputDto,
-        expected_version: Option<u64>,
-    ) -> Result<MutationResultDto, String> {
-        let state = self.current()?;
-        state.git_backup.ensure_writable()?;
-        save_project_with_caps_checked(&state.manager, input, expected_version)
-    }
-
-    pub fn preview_close_project(
-        &self,
-        input: PreviewCloseProjectInputDto,
-    ) -> Result<Vec<BudgetEnvelopeEvaluationDto>, String> {
-        let state = self.current()?;
-        close_project_preview(&state.manager, input)
-    }
-
     pub fn read_preview_close_project(
         &self,
         input: PreviewCloseProjectInputDto,
     ) -> Result<VersionedRead<Vec<BudgetEnvelopeEvaluationDto>>, AppError> {
         let state = self.current().map_err(AppError::Workspace)?;
         versioned_close_project_preview(&state.manager, input).map_err(AppError::Query)
-    }
-
-    pub fn close_project(
-        &self,
-        expected_version: u64,
-        input: CloseProjectInputDto,
-    ) -> Result<MutationResultDto, String> {
-        close_project_in_state(&*self.current()?, expected_version, input)
-    }
-
-    pub fn set_accounts_on_budget(
-        &self,
-        expected_version: u64,
-        updates: Vec<AccountOnBudgetUpdateDto>,
-        budget_start_date: Option<IsoDate>,
-    ) -> Result<MutationResultDto, String> {
-        set_accounts_on_budget_in_state(
-            &*self.current()?,
-            expected_version,
-            updates,
-            budget_start_date,
-        )
-    }
-
-    pub fn set_budget_start_date(
-        &self,
-        expected_version: u64,
-        start_date: Option<IsoDate>,
-    ) -> Result<MutationResultDto, String> {
-        set_budget_start_date_in_state(&*self.current()?, expected_version, start_date)
-    }
-
-    pub fn upsert_budget_envelope(
-        &self,
-        expected_version: u64,
-        input: RawBudgetEnvelope,
-    ) -> Result<MutationResultDto, String> {
-        upsert_budget_envelope_in_state(&*self.current()?, expected_version, input)
-    }
-
-    pub fn delete_budget_envelope(
-        &self,
-        expected_version: u64,
-        id: EntityIdDto,
-    ) -> Result<MutationResultDto, String> {
-        delete_budget_envelope_in_state(&*self.current()?, expected_version, id)
-    }
-
-    pub fn upsert_project_budget_cap(
-        &self,
-        input: RawProjectBudgetCap,
-    ) -> Result<MutationResultDto, String> {
-        upsert_project_budget_cap_in_state(&*self.current()?, input)
-    }
-
-    pub fn upsert_project_budget_cap_checked(
-        &self,
-        input: RawProjectBudgetCap,
-        expected_version: Option<u64>,
-    ) -> Result<MutationResultDto, String> {
-        let state = self.current()?;
-        state.git_backup.ensure_writable()?;
-        save_project_budget_cap_checked(&state.manager, input, expected_version)
-    }
-
-    pub fn delete_project_budget_cap(
-        &self,
-        project: String,
-        currency: String,
-    ) -> Result<MutationResultDto, String> {
-        delete_project_budget_cap_in_state(&*self.current()?, &project, &currency)
     }
 
     pub fn delete_project_budget_cap_checked(
@@ -2440,181 +2118,6 @@ impl WorkspaceHost {
         let state = self.current()?;
         state.git_backup.ensure_writable()?;
         remove_project_budget_cap_checked(&state.manager, &project, &currency, expected_version)
-    }
-
-    pub fn upsert_budget_allocation(
-        &self,
-        expected_version: u64,
-        input: RawBudgetAllocation,
-    ) -> Result<MutationResultDto, String> {
-        upsert_budget_allocation_in_state(&*self.current()?, expected_version, input)
-    }
-
-    pub fn delete_budget_allocation(
-        &self,
-        expected_version: u64,
-        id: EntityIdDto,
-    ) -> Result<MutationResultDto, String> {
-        delete_budget_allocation_in_state(&*self.current()?, expected_version, id)
-    }
-
-    pub fn create_budget_allocations_batch(
-        &self,
-        expected_version: u64,
-        allocations: Vec<RawBudgetAllocation>,
-        description: Option<String>,
-    ) -> Result<BatchMutationResultDto, String> {
-        create_budget_allocations_batch_in_state(
-            &*self.current()?,
-            expected_version,
-            allocations,
-            description,
-        )
-    }
-
-    pub fn get_budget_resolution_items(
-        &self,
-        input: ResolutionFilter,
-    ) -> Result<ResolutionPage, String> {
-        let state = self.current()?;
-        with_readable_ledger(&state.manager, |version, ledger, _| {
-            let date = parse_iso_date(&input.as_of_date, "asOfDate")?;
-            let mut items = ledger_core::budget::budget_resolution_items(ledger, date)
-                .map_err(|e| e.to_string())?;
-            if let Some(ids) = input.history_envelope_ids {
-                let ids: std::collections::HashSet<_> = ids.into_iter().collect();
-                let latest = |item: &ledger_core::budget::ResolutionItem| {
-                    item.history
-                        .iter()
-                        .rev()
-                        .find(|r| {
-                            r.parts
-                                .iter()
-                                .any(|p| p.envelope_id.is_some_and(|id| ids.contains(&id.raw())))
-                        })
-                        .map(|r| (r.date, r.id))
-                };
-                items.retain(|i| latest(i).is_some());
-                items.sort_by_cached_key(|i| std::cmp::Reverse(latest(i)));
-            }
-            if let Some(id) = input.refund_for {
-                let refund = items
-                    .iter()
-                    .find(|i| i.transaction_id.raw() == id)
-                    .ok_or("SOURCE_CHANGED missing refund")?;
-                let date = refund.date;
-                let links = refund
-                    .payments
-                    .iter()
-                    .chain(&refund.expenses)
-                    .flat_map(|l| &l.links)
-                    .filter(|s| s.starts_with("rf-"))
-                    .cloned()
-                    .collect::<std::collections::HashSet<_>>();
-                let selected = refund
-                    .parts
-                    .iter()
-                    .filter_map(|p| p.original_transaction_id)
-                    .collect::<std::collections::HashSet<_>>();
-                items.retain(|i| {
-                    i.date <= date
-                        && i.transaction_id.raw() != id
-                        && i.conflict.is_none()
-                        && i.parts.iter().any(|p| {
-                            p.kind == ledger_core::budget::PartKind::Expense
-                                && p.paid_amount.is_some()
-                                && p.envelope_id.is_some()
-                                && (p.id.is_some() || i.parts.len() == 1)
-                        })
-                });
-                items.sort_by_key(|i| {
-                    let linked = i
-                        .payments
-                        .iter()
-                        .chain(&i.expenses)
-                        .flat_map(|l| &l.links)
-                        .any(|l| links.contains(l));
-                    (!selected.contains(&i.transaction_id), !linked)
-                });
-            }
-            items.retain(|i| {
-                input
-                    .transaction_id
-                    .is_none_or(|id| id == i.transaction_id.raw())
-                    && input.envelope_id.is_none_or(|id| {
-                        i.parts
-                            .iter()
-                            .chain(i.history.iter().flat_map(|r| &r.parts))
-                            .any(|p| p.envelope_id.map(EntityId::raw) == Some(id))
-                    })
-                    && input.status.as_ref().is_none_or(|s| i.statuses.contains(s))
-            });
-            // Count transactions, not parts, before applying the tab and pagination.
-            let matched_total = items.len();
-            let mut pending_count = 0;
-            items.retain(|item| {
-                let pending = item
-                    .statuses
-                    .iter()
-                    .any(|s| matches!(s.as_str(), "needsSplit" | "needsValue" | "needsReview"));
-                pending_count += usize::from(pending);
-                input.pending.is_none_or(|required| required == pending)
-            });
-            let total = items.len();
-            let items: Vec<_> = items
-                .into_iter()
-                .skip(input.offset.unwrap_or(0))
-                .take(input.limit.unwrap_or(100).min(200))
-                .collect();
-            let memos = items
-                .iter()
-                .filter_map(|item| ledger.transaction_by_id(item.transaction_id))
-                .map(|tx| (tx.id.raw(), tx.memo.clone()))
-                .collect();
-            Ok(ResolutionPage {
-                memos,
-                matched_total,
-                pending_count,
-                snapshot_version: validate_safe_int(version, "snapshotVersion")?,
-                as_of_date: input.as_of_date,
-                total,
-                items,
-            })
-        })
-    }
-
-    pub fn preview_budget_resolution(
-        &self,
-        input: ResolutionRequest,
-    ) -> Result<BudgetPreview, String> {
-        let state = self.current()?;
-        with_readable_ledger(&state.manager, |version, ledger, config| {
-            if input.expected_version != version {
-                return Err("STALE_SNAPSHOT refresh before preview".into());
-            }
-            let (_, after) = prepare_resolutions(ledger, &input, default_as_of_date())?;
-            preview_result(ledger, version, config, after, &state.dashboard_cache)
-        })
-    }
-
-    pub fn apply_budget_resolution(
-        &self,
-        input: ResolutionRequest,
-    ) -> Result<MutationResultDto, String> {
-        let state = self.current()?;
-        state.git_backup.ensure_writable()?;
-        let outcome = state
-            .manager
-            .apply_budget_resolution(&input, default_as_of_date())
-            .map_err(|e| match e {
-                WorkspaceError::ValidationFailed(message) => message,
-                other => other.to_string(),
-            })?;
-        mutation_result_from_outcome(&state.manager, outcome)
-    }
-
-    pub fn preview_budget_impact(&self, input: BudgetImpact) -> Result<BudgetPreview, String> {
-        preview_budget_impact_in_state(&*self.current()?, input)
     }
 }
 
@@ -2635,11 +2138,22 @@ impl PinnedAsyncSession {
         .map_err(|e| e.to_string())?
     }
 
+    /// Fetch without writing. The caller can discard the result on cancellation.
+    /// Keep this session pinned through the final write or discard.
+    pub async fn prepare_fx_sync(
+        self,
+    ) -> Result<impl FnOnce() -> Result<SyncFxRatesResultDto, String>, String> {
+        self.state.git_backup.ensure_writable()?;
+        let update = fetch_fx_update(&self.state.manager).await?;
+        Ok(move || update.apply_in_state(&self.state))
+    }
+
     pub(crate) async fn sync_latest_fx_rates(self) -> Result<SyncFxRatesResultDto, String> {
         sync_fx_rates_in_state(&self.state).await
     }
 
-    pub(crate) async fn get_git_backup_status(self) -> Result<GitBackupStatusDto, String> {
+    /// Read status on the session that supplied the coalescing key.
+    pub async fn get_git_backup_status(self) -> Result<GitBackupStatusDto, String> {
         self.git(move |git| Ok(git.refresh_status())).await
     }
 
@@ -2672,14 +2186,7 @@ impl PinnedAsyncSession {
 #[cfg(test)]
 #[test]
 fn snapshot_reads_share_cache_cells_with_classic_reads_until_version_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = WorkspaceHost::open_at(
-        &dir.path().join("ledger"),
-        "CNY",
-        dir.path().join("prefs"),
-        Arc::new(crate::NoopEventSink),
-    )
-    .unwrap();
+    let (_dir, host) = crate::tests::empty_host();
     let date = || Some("2026-05-20".to_owned());
     let query = DashboardReadRequest {
         as_of_date: date(),

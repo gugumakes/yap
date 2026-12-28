@@ -1,49 +1,44 @@
-import { computed, Text, View } from 'nsh';
+import { token, computed, Text, View } from 'nsh';
+import { Block, Row, Body, Caption, ConditionalText, Figure, Note } from '../primitives';
 import { AlertDialog, Button as Pressable } from 'nsh/base';
-import type {
-  AccountRootType,
-  BalanceAssertionStatusDto,
-  PostingDto,
-  RegisterRowDto,
-  TransactionDto,
-} from '../api/types';
-import {
-  analyzeTransactionForAccount,
-  computeRowDisplayRunningBalance,
-  isFlowAccount,
-  matchesAccountPrefix,
-} from '../features/accounts/accountAnalysis';
-import { formatAmountDisplay, type ExactDecimal } from '../lib/decimal';
-import { getRowDate, parsePostingAccountDisplay } from '../lib/ledger/account';
-import { formatCompactCurrencyList, formatHeroAmount } from '../lib/ledger/currency';
-import { formatPostingLinkLabel, getBusinessPostings } from '../lib/ledger/links';
+import type * as api from '../api/types';
+import * as accounts from '../../src/features/accounts/accountAnalysis';
+import { formatAmountDisplay, type ExactDecimal } from '../../src/lib/decimal';
+import { getRowDate, parsePostingAccountDisplay } from '../../src/lib/ledger/account';
+import { formatCompactCurrencyList, formatHeroAmount } from '../../src/lib/ledger/currency';
+import { formatPostingLinkLabel, getBusinessPostings } from '../../src/lib/ledger/links';
 import { ledger, t } from '../store';
-import { Button, colors, Icon } from '../ui';
+import { ToolButton, Icon, Hint } from '../ui';
 
 export interface StatementAccount {
   prefix: string;
   raw: boolean;
   includeOpening: boolean;
   opening: Map<string, ExactDecimal>;
-  rootType: AccountRootType;
+  rootType: api.AccountRootType;
 }
 
-function accountName(posting: PostingDto) {
-  const info = parsePostingAccountDisplay(posting.account, ledger.knownOwners, ledger.ownerEmojis);
+export function accountInfo(account: string) {
+  return parsePostingAccountDisplay(account, ledger.knownOwners, ledger.ownerEmojis);
+}
+
+export function accountName(account: string, fullWithoutOwner = false) {
+  const info = accountInfo(account);
+  if (fullWithoutOwner && !info.owner) return account;
   return [info.ownerEmoji ?? info.ownerFallback, info.shortName].filter(Boolean).join(' ');
 }
 
-export function entryTitle(row: RegisterRowDto) {
+export function entryTitle(row: api.RegisterRowDto) {
   const tx = row.transaction;
   if (!tx) return row.balanceAssertion?.account ?? t('End-of-Day Balance Assertion');
   return tx.memo || tx.postings.find((p) => p.payee)?.payee || t('Journal Entry');
 }
 
-function detailLine(tx: TransactionDto, account: StatementAccount) {
+function detailLine(tx: api.TransactionDto, account: StatementAccount) {
   const others = getBusinessPostings(tx).filter(
-    (posting) => !matchesAccountPrefix(posting.account, account.prefix),
+    (posting) => !accounts.matchesAccountPrefix(posting.account, account.prefix),
   );
-  const names = others.map((posting) => accountName(posting));
+  const names = others.map((posting) => accountName(posting.account));
   const payees = [...new Set(tx.postings.map((posting) => posting.payee).filter(Boolean))];
   return [
     names.join(', '),
@@ -55,22 +50,22 @@ function detailLine(tx: TransactionDto, account: StatementAccount) {
     .join(' · ');
 }
 
-function statementAmounts(row: RegisterRowDto, account: StatementAccount) {
-  const delta = computeRowDisplayRunningBalance(
+function statementAmounts(row: api.RegisterRowDto, account: StatementAccount) {
+  const delta = accounts.computeRowDisplayRunningBalance(
     row.matchedNet,
     account.opening,
     false,
     account.rootType,
     account.raw,
   );
-  const balance = computeRowDisplayRunningBalance(
+  const balance = accounts.computeRowDisplayRunningBalance(
     row.runningBalance,
     account.opening,
     account.includeOpening,
     account.rootType,
     account.raw,
   );
-  const flow = isFlowAccount(account.rootType);
+  const flow = accounts.isFlowAccount(account.rootType);
   const label = account.includeOpening
     ? t(flow ? 'All-Time Cumul' : 'Running Bal')
     : t(flow ? 'Period Cumul' : 'Filtered Cumul');
@@ -81,18 +76,19 @@ function statementAmounts(row: RegisterRowDto, account: StatementAccount) {
   };
 }
 
-export function Amount(props: { posting: PostingDto }) {
+export function Amount(props: { posting: api.PostingDto }) {
   const amount = computed(() => formatHeroAmount(props.posting.amount, props.posting.currency));
   return (
     <Text
       class="text-right text-sm font-medium tabular-nums"
       style={{
-        color:
+        color: token(
           amount().tone === 'neutral'
-            ? colors().ink
+            ? 'ink'
             : amount().tone === 'positive'
-              ? colors().positive
-              : colors().negative,
+              ? 'positive'
+              : 'negative',
+        ),
       }}
     >
       {amount().plainText} {props.posting.currency}
@@ -100,8 +96,13 @@ export function Amount(props: { posting: PostingDto }) {
   );
 }
 
+export function visiblePostings(tx: api.TransactionDto | null, showAuto: boolean) {
+  if (!tx) return [];
+  return showAuto ? tx.postings : getBusinessPostings(tx);
+}
+
 export function EntryRow(props: {
-  row: RegisterRowDto;
+  row: api.RegisterRowDto;
   account?: StatementAccount;
   selected: boolean;
   expanded: boolean;
@@ -112,9 +113,7 @@ export function EntryRow(props: {
 }) {
   const tx = () => props.row.transaction;
   const assertion = () => props.row.balanceAssertion;
-  const postings = computed(
-    () => tx()?.postings.filter((p) => !p.autoTrading || props.showAuto) ?? [],
-  );
+  const postings = computed(() => visiblePostings(tx(), props.showAuto));
   const totals = computed(() =>
     props.account ? statementAmounts(props.row, props.account) : null,
   );
@@ -139,69 +138,63 @@ export function EntryRow(props: {
       accessibilityState={{ selected: props.selected }}
       onPress={() => props.onPress()}
     >
-      <View class="flex-row items-center gap-2">
-        <If when={props.account && !props.narrow}>
-          <Text class="w-24 text-xs tabular-nums text-muted">{getRowDate(props.row)}</Text>
-        </If>
+      <Row class="gap-2">
+        <Caption when={props.account && !props.narrow} class="w-24 tabular-nums">
+          {getRowDate(props.row)}
+        </Caption>
         <View class="min-w-0 flex-1 gap-1">
-          <View class="flex-row items-center gap-2">
-            <Text class="min-w-0 shrink truncate text-sm font-semibold text-ink">
-              {entryTitle(props.row)}
-            </Text>
-            <If when={tx()?.status === 'pending'}>
-              <Text class="text-xs font-medium text-warning">{t('Pending')}</Text>
-            </If>
-            <If when={tx()?.kind === 'exchange'}>
-              <Text class="text-xs font-medium text-accent">{t('FX')}</Text>
-            </If>
+          <Row class="gap-2">
+            <Body class="min-w-0 shrink truncate font-semibold">{entryTitle(props.row)}</Body>
+            <ConditionalText
+              when={tx()?.status === 'pending'}
+              class="text-xs font-medium text-warning"
+            >
+              {t('Pending')}
+            </ConditionalText>
+            <ConditionalText
+              when={tx()?.kind === 'exchange'}
+              class="text-xs font-medium text-accent"
+            >
+              {t('FX')}
+            </ConditionalText>
             <If when={tx() && tx()?.id === ledger.lastPastedTx?.id}>
-              <Icon name="check" color={colors().positive} />
+              <Icon name="check" tone="positive" />
             </If>
-          </View>
-          <If when={meta()}>
-            <Text class="truncate text-xs text-muted">{meta()}</Text>
-          </If>
+          </Row>
+          <Caption when={meta()} class="truncate">
+            {meta()}
+          </Caption>
         </View>
-        <If when={totals() && tx()}>
-          <View class="max-w-1/2 items-end gap-1">
-            <Text class="text-right text-sm font-semibold tabular-nums text-ink">
-              {totals()?.delta}
-            </Text>
-            <Text class="text-right text-xs tabular-nums text-muted">
-              {totals()?.label} {totals()?.balance}
-            </Text>
-          </View>
-        </If>
+        <Block when={totals() && tx()} class="max-w-1/2 items-end gap-1">
+          <Figure class="text-right font-semibold">{totals()?.delta}</Figure>
+          <Caption class="text-right tabular-nums">
+            {totals()?.label} {totals()?.balance}
+          </Caption>
+        </Block>
         <If when={props.narrow}>
-          <Icon
-            name={props.expanded ? 'chevron-down' : 'chevron-right'}
-            color={colors().muted}
-            size={15}
-          />
+          <Icon name={props.expanded ? 'chevron-down' : 'chevron-right'} tone="muted" size={15} />
         </If>
-      </View>
+      </Row>
       <If when={!props.account && tx()}>
         <Each of={postings().slice(0, 3)} key="index">
           {(posting) => (
-            <View class="flex-row items-center gap-3">
-              <Text class="min-w-0 flex-1 truncate text-sm text-muted">
-                {accountName(posting())}
+            <Row class="gap-3">
+              <Note class="min-w-0 flex-1 truncate">
+                {accountName(posting().account)}
                 {posting().payee ? ' · @' + posting().payee : ''}
-              </Text>
+              </Note>
               <Amount posting={posting()} />
-            </View>
+            </Row>
           )}
         </Each>
-        <If when={postings().length > 3}>
-          <Text class="text-xs text-muted">{t('+{0} legs', postings().length - 3)}</Text>
-        </If>
+        <Caption when={postings().length > 3}>{t('+{0} legs', postings().length - 3)}</Caption>
       </If>
       <If when={assertion()}>
         {(item) => (
           <View class="flex-row flex-wrap justify-between gap-2">
-            <Text class="text-sm text-muted">
+            <Note>
               {t('Exp {0}', formatAmountDisplay(item().expected))} {item().currency}
-            </Text>
+            </Note>
             <Text class={item().passed ? 'text-sm text-positive' : 'text-sm text-negative'}>
               {item().passed
                 ? t('Verified')
@@ -218,17 +211,29 @@ export function EntryRow(props: {
   );
 }
 
-function PostingLine(props: { item: PostingDto; matched: boolean }) {
+function Tags(props: { values: string[]; scope: 'posting' | 'transaction' }) {
+  return (
+    <Each of={props.values}>
+      {(tag) => (
+        <ToolButton
+          label={'#' + tag()}
+          tone="ghost"
+          onPress={() => void ledger.setFilter({ tag: tag(), tagScope: props.scope })}
+        />
+      )}
+    </Each>
+  );
+}
+
+function PostingLine(props: { item: api.PostingDto; matched: boolean }) {
   const amount = computed(() => formatHeroAmount(props.item.amount, props.item.currency));
   return (
     <View class="gap-1.5 border-t border-line pt-3">
-      <View class="flex-row flex-wrap items-center justify-between gap-1">
-        <If when={props.matched}>
-          <Text class="text-xs font-semibold text-accent">{t('THIS')}</Text>
-        </If>
-        <If when={props.item.autoTrading}>
-          <Text class="text-xs text-muted">{t('Auto trading')}</Text>
-        </If>
+      <Row class="flex-wrap justify-between gap-1">
+        <ConditionalText when={props.matched} class="text-xs font-semibold text-accent">
+          {t('THIS')}
+        </ConditionalText>
+        <Caption when={props.item.autoTrading}>{t('Auto trading')}</Caption>
         <Pressable
           class="max-w-full rounded-[1.5px] hover:bg-subtle active:bg-selected focus-visible:ring-2 focus-visible:ring-accent"
           accessibilityLabel={t('Open Single Account view: {0}', props.item.account)}
@@ -237,56 +242,39 @@ function PostingLine(props: { item: PostingDto; matched: boolean }) {
           <Text class="text-sm font-medium text-accent">{props.item.account}</Text>
         </Pressable>
         <Amount posting={props.item} />
-      </View>
-      <If when={amount().exprText}>
-        <Text class="text-xs tabular-nums text-muted">
-          {t('Raw posting expression: {0}', amount().exprText)}
-        </Text>
-      </If>
-      <If when={props.item.memo}>
-        <Text class="text-sm text-muted">{props.item.memo}</Text>
-      </If>
-      <If when={props.item.payee || props.item.tags.length || props.item.links?.length}>
-        <View class="flex-row flex-wrap gap-1.5">
-          <If when={props.item.payee}>
-            {(payee) => (
-              <Button
-                label={'@' + payee()}
-                small
-                tone="ghost"
-                accessibilityLabel={t('Filter by payee: {0}', payee())}
-                onPress={() => void ledger.setFilter({ payee: payee() })}
-              />
-            )}
-          </If>
-          <Each of={props.item.tags}>
-            {(tag) => (
-              <Button
-                label={'#' + tag()}
-                small
-                tone="ghost"
-                onPress={() => void ledger.setFilter({ tag: tag(), tagScope: 'posting' })}
-              />
-            )}
-          </Each>
-          <Each of={props.item.links ?? []}>
-            {(link) => (
-              <Button
-                label={formatPostingLinkLabel(link())}
-                accessibilityLabel={'^' + link()}
-                small
-                tone={ledger.filter.link === link() ? 'selected' : 'default'}
-                onPress={() => void ledger.filterByLink(link())}
-              />
-            )}
-          </Each>
-        </View>
-      </If>
+      </Row>
+      <Caption when={amount().exprText} class="tabular-nums">
+        {t('Raw posting expression: {0}', amount().exprText)}
+      </Caption>
+      <Note when={props.item.memo}>{props.item.memo}</Note>
+      <Block
+        when={props.item.payee || props.item.tags.length || props.item.links?.length}
+        class="flex-row flex-wrap gap-1.5"
+      >
+        <ToolButton
+          when={props.item.payee}
+          label={'@' + props.item.payee}
+          tone="ghost"
+          accessibilityLabel={t('Filter by payee: {0}', props.item.payee)}
+          onPress={() => void ledger.setFilter({ payee: props.item.payee })}
+        />
+        <Tags values={props.item.tags} scope="posting" />
+        <Each of={props.item.links ?? []}>
+          {(link) => (
+            <ToolButton
+              label={formatPostingLinkLabel(link())}
+              accessibilityLabel={'^' + link()}
+              tone={ledger.filter.link === link() ? 'selected' : 'default'}
+              onPress={() => void ledger.filterByLink(link())}
+            />
+          )}
+        </Each>
+      </Block>
     </View>
   );
 }
 
-function AssertionDetail(props: { item: BalanceAssertionStatusDto; activeAccount?: string }) {
+function AssertionDetail(props: { item: api.BalanceAssertionStatusDto; activeAccount?: string }) {
   const values = () => [
     { label: t('Expected'), amount: props.item.expected },
     { label: t('Actual'), amount: props.item.actual },
@@ -294,10 +282,10 @@ function AssertionDetail(props: { item: BalanceAssertionStatusDto; activeAccount
   ];
   return (
     <View class="gap-4">
-      <View class="flex-row items-center gap-2">
+      <Row class="gap-2">
         <Icon
           name={props.item.passed ? 'circle-check' : 'circle-alert'}
-          color={props.item.passed ? colors().positive : colors().negative}
+          tone={props.item.passed ? 'positive' : 'negative'}
           size={16}
         />
         <Text
@@ -309,7 +297,7 @@ function AssertionDetail(props: { item: BalanceAssertionStatusDto; activeAccount
         >
           {props.item.passed ? t('Verified') : t('EOD MISMATCH')}
         </Text>
-      </View>
+      </Row>
       <View class="gap-[8px] rounded-[2px] bg-slip border-y border-dashed border-line p-[10px]">
         <Each of={values()} key="index">
           {(value, index) => (
@@ -317,34 +305,30 @@ function AssertionDetail(props: { item: BalanceAssertionStatusDto; activeAccount
               class="flex-row flex-wrap justify-between gap-2"
               classList={{ 'border-t border-line pt-3': index() === 2 }}
             >
-              <Text class="text-sm text-muted">{value().label}</Text>
-              <Text class="text-sm font-semibold tabular-nums text-ink">
+              <Note>{value().label}</Note>
+              <Figure class="font-semibold">
                 {formatCompactCurrencyList([
                   { currency: props.item.currency, amount: value().amount },
                 ])}
-              </Text>
+              </Figure>
             </View>
           )}
         </Each>
       </View>
-      <If when={props.activeAccount !== props.item.account}>
-        <View class="flex-row flex-wrap gap-2">
-          <Button
-            label={t('Statement view')}
-            testID="assertion-statement"
-            icon="list"
-            small
-            onPress={() => void ledger.openAccountView(props.item.account)}
-          />
-          <Button
-            label={t('New balance assertion')}
-            icon="plus"
-            small
-            disabled={writeLocked()}
-            onPress={() => ledger.openNewBalanceAssertion(props.item.account)}
-          />
-        </View>
-      </If>
+      <Block when={props.activeAccount !== props.item.account} class="flex-row flex-wrap gap-2">
+        <ToolButton
+          label={t('Statement view')}
+          testID="assertion-statement"
+          icon="list"
+          onPress={() => void ledger.openAccountView(props.item.account)}
+        />
+        <ToolButton
+          label={t('New balance assertion')}
+          icon="plus"
+          disabled={writeLocked()}
+          onPress={() => ledger.openNewBalanceAssertion(props.item.account)}
+        />
+      </Block>
     </View>
   );
 }
@@ -356,7 +340,7 @@ export function writeLocked() {
   return ledger.isMutationsLocked || ledger.busy || version !== ledger.summary?.snapshotVersion;
 }
 
-export async function remove(row: RegisterRowDto) {
+export async function remove(row: api.RegisterRowDto) {
   if (writeLocked()) return;
   const version = ledger.summary?.snapshotVersion;
   const { action } = await AlertDialog.show({
@@ -373,62 +357,95 @@ export async function remove(row: RegisterRowDto) {
     await ledger.removeBalanceAssertion(row.balanceAssertion.id, version);
 }
 
-function EntryActions(props: { row: RegisterRowDto }) {
+// Only the selected slip exposes action IDs. The detail view has a single row.
+export function EntryActions(props: { row: api.RegisterRowDto; selected?: boolean }) {
+  const slip = 'selected' in props;
+  function Action(item: {
+    id: 'edit-transaction' | 'duplicate-transaction' | 'posting-actions' | 'delete-entry';
+    icon: string;
+    name: string;
+    label?: string;
+    onPress: () => void;
+  }) {
+    const deleting = () => item.id === 'delete-entry';
+    if (!slip && !deleting()) {
+      return (
+        <ToolButton
+          testID={item.id}
+          icon={item.icon}
+          label={item.label}
+          accessibilityLabel={item.name}
+          tone={item.id === 'edit-transaction' ? 'selected' : undefined}
+          disabled={writeLocked()}
+          onPress={item.onPress}
+        />
+      );
+    }
+    return (
+      <Pressable
+        class={
+          slip
+            ? 'h-[18px] w-[15px] items-center justify-center rounded-[1.5px] hover:bg-hover disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent'
+            : 'h-[24px] flex-row items-center gap-[5px] rounded-[1.5px] px-2 hover:bg-subtle disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent'
+        }
+        testID={!slip || props.selected ? item.id : undefined}
+        disabled={writeLocked()}
+        onPress={item.onPress}
+        tooltip={slip ? <Hint text={item.name} /> : undefined}
+        accessibilityLabel={item.name}
+      >
+        <Icon name={item.icon} size={slip ? 12 : 15} tone={deleting() ? 'negative' : 'secondary'} />
+        <ConditionalText
+          when={!slip && props.row.balanceAssertion}
+          class="text-xs font-semibold text-negative"
+        >
+          {item.name}
+        </ConditionalText>
+      </Pressable>
+    );
+  }
   return (
-    <View class="flex-row flex-wrap gap-2 border-t border-line pt-3">
+    <View
+      class={slip ? 'flex-row items-center' : 'flex-row flex-wrap gap-2 border-t border-line pt-3'}
+    >
       <If when={props.row.transaction}>
         {(tx) => (
           <>
-            <Button
-              label={t('Edit')}
+            <Action
+              id="edit-transaction"
               icon="pencil"
-              testID="edit-transaction"
-              small
-              tone="selected"
-              disabled={writeLocked()}
+              name={t(slip ? 'Edit transaction' : 'Edit')}
+              label={t('Edit')}
               onPress={() => ledger.openEditTransaction(tx())}
             />
-            <Button
-              label=""
-              accessibilityLabel={t('Duplicate transaction')}
+            <Action
+              id="duplicate-transaction"
               icon="copy"
-              testID="duplicate-transaction"
-              small
-              disabled={writeLocked()}
+              name={t('Duplicate transaction')}
               onPress={() => ledger.openDuplicateTransaction(tx())}
             />
-            <Button
-              label={t('Posting Actions')}
+            <Action
+              id="posting-actions"
               icon="split"
-              testID="posting-actions"
-              small
-              accessibilityLabel={t('Refund / Installment / Repeat')}
-              disabled={writeLocked()}
+              name={t('Refund / Installment / Repeat')}
+              label={t('Posting Actions')}
               onPress={() => ledger.openPostingActions(tx())}
             />
           </>
         )}
       </If>
-      <Pressable
-        class="h-[24px] flex-row items-center gap-[5px] rounded-[1.5px] px-2 hover:bg-subtle disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent"
-        testID="delete-entry"
-        disabled={writeLocked()}
-        accessibilityLabel={t(
-          props.row.transaction ? 'Delete transaction' : 'Delete balance assertion',
-        )}
+      <Action
+        id="delete-entry"
+        icon="trash-2"
+        name={t(props.row.transaction ? 'Delete transaction' : 'Delete balance assertion')}
         onPress={() => void remove(props.row)}
-      >
-        <Icon name="trash-2" color={colors().negative} size={15} />
-        <If when={props.row.balanceAssertion}>
-          <Text class="text-xs font-semibold text-negative">{t('Delete balance assertion')}</Text>
-        </If>
-      </Pressable>
+      />
     </View>
   );
 }
 
 export function EntryDetail(props: {
-  row: RegisterRowDto;
+  row: api.RegisterRowDto;
   inline?: boolean;
   account?: StatementAccount;
   showAuto: boolean;
@@ -436,7 +453,7 @@ export function EntryDetail(props: {
   const analysis = computed(() => {
     const tx = props.row.transaction;
     return props.account && tx
-      ? analyzeTransactionForAccount(
+      ? accounts.analyzeTransactionForAccount(
           tx,
           props.row.matchedPostingIndices
             ? new Set(props.row.matchedPostingIndices)
@@ -449,84 +466,64 @@ export function EntryDetail(props: {
   return (
     <View class="gap-3" testID="entry-detail">
       <View class="gap-1">
-        <Text class="text-xs font-medium tabular-nums text-muted">{getRowDate(props.row)}</Text>
+        <Caption class="font-medium tabular-nums">{getRowDate(props.row)}</Caption>
         <Text class="text-[17px] font-semibold text-ink">{entryTitle(props.row)}</Text>
       </View>
       <If when={props.row.transaction}>
         {(tx) => (
           <>
-            <View class="flex-row flex-wrap items-center gap-2">
-              <Text class="text-xs font-medium text-muted">
+            <Row class="flex-wrap gap-2">
+              <Caption class="font-medium">
                 {t(tx().kind === 'exchange' ? 'Exchange' : 'Standard')}
-              </Text>
+              </Caption>
               <Text
                 class={tx().status === 'pending' ? 'text-xs text-warning' : 'text-xs text-positive'}
               >
                 {t(tx().status === 'pending' ? 'Pending' : 'Cleared')}
               </Text>
-              <If when={tx().status === 'pending'}>
-                <Button
-                  label={t('Mark cleared')}
-                  small
-                  disabled={writeLocked()}
-                  testID="mark-cleared"
-                  onPress={() => void ledger.clearSelectedTransaction()}
-                />
-              </If>
-            </View>
+              <ToolButton
+                when={tx().status === 'pending'}
+                label={t('Mark cleared')}
+                disabled={writeLocked()}
+                testID="mark-cleared"
+                onPress={() => void ledger.clearSelectedTransaction()}
+              />
+            </Row>
             <If when={props.inline}>
               <EntryActions row={props.row} />
             </If>
-            <If when={tx().tags.length || tx().project}>
-              <View class="flex-row flex-wrap gap-1.5">
-                <If when={tx().project}>
-                  {(project) => (
-                    <Button
-                      small
-                      label={project()}
-                      tone="selected"
-                      onPress={() => void ledger.setFilter({ project: project() })}
-                    />
-                  )}
-                </If>
-                <Each of={tx().tags}>
-                  {(tag) => (
-                    <Button
-                      small
-                      label={'#' + tag()}
-                      tone="ghost"
-                      onPress={() => void ledger.setFilter({ tag: tag(), tagScope: 'transaction' })}
-                    />
-                  )}
-                </Each>
-              </View>
-            </If>
-            <If when={analysis()?.topology === 'pool-m-n'}>
-              <Text class="text-sm text-muted">
-                {t(
-                  'Shared pool · {0} co-leg · {1} opposite legs',
-                  analysis()?.coSideCount,
-                  analysis()?.oppositeCount,
-                )}
-              </Text>
-            </If>
-            <If when={analysis() && analysis()?.topology !== 'simple-1-1'}>
-              <View class="gap-[4px] rounded-[2px] bg-slip border-y border-dashed border-line p-[8px]">
-                <Text class="text-xs font-medium text-muted">{t('Sources (− Outflow)')}</Text>
-                <Text class="text-sm font-semibold tabular-nums text-ink">
-                  {formatCompactCurrencyList(analysis()?.sourceTotalsByCurrency ?? [])}
-                </Text>
-                <Text class="pt-2 text-xs font-medium text-muted">
-                  {t('Allocations (+ Inflow)')}
-                </Text>
-                <Text class="text-sm font-semibold tabular-nums text-ink">
-                  {formatCompactCurrencyList(analysis()?.allocationTotalsByCurrency ?? [], {
-                    showPlus: true,
-                  })}
-                </Text>
-              </View>
-            </If>
-            <Each of={tx().postings.filter((p) => !p.autoTrading || props.showAuto)} key="index">
+            <Block when={tx().tags.length || tx().project} class="flex-row flex-wrap gap-1.5">
+              <ToolButton
+                when={tx().project}
+                label={tx().project ?? ''}
+                tone="selected"
+                onPress={() => void ledger.setFilter({ project: tx().project })}
+              />
+              <Tags values={tx().tags} scope="transaction" />
+            </Block>
+            <Note when={analysis()?.topology === 'pool-m-n'}>
+              {t(
+                'Shared pool · {0} co-leg · {1} opposite legs',
+                analysis()?.coSideCount,
+                analysis()?.oppositeCount,
+              )}
+            </Note>
+            <Block
+              when={analysis() && analysis()?.topology !== 'simple-1-1'}
+              class="gap-[4px] rounded-[2px] bg-slip border-y border-dashed border-line p-[8px]"
+            >
+              <Caption class="font-medium">{t('Sources (− Outflow)')}</Caption>
+              <Figure class="font-semibold">
+                {formatCompactCurrencyList(analysis()?.sourceTotalsByCurrency ?? [])}
+              </Figure>
+              <Caption class="pt-2 font-medium">{t('Allocations (+ Inflow)')}</Caption>
+              <Figure class="font-semibold">
+                {formatCompactCurrencyList(analysis()?.allocationTotalsByCurrency ?? [], {
+                  showPlus: true,
+                })}
+              </Figure>
+            </Block>
+            <Each of={visiblePostings(tx(), props.showAuto)} key="index">
               {(item) => <PostingLine item={item()} matched={matched().has(item())} />}
             </Each>
           </>

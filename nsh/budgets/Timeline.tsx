@@ -1,9 +1,10 @@
-import { computed, signal, Text, View } from 'nsh';
+import { token, computed, signal, Text, View } from 'nsh';
+import { Block, Row, Caption, Figure } from '../primitives';
 import { Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
-import { fmt, type Point } from '../features/budgets/budgetSeries';
+import { fmt, type Point } from '../../src/features/budgets/budgetSeries';
 import { amountTick } from '../axes';
 import { t } from '../store';
-import { colors, compact } from '../ui';
+import { compact } from '../ui';
 
 /** Follow exact ledger values for labels. Numbers only position the native marks. */
 export function Timeline(props: {
@@ -20,9 +21,9 @@ export function Timeline(props: {
       ? [t('Funds'), t('Reserved'), t('Outflow')]
       : [t('Spent'), t('Assigned'), t('Target')];
   const palette = computed(() => [
-    colors().positive,
-    colors().accent,
-    props.cash ? colors().spentInk : colors().muted,
+    token('positive'),
+    token('accent'),
+    token(props.cash ? 'spent-ink' : 'muted'),
   ]);
   const boundary = () => Date.parse(props.asOf + 'T00:00:00Z');
   // buildSeries includes the as-of point in both segments so their steps meet.
@@ -63,29 +64,28 @@ export function Timeline(props: {
       : fmt(current().values[i]!, props.currency);
   return (
     <View class="gap-2" testID={props.condensed ? 'cash-mini-timeline' : 'budget-timeline'}>
-      <View class="flex-row flex-wrap gap-2 items-center">
-        <Text class="font-semibold text-sm text-ink tabular-nums">
+      <Row class="flex-wrap gap-2">
+        <Figure class="font-semibold">
           {current().date}
           {current().date > props.asOf ? '  ·  ' + t('Future') : ''}
-        </Text>
+        </Figure>
         <Each of={legend()} key="index">
           {(label, i) => (
-            <View class="flex-row gap-1.5 items-center">
+            <Row class="gap-1.5">
               <View class="w-3 h-[2px]" style={{ backgroundColor: palette()[i()] }} />
-              <Text class="text-xs text-muted">{label()}</Text>
+              <Caption>{label()}</Caption>
               <Text class="text-xs font-semibold tabular-nums text-ink">{amount(i())}</Text>
-            </View>
+            </Row>
           )}
         </Each>
-      </View>
+      </Row>
       <View class="ml-[52px] mr-2 mt-1 gap-1.5">
-        <If when={end() > boundary()}>
-          <View
-            testID={props.condensed ? 'cash-mini-forecast' : 'budget-forecast'}
-            class="absolute top-0 right-0 bg-subtle pointer-events-none"
-            style={{ width: `${forecastWidth()}%`, height: height() }}
-          />
-        </If>
+        <Block
+          when={end() > boundary()}
+          testID={props.condensed ? 'cash-mini-forecast' : 'budget-forecast'}
+          class="absolute top-0 right-0 bg-subtle pointer-events-none"
+          style={{ width: `${forecastWidth()}%`, height: height() }}
+        />
         <Plot
           data={points()}
           x="time"
@@ -127,10 +127,10 @@ export function Timeline(props: {
             labelClass="text-muted text-[11px] tabular-nums w-12 pr-2 text-right"
           />
         </Plot>
-        <View class="flex-row items-center justify-between gap-1">
+        <Row class="justify-between gap-1">
           <Text class="text-[11px] text-muted tabular-nums">{props.points[0]?.date}</Text>
           <Text class="text-[11px] text-muted tabular-nums">{props.points.at(-1)?.date}</Text>
-        </View>
+        </Row>
       </View>
     </View>
   );

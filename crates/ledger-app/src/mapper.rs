@@ -40,6 +40,15 @@ pub fn parse_iso_date(s: &str, field: &str) -> Result<NaiveDate, String> {
         .map_err(|e| format!("invalid {field} date '{s}': {e}"))
 }
 
+/// Native request dates must round-trip byte for byte (no trimming or padding).
+pub fn parse_strict_date(raw: &str, field: &str) -> Result<NaiveDate, String> {
+    let date = parse_iso_date(raw, field)?;
+    if raw.len() != 10 || format_iso_date(date) != raw {
+        return Err(format!("invalid {field} date '{raw}': expected YYYY-MM-DD"));
+    }
+    Ok(date)
+}
+
 pub fn format_iso_date(d: NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }

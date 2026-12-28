@@ -1,30 +1,19 @@
-import { expect, open, test, type App } from 'nsh/test';
+import { keyAndWait, pressAll, pressAndWait, replaceInput } from './testing/actions';
+import { openDemo } from './testing/app';
+import { expect, test, type App } from 'nsh/test';
 import { mockLedgerModule } from './testing/mockBridge';
 
-async function dashboard(
+function dashboard(
   width = 1360,
   height = 860,
   folder: string | null = null,
   bridge = mockLedgerModule(),
 ) {
-  const app = await open('./App.tsx', {
-    modules: {
-      'yap-native': bridge,
-      'nsh/desktop': { 'FileDialog.openFolder': () => folder },
-    },
-    width,
-    height,
-    platform: 'linux',
-    reducedMotion: true,
-    clock: { time: new Date('2026-12-20T12:00:00Z') },
-  });
-  await app.waitFor('id:dashboard-total');
-  return app;
+  return openDemo({ entry: './App.tsx', folder, bridge, width, height });
 }
 
 async function input(app: App, id: string, value: string) {
-  await app.clear('id:' + id);
-  await app.type('id:' + id, value);
+  await replaceInput(app, 'id:' + id, value);
 }
 
 test('the desktop header keeps the tabs above a full-width filter row', async () => {
@@ -62,24 +51,18 @@ test('the dashboard reports actual ledger totals, native balances and pending en
   const app = await dashboard();
   expect(app.texts('id:dashboard-total')).toContain('¥611,661.34');
   await app.waitFor('id:dashboard-hero-native-breakdown');
-  await app.press('id:dashboard-range-12');
-  await app.waitFor('id:dashboard-trend');
-  await app.press('id:dashboard-pending-attention');
-  await app.waitFor('id:register-row-0');
+  await pressAndWait(app, 'id:dashboard-range-12', 'id:dashboard-trend');
+  await pressAndWait(app, 'id:dashboard-pending-attention', 'id:register-row-0');
   expect(app.shows('id:register-row-1')).toBe(false);
-  await app.press('id:reset-filters');
-  await app.press('id:month-2026-11');
-  await app.waitFor('id:register-row-1');
+  await pressAndWait(app, ['id:reset-filters', 'id:month-2026-11'], 'id:register-row-1');
 });
 
 test('back returns to the account tree with its search and consumes one history entry', async () => {
   const app = await dashboard();
   await app.press('id:nav-accounts');
   await app.type('id:accounts-search', 'cmb');
-  await app.press('id:account-open-Assets:Bank:CMB');
-  await app.waitFor('id:account-statement');
-  await app.keyboard.press('ctrl+left');
-  await app.waitFor('id:accounts-search');
+  await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:account-statement');
+  await keyAndWait(app, 'ctrl+left', 'id:accounts-search');
   expect(app.value('id:accounts-search')).toBe('cmb');
   await app.keyboard.press('ctrl+left');
   expect(app.shows('id:accounts-page')).toBe(true);
@@ -93,15 +76,13 @@ test('as-of dates bound balances, reject an impossible date, and can be restored
   await input(app, 'as-of-input', '2026-08-31');
   await app.press('label:Apply');
   await app.waitUntil(() => app.texts('id:dashboard-total').includes('¥0.00'));
-  await app.press('id:as-of-date');
-  await app.press('label:Today');
+  await pressAll(app, 'id:as-of-date', 'label:Today');
   await app.waitUntil(() => app.texts('id:dashboard-total').includes('¥611,661.34'));
 });
 
 test('FX history loads in place and sync refreshes the demo snapshot', async () => {
   const app = await dashboard();
-  await app.press('label:Toggle USD FX quote history');
-  await app.waitFor('12-month history');
+  await pressAndWait(app, 'label:Toggle USD FX quote history', '12-month history');
   expect(app.shows('id:fx-sync-btn')).toBe(true);
   await app.press('id:fx-sync-btn');
   await app.waitUntil(() => app.texts().some((text) => text.includes('prices/')));
@@ -112,20 +93,15 @@ test('commands support fuzzy catalog search and page chords, with no draft loss'
   const app = await dashboard();
   await app.keyboard.press('g');
   await app.keyboard.press('t');
-  await app.press('id:month-2026-11');
-  await app.waitFor('id:register-row-3');
+  await pressAndWait(app, 'id:month-2026-11', 'id:register-row-3');
   await app.keyboard.press('j');
   await app.keyboard.press('j');
-  await app.keyboard.press('e');
-  await app.waitFor('id:transaction-form');
+  await keyAndWait(app, 'e', 'id:transaction-form');
   await input(app, 'transaction-memo', 'Untitled receipt');
-  await app.keyboard.press('ctrl+k');
-  await app.waitFor('id:command-search');
+  await keyAndWait(app, 'ctrl+k', 'id:command-search');
   await app.keyboard.press('escape');
   expect(app.value('id:transaction-memo')).toBe('Untitled receipt');
-  await app.press('Cancel');
-  await app.press('Discard');
-  await app.press('id:command-palette-trigger');
+  await pressAll(app, 'Cancel', 'Discard', 'id:command-palette-trigger');
   await app.type('id:command-search', 'cmb');
   await app.waitFor('Assets:Bank:CMB');
   await app.submit('id:command-search');
@@ -159,147 +135,107 @@ test('the healthy workspace has no diagnostics stamp', async () => {
 
 test('switching workspaces resets navigation and locks writes until a healthy reload', async () => {
   const app = await dashboard(1360, 860, '/tmp/locked');
-  await app.press('id:dashboard-pending-attention');
-  await app.waitFor('id:register-row-0');
+  await pressAndWait(app, 'id:dashboard-pending-attention', 'id:register-row-0');
   await app.press('id:workspace-menu-trigger');
   expect(app.shows('label:Open folder')).toBe(true);
   expect(app.shows('label:Open terminal')).toBe(true);
-  await app.press('label:Switch workspace');
-  await app.waitFor('Workspace locked');
+  await pressAndWait(app, 'label:Switch workspace', 'Workspace locked');
   const stamp = app.layout('id:toolbar-diagnostics-trigger')!;
   expect(stamp.y + stamp.height <= app.layout('id:top-nav')!.height).toBe(true);
   expect(stamp.x + stamp.width <= app.layout('id:command-palette-trigger')!.x).toBe(true);
   await app.waitFor('id:dashboard-total');
   expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
   expect(app.enabled('id:new-transaction')).toBe(false);
-  await app.press('label:Workspace Diagnostics');
-  await app.press('label:Reload workspace');
-  await app.press('label:Close');
+  await pressAll(app, 'label:Workspace Diagnostics', 'label:Reload workspace', 'label:Close');
   await app.waitUntil(() => app.enabled('id:new-transaction'));
 });
 
 test('cancelling the native folder picker leaves the current register intact', async () => {
   const app = await dashboard();
-  await app.press('id:dashboard-pending-attention');
-  await app.waitFor('id:register-row-0');
-  await app.press('id:workspace-menu-trigger');
-  await app.press('label:Switch workspace');
+  await pressAndWait(app, 'id:dashboard-pending-attention', 'id:register-row-0');
+  await pressAll(app, 'id:workspace-menu-trigger', 'label:Switch workspace');
   await app.waitFor('id:register-row-0');
   expect(app.shows('id:dashboard-total')).toBe(false);
 });
 
 test('Git backup validates intervals and confirms initialization before the simulated write', async () => {
   const app = await dashboard();
-  await app.press('id:workspace-menu-trigger');
-  await app.press('id:workspace-menu-git-backup');
+  await pressAll(app, 'id:workspace-menu-trigger', 'id:workspace-menu-git-backup');
   await app.waitFor('id:git-init-btn');
-  await app.press('id:git-init-btn');
-  await app.press('label:Cancel');
+  await pressAll(app, 'id:git-init-btn', 'label:Cancel');
   expect(app.shows('id:git-init-btn')).toBe(true);
-  await app.press('id:git-init-btn');
-  await app.press('label:Confirm');
-  await app.waitFor('local-only');
+  await pressAndWait(app, ['id:git-init-btn', 'label:Confirm'], 'local-only');
   await input(app, 'git-debounce', '1');
   expect(app.enabled('id:git-save-settings-btn')).toBe(false);
   await input(app, 'git-debounce', '15');
   await app.press('id:git-save-settings-btn');
   await app.waitUntil(() => app.enabled('id:git-sync-now-btn'));
-  await app.press('id:git-sync-now-btn');
-  await app.waitFor('0 ahead · 0 behind · Clean');
-  await app.press('label:Close');
-  await app.press('id:workspace-menu-trigger');
-  await app.press('id:workspace-menu-git-backup');
+  await pressAndWait(app, 'id:git-sync-now-btn', '0 ahead · 0 behind · Clean');
+  await pressAll(app, 'label:Close', 'id:workspace-menu-trigger', 'id:workspace-menu-git-backup');
   expect(app.value('id:git-debounce')).toBe('15');
 });
 
 test('mobile layout keeps filters, settings, language and page navigation accessible', async () => {
   const app = await dashboard(375, 800);
   expect(app.shows('id:global-filter-search')).toBe(false);
+  await pressAndWait(app, 'id:filter-toggle', 'id:global-filter-search');
   await app.press('id:filter-toggle');
-  await app.waitFor('id:global-filter-search');
-  await app.press('id:filter-toggle');
-  await app.press('id:workspace-menu-trigger');
-  await app.press('id:theme-dark');
-  await app.press('id:language-zh-CN');
+  await pressAll(app, 'id:workspace-menu-trigger', 'id:theme-dark', 'id:language-zh-CN');
   await app.waitFor('工作区诊断');
   expect(app.shows('概览')).toBe(true);
-  await app.press('id:language-en-US');
-  await app.press('label:Close');
-  await app.press('id:nav-budgets');
+  await pressAll(app, 'id:language-en-US', 'label:Close', 'id:nav-budgets');
   await app.waitFor('id:budgets-page');
-  await app.press('id:nav-analytics');
-  await app.waitFor('id:analytics-page');
-  await app.press('id:nav-dashboard');
-  await app.waitFor('id:dashboard-total');
+  await pressAndWait(app, 'id:nav-analytics', 'id:analytics-page');
+  await pressAndWait(app, 'id:nav-dashboard', 'id:dashboard-total');
 });
 
 test('shortcuts, new balance assertions and history use scoped key bindings', async () => {
   const app = await dashboard();
-  await app.keyboard.press('shift+/');
-  await app.waitFor('Keyboard shortcuts');
+  await keyAndWait(app, 'shift+/', 'Keyboard shortcuts');
   await app.keyboard.press('escape');
-  await app.keyboard.press('ctrl+b');
-  await app.waitFor('id:assertion-date');
+  await keyAndWait(app, 'ctrl+b', 'id:assertion-date');
   await app.press('Cancel');
-  await app.keyboard.press('ctrl+n');
-  await app.waitFor('id:transaction-form');
-  await app.press('Cancel');
-  await app.waitFor('id:transaction-form', { state: 'gone' });
+  await keyAndWait(app, 'ctrl+n', 'id:transaction-form');
+  await pressAndWait(app, 'Cancel', { gone: 'id:transaction-form' });
   await app.keyboard.press('/');
   await app.wait(5);
   for (const letter of 'interest') await app.keyboard.press(letter);
   expect(app.value('id:global-filter-search')).toBe('interest');
   await app.wait(220);
   await app.waitFor('id:dashboard-filtered-impact');
-  await app.keyboard.press('escape');
-  await app.waitFor('id:dashboard-net-worth');
+  await keyAndWait(app, 'escape', 'id:dashboard-net-worth');
   expect(app.value('id:global-filter-search')).toBe('');
   await app.keyboard.press('g');
-  await app.keyboard.press('a');
-  await app.waitFor('id:accounts-page');
+  await keyAndWait(app, 'a', 'id:accounts-page');
 });
 
 test('clearing a pending entry, undo and redo update a filtered register', async () => {
   const app = await dashboard();
-  await app.press('id:dashboard-pending-attention');
-  await app.waitFor('id:register-row-0');
-  await app.keyboard.press('c');
-  await app.waitFor('No matching register entries');
+  await pressAndWait(app, 'id:dashboard-pending-attention', 'id:register-row-0');
+  await keyAndWait(app, 'c', 'No matching register entries');
   await app.waitUntil(() => app.enabled('label:Undo'));
-  await app.keyboard.press('ctrl+z');
-  await app.waitFor('id:register-row-0');
+  await keyAndWait(app, 'ctrl+z', 'id:register-row-0');
   expect(app.texts('id:register-row-0').join('').toUpperCase()).toContain('PENDING');
   await app.waitUntil(() => app.enabled('label:Redo'));
-  await app.keyboard.press('ctrl+shift+z');
-  await app.waitFor('No matching register entries');
+  await keyAndWait(app, 'ctrl+shift+z', 'No matching register entries');
   expect(app.shows('id:register-row-0')).toBe(false);
 });
 
 test('saved preferences restore the theme, language and register view, including localized dates', async () => {
-  const app = await open('./App.tsx', {
-    modules: { 'yap-native': mockLedgerModule() },
-    width: 1360,
-    height: 860,
-    platform: 'linux',
-    reducedMotion: true,
+  const app = await openDemo({
+    entry: './App.tsx',
     locale: 'en-US',
-    clock: { time: new Date('2026-12-20T12:00:00Z') },
     storage: {
       'ledger-language': 'zh-CN',
       'ledger-theme': 'dark',
       'ledger-register-view-mode': 'days',
     },
   });
-  await app.waitFor('id:dashboard-total');
   expect(app.shows('概览')).toBe(true);
   await app.press('id:workspace-menu-trigger');
   expect(app.texts('id:workspace-as-of').join('')).toContain('2026年12月');
-  await app.press('id:theme-light');
-  await app.press('id:language-system');
-  await app.waitFor('Workspace Diagnostics');
-  await app.press('label:Close');
-  await app.press('id:nav-transactions');
-  await app.waitFor('id:register-row-0');
+  await pressAndWait(app, ['id:theme-light', 'id:language-system'], 'Workspace Diagnostics');
+  await pressAndWait(app, ['label:Close', 'id:nav-transactions'], 'id:register-row-0');
   await app.press('id:view-books');
   await app.waitUntil(() => app.storage()['ledger-register-view-mode'] === 'books');
   expect(app.storage()['ledger-theme']).toBe('light');
@@ -334,14 +270,12 @@ test('warm page switches keep local state and reuse only matching snapshots and 
   const app = await dashboard(1360, 860, '/tmp/second', bridge);
   expect(count('Budgets.readOverview')).toBe(0);
   expect(count('Analytics.readCashflow')).toBe(0);
-  await app.press('id:nav-budgets');
-  await app.waitFor('id:pool-CNY');
+  await pressAndWait(app, 'id:nav-budgets', 'id:pool-CNY');
   expect(app.layout('id:register-filter-bar')).toBe(null);
   expect(app.shows('label:Global filter bar')).toBe(false);
   expect(app.layout('id:budgets-page')?.y).toBe(app.layout('id:top-nav')?.height);
   await app.type('id:budget-search', 'cloud');
-  await app.press('id:nav-analytics');
-  await app.waitFor('id:cashflow-plot');
+  await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');
   expect(app.count('id:budget-search')).toBe(0);
   await app.press('id:nav-budgets');
   expect(app.value('id:budget-search')).toBe('cloud');
@@ -350,22 +284,17 @@ test('warm page switches keep local state and reuse only matching snapshots and 
   expect(count('Analytics.readCashflow')).toBe(1);
   await app.press('id:cashflow-range-6');
   await app.press('id:sankey-depth-1');
-  await app.press('id:analytics-tab-networth');
-  await app.press('id:analytics-tab-cashflow');
+  await pressAll(app, 'id:analytics-tab-networth', 'id:analytics-tab-cashflow');
   expect(count('Analytics.readCashflow')).toBe(3);
-  await app.press('id:nav-dashboard');
-  await app.press('id:dashboard-pending-attention');
+  await pressAll(app, 'id:nav-dashboard', 'id:dashboard-pending-attention');
   await app.waitFor('id:register-row-0');
-  await app.press('id:nav-analytics');
-  await app.waitFor('id:cashflow-plot');
+  await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');
   expect(count('Analytics.readCashflow')).toBe(4);
   await app.press('id:nav-budgets');
   expect(count('Budgets.readOverview')).toBe(1);
-  await app.press('id:workspace-menu-trigger');
-  await app.press('label:Switch workspace');
+  await pressAll(app, 'id:workspace-menu-trigger', 'label:Switch workspace');
   await app.waitFor('id:dashboard-total');
-  await app.press('id:nav-budgets');
-  await app.waitFor('id:pool-CNY');
+  await pressAndWait(app, 'id:nav-budgets', 'id:pool-CNY');
   expect(app.value('id:budget-search')).toBe('');
   expect(count('Budgets.readOverview')).toBe(2);
 });
@@ -373,27 +302,20 @@ test('warm page switches keep local state and reuse only matching snapshots and 
 test('back to accounts defers the changed overview until dashboard is shown', async () => {
   const { bridge, count } = countedBridge();
   const app = await dashboard(1360, 860, null, bridge);
-  await app.press('id:nav-accounts');
-  await app.press('id:account-open-Assets:Bank:CMB');
+  await pressAll(app, 'id:nav-accounts', 'id:account-open-Assets:Bank:CMB');
   await app.waitFor('id:account-statement');
   const before = count('Dashboard.read');
-  await app.keyboard.press('ctrl+left');
-  await app.waitFor('id:accounts-page');
+  await keyAndWait(app, 'ctrl+left', 'id:accounts-page');
   expect(count('Dashboard.read')).toBe(before);
-  await app.press('id:nav-dashboard');
-  await app.waitFor('id:dashboard-total');
+  await pressAndWait(app, 'id:nav-dashboard', 'id:dashboard-total');
   expect(count('Dashboard.read')).toBe(before + 1);
   expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
 });
 
 test('hidden register and budget detail ignore global navigation keys', async () => {
   const app = await dashboard();
-  await app.press('id:nav-transactions');
-  await app.press('id:month-2026-11');
-  await app.waitFor('id:register-row-3');
-  await app.press('id:register-row-3');
-  await app.press('id:nav-budgets');
-  await app.press('Food & Dining');
+  await pressAndWait(app, ['id:nav-transactions', 'id:month-2026-11'], 'id:register-row-3');
+  await pressAll(app, 'id:register-row-3', 'id:nav-budgets', 'Food & Dining');
   await app.waitFor('id:envelope-detail');
   await app.press('id:nav-dashboard');
   await app.keyboard.press('end');
@@ -410,12 +332,10 @@ test('hidden register and budget detail ignore global navigation keys', async ()
 test('hiding the filter bar cancels pending search and leaves focus on the visible page', async () => {
   const app = await dashboard();
   await app.type('id:global-filter-search', 'draft');
-  await app.press('id:nav-budgets');
-  await app.waitFor('id:pool-CNY');
+  await pressAndWait(app, 'id:nav-budgets', 'id:pool-CNY');
   await app.wait(220);
   await app.keyboard.press('g');
-  await app.keyboard.press('d');
-  await app.waitFor('id:dashboard-total');
+  await keyAndWait(app, 'd', 'id:dashboard-total');
   expect(app.value('id:global-filter-search')).toBe('');
   expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
 });
@@ -423,23 +343,16 @@ test('hiding the filter bar cancels pending search and leaves focus on the visib
 test('a new budget date and a published snapshot invalidate cached reads once', async () => {
   const { bridge, count } = countedBridge();
   const app = await dashboard(1360, 860, null, bridge);
-  await app.press('id:nav-budgets');
-  await app.waitFor('id:pool-CNY');
+  await pressAndWait(app, 'id:nav-budgets', 'id:pool-CNY');
   await app.type('id:budget-as-of', '2026-11-30');
-  await app.press('id:apply-budget-date');
-  await app.waitFor('126,905.00');
-  await app.press('id:nav-analytics');
-  await app.waitFor('id:cashflow-plot');
+  await pressAndWait(app, 'id:apply-budget-date', '126,905.00');
+  await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');
   await app.press('id:nav-budgets');
   expect(count('Budgets.readOverview')).toBe(2);
-  await app.press('id:nav-dashboard');
-  await app.press('id:workspace-menu-trigger');
-  await app.press('label:Reload workspace');
+  await pressAll(app, 'id:nav-dashboard', 'id:workspace-menu-trigger', 'label:Reload workspace');
   await app.waitFor('Workspace reloaded');
-  await app.press('id:nav-budgets');
-  await app.waitFor('126,905.00');
-  await app.press('id:nav-analytics');
-  await app.waitFor('id:cashflow-plot');
+  await pressAndWait(app, 'id:nav-budgets', '126,905.00');
+  await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');
   expect(count('Budgets.readOverview')).toBe(3);
   expect(count('Analytics.readCashflow')).toBe(2);
 });
@@ -451,10 +364,8 @@ test('back preserves the scroll position of the retained page', async () => {
   await app.scroll('id:dashboard-page', 230);
   const moved = top();
   expect(moved < initial).toBe(true);
-  await app.press('id:nav-accounts');
-  await app.waitFor('id:accounts-page');
+  await pressAndWait(app, 'id:nav-accounts', 'id:accounts-page');
   await app.scroll('id:accounts-page', 80);
-  await app.keyboard.press('ctrl+left');
-  await app.waitFor('id:dashboard-total');
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
   expect(top()).toBe(moved);
 });

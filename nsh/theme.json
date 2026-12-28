@@ -2,9 +2,45 @@
   "cssVars": {
     "theme": {
       "font-sans": "Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, STSong, serif",
-      "font-mono": "Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, STSong, serif"
+      "font-mono": "Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, STSong, serif",
+      "scrim": "#000000",
+      "press-slot": "#000000",
+      "paper-shade": "#1c1916",
+      "slip-shadow": "rgba(28,25,22,0.06)",
+      "spine-shadow": "rgba(24,19,12,0.13)",
+      "tile-contrast": "#ffffff",
+      "press-lamp": "#4ec493",
+      "press-title": "#efe9dc",
+      "press-caption": "#8f8679",
+      "press-hover": "#35322e",
+      "press-icon": "#b8b0a1",
+      "press-cancel": "#292724",
+      "press-cancel-edge": "#524c44",
+      "press-cancel-ink": "#cfc7b8",
+      "press-next-edge": "#595249",
+      "press-next": "#312e29",
+      "press-next-hover-edge": "#787064",
+      "press-next-hover": "#3b3731",
+      "press-next-ink": "#f4efe4",
+      "tile-ink": "#17241f",
+      "series-savings": "#6894AA",
+      "series-expenses": "#D69742",
+      "series-other": "#D87358",
+      "series-5": "#6DAC9A",
+      "series-6": "#8C4A32",
+      "series-7": "#AF936D",
+      "series-8": "#7D9A51",
+      "debt-2": "#B66570",
+      "debt-3": "#B18C75",
+      "debt-4": "#7A6A53"
     },
     "light": {
+      "heat-future": "#EFEBE0",
+      "heat-empty": "#E2DCD0",
+      "heat-1": "#ECD7B8",
+      "heat-2": "#CE934E",
+      "heat-3": "#9E5614",
+      "heat-4": "#1C1916",
       "canvas": "#e2dcd0",
       "paper": "#f6f2e7",
       "slip": "#fcfaf3",
@@ -42,9 +78,17 @@
       "primary": "var(--accent)",
       "muted-foreground": "var(--muted)",
       "border": "var(--line)",
-      "ring": "var(--accent)"
+      "ring": "var(--accent)",
+      "clip": "#7b7367",
+      "clip-shine": "#c8c1b4"
     },
     "dark": {
+      "heat-future": "#1B1A18",
+      "heat-empty": "#2A2723",
+      "heat-1": "#473521",
+      "heat-2": "#8A5A28",
+      "heat-3": "#E2A050",
+      "heat-4": "#EFE9DC",
       "canvas": "#11100f",
       "paper": "#181715",
       "slip": "#211f1c",
@@ -82,7 +126,9 @@
       "primary": "var(--accent)",
       "muted-foreground": "var(--muted)",
       "border": "var(--line)",
-      "ring": "var(--accent)"
+      "ring": "var(--accent)",
+      "clip": "#9e9688",
+      "clip-shine": "#d6cfc2"
     }
   }
 }

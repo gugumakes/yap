@@ -1,4 +1,4 @@
-import { t } from '../../lib/i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type { PostingInput, TxKind } from '../../api/types';
 import { isValidIsoDate } from '../../lib/date';
 import {
@@ -82,6 +82,7 @@ export function amountToneClass(raw: string): string {
 export function analyzeTransactionDraft(
   postings: readonly DraftPosting[],
   kind: TxKind,
+  previewTradingLegs = true,
 ): DraftBalanceAnalysis {
   const sums = new Map<string, ExactDecimal>();
   const invalidRows: { row: number; message: string }[] = [];
@@ -120,22 +121,24 @@ export function analyzeTransactionDraft(
   const currenciesUsed = entries.map(([c]) => c);
 
   const tradingLegs: { account: string; currency: string; amount: string }[] = [];
-  for (const [currency, net] of nonZero) {
-    try {
-      const neg = negExact(net);
-      tradingLegs.push({
-        account: `Equity:Trading:${currency}`,
-        currency,
-        amount: formatExactDecimal(neg, Math.max(net.scale, defaultDisplayDecimals(currency))),
-      });
-    } catch (err) {
-      if (err instanceof DecimalOverflowError) {
-        overflowMessage = err.message;
-      } else {
-        throw err;
+  // Native apps request the authoritative trading legs from the ledger.
+  if (previewTradingLegs)
+    for (const [currency, net] of nonZero) {
+      try {
+        const neg = negExact(net);
+        tradingLegs.push({
+          account: `Equity:Trading:${currency}`,
+          currency,
+          amount: formatExactDecimal(neg, Math.max(net.scale, defaultDisplayDecimals(currency))),
+        });
+      } catch (err) {
+        if (err instanceof DecimalOverflowError) {
+          overflowMessage = err.message;
+        } else {
+          throw err;
+        }
       }
     }
-  }
 
   const hasNegCurrency = nonZero.some(([, v]) => isNegativeExact(v));
   const hasPosCurrency = nonZero.some(([, v]) => isPositiveExact(v));

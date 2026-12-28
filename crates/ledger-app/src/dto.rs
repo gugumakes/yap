@@ -1183,7 +1183,8 @@ mod tests {
         assert!(serde_json::from_str::<CloseProjectInputDto>(typo_close).is_err());
 
         // 2. BudgetAllocationFilterDto
-        let valid_filter = r#"{"envelopeId":7,"project":"Trip","generalOnly":false,"currency":"CNY","dateFrom":"2026-01-01","dateTo":"2026-12-31"}"#;
+        let valid_filter =
+            r#"{"envelopeId":7,"project":"Trip","generalOnly":false,"currency":"CNY","dateFrom":"2026-01-01","dateTo":"2026-12-31"}"#;
         let parsed_filter: BudgetAllocationFilterDto = serde_json::from_str(valid_filter).unwrap();
         assert_eq!(parsed_filter.envelope_id, Some(7));
 

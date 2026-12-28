@@ -1,4 +1,5 @@
 import {
+  token,
   Canvas,
   computed,
   effect,
@@ -10,30 +11,26 @@ import {
   type ViewRef,
   type WheelEvent,
 } from 'nsh';
+import { Row, ConditionalText, FinePrint } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
-import {
-  createWheelArbitrationState,
-  resolveHorizontalWheelGesture,
-  type IndexedRegisterRow,
-} from '../features/register/registerLayout';
-import { formatIsoWeekday } from '../lib/date';
+import * as layout from '../../src/features/register/registerLayout';
+import { formatIsoWeekday } from '../../src/lib/date';
 import { ledger, t } from '../store';
-import { Button, colors } from '../ui';
+import { ToolButton } from '../ui';
 import { afterLast, ensureRows, selectedIndex, type Day } from './shelfLayout';
 import { Slip } from './Slip';
 
 function PasteSlot() {
   return (
-    <View
+    <Row
       testID="pending-paste-slot"
-      class="flex-row items-center justify-between gap-1 rounded-[2px] border border-accent/70 bg-selected px-2 py-[8px]"
-      style={{ borderStyle: 'dashed' }}
+      class="justify-between gap-1 rounded-[2px] border border-accent/70 bg-selected px-2 py-[8px] border-dashed"
     >
       <Text class="text-[13px] font-bold text-accent min-w-0 shrink truncate">
         {t('⇢ Pending paste slot')}
       </Text>
       <Text class="text-[12px] font-bold text-accent">NO.80 PRESS</Text>
-    </View>
+    </Row>
   );
 }
 
@@ -43,9 +40,9 @@ function Paper() {
       accessibilityElementsHidden
       class="absolute inset-0"
       draw={(ctx, size) => {
-        ctx.fillStyle = colors().ruled;
+        ctx.fillStyle = token('ruled');
         for (let y = 23; y < size.height; y += 24) ctx.fillRect(0, y, size.width, 1);
-        ctx.fillStyle = colors().margin;
+        ctx.fillStyle = token('margin');
         ctx.fillRect(14, 0, 1, size.height);
       }}
     />
@@ -69,7 +66,7 @@ export function Folio(props: {
   const preview = () =>
     props.preview && ledger.draftDatePreview?.date === date() ? ledger.draftDatePreview : null;
   const draft = () => ledger.activeDraftDate === date();
-  const rows = computed<IndexedRegisterRow[]>(() =>
+  const rows = computed<layout.IndexedRegisterRow[]>(() =>
     props.preview
       ? (preview()?.rows ?? []).map((row, rowIndex) => ({ row, rowIndex }))
       : (day()?.sections.flatMap((s) => s.items) ?? []),
@@ -132,13 +129,13 @@ export function Folio(props: {
   // Keep a vertical gesture inside a busy day through a momentum tail. A
   // fresh wheel stroke on the edge resumes horizontal paging across days.
   let scroll: ScrollRef | undefined;
-  const wheelState = createWheelArbitrationState();
+  const wheelState = layout.createWheelArbitrationState();
   const metrics = { scrollTop: 0, clientHeight: 0, scrollHeight: 0 };
   function wheel(event: WheelEvent) {
     const scale = event.deltaMode === 'lines' ? 36 : 1;
     const deltaX = event.delta.x * scale;
     const deltaY = event.delta.y * scale;
-    const result = resolveHorizontalWheelGesture(wheelState, {
+    const result = layout.resolveHorizontalWheelGesture(wheelState, {
       deltaX,
       deltaY,
       shiftKey: event.modifiers.shift,
@@ -163,20 +160,18 @@ export function Folio(props: {
         'border-line': !draft(),
         'border-accent': draft() && !props.preview,
         'border-warning': props.preview,
-      }}
-      style={{
-        boxShadow: props.preview
-          ? '0 6px 22px rgba(28,25,22,0.18)'
-          : '0 2px 6px rgba(28,25,22,0.10)',
-        borderStyle: props.item.kind === 'draft-day' ? 'dashed' : 'solid',
+        'border-dashed': props.item.kind === 'draft-day',
+        'shadow-[0_6px_22px] shadow-paper-shade/18': props.preview,
+        'shadow-[0_2px_6px] shadow-paper-shade/10': !props.preview,
       }}
       testID={props.preview ? 'out-of-filter-folio-preview' : 'day-' + date()}
     >
-      <If when={props.preview}>
-        <Text class="text-[12px] text-warning font-bold uppercase bg-warning-soft p-1">
-          {t('Out of current filter/page · Read-only preview {0}', date())}
-        </Text>
-      </If>
+      <ConditionalText
+        when={props.preview}
+        class="text-[12px] text-warning font-bold uppercase bg-warning-soft p-1"
+      >
+        {t('Out of current filter/page · Read-only preview {0}', date())}
+      </ConditionalText>
       <View class="min-h-0 flex-1" testID={selected() >= 0 ? 'entry-detail' : undefined}>
         <Pressable
           class="flex-row items-center gap-[5px] px-[9px] min-h-[36px] border-b border-strong hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
@@ -192,12 +187,12 @@ export function Folio(props: {
           <Text class="font-display text-[22px] text-ink">{date()}</Text>
           <Text
             class="text-[12px] font-bold uppercase"
-            style={{ color: draft() ? colors().accent : colors().secondary }}
+            style={{ color: token(draft() ? 'accent' : 'secondary') }}
           >
             {formatIsoWeekday(date())}
           </Text>
           <View class="min-w-0 flex-1 flex-row flex-wrap justify-end gap-x-[5px] gap-y-px">
-            <Text class="text-[12px] text-muted uppercase">{count()}</Text>
+            <FinePrint class="uppercase">{count()}</FinePrint>
             <If when={day()}>
               {(block) => (
                 <Text class="text-[12px] text-secondary font-bold">
@@ -264,18 +259,16 @@ export function Folio(props: {
               <If when={draft() && !editingHere()}>
                 <PasteSlot />
               </If>
-              <If when={more()}>
-                <Button
-                  small
-                  label={t(
-                    'Show more ({0} / {1} loaded{2})',
-                    clipped().length,
-                    rows().length,
-                    continuation() ? '+' : '',
-                  )}
-                  onPress={expand}
-                />
-              </If>
+              <ToolButton
+                when={more()}
+                label={t(
+                  'Show more ({0} / {1} loaded{2})',
+                  clipped().length,
+                  rows().length,
+                  continuation() ? '+' : '',
+                )}
+                onPress={expand}
+              />
             </View>
           </View>
         </Scroll>

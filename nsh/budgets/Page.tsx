@@ -1,25 +1,17 @@
 import { trackScroll } from '../runtime';
-import { computed, effect, Scroll, linkedSignal, Text, View, type ScrollRef } from 'nsh';
-import { Button as Pressable } from 'nsh/base';
-import { todayIso } from '../lib/date';
-import { isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { computed, effect, Scroll, linkedSignal, View, type ScrollRef } from 'nsh';
+import { Block, Row, Body, Caption, Note, Problem } from '../primitives';
+import { todayIso } from '../../src/lib/date';
+import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
 import { DayInput } from '../controls';
 import { ledger, t } from '../store';
-import { Button, compact, contentWidth, Empty } from '../ui';
-import {
-  budget,
-  createSession,
-  locked,
-  Session,
-  type OpenBudgetDialog,
-  type Pane,
-  type Snapshot,
-} from './session';
+import { PaperTab, Button, ToolButton, compact, contentWidth, Empty } from '../ui';
+import { budget, createSession, Session, type OpenBudgetDialog, type Snapshot } from './session';
 import { Payments, PaymentDialog } from './Payments';
 import { History } from './History';
 import { Cash } from './Cash';
 import { DetailPage } from './Detail';
-import { Editor } from './controls';
+import { EditTool, EditButton, Editor } from './controls';
 import { CloseProject, ProjectForm } from './ProjectForm';
 import { AllocationForm } from './AllocationForm';
 import { EnvelopeForm } from './EnvelopeForm';
@@ -46,7 +38,7 @@ function Dialogs(props: { dialog: OpenBudgetDialog }) {
       case 'confirm':
         return (
           <Editor destructive title={dialog.title} label={t('Delete')} submit={dialog.submit}>
-            <Text class="text-sm text-ink">{dialog.message}</Text>
+            <Body>{dialog.message}</Body>
           </Editor>
         );
       default:
@@ -62,40 +54,35 @@ function AsOfDate() {
     if (isValidPersistedIsoDate(date())) void ledger.setBudgetAsOfDate(date());
   };
   return (
-    <View class="flex-row flex-wrap items-center gap-1.5">
-      <Text class="text-xs text-muted">{t('As of')}</Text>
+    <Row class="flex-wrap gap-1.5">
+      <Caption>{t('As of')}</Caption>
       <DayInput
         class="w-[132px]"
         boxClass="h-[26px] flex-row items-center rounded-[2px] border border-line bg-slip pl-2 pr-1 focus-within:border-accent"
         testID="budget-as-of"
-        value={date()}
+        model={date}
         accessibilityLabel={t('As of')}
-        onChange={date.set}
       />
-      <If when={date() !== ledger.budgetAsOfDate}>
-        <Button
-          small
-          class="h-[26px]"
-          testID="apply-budget-date"
-          label={t('Apply')}
-          tone="selected"
-          onPress={apply}
-          disabled={!isValidPersistedIsoDate(date())}
-        />
-      </If>
-      <If when={date() !== todayIso()}>
-        <Button
-          small
-          class="h-[26px]"
-          tone="ghost"
-          label={t('Today')}
-          onPress={() => {
-            date.set(todayIso());
-            apply();
-          }}
-        />
-      </If>
-    </View>
+      <ToolButton
+        when={date() !== ledger.budgetAsOfDate}
+        class="h-[26px]"
+        testID="apply-budget-date"
+        label={t('Apply')}
+        tone="selected"
+        onPress={apply}
+        disabled={!isValidPersistedIsoDate(date())}
+      />
+      <ToolButton
+        when={date() !== todayIso()}
+        class="h-[26px]"
+        tone="ghost"
+        label={t('Today')}
+        onPress={() => {
+          date.set(todayIso());
+          apply();
+        }}
+      />
+    </Row>
   );
 }
 
@@ -104,12 +91,15 @@ function Toolbar(props: { snapshot: Snapshot }) {
   const pending = computed(() =>
     Object.values(props.snapshot.pendingCounts).reduce((n, v) => n + v, 0),
   );
-  const tabs = computed(() => [
-    { key: 'envelopes', label: t('Envelopes') },
-    { key: 'cash', label: t('Cash flow') },
-    { key: 'payments', label: t('Payments{0}', pending() ? ' · ' + pending() : '') },
-    { key: 'history', label: t('History') },
-  ]);
+  const tabs = computed(
+    () =>
+      [
+        { key: 'envelopes', label: t('Envelopes') },
+        { key: 'cash', label: t('Cash flow') },
+        { key: 'payments', label: t('Payments{0}', pending() ? ' · ' + pending() : '') },
+        { key: 'history', label: t('History') },
+      ] as const,
+  );
   return (
     <View
       testID="budget-toolbar"
@@ -117,79 +107,52 @@ function Toolbar(props: { snapshot: Snapshot }) {
     >
       <View class="flex-row flex-wrap max-w-full items-end">
         <Each of={tabs()} key={(tab) => tab.key}>
-          {(tab) => {
-            const active = () => tab().key === session.pane();
-            return (
-              <Pressable
-                class="rounded-t-[3px] border h-[30px] items-center justify-center focus-visible:ring-2 focus-visible:ring-accent"
-                classList={{
-                  'border-line border-t-2 border-t-ink border-b-paper bg-paper -mb-px': active(),
-                  'border-transparent hover:bg-hover': !active(),
-                }}
-                style={{ paddingHorizontal: contentWidth() < 400 ? 3 : 8 }}
-                accessibilityLabel={tab().label}
-                accessibilityState={{ selected: active() }}
-                testID={'budget-' + tab().key}
-                onPress={() => session.show(tab().key as Pane)}
-              >
-                <Text
-                  class={active() ? 'font-bold text-ink' : 'text-secondary'}
-                  style={{ fontSize: contentWidth() < 400 ? 11 : 12 }}
-                >
-                  {tab().label}
-                </Text>
-              </Pressable>
-            );
-          }}
+          {(tab) => (
+            <PaperTab
+              testID={'budget-' + tab().key}
+              label={tab().label}
+              active={session.pane() === tab().key}
+              onPress={() => session.show(tab().key)}
+            />
+          )}
         </Each>
       </View>
-      <View class="flex-row flex-wrap max-w-full items-center gap-1 pb-1">
+      <Row class="flex-wrap max-w-full gap-1 pb-1">
         <AsOfDate />
-        <Button
-          small
+        <ToolButton
           class="h-[26px]"
-          label=""
           icon="settings"
           accessibilityLabel={t('Budget settings')}
           testID="budget-settings"
           onPress={() => session.open({ kind: 'settings' })}
         />
-        <Button
-          small
+        <EditTool
           class="h-[26px]"
           label={compact() ? '' : t('Allocate')}
           accessibilityLabel={t('Allocate')}
           icon="arrow-left-right"
           testID="allocate"
-          disabled={locked()}
           onPress={() => session.allocate()}
         />
-        <View class="flex-row items-center gap-1">
-          <Button
-            small
+        <Row class="gap-1">
+          <EditTool
             class="h-[26px] px-1 gap-1"
             label={t('Project')}
             icon="plus"
             accessibilityLabel={t('New project')}
             testID="new-project"
-            disabled={locked()}
             onPress={() => session.open({ kind: 'project' })}
           />
-          <Button
-            small
+          <EditTool
             class="h-[26px] px-1 gap-1"
             label={t('New envelope')}
             icon="plus"
             tone="primary"
             testID="new-envelope"
-            disabled={locked()}
-            onPress={() => {
-              ledger.selectedBudgetProject = null;
-              session.open({ kind: 'envelope' });
-            }}
+            onPress={() => session.newEnvelope()}
           />
-        </View>
-      </View>
+        </Row>
+      </Row>
     </View>
   );
 }
@@ -217,8 +180,7 @@ function Screen(props: { snapshot: Snapshot }) {
         <If when={wide() || cash()}>
           <Scroll
             testID="budget-cash-pane"
-            ref={cashPosition.ref}
-            onScroll={cashPosition.onScroll}
+            {...cashPosition}
             class={cash() ? 'bg-slip flex-1' : 'bg-slip shrink-0'}
             style={{
               width: cash() ? undefined : Math.max(305, Math.min(340, contentWidth() * 0.31)),
@@ -230,9 +192,11 @@ function Screen(props: { snapshot: Snapshot }) {
             <Cash snapshot={props.snapshot} condensed={!cash()} />
           </Scroll>
         </If>
-        <If when={wide() && !cash()}>
-          <View testID="budget-spine" class="w-[3px] shrink-0 border-l border-r border-line" />
-        </If>
+        <Block
+          when={wide() && !cash()}
+          testID="budget-spine"
+          class="w-[3px] shrink-0 border-l border-r border-line"
+        />
         <Scroll
           testID="budgets-scroll"
           ref={(view) => {
@@ -247,19 +211,19 @@ function Screen(props: { snapshot: Snapshot }) {
           contentClass="gap-2 px-3.5 pt-2 pb-8"
           keyboardShouldPersistTaps="handled"
         >
-          <If when={!props.snapshot.onBudgetAccounts.length}>
-            <View class="gap-2 border-b border-line pb-2">
-              <Text class="text-sm font-semibold text-ink">
-                {t('Define Your On-Budget Cash & Credit Card Boundary')}
-              </Text>
-              <Button
-                tone="primary"
-                label={t('Choose On-Budget Accounts')}
-                disabled={locked()}
-                onPress={() => session.open({ kind: 'accounts' })}
-              />
-            </View>
-          </If>
+          <Block
+            when={!props.snapshot.onBudgetAccounts.length}
+            class="gap-2 border-b border-line pb-2"
+          >
+            <Body class="font-semibold">
+              {t('Define Your On-Budget Cash & Credit Card Boundary')}
+            </Body>
+            <EditButton
+              tone="primary"
+              label={t('Choose On-Budget Accounts')}
+              onPress={() => session.open({ kind: 'accounts' })}
+            />
+          </Block>
           <If when={session.pane() === 'payments'}>
             <Payments snapshot={props.snapshot} />
           </If>
@@ -296,12 +260,9 @@ function StaleBudget() {
   const loaded = () => ledger.budgetOverview?.asOfDate;
   const wrongDate = () => loaded() && loaded() !== ledger.budgetAsOfDate;
   return (
-    <View
-      class="flex-row flex-wrap items-center gap-2 rounded-[3px] bg-paper p-3"
-      testID="budget-stale"
-    >
+    <Row class="flex-wrap gap-2 rounded-[3px] bg-paper p-3" testID="budget-stale">
       <View class="min-w-[162px] flex-1 gap-1">
-        <Text role="alert" class="text-sm text-negative">
+        <Problem role="alert">
           {ledger.budgetError
             ? t(
                 'Failed to evaluate budgets for {0}: {1}',
@@ -309,21 +270,18 @@ function StaleBudget() {
                 ledger.budgetError,
               )
             : t('Refresh the budget to see the latest projections.')}
-        </Text>
-        <If when={wrongDate()}>
-          <Text class="text-sm text-muted">
-            {t('Viewing balances as of')} {loaded()}
-          </Text>
-        </If>
+        </Problem>
+        <Note when={wrongDate()}>
+          {t('Viewing balances as of')} {loaded()}
+        </Note>
       </View>
       <Button label={t('Retry')} onPress={() => void ledger.refreshBudgetOverview()} />
-      <If when={wrongDate() || ledger.budgetAsOfDate !== todayIso()}>
-        <Button
-          label={t('Reset Date ({0})', wrongDate() ? loaded() : t('Today'))}
-          onPress={() => void ledger.setBudgetAsOfDate(wrongDate() ? loaded()! : todayIso())}
-        />
-      </If>
-    </View>
+      <Button
+        when={wrongDate() || ledger.budgetAsOfDate !== todayIso()}
+        label={t('Reset Date ({0})', wrongDate() ? loaded() : t('Today'))}
+        onPress={() => void ledger.setBudgetAsOfDate(wrongDate() ? loaded()! : todayIso())}
+      />
+    </Row>
   );
 }
 

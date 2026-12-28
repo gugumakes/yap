@@ -24,7 +24,7 @@ function assertCamelCaseKeys(value: unknown, path = '$'): void {
 }
 
 describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', () => {
-  test('declares exact snake_case Tauri commands matching src-tauri/src/lib.rs and 3 event channels', () => {
+  test('declares exact snake_case Tauri commands matching the Rust command registry and 3 event channels', () => {
     const expectedCommands = [
       'apply_budget_resolution',
       'auto_balance_postings',
@@ -83,13 +83,19 @@ describe('P2.6: IPC JSON Serialization Contract & Production Tauri Envelopes', (
       expect(command).toBe(method.replace(/[A-Z]/g, (letter) => '_' + letter.toLowerCase()));
     }
 
-    const rustLib = readFileSync(resolve(import.meta.dir, '../../src-tauri/src/lib.rs'), 'utf8');
-    const collectMatch = /collect_commands!\[([\s\S]*?)\]/.exec(rustLib);
-    expect(collectMatch).toBeTruthy();
-    const rustCommands = [...collectMatch![1]!.matchAll(/commands::([a-z0-9_]+)/g)]
-      .map((m) => m[1]!)
-      .sort();
-    expect(rustCommands).toEqual(expectedCommands);
+    const rust = (path: string) => readFileSync(resolve(import.meta.dir, '../..', path), 'utf8');
+    const host = rust('src-tauri/src/desktop.rs');
+    const service = rust('crates/ledger-app/src/service.rs');
+    const commands = /^host_commands!\s*\{([\s\S]*?)^\}/m.exec(service)![1]!;
+    // The two local dialogs and both groups from ledger_commands! must be registered.
+    const collect = /collect_commands!\[([\s\S]*?)\]/.exec(host)![1]!;
+    expect(collect).toContain('commands::$sync');
+    expect(collect).toContain('commands::$async');
+    const names = [
+      ...collect.matchAll(/commands::([a-z0-9_]+)/g),
+      ...commands.matchAll(/^\s+([a-z0-9_]+)\([^()]*\)\s*->/gm),
+    ];
+    expect(names.map((match) => match[1]!).sort()).toEqual(expectedCommands);
 
     expect(TAURI_IPC_EVENTS).toEqual({
       snapshotPublished: 'ledger:snapshot-published',

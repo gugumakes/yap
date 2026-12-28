@@ -1,39 +1,36 @@
 import { savingsRate } from '../dashboard/model';
 import { trackScroll } from '../runtime';
-import { computed, linkedSignal, Scroll, signal, Text, View } from 'nsh';
+import { token, computed, Scroll, signal, Text, View } from 'nsh';
+import { Block, Row, Body, ConditionalText, Figure, FinePrint, Meta, Problem } from '../primitives';
 import { Plot, Sankey } from 'nsh/base/plot';
-import type {
-  CashflowAnalyticsDto,
-  NetWorthAnalyticsDto,
-  SankeyNodeDto,
-  SeriesKeyDto,
-  ValuedTotalDto,
-} from '../api/types';
+import type * as api from '../api/types';
 import {
   formatNativeBreakdownLines,
   formatPct,
   formatSignedPct,
   formatValuedCompact,
   formatValuedFull as money,
-} from '../lib/charts/format';
-import { isNegativeWire } from '../lib/decimal';
-import { ledger, systemLabel, t } from '../store';
-import { Button, colors, compact, Empty, Icon } from '../ui';
+} from '../../src/lib/charts/format';
+import { isNegativeWire } from '../../src/lib/decimal';
+import { choices, ledger, systemLabel, resetOn, t } from '../store';
+import { Swatch, ToolButton, compact, Icon } from '../ui';
 import { Activity } from './Activity';
 import { Breakdown } from './Breakdown';
 import { nodeIndex, nodeSpacing } from './hit';
-import { change, flows, netWorthRows, plotValue } from './model';
+import { change, flows, netWorthRows, plotValue, type RelatedFlow } from './model';
 import {
+  ReportLabel,
+  DottedRow,
   ChartFrame,
   Choices,
-  coral,
-  gold,
   hoverMotion,
+  metric,
   Metrics,
   MonthChart,
   palette,
   Range,
   toggleMonth,
+  trend,
   Valuation,
 } from './parts';
 
@@ -43,8 +40,7 @@ export function Analytics() {
     <Scroll
       class="flex-1 bg-canvas"
       testID="analytics-page"
-      ref={scroll.ref}
-      onScroll={scroll.onScroll}
+      {...scroll}
       contentClass="items-center"
     >
       <View class="w-full max-w-[1260px]" style={{ padding: compact() ? 10 : 16 }}>
@@ -59,56 +55,40 @@ export function Analytics() {
                 <Text class="font-display text-[22px] text-ink" role="header">
                   {t('Analytics')}
                 </Text>
-                <Text
-                  class="text-[12px] uppercase text-muted tabular-nums"
-                  style={{ letterSpacing: 0.72 }}
-                >
+                <FinePrint class="uppercase tabular-nums tracking-[0.72px]">
                   {t(
                     '{0} · as of {1}',
                     ledger.summary?.displayCurrency ?? '',
                     ledger.effectiveAsOfDate,
                   )}
-                </Text>
+                </FinePrint>
               </View>
-              <View class="flex-row items-center gap-2">
-                <If when={ledger.hasActiveFilter}>
-                  <View
-                    testID="analytics-filtered-stamp"
-                    class="rounded-[1.5px] border border-dashed border-accent/60 bg-selected px-1.5 py-[1px]"
-                  >
-                    <Text
-                      class="text-[11px] font-bold uppercase text-accent"
-                      style={{ letterSpacing: 0.66 }}
-                    >
-                      {t('FILTERED SCOPE')}
-                    </Text>
-                  </View>
-                </If>
-                <If when={ledger.analyticsLoading}>
-                  <View class="rounded-[1.5px] border border-dashed border-strong bg-subtle px-1.5 py-[1px]">
-                    <Text
-                      role="status"
-                      class="text-[11px] font-bold uppercase text-muted"
-                      style={{ letterSpacing: 0.66 }}
-                    >
-                      {t('COMPUTING…')}
-                    </Text>
-                  </View>
-                </If>
-              </View>
+              <Row class="gap-2">
+                <Block
+                  when={ledger.hasActiveFilter}
+                  testID="analytics-filtered-stamp"
+                  class="rounded-[1.5px] border border-dashed border-accent/60 bg-selected px-1.5 py-[1px]"
+                >
+                  <ReportLabel tone="accent">{t('FILTERED SCOPE')}</ReportLabel>
+                </Block>
+                <Block
+                  when={ledger.analyticsLoading}
+                  class="rounded-[1.5px] border border-dashed border-strong bg-subtle px-1.5 py-[1px]"
+                >
+                  <ReportLabel role="status">{t('COMPUTING…')}</ReportLabel>
+                </Block>
+              </Row>
             </View>
             <Choices
               id="analytics-tab"
               label={t('Analytics views')}
               tabs
-              options={
-                [
-                  ['cashflow', t('Cashflow')],
-                  ['breakdown', t('Breakdown')],
-                  ['networth', t('Net Worth')],
-                  ['activity', compact() ? t('Activity') : t('Activity & Projects')],
-                ] as const
-              }
+              options={choices({
+                cashflow: 'Cashflow',
+                breakdown: 'Breakdown',
+                networth: 'Net Worth',
+                activity: compact() ? 'Activity' : 'Activity & Projects',
+              })}
               value={ledger.analyticsTab}
               onChange={(tab) => ledger.setAnalyticsTab(tab)}
             />
@@ -131,12 +111,12 @@ export function Analytics() {
                 </View>
               }
             >
-              <View class="flex-row items-center justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2">
-                <Text role="alert" class="text-negative text-sm flex-1">
+              <Row class="justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2">
+                <Problem role="alert" class="flex-1">
                   {t('Failed to compute analytics report: {0}', ledger.analyticsError)}
-                </Text>
-                <Button small label={t('Retry')} onPress={() => ledger.refreshActiveAnalytics()} />
-              </View>
+                </Problem>
+                <ToolButton label={t('Retry')} onPress={() => ledger.refreshActiveAnalytics()} />
+              </Row>
             </If>
           </View>
         </View>
@@ -145,7 +125,7 @@ export function Analytics() {
   );
 }
 
-function Cashflow(props: { data: CashflowAnalyticsDto }) {
+function Cashflow(props: { data: api.CashflowAnalyticsDto }) {
   const showRate = signal(true);
   const data = () => props.data;
   // A depth change returns a fresh report even when every plotted value is unchanged.
@@ -186,66 +166,51 @@ function Cashflow(props: { data: CashflowAnalyticsDto }) {
     <>
       <Metrics
         items={[
-          {
-            label: t('Period Income'),
-            value: money(data().totalIncome, { showPlus: true }),
-            color: colors().positive,
-          },
-          { label: t('Period Expenses'), value: money(data().totalExpenses) },
-          {
-            label: t('Net Savings'),
-            value: money(data().netSavings, { showPlus: true }),
-            color: isNegativeWire(data().netSavings.amount ?? '0')
-              ? colors().negative
-              : colors().positive,
-          },
-          {
-            label: t('Savings Rate'),
-            value: savingsRate(data().savingsRatePctExact, true) ?? '--',
-            color: data().savingsRatePctExact?.startsWith('-')
-              ? colors().negative
-              : colors().accent,
-            note: t('{0} entries', data().matchedTxCount),
-          },
+          metric(t('Period Income'), money(data().totalIncome, { showPlus: true }), 'positive'),
+          metric(t('Period Expenses'), money(data().totalExpenses)),
+          metric(
+            t('Net Savings'),
+            money(data().netSavings, { showPlus: true }),
+            isNegativeWire(data().netSavings.amount ?? '0') ? 'negative' : 'positive',
+          ),
+          metric(
+            t('Savings Rate'),
+            savingsRate(data().savingsRatePctExact, true) ?? '--',
+            data().savingsRatePctExact?.startsWith('-') ? 'negative' : 'accent',
+            t('{0} entries', data().matchedTxCount),
+          ),
         ]}
       />
       <CashflowMap data={data()} />
       <ChartFrame
+        empty={!rows().length && t('No monthly cashflow series available.')}
         title={t('Monthly Cashflow')}
         subtitle={data().displayCurrency}
         total={data().netSavings}
         controls={
-          <View class="flex-row items-center gap-2">
-            <Button
-              small
+          <Row class="gap-2">
+            <ToolButton
               label={t('Savings Rate')}
               tone={showRate() ? 'selected' : 'default'}
               onPress={() => showRate.update((value) => !value)}
               testID="cashflow-rate"
             />
             <Range report="cashflow" />
-          </View>
+          </Row>
         }
       >
-        <If when={rows().length} else={<Empty text={t('No monthly cashflow series available.')} />}>
-          <MonthChart
-            id="cashflow"
-            title={t('Monthly cashflow and savings rate combo chart')}
-            rows={rows()}
-            bars={[
-              { key: 'income', color: colors().positive, label: t('Income') },
-              { key: 'expenses', color: gold, label: t('Expenses') },
-            ]}
-            line={
-              showRate()
-                ? { key: 'rate', color: colors().accent, label: t('Savings Rate') }
-                : undefined
-            }
-            percent
-            onSelect={toggleMonth}
-            detail={detail}
-          />
-        </If>
+        <MonthChart
+          id="cashflow"
+          title={t('Monthly cashflow and savings rate combo chart')}
+          rows={rows()}
+          series={[
+            { key: 'income', color: token('positive'), label: t('Income') },
+            { key: 'expenses', color: token('series-expenses'), label: t('Expenses') },
+            ...(showRate() ? [trend('rate', 'Savings Rate', 'accent', { percent: true })] : []),
+          ]}
+          onSelect={toggleMonth}
+          detail={detail}
+        />
       </ChartFrame>
     </>
   );
@@ -255,28 +220,11 @@ const flowColors = {
   income: 'positive',
   hub: 'accent',
   expense: 'warning',
-  savings: '[#6894AA]',
+  savings: 'series-savings',
 } as const;
 
-type RelatedFlow = {
-  direction: 'in' | 'out';
-  peerId: string;
-  peerLabel: string;
-  peerColumn: SankeyNodeDto['column'];
-  value: number;
-  total: ValuedTotalDto;
-};
-
-function approxTextWidth(text: string, fontSize = 11.5): number {
-  let width = 0;
-  for (const ch of text) {
-    width += ch.charCodeAt(0) > 0x2e80 ? fontSize : fontSize * 0.62;
-  }
-  return width;
-}
-
 export function formatSankeyNodeLabel(
-  item: Pick<SankeyNodeDto, 'id' | 'column' | 'label' | 'total'>,
+  item: Pick<api.SankeyNodeDto, 'id' | 'column' | 'label' | 'total'>,
   isCompact: boolean,
 ): string {
   const raw =
@@ -287,33 +235,31 @@ export function formatSankeyNodeLabel(
         : item.label;
   const fontSize = isCompact ? 10.5 : 11.5;
   const maxPx = isCompact ? 78 : 136;
-  const amount = formatValuedCompact(item.total);
-  const suffix = ' · ' + amount;
-  const full = raw + suffix;
-  if (approxTextWidth(full, fontSize) <= maxPx) return full;
-  const avail = maxPx - approxTextWidth(suffix, fontSize) - fontSize * 0.7;
-  let out = '';
+  const charWidth = (ch: string) => (ch.charCodeAt(0) > 0x2e80 ? fontSize : fontSize * 0.62);
+  const suffix = ' · ' + formatValuedCompact(item.total);
+  let room = maxPx;
+  for (const ch of suffix) room -= charWidth(ch);
+
+  // Leave room for the ellipsis and preserve the first whole code point.
+  let prefix = '';
   let used = 0;
   for (const ch of raw) {
-    const cw = ch.charCodeAt(0) > 0x2e80 ? fontSize : fontSize * 0.62;
-    // Keep at least one whole code point even when the amount takes all the space.
-    if (out && used + cw > avail) break;
-    out += ch;
-    used += cw;
+    used += charWidth(ch);
+    if (!prefix || used <= room - fontSize * 0.7) prefix += ch;
+    if (used > room) return prefix.trimEnd() + '…' + suffix;
   }
-  return (out ? out.trimEnd() + '…' : '') + suffix;
+  return raw + suffix;
 }
 
-function sankeyNodeColor(item: SankeyNodeDto): string {
-  const c = colors();
-  if (item.total.status === 'unvalued' || item.id === 'income:drawdown') return c.negative;
-  if (item.column === 'income' || item.column === 'savings') return c.positive;
-  if (item.column === 'hub') return c.accent;
-  return c.warning;
+function sankeyNodeColor(item: api.SankeyNodeDto): string {
+  if (item.total.status === 'unvalued' || item.id === 'income:drawdown') return token('negative');
+  if (item.column === 'income' || item.column === 'savings') return token('positive');
+  if (item.column === 'hub') return token('accent');
+  return token('warning');
 }
 
 function SankeyTooltip(props: {
-  node: SankeyNodeDto | undefined;
+  node: api.SankeyNodeDto | undefined;
   related: RelatedFlow[];
   hubValue: number;
 }) {
@@ -325,111 +271,74 @@ function SankeyTooltip(props: {
           props.hubValue > 0 && nodeValue() !== null
             ? (Math.abs(nodeValue()!) / props.hubValue) * 100
             : null;
-        const nativeLines = () => {
-          const lines = formatNativeBreakdownLines(item().total);
+        const nativeLines = computed(() => {
+          const total = item().total;
+          const lines = formatNativeBreakdownLines(total);
           if (
             lines.length === 1 &&
-            lines[0]?.currency === item().total.displayCurrency &&
-            item().total.status === 'complete'
+            lines[0]?.currency === total.displayCurrency &&
+            total.status === 'complete'
           ) {
             return [];
           }
           return lines;
-        };
+        });
         return (
           <View
             testID="sankey-tooltip"
             class="rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip px-2.5 py-2 shadow-md min-w-[184px] max-w-[272px] gap-1.5"
           >
             <View class="flex-row items-baseline justify-between gap-2 border-b border-dashed border-line pb-1">
-              <Text
-                class="text-[13px] font-bold text-ink shrink truncate"
-                style={{ numberOfLines: 1 }}
-              >
+              <Text class="text-[13px] font-bold text-ink shrink truncate line-clamp-1">
                 {item().label}
               </Text>
-              <Text
-                class="text-[11px] font-bold uppercase text-muted shrink-0"
-                style={{ letterSpacing: 0.66 }}
-              >
-                {item().column.toUpperCase()}
-              </Text>
+              <ReportLabel fixed>{item().column.toUpperCase()}</ReportLabel>
             </View>
             <View class="flex-row items-baseline justify-between gap-2">
               <Text
-                class="font-display text-[18px] tabular-nums"
-                style={{ color: sankeyNodeColor(item()), lineHeight: 20 }}
+                class="font-display text-[18px] tabular-nums leading-[20px]"
+                style={{ color: sankeyNodeColor(item()) }}
               >
                 {money(item().total)}
               </Text>
-              <If when={sharePct() !== null}>
-                <Text class="text-[11px] font-bold text-muted tabular-nums">
-                  {formatPct(sharePct())}
-                </Text>
-              </If>
+              <ConditionalText
+                when={sharePct() !== null}
+                class="text-[11px] font-bold text-muted tabular-nums"
+              >
+                {formatPct(sharePct())}
+              </ConditionalText>
             </View>
             <If when={item().accountPrefix}>
-              {(prefix) => (
-                <View class="flex-row items-baseline gap-1.5">
-                  <Text class="text-[12px] text-muted">{t('Account')}</Text>
-                  <View
-                    class="flex-1 min-w-[8px] border-b border-line"
-                    style={{ borderStyle: 'dotted' }}
+              {(prefix) => <DottedRow kind="account" label={t('Account')} value={prefix()} />}
+            </If>
+            <Block
+              when={props.related.length}
+              class="border-t border-dashed border-line pt-1 gap-0.5"
+            >
+              <Each of={props.related} key={(edge) => edge.direction + ':' + edge.peer.id}>
+                {(edge) => (
+                  <DottedRow
+                    kind="flow"
+                    label={(edge().direction === 'in' ? '← ' : '→ ') + edge().peer.label}
+                    value={formatValuedCompact(edge().total)}
                   />
-                  <Text
-                    class="text-[12px] text-secondary shrink truncate"
-                    style={{ numberOfLines: 1 }}
-                  >
-                    {prefix()}
-                  </Text>
-                </View>
-              )}
-            </If>
-            <If when={props.related.length}>
-              <View class="border-t border-dashed border-line pt-1 gap-0.5">
-                <Each of={props.related} key={(edge) => edge.direction + ':' + edge.peerId}>
-                  {(edge) => (
-                    <View class="flex-row items-baseline gap-1.5">
-                      <Text
-                        class="text-[12px] text-secondary shrink truncate"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {(edge().direction === 'in' ? '← ' : '→ ') + edge().peerLabel}
-                      </Text>
-                      <View
-                        class="flex-1 min-w-[8px] border-b border-line"
-                        style={{ borderStyle: 'dotted' }}
-                      />
-                      <Text class="text-[12px] font-bold text-ink tabular-nums shrink-0">
-                        {formatValuedCompact(edge().total)}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
-            <If when={nativeLines().length}>
-              <View class="border-t border-dashed border-line pt-1 gap-0.5">
-                <Each of={nativeLines()} key={(line) => line.currency}>
-                  {(line) => (
-                    <View class="flex-row items-baseline gap-1.5">
-                      <Text class="text-[11px] font-bold text-muted">{line().currency}</Text>
-                      <View
-                        class="flex-1 min-w-[8px] border-b border-line"
-                        style={{ borderStyle: 'dotted' }}
-                      />
-                      <Text class="text-[11px] text-secondary tabular-nums">
-                        {line().formatted}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
+                )}
+              </Each>
+            </Block>
+            <Block
+              when={nativeLines().length}
+              class="border-t border-dashed border-line pt-1 gap-0.5"
+            >
+              <Each of={nativeLines()} key={(line) => line.currency}>
+                {(line) => (
+                  <DottedRow kind="currency" label={line().currency} value={line().formatted} />
+                )}
+              </Each>
+            </Block>
             <Valuation total={item().total} />
-            <If when={item().accountPrefix}>
-              <Text class="text-[11px] text-muted">{t('Click node to drill into journal')}</Text>
-            </If>
+            <ConditionalText when={item().accountPrefix} class="text-[11px] text-muted">
+              {t('Click node to drill into journal')}
+            </ConditionalText>
           </View>
         );
       }}
@@ -437,7 +346,7 @@ function SankeyTooltip(props: {
   );
 }
 
-function CashflowMap(props: { data: CashflowAnalyticsDto }) {
+function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
   const expanded = signal(false);
   const nodes = computed(() =>
     props.data.sankeyNodes.map((node) => ({
@@ -453,56 +362,17 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
   // so no render mixes graphs across depth changes and hover never rebuilds closures.
   const graph = computed(() => {
     const list = nodes();
-    const links = flows(props.data);
-    const indices = new Map(list.map((n, index) => [n.id, index]));
-    const adjacency: RelatedFlow[][] = Array.from({ length: list.length }, () => []);
-    for (const dto of props.data.sankeyLinks) {
-      const source = indices.get(dto.source);
-      const target = indices.get(dto.target);
-      const value = Number(dto.value);
-      if (
-        source === undefined ||
-        target === undefined ||
-        source === target ||
-        !Number.isFinite(value) ||
-        value <= 0
-      )
-        continue;
-      const srcNode = list[source]!;
-      const tgtNode = list[target]!;
-      adjacency[source]!.push({
-        direction: 'out',
-        peerId: tgtNode.id,
-        peerLabel: tgtNode.label,
-        peerColumn: tgtNode.column,
-        value,
-        total: dto.total,
-      });
-      adjacency[target]!.push({
-        direction: 'in',
-        peerId: srcNode.id,
-        peerLabel: srcNode.label,
-        peerColumn: srcNode.column,
-        value,
-        total: dto.total,
-      });
-    }
-    const topRelated = adjacency.map((edges) =>
-      edges.sort((a, b) => b.value - a.value).slice(0, 3),
-    );
+    const { links, topRelated } = flows(list, props.data.sankeyLinks);
     const hub = list.find((item) => item.column === 'hub');
     const hubValue = Math.abs(hub ? (plotValue(hub.total) ?? 0) : 0);
     const isCompact = compact();
     const nodeClass = (_: unknown, index: number) => 'fill-' + flowColors[list[index]!.column];
     const linkClass = (link: { source: number }) =>
       'fill-' + flowColors[list[link.source]!.column] + '/48';
-    const nodeLabel = (item: SankeyNodeDto) => formatSankeyNodeLabel(item, isCompact);
+    const nodeLabel = (item: api.SankeyNodeDto) => formatSankeyNodeLabel(item, isCompact);
     return { nodes: list, links, topRelated, hubValue, nodeClass, linkClass, nodeLabel };
   });
-  const hovered = linkedSignal<number | null>(() => {
-    nodes();
-    return null;
-  });
+  const hovered = resetOn<number | null>(nodes, null);
   const node = () => nodes()[hovered() ?? -1];
   const width = signal(0);
   const margin = () => (compact() ? 88 : 146);
@@ -514,139 +384,128 @@ function CashflowMap(props: { data: CashflowAnalyticsDto }) {
   };
   return (
     <ChartFrame
+      empty={
+        !graph().links.length && t('No positive valued income or expense flows in this period.')
+      }
       title={t('Cashflow Flow Sankey')}
       subtitle={`${props.data.periodFrom ?? t('Inception')} → ${props.data.periodTo} · ${t('{0} entries', props.data.matchedTxCount)}`}
       bordered={false}
       controls={
-        <View class="flex-row items-center gap-2">
-          <Text class="text-muted text-[11px] font-bold uppercase" style={{ letterSpacing: 0.66 }}>
-            {t('Depth')}
-          </Text>
+        <Row class="gap-2">
+          <ReportLabel>{t('Depth')}</ReportLabel>
           <Choices
             id="sankey-depth"
             label={t('Sankey account depth')}
-            options={
-              [
-                [1, '1'],
-                [2, '2'],
-                [3, '3'],
-              ] as const
-            }
+            options={[
+              [1, '1'],
+              [2, '2'],
+              [3, '3'],
+            ]}
             value={ledger.analyticsSankeyDepth}
             onChange={(depth) => ledger.setAnalyticsSankeyDepth(depth)}
           />
-        </View>
+        </Row>
       }
     >
-      <If
-        when={graph().links.length}
-        else={<Empty text={t('No positive valued income or expense flows in this period.')} />}
+      <View
+        onLayout={({ bounds }) => width.set(bounds.size.width)}
+        onPress={({ position, clickCount }) => {
+          const index =
+            hovered() ??
+            (clickCount
+              ? nodeIndex(
+                  nodes().length,
+                  graph().links,
+                  width() - 2 * margin(),
+                  height(),
+                  nodeWidth(),
+                  { x: position.x - margin(), y: position.y },
+                )
+              : -1);
+          drill(nodes()[index]?.accountPrefix);
+        }}
+        class="mt-6"
+        testID="sankey-plot"
       >
-        <View
-          onLayout={({ bounds }) => width.set(bounds.size.width)}
-          onPress={({ position, clickCount }) => {
-            const index =
-              hovered() ??
-              (clickCount
-                ? nodeIndex(
-                    nodes().length,
-                    graph().links,
-                    width() - 2 * margin(),
-                    height(),
-                    nodeWidth(),
-                    { x: position.x - margin(), y: position.y },
-                  )
-                : -1);
-            drill(nodes()[index]?.accountPrefix);
-          }}
-          class="mt-6"
-          testID="sankey-plot"
-        >
-          <Each of={[graph()]}>
-            {(g) => {
-              const snap = g();
-              return (
-                <Plot
-                  data={snap.nodes}
-                  accessibilityLabel={t('Cashflow Sankey diagram')}
-                  accessibilityValue={{
-                    text: node() && node()!.label + ' · ' + money(node()!.total),
-                  }}
-                  onHoverChange={({ index }) => hovered.set(index)}
-                  motion={hoverMotion}
-                  tooltipPlacement="pointer"
-                  tooltipOffset={10}
-                  tooltipContent={
-                    <SankeyTooltip
-                      node={node()}
-                      related={hovered() !== null ? (snap.topRelated[hovered()!] ?? []) : []}
-                      hubValue={snap.hubValue}
-                    />
-                  }
-                  style={{ height: height(), marginHorizontal: margin() }}
-                >
-                  <Sankey
-                    links={snap.links}
-                    nodeWidth={nodeWidth()}
-                    nodePadding={nodeSpacing}
-                    nodeCornerRadius={0}
-                    hoverDim={0.82}
-                    nodeClass={snap.nodeClass}
-                    linkClass={snap.linkClass}
-                    nodeLabel={snap.nodeLabel}
-                    nodeLabelClass={
-                      compact()
-                        ? 'px-1 text-[10.5px] text-ink tabular-nums'
-                        : 'px-1.5 text-[11.5px] text-ink tabular-nums'
-                    }
-                    nodeLabelStyle={{ maxWidth: compact() ? 86 : 140 }}
+        <Each of={[graph()]}>
+          {(g) => {
+            const snap = g();
+            return (
+              <Plot
+                data={snap.nodes}
+                accessibilityLabel={t('Cashflow Sankey diagram')}
+                accessibilityValue={{
+                  text: node() && node()!.label + ' · ' + money(node()!.total),
+                }}
+                onHoverChange={({ index }) => hovered.set(index)}
+                motion={hoverMotion}
+                tooltipPlacement="pointer"
+                tooltipOffset={10}
+                tooltipContent={
+                  <SankeyTooltip
+                    node={node()}
+                    related={hovered() !== null ? (snap.topRelated[hovered()!] ?? []) : []}
+                    hubValue={snap.hubValue}
                   />
-                </Plot>
-              );
-            }}
-          </Each>
-        </View>
-        <View class="flex-row items-center gap-2 justify-between pt-2 border-t border-dashed border-line">
-          <Text class="flex-1 text-[13px] text-muted tabular-nums" testID="sankey-status">
-            {node()
-              ? (node()!.accountPrefix ?? node()!.label) + ' · ' + money(node()!.total)
-              : t('Total Cashflow') +
-                ' · ' +
-                money(nodes().find((item) => item.column === 'hub')?.total)}
-          </Text>
-          <Button
-            small
-            label={expanded() ? t('Hide accounts') : t('View accounts')}
-            testID="sankey-details"
-            onPress={() => expanded.update((open) => !open)}
-          />
-        </View>
-        <If when={expanded()}>
-          <View class="border-t border-dashed border-line pt-1">
-            <Each of={nodes().filter((n) => n.accountPrefix)} key={(n) => n.id}>
-              {(item) => (
-                <View
-                  role="button"
-                  onPress={() => drill(item().accountPrefix)}
-                  testID={'sankey-' + item().id}
-                  class="flex-row items-center gap-2 rounded-[2px] px-2 py-1.5 hover:bg-hover"
-                >
-                  <Text class="text-sm text-ink flex-1">{item().accountPrefix}</Text>
-                  <Text class="text-sm font-medium tabular-nums text-ink">
-                    {money(item().total)}
-                  </Text>
-                  <Icon name="arrow-up-right" size={14} color={colors().accent} />
-                </View>
-              )}
-            </Each>
-          </View>
-        </If>
-      </If>
+                }
+                style={{ height: height(), marginHorizontal: margin() }}
+              >
+                <Sankey
+                  links={snap.links}
+                  nodeWidth={nodeWidth()}
+                  nodePadding={nodeSpacing}
+                  nodeCornerRadius={0}
+                  hoverDim={0.82}
+                  nodeClass={snap.nodeClass}
+                  linkClass={snap.linkClass}
+                  nodeLabel={snap.nodeLabel}
+                  nodeLabelClass={
+                    compact()
+                      ? 'px-1 text-[10.5px] text-ink tabular-nums'
+                      : 'px-1.5 text-[11.5px] text-ink tabular-nums'
+                  }
+                  nodeLabelStyle={{ maxWidth: compact() ? 86 : 140 }}
+                />
+              </Plot>
+            );
+          }}
+        </Each>
+      </View>
+      <Row class="gap-2 justify-between pt-2 border-t border-dashed border-line">
+        <Meta class="flex-1 tabular-nums" testID="sankey-status">
+          {node()
+            ? (node()!.accountPrefix ?? node()!.label) + ' · ' + money(node()!.total)
+            : t('Total Cashflow') +
+              ' · ' +
+              money(nodes().find((item) => item.column === 'hub')?.total)}
+        </Meta>
+        <ToolButton
+          label={expanded() ? t('Hide accounts') : t('View accounts')}
+          testID="sankey-details"
+          onPress={() => expanded.update((open) => !open)}
+        />
+      </Row>
+      <Block when={expanded()} class="border-t border-dashed border-line pt-1">
+        <Each of={nodes().filter((n) => n.accountPrefix)} key={(n) => n.id}>
+          {(item) => (
+            <Row
+              role="button"
+              onPress={() => drill(item().accountPrefix)}
+              testID={'sankey-' + item().id}
+              class="gap-2 rounded-[2px] px-2 py-1.5 hover:bg-hover"
+            >
+              <Body class="flex-1">{item().accountPrefix}</Body>
+              <Figure class="font-medium">{money(item().total)}</Figure>
+              <Icon name="arrow-up-right" size={14} tone="accent" />
+            </Row>
+          )}
+        </Each>
+      </Block>
     </ChartFrame>
   );
 }
 
-function NetWorth(props: { data: NetWorthAnalyticsDto }) {
+function NetWorth(props: { data: api.NetWorthAnalyticsDto }) {
   const data = () => props.data;
   const rows = computed(() => netWorthRows(data()));
   const delta = computed(() => change(data()));
@@ -655,25 +514,25 @@ function NetWorth(props: { data: NetWorthAnalyticsDto }) {
   const inspected = signal<string | undefined>(undefined);
   const point = () => data().points.find((item) => item.month === inspected()) ?? last();
   const series = computed(() => {
-    const assets = palette();
-    const debt = [coral, '#B66570', '#B18C75', '#7A6A53'];
+    function bars(
+      items: api.SeriesKeyDto[],
+      stack: 'assets' | 'liabilities',
+      key: string,
+      colors: string[],
+    ) {
+      return items.map((item, i) => ({
+        item,
+        stack,
+        key: key + i,
+        color: colors[i % colors.length]!,
+        label: item.accountPrefix ? item.label : systemLabel(item.label),
+      }));
+    }
+    const debt = [token('series-other'), token('debt-2'), token('debt-3'), token('debt-4')];
     return [
-      ...data().assetSeriesKeys.map((item, i) => ({
-        item,
-        key: 'asset' + i,
-        color: assets[i % assets.length]!,
-        stack: 'assets',
-      })),
-      ...data().liabilitySeriesKeys.map((item, i) => ({
-        item,
-        key: 'liability' + i,
-        color: debt[i % debt.length]!,
-        stack: 'liabilities',
-      })),
-    ].map((bar) => ({
-      ...bar,
-      label: bar.item.accountPrefix ? bar.item.label : systemLabel(bar.item.label),
-    }));
+      ...bars(data().assetSeriesKeys, 'assets', 'asset', palette()),
+      ...bars(data().liabilitySeriesKeys, 'liabilities', 'liability', debt),
+    ];
   });
   function detail(i: number) {
     const value = data().points[i];
@@ -685,7 +544,7 @@ function NetWorth(props: { data: NetWorthAnalyticsDto }) {
         ].join('   ·   ')
       : '';
   }
-  function amount(item: SeriesKeyDto, side: string) {
+  function amount(item: api.SeriesKeyDto, side: string) {
     const slices = side === 'assets' ? point()?.assetSlices : point()?.liabilitySlices;
     return money(slices?.find((slice) => slice.key === item.key)?.total);
   }
@@ -695,121 +554,108 @@ function NetWorth(props: { data: NetWorthAnalyticsDto }) {
       <If when={first() && last()}>
         <Metrics
           items={[
-            { label: t('Opening ({0})', first()!.month), value: money(first()!.netWorth) },
-            { label: t('Closing ({0})', last()!.month), value: money(last()!.netWorth) },
-            {
-              label: t('Window Change'),
-              value: delta() ? money(delta()!.delta, { showPlus: true }) : t('Unvalued'),
-              color: delta()
-                ? isNegativeWire(delta()!.delta.amount!)
-                  ? colors().negative
-                  : colors().positive
-                : colors().muted,
-            },
-            { label: t('Change in net worth'), value: formatSignedPct(delta()?.percent) },
+            metric(t('Opening ({0})', first()!.month), money(first()!.netWorth)),
+            metric(t('Closing ({0})', last()!.month), money(last()!.netWorth)),
+            metric(
+              t('Window Change'),
+              delta() ? money(delta()!.delta, { showPlus: true }) : t('Unvalued'),
+              !delta() ? 'muted' : isNegativeWire(delta()!.delta.amount!) ? 'negative' : 'positive',
+            ),
+            metric(t('Change in net worth'), formatSignedPct(delta()?.percent)),
           ]}
         />
       </If>
       <ChartFrame
+        empty={!last() && t('No balance sheet history in this scope.')}
         title={t('Net worth trajectory')}
         subtitle={data().displayCurrency}
         bordered={false}
         total={last()?.netWorth}
         controls={
-          <View class="flex-row flex-wrap items-center gap-2">
+          <Row class="flex-wrap gap-2">
             <Choices
               id="networth-group"
               label={t('Group net worth by')}
-              options={
-                [
-                  ['category', t('Category')],
-                  ['currency', t('Currency')],
-                  ...(ledger.ownerMode ? [['owner', t('Owner')] as const] : []),
-                ] as const
-              }
+              options={choices({
+                category: 'Category',
+                currency: 'Currency',
+                owner: ledger.ownerMode && 'Owner',
+              })}
               value={data().groupBy}
               onChange={(group) => ledger.setAnalyticsNetWorthGroupBy(group)}
             />
             <Range report="networth" />
-          </View>
+          </Row>
         }
       >
-        <If when={last()} else={<Empty text={t('No balance sheet history in this scope.')} />}>
-          <MonthChart
-            id="networth"
-            title={t('Net worth assets and liabilities stacked trajectory')}
-            rows={rows()}
-            bars={series()}
-            areas
-            line={{ key: 'netWorth', color: colors().ink, label: t('Net Worth') }}
-            detail={detail}
-            onSelect={toggleMonth}
-            onInspect={(i) => inspected.set(data().points[i]?.month)}
-          />
-        </If>
+        <MonthChart
+          id="networth"
+          title={t('Net worth assets and liabilities stacked trajectory')}
+          rows={rows()}
+          areas
+          series={[...series(), trend('netWorth', 'Net Worth', 'ink')]}
+          detail={detail}
+          onSelect={toggleMonth}
+          onInspect={(i) => inspected.set(data().points[i]?.month)}
+        />
       </ChartFrame>
-      <If when={series().length}>
-        <View
-          class={
-            compact()
-              ? 'gap-3 border-t border-dashed border-line pt-3'
-              : 'flex-row gap-4 items-start border-t border-dashed border-line pt-3'
-          }
-        >
-          <Each of={['assets', 'liabilities']}>
-            {(side) => (
-              <View
-                class={
-                  (compact() ? '' : 'flex-1') +
-                  ' rounded-[3px] border border-line bg-slip p-3.5 gap-2'
-                }
-              >
-                <View class="flex-row items-baseline justify-between gap-2 border-b border-dashed border-line pb-1.5">
-                  <Text
-                    role="header"
-                    class="text-[12px] font-bold uppercase text-ink"
-                    style={{ letterSpacing: 0.72 }}
-                  >
-                    {side() === 'assets' ? t('Assets') : t('Liabilities')}
-                  </Text>
-                  <Text class="text-[12px] text-muted tabular-nums">{point()?.month}</Text>
-                </View>
-                <Each of={series().filter((bar) => bar.stack === side())} key={(bar) => bar.key}>
-                  {(bar) => (
-                    <View
-                      class="flex-row gap-2 items-center rounded-[2px] px-1 py-1"
-                      classList={{ 'hover:bg-hover': !!bar().item.accountPrefix }}
-                      testID={'networth-' + bar().key}
-                      role={bar().item.accountPrefix ? 'button' : 'row'}
-                      onPress={
-                        bar().item.accountPrefix
-                          ? () => ledger.openAccountView(bar().item.accountPrefix!)
-                          : undefined
-                      }
-                    >
-                      <View
-                        class="size-[5px] rounded-[1px] shrink-0"
-                        style={{ backgroundColor: bar().color }}
-                      />
-                      <Text class="text-sm text-ink flex-1">{bar().label}</Text>
-                      <Text class="tabular-nums text-[13px] text-ink font-semibold">
-                        {amount(bar().item, side())}
-                      </Text>
-                      <If when={bar().item.accountPrefix}>
-                        <Icon name="arrow-up-right" size={14} color={colors().accent} />
-                      </If>
-                    </View>
-                  )}
-                </Each>
-                <View class="h-[3px] border-t border-b border-line mt-1" />
-                <Text class="text-right text-ink font-display text-[17px] tabular-nums">
-                  {money(side() === 'assets' ? point()?.assetsTotal : point()?.liabilitiesTotal)}
+      <Block
+        when={series().length}
+        class={
+          compact()
+            ? 'gap-3 border-t border-dashed border-line pt-3'
+            : 'flex-row gap-4 items-start border-t border-dashed border-line pt-3'
+        }
+      >
+        <Each of={['assets', 'liabilities']}>
+          {(side) => (
+            <View
+              class={
+                (compact() ? '' : 'flex-1') +
+                ' rounded-[3px] border border-line bg-slip p-3.5 gap-2'
+              }
+            >
+              <View class="flex-row items-baseline justify-between gap-2 border-b border-dashed border-line pb-1.5">
+                <Text
+                  role="header"
+                  class="text-[12px] font-bold uppercase text-ink tracking-[0.72px]"
+                >
+                  {side() === 'assets' ? t('Assets') : t('Liabilities')}
                 </Text>
+                <FinePrint class="tabular-nums">{point()?.month}</FinePrint>
               </View>
-            )}
-          </Each>
-        </View>
-      </If>
+              <Each of={series().filter((bar) => bar.stack === side())} key={(bar) => bar.key}>
+                {(bar) => (
+                  <Row
+                    class="gap-2 rounded-[2px] px-1 py-1"
+                    classList={{ 'hover:bg-hover': !!bar().item.accountPrefix }}
+                    testID={'networth-' + bar().key}
+                    role={bar().item.accountPrefix ? 'button' : 'row'}
+                    onPress={
+                      bar().item.accountPrefix
+                        ? () => ledger.openAccountView(bar().item.accountPrefix!)
+                        : undefined
+                    }
+                  >
+                    <Swatch fixed color={bar().color} />
+                    <Body class="flex-1">{bar().label}</Body>
+                    <Text class="tabular-nums text-[13px] text-ink font-semibold">
+                      {amount(bar().item, side())}
+                    </Text>
+                    <If when={bar().item.accountPrefix}>
+                      <Icon name="arrow-up-right" size={14} tone="accent" />
+                    </If>
+                  </Row>
+                )}
+              </Each>
+              <View class="h-[3px] border-t border-b border-line mt-1" />
+              <Text class="text-right text-ink font-display text-[17px] tabular-nums">
+                {money(side() === 'assets' ? point()?.assetsTotal : point()?.liabilitiesTotal)}
+              </Text>
+            </View>
+          )}
+        </Each>
+      </Block>
     </>
   );
 }

@@ -1,8 +1,10 @@
-import { Text, View } from 'nsh';
+import { token, Text, View } from 'nsh';
+import { Block, ConditionalText } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
-import { formatMonthShort, formatMonthFull } from '../features/register/registerLayout';
+import { formatMonthShort, formatMonthFull } from '../../src/features/register/registerLayout';
 import { ledger, t } from '../store';
-import { Icon, colors, Hint } from '../ui';
+import { Icon, Hint } from '../ui';
+import type { ColorToken } from '../icons';
 import type { Spine } from './shelfLayout';
 
 export function VerticalLabel(props: { text: string; color: string; strong?: boolean }) {
@@ -30,10 +32,9 @@ export function BookSpine(props: { item: Spine }) {
       : draft()
         ? t('DRAFT LEDGER')
         : t('{0} FOLIO', formatMonthFull(bucket().month).toUpperCase());
-  const ink = () => (open() ? colors().bookOpenInk : draft() ? colors().accent : colors().ink);
-  const secondary = () =>
-    open() ? colors().bookOpenInk : target() ? colors().accent : colors().secondary;
-  const band = () => (open() ? colors().bookOpenInk : draft() ? colors().accent : colors().strong);
+  const ink = (closed: ColorToken) => token(open() ? 'book-open-ink' : closed);
+  const secondary = () => ink(target() ? 'accent' : 'secondary');
+  const band = () => ink(draft() ? 'accent' : 'strong');
   const landed = () => ledger.lastPastedTx?.date.slice(0, 7) === props.item.yearMonth && !open();
   return (
     <Pressable
@@ -44,11 +45,9 @@ export function BookSpine(props: { item: Spine }) {
         'border-strong bg-book-cloth hover:border-secondary hover:bg-book-cloth-hover pl-[8px] pr-[11px]':
           !open() && !target(),
         'border-accent bg-paper pl-[8px] pr-[11px]': target(),
+        'border-dashed': draft(),
       }}
-      style={{
-        borderStyle: draft() ? 'dashed' : 'solid',
-        boxShadow: '2px 4px 10px rgba(24,19,12,0.13)',
-      }}
+      style={{ boxShadow: '2px 4px 10px ' + token('spine-shadow') }}
       testID={'month-' + props.item.yearMonth}
       accessibilityLabel={
         open()
@@ -87,7 +86,7 @@ export function BookSpine(props: { item: Spine }) {
         <Text class="text-[11px]" style={{ color: secondary(), opacity: open() ? 0.7 : 1 }}>
           {bucket().year}
         </Text>
-        <Text class="font-display text-[26px]" style={{ color: open() ? ink() : colors().ink }}>
+        <Text class="font-display text-[26px]" style={{ color: ink('ink') }}>
           {String(bucket().month).padStart(2, '0')}
         </Text>
         <Text
@@ -97,14 +96,12 @@ export function BookSpine(props: { item: Spine }) {
           {formatMonthShort(bucket().month)}
         </Text>
       </View>
-      <If when={target()}>
-        <Text
-          class="mt-1 rounded-[1.5px] border border-accent bg-selected py-px text-center text-[11px] font-bold text-accent"
-          style={{ borderStyle: 'dashed' }}
-        >
-          {draft() ? t('NEW VOL') : t('TARGET')}
-        </Text>
-      </If>
+      <ConditionalText
+        when={target()}
+        class="mt-1 rounded-[1.5px] border border-accent bg-selected py-px text-center text-[11px] font-bold text-accent border-dashed"
+      >
+        {draft() ? t('NEW VOL') : t('TARGET')}
+      </ConditionalText>
       <If
         when={open()}
         else={<VerticalLabel text={title()} color={secondary()} strong={draft()} />}
@@ -118,41 +115,39 @@ export function BookSpine(props: { item: Spine }) {
               {title()}
             </Text>
           </View>
-          <Icon name="chevron-left" size={12} color={ink()} />
+          <Icon name="chevron-left" size={12} tone="book-open-ink" />
         </View>
       </If>
       <View class="items-center gap-[6px] pb-[7px]">
-        <If when={!open() && (bucket().pendingCount || bucket().failedAssertionCount)}>
-          <View class="flex-row gap-1">
-            <If when={bucket().pendingCount}>
-              <View
-                class="size-[6px] rounded-[1px] bg-warning"
-                tooltip={<Hint text={t('{0} pending', bucket().pendingCount)} />}
-              />
-            </If>
-            <If when={bucket().failedAssertionCount}>
-              <View
-                class="size-[6px] rounded-[1px] bg-negative"
-                tooltip={
-                  <Hint text={t('{0} EOD balance mismatch', bucket().failedAssertionCount)} />
-                }
-              />
-            </If>
-          </View>
-        </If>
-        <Text class="text-[13px] font-bold" style={{ color: ink() }}>
+        <Block
+          when={!open() && (bucket().pendingCount || bucket().failedAssertionCount)}
+          class="flex-row gap-1"
+        >
+          <Block
+            when={bucket().pendingCount}
+            class="size-[6px] rounded-[1px] bg-warning"
+            tooltip={<Hint text={t('{0} pending', bucket().pendingCount)} />}
+          />
+          <Block
+            when={bucket().failedAssertionCount}
+            class="size-[6px] rounded-[1px] bg-negative"
+            tooltip={<Hint text={t('{0} EOD balance mismatch', bucket().failedAssertionCount)} />}
+          />
+        </Block>
+        <Text class="text-[13px] font-bold" style={{ color: ink(draft() ? 'accent' : 'ink') }}>
           {draft() ? '0 tx' : String(bucket().txCount + bucket().balanceCount)}
         </Text>
-        <Text class="text-[11px] uppercase" style={{ color: open() ? ink() : colors().muted }}>
+        <Text class="text-[11px] uppercase" style={{ color: ink('muted') }}>
           {draft() ? t('empty') : t('{0}d', bucket().dayCount)}
         </Text>
       </View>
       <View class="h-[5px] border-y opacity-80" style={{ borderColor: band() }} />
-      <If when={landed()}>
-        <Text class="absolute -top-1 right-1 rounded-[2px] bg-positive px-1 text-[12px] font-bold text-slip">
-          {ledger.lastPastedTx?.mutationKind === 'update' ? '✓' : '+1'}
-        </Text>
-      </If>
+      <ConditionalText
+        when={landed()}
+        class="absolute -top-1 right-1 rounded-[2px] bg-positive px-1 text-[12px] font-bold text-slip"
+      >
+        {ledger.lastPastedTx?.mutationKind === 'update' ? '✓' : '+1'}
+      </ConditionalText>
     </Pressable>
   );
 }

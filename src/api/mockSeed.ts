@@ -2,6 +2,7 @@ import type { StoredBudgetAllocation, StoredBudgetEnvelope } from '../lib/ledger
 import type {
   AccountDto,
   EntityId,
+  GitBackupStatusDto,
   IsoDate,
   ProjectBudgetCapDto,
   ProjectDto,
@@ -1213,4 +1214,37 @@ export function buildInitialBudgetAllocations(): StoredBudgetAllocation[] {
 
 export function buildInitialBudgetStartDate(): IsoDate | null {
   return null;
+}
+
+export function buildInitialGitBackup(): GitBackupStatusDto {
+  return {
+    statusVersion: 1,
+    phase: 'disabled',
+    mutationsLocked: false,
+    settings: {
+      enabled: false,
+      autoCommitDebounceSeconds: 30,
+      autoSyncIntervalMinutes: 10,
+    },
+    gitAvailable: true,
+    gitVersion: 'git version 2.47.0 (Demo)',
+    repoInitialized: false,
+    nestedInParentRepo: false,
+    parentRepoRoot: null,
+    branch: null,
+    remoteName: null,
+    remoteUrl: null,
+    upstreamRef: null,
+    identityConfigured: true,
+    userName: 'Demo User',
+    userEmail: 'demo@yap.local',
+    hasUncommittedChanges: false,
+    ahead: 0,
+    behind: 0,
+    lastCommitAt: null,
+    lastSyncAt: null,
+    lastError: null,
+    lastBackupBranch: null,
+    divergence: null,
+  };
 }

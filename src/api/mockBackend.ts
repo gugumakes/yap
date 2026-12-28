@@ -150,6 +150,7 @@ import {
   buildInitialBudgetEnvelopes,
   buildInitialBudgetStartDate,
   buildInitialFxQuotes,
+  buildInitialGitBackup,
   buildInitialProjectBudgetCaps,
   buildInitialProjects,
   buildInitialTags,
@@ -353,36 +354,7 @@ export class DemoLedgerBackend implements LedgerApi {
     onGitBackupStatusChanged?: (status: GitBackupStatusDto) => void;
   }>();
   private nextGitStatusVersion = 1;
-  private gitBackupState: GitBackupStatusDto = {
-    statusVersion: 1,
-    phase: 'disabled',
-    mutationsLocked: false,
-    settings: {
-      enabled: false,
-      autoCommitDebounceSeconds: 30,
-      autoSyncIntervalMinutes: 10,
-    },
-    gitAvailable: true,
-    gitVersion: 'git version 2.47.0 (Demo)',
-    repoInitialized: false,
-    nestedInParentRepo: false,
-    parentRepoRoot: null,
-    branch: null,
-    remoteName: null,
-    remoteUrl: null,
-    upstreamRef: null,
-    identityConfigured: true,
-    userName: 'Demo User',
-    userEmail: 'demo@yap.local',
-    hasUncommittedChanges: false,
-    ahead: 0,
-    behind: 0,
-    lastCommitAt: null,
-    lastSyncAt: null,
-    lastError: null,
-    lastBackupBranch: null,
-    divergence: null,
-  };
+  private gitBackupState = buildInitialGitBackup();
 
   setDemoHealthMode(mode: DemoHealthMode): void {
     this.healthMode = mode;
@@ -4697,8 +4669,7 @@ export class DemoLedgerBackend implements LedgerApi {
       snapshotVersion: overview.snapshotVersion,
       asOfDate: input.asOfDate,
       total: filtered.length,
-      // Resolution DTOs cross a JSON boundary. The native JS engine lacks structuredClone.
-      items: JSON.parse(JSON.stringify(rows)) as typeof rows,
+      items: structuredClone(rows),
     };
   }
 

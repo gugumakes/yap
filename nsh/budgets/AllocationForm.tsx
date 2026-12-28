@@ -1,6 +1,7 @@
-import { computed, resource, signal, Text, View } from 'nsh';
-import { fmt } from '../features/budgets/budgetSeries';
-import { isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { computed, resource, signal, View } from 'nsh';
+import { Row, Problem, Warning } from '../primitives';
+import { fmt } from '../../src/features/budgets/budgetSeries';
+import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
 import {
   formatExactDecimal,
   isNegativeWire,
@@ -8,17 +9,18 @@ import {
   negWireDecimal,
   parseExactDecimal,
   subWireDecimals,
-} from '../lib/decimal';
-import { DayInput } from '../controls';
+} from '../../src/lib/decimal';
+import { formFields, DayInput } from '../controls';
 import { ledger, t } from '../store';
-import { Button, Field } from '../ui';
-import { AmountField, Choice, Data, Editor, money } from './controls';
+import { Button, ToolButton, Field } from '../ui';
+import { Choice, Data, Editor, money } from './controls';
 import type { AllocationDialog } from './forms';
 import { Changes } from './Preview';
 
 export function AllocationForm(props: { dialog: AllocationDialog }) {
   const { initial, source } = props.dialog;
   const { snapshot } = source;
+  const field = formFields('allocation');
   const code = signal(initial?.currency ?? props.dialog.currency);
   const date = signal(initial?.date ?? snapshot.asOfDate);
   const amount = signal(initial?.amount ?? props.dialog.amount ?? '');
@@ -140,18 +142,14 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
     >
       <View class="flex-row flex-wrap items-end gap-2">
         <DayInput
-          accessibilityLabel={t('Date')}
-          label={t('Date')}
+          {...field('date', 'Date')}
           class="min-w-[146px] flex-1"
           boxClass="h-8 flex-row items-center rounded-[2px] border border-strong bg-slip pl-2 pr-1 focus-within:border-accent"
-          testID="allocation-date"
-          value={date()}
-          onChange={date.set}
+          model={date}
         />
         <Choice
-          label={t('Currency')}
-          testID="allocation-currency"
-          options={[
+          {...field('currency', 'Currency')}
+          items={[
             ...new Set([
               code(),
               ...snapshot.pools.map((p) => p.currency),
@@ -166,64 +164,47 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
       </View>
       <View class="gap-1">
         <View class="flex-row">
-          <Choice
-            testID="allocation-from"
-            label={t('From')}
-            options={choices(true)}
-            value={from()}
-            onChange={from.set}
-          />
+          <Choice {...field('from', 'From')} items={choices(true)} model={from} />
         </View>
-        <View class="flex-row items-center gap-2">
+        <Row class="gap-2">
           <View class="bg-line flex-1 h-px" />
-          <Button
-            small
+          <ToolButton
             tone="ghost"
             label={t('Swap direction')}
             icon="arrow-left-right"
             onPress={swap}
           />
           <View class="bg-line flex-1 h-px" />
-        </View>
+        </Row>
         <View class="flex-row">
-          <Choice
-            testID="allocation-to"
-            label={t('To')}
-            options={choices(false)}
-            value={to()}
-            onChange={to.set}
-          />
+          <Choice {...field('to', 'To')} items={choices(false)} model={to} />
         </View>
       </View>
       <View class="flex-row flex-wrap items-end gap-2">
-        <AmountField
-          testID="allocation-amount"
-          label={t('Amount')}
+        <Field
+          amount
+          {...field('amount', 'Amount')}
           class="min-w-[140px] flex-1"
           autoFocus
-          value={amount()}
+          model={amount}
           placeholder="0.00"
-          onChange={amount.set}
         />
-        <If when={target() && !isZeroWire(target()!.underfunded)}>
-          <Button
-            label={t('Fill gap ({0})', fmt(target()?.underfunded ?? '0', code()))}
-            onPress={() => amount.set(target()!.underfunded)}
-          />
-        </If>
+        <Button
+          when={target() && !isZeroWire(target()!.underfunded)}
+          label={t('Fill gap ({0})', fmt(target()?.underfunded ?? '0', code()))}
+          onPress={() => amount.set(target()!.underfunded)}
+        />
       </View>
-      <Field testID="allocation-memo" label={t('Memo')} value={memo()} onChange={memo.set} />
-      <If
+      <Field {...field('memo', 'Memo')} model={memo} />
+      <Problem
         when={error() && (amount() || from() === to() || !isValidPersistedIsoDate(date().trim()))}
       >
-        <Text class="text-sm text-negative">{error()}</Text>
-      </If>
+        {error()}
+      </Problem>
       <If when={request()}>
         <Data value={preview}>{(value) => <Changes preview={value().result} />}</Data>
       </If>
-      <If when={warning()}>
-        <Text class="text-sm text-warning">{warning()}</Text>
-      </If>
+      <Warning when={warning()}>{warning()}</Warning>
     </Editor>
   );
 }

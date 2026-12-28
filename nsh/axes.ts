@@ -1,6 +1,6 @@
 import { computed } from 'nsh';
-import { formatAxisTick } from './lib/chart';
-import { formatShortMonthTick } from './lib/date';
+import { formatAxisTick } from '../src/lib/chart';
+import { formatShortMonthTick } from '../src/lib/date';
 import { currentLocale } from './store';
 
 // Plot caches formatted ticks. A new formatter invalidates them even when the

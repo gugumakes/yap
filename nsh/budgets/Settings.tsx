@@ -1,10 +1,11 @@
-import { computed, resource, signal, Text, View } from 'nsh';
+import { computed, resource, signal, View } from 'nsh';
+import { Body, Caption, Note } from '../primitives';
 import type { AccountTreeNodeDto, CurrencyAmount } from '../api/types';
-import { todayIso } from '../lib/date';
-import { isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { todayIso } from '../../src/lib/date';
+import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
 import { DayInput } from '../controls';
 import { ledger, t } from '../store';
-import { Button, Field } from '../ui';
+import { Button, ToolButton, Field } from '../ui';
 import { Editor, Tick, money } from './controls';
 import { budget } from './session';
 
@@ -24,25 +25,21 @@ export function Settings() {
       <Button
         label={t('On-Budget Accounts ({0})', source.snapshot.onBudgetAccounts.length)}
         testID="open-budget-accounts"
-        disabled={changed() || ledger.budgets.sourceChanged(source)}
+        disabled={changed() || ledger.sourceChanged(source)}
         onPress={() => session.open({ kind: 'accounts' })}
       />
       <View class="gap-1.5">
         <DayInput
           class="self-stretch"
-          accessibilityLabel={t('Budget start date')}
           label={t('Budget start date')}
           testID="budget-start-date"
-          value={date()}
-          onChange={date.set}
+          model={date}
         />
         <View class="flex-row gap-2">
-          <Button small label={t('Today')} onPress={() => date.set(todayIso())} />
-          <Button small label={t('All history')} onPress={() => date.set('')} />
+          <ToolButton label={t('Today')} onPress={() => date.set(todayIso())} />
+          <ToolButton label={t('All history')} onPress={() => date.set('')} />
         </View>
-        <Text class="text-xs text-muted">
-          {t('Earlier transactions are included in your opening cash balance.')}
-        </Text>
+        <Caption>{t('Earlier transactions are included in your opening cash balance.')}</Caption>
       </View>
     </Editor>
   );
@@ -109,31 +106,19 @@ export function AccountsForm() {
       label={t('Save Account Boundary')}
       submit={save}
     >
-      <Text class="text-sm text-muted">
-        {t('Select the cash accounts and credit cards you use for everyday spending.')}
-      </Text>
-      <If when={firstTime}>
-        <DayInput
-          class="self-stretch"
-          accessibilityLabel={t('Budget start date')}
-          testID="onboarding-start"
-          label={t('Budget start date')}
-          value={start()}
-          onChange={start.set}
-        />
-      </If>
-      <Field
-        testID="budget-account-search"
-        value={search()}
-        placeholder={t('Search accounts')}
-        onChange={search.set}
+      <Note>{t('Select the cash accounts and credit cards you use for everyday spending.')}</Note>
+      <DayInput
+        when={firstTime}
+        class="self-stretch"
+        testID="onboarding-start"
+        label={t('Budget start date')}
+        model={start}
       />
-      <Text class="text-sm font-semibold text-ink">
+      <Field testID="budget-account-search" model={search} placeholder={t('Search accounts')} />
+      <Body class="font-semibold">
         {t('On-Budget Accounts ({0})', accounts().filter(checked).length)}
-      </Text>
-      <If when={data.error()}>
-        <Button label={t('Retry')} small onPress={() => data.refetch()} />
-      </If>
+      </Body>
+      <ToolButton when={data.error()} label={t('Retry')} onPress={() => data.refetch()} />
       <View class="border-t border-line pt-1">
         <Each
           of={accounts().filter((a) =>

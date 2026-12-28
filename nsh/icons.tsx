@@ -1,4 +1,4 @@
-import { Canvas, Path2D, token } from 'nsh';
+import { Canvas, Path2D, token, type Tokens } from 'nsh';
 
 // All paths share a 24 point view box. The stroke follows the surrounding control.
 const paths: Record<string, string> = {
@@ -64,7 +64,9 @@ const paths: Record<string, string> = {
 
 const cache = new Map<string, Path2D>();
 
-export function Icon(props: { name: string; size?: number; color?: string }) {
+export type ColorToken = Exclude<keyof Tokens, 'radius' | `font-${string}`>;
+
+export function Icon(props: { name: string; size?: number; tone?: ColorToken }) {
   return (
     <Canvas
       accessibilityElementsHidden
@@ -77,7 +79,7 @@ export function Icon(props: { name: string; size?: number; color?: string }) {
           cache.set(name, path);
         }
         cx.scale(size.width / 24, size.height / 24);
-        cx.strokeStyle = props.color ?? token('ink');
+        cx.strokeStyle = token(props.tone ?? 'ink');
         cx.lineCap = 'round';
         cx.lineJoin = 'round';
         cx.lineWidth = name === 'more-horizontal' ? 3.5 : 1.85;

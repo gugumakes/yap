@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type {
   IsoDate,
   PostingDto,
@@ -154,15 +154,8 @@ export interface RefundDraftPayload {
   draft: TransactionDto;
 }
 
-/**
- * Build a prefilled Refund TransactionDto (with negated target posting, inferred counterparty, and link)
- * plus the atomic `sourceTxUpdate` to link the original posting on save.
- */
-export function buildRefundDraft(
-  tx: TransactionDto,
-  businessPostingIndex: number,
-  today: IsoDate,
-): RefundDraftPayload {
+/** Suggest the counterparty and link without committing changes to either posting. */
+export function draftRefund(tx: TransactionDto, businessPostingIndex: number, today: IsoDate) {
   const business = getBusinessPostings(tx);
   const target = business[businessPostingIndex];
   if (!target) {
@@ -177,7 +170,6 @@ export function buildRefundDraft(
   const originalSum = parsedTarget.value.sum;
   const invertedSum = negExact(originalSum);
   const link = resolvePostingActionLink(tx, businessPostingIndex, 'rf');
-  const sourceTxUpdate = buildSourceTxWithLink(tx, businessPostingIndex, link);
 
   // Infer counterparty from other business postings of the same currency with opposite sign,
   // preferring funding accounts (Assets / Liabilities).
@@ -208,7 +200,7 @@ export function buildRefundDraft(
       currency: target.currency,
       payee: target.payee,
       tags: [...target.tags],
-      links: [link],
+      links: [],
       memo: target.memo,
       autoTrading: false,
     },
@@ -235,5 +227,16 @@ export function buildRefundDraft(
     postings: refundPostings,
   };
 
-  return { link, sourceTxUpdate, draft };
+  return { link, draft };
+}
+
+// Tauri submits the source update. The native host links both postings atomically.
+export function buildRefundDraft(
+  tx: TransactionDto,
+  businessPostingIndex: number,
+  today: IsoDate,
+): RefundDraftPayload {
+  const { link, draft } = draftRefund(tx, businessPostingIndex, today);
+  draft.postings[0]!.links = [link];
+  return { link, draft, sourceTxUpdate: buildSourceTxWithLink(tx, businessPostingIndex, link) };
 }

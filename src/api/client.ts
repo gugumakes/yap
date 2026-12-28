@@ -1,3 +1,4 @@
+import * as budget from './budgetInput';
 import { currentLocale } from '../lib/i18n/index.svelte';
 import type {
   BudgetCashActivityRequest,
@@ -31,7 +32,6 @@ import type {
   BatchMutationResultDto,
   BudgetAllocationDto,
   BudgetAllocationFilterDto,
-  BudgetCadence,
   BudgetEnvelopeEvaluationDto,
   BudgetOverviewDto,
   CashflowAnalyticsDto,
@@ -387,54 +387,23 @@ export class TauriLedgerClient implements LedgerApi {
   }
 
   upsertProject(input: RawProjectDto): Promise<MutationResultDto> {
-    const cleanInput: RawProjectDto = {
-      name: input.name,
-      status: input.status,
-      startDate: input.startDate ?? null,
-      endDate: input.endDate ?? null,
-      description: input.description ?? null,
-    };
-    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProject, { input: cleanInput });
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProject, { input: budget.project(input) });
   }
 
   upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto> {
-    const cleanInput: UpsertProjectWithCapsInputDto = {
-      project: {
-        name: input.project.name,
-        status: input.project.status,
-        startDate: input.project.startDate ?? null,
-        endDate: input.project.endDate ?? null,
-        description: input.project.description ?? null,
-      },
-      caps: input.caps.map((c) => ({
-        project: c.project,
-        currency: c.currency,
-        target: c.target,
-      })),
-    };
-    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProjectWithCaps, { input: cleanInput });
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProjectWithCaps, {
+      input: budget.projectWithCaps(input),
+    });
   }
 
   previewCloseProject(input: PreviewCloseProjectInputDto): Promise<BudgetEnvelopeEvaluationDto[]> {
-    const cleanInput: PreviewCloseProjectInputDto = {
-      name: input.name,
-      closeDate: input.closeDate,
-      endDate: input.endDate ?? null,
-    };
-    return this.invokeCmd(TAURI_IPC_COMMANDS.previewCloseProject, { input: cleanInput });
+    return this.invokeCmd(TAURI_IPC_COMMANDS.previewCloseProject, { input: budget.closing(input) });
   }
 
   closeProject(input: CloseProjectInputDto, expectedVersion: number): Promise<MutationResultDto> {
-    const cleanInput: CloseProjectInputDto = {
-      name: input.name,
-      status: input.status,
-      endDate: input.endDate ?? null,
-      closeDate: input.closeDate,
-      sweepRemainingBalances: input.sweepRemainingBalances ?? false,
-    };
     return this.invokeCmd(TAURI_IPC_COMMANDS.closeProject, {
       expectedVersion,
-      input: cleanInput,
+      input: budget.closeProject(input),
     });
   }
 
@@ -443,13 +412,9 @@ export class TauriLedgerClient implements LedgerApi {
     budgetStartDate: IsoDate | null | undefined,
     expectedVersion: number,
   ): Promise<MutationResultDto> {
-    const cleanUpdates: AccountOnBudgetUpdateDto[] = updates.map((u) => ({
-      name: u.name,
-      onBudget: u.onBudget,
-    }));
     return this.invokeCmd(TAURI_IPC_COMMANDS.setAccountsOnBudget, {
       expectedVersion,
-      updates: cleanUpdates,
+      updates: updates.map(budget.account),
       budgetStartDate: budgetStartDate ?? null,
     });
   }
@@ -468,38 +433,9 @@ export class TauriLedgerClient implements LedgerApi {
     input: UpsertBudgetEnvelopeInput,
     expectedVersion: number,
   ): Promise<MutationResultDto> {
-    const cleanCadence: BudgetCadence =
-      input.cadence.kind === 'total'
-        ? {
-            kind: 'total',
-            start: input.cadence.start ?? null,
-            end: input.cadence.end ?? null,
-          }
-        : {
-            kind: input.cadence.kind,
-            count: input.cadence.count,
-            anchor: input.cadence.anchor,
-          };
-    const cleanInput: UpsertBudgetEnvelopeInput = {
-      id: input.id ?? null,
-      name: input.name,
-      project: input.project ?? null,
-      currency: input.currency,
-      categories: [...input.categories],
-      matchAllOutflows: input.matchAllOutflows,
-      cadence: cleanCadence,
-      target: input.target,
-      ...(input.autoAllocateRules && {
-        autoAllocateRules: input.autoAllocateRules.map(({ from, target }) => ({ from, target })),
-      }),
-      archived: input.archived,
-      ...(input.archivedAt !== undefined && input.archivedAt !== null
-        ? { archivedAt: input.archivedAt }
-        : {}),
-    };
     return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetEnvelope, {
       expectedVersion,
-      input: cleanInput,
+      input: budget.envelope(input),
     });
   }
 
@@ -511,12 +447,7 @@ export class TauriLedgerClient implements LedgerApi {
   }
 
   upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto> {
-    const cleanInput: ProjectBudgetCapDto = {
-      project: input.project,
-      currency: input.currency,
-      target: input.target,
-    };
-    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProjectBudgetCap, { input: cleanInput });
+    return this.invokeCmd(TAURI_IPC_COMMANDS.upsertProjectBudgetCap, { input: budget.cap(input) });
   }
 
   deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto> {
@@ -527,18 +458,9 @@ export class TauriLedgerClient implements LedgerApi {
     input: UpsertBudgetAllocationInput,
     expectedVersion: number,
   ): Promise<MutationResultDto> {
-    const cleanInput: UpsertBudgetAllocationInput = {
-      id: input.id ?? null,
-      date: input.date,
-      currency: input.currency,
-      fromEnvelope: input.fromEnvelope ?? null,
-      toEnvelope: input.toEnvelope ?? null,
-      amount: input.amount,
-      memo: input.memo ?? null,
-    };
     return this.invokeCmd(TAURI_IPC_COMMANDS.upsertBudgetAllocation, {
       expectedVersion,
-      input: cleanInput,
+      input: budget.allocation(input),
     });
   }
 
@@ -556,18 +478,9 @@ export class TauriLedgerClient implements LedgerApi {
     },
     expectedVersion: number,
   ): Promise<BatchMutationResultDto> {
-    const cleanAllocations: UpsertBudgetAllocationInput[] = params.allocations.map((a) => ({
-      id: a.id ?? null,
-      date: a.date,
-      currency: a.currency,
-      fromEnvelope: a.fromEnvelope ?? null,
-      toEnvelope: a.toEnvelope ?? null,
-      amount: a.amount,
-      memo: a.memo ?? null,
-    }));
     return this.invokeCmd(TAURI_IPC_COMMANDS.createBudgetAllocationsBatch, {
       expectedVersion,
-      allocations: cleanAllocations,
+      allocations: params.allocations.map(budget.allocation),
       description: params.description ?? null,
     });
   }

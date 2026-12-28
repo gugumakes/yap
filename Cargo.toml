@@ -6,8 +6,9 @@ members = [
     "crates/ledger-workspace",
     "crates/ledger-cli",
     "src-tauri",
+    "ext/yap-native",
 ]
-exclude = ["ext/yap-native", ".nsh"]
+exclude = [".nsh"]
 
 [workspace.package]
 version = "1.0.0"

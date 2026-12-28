@@ -1,117 +1,76 @@
-import { signal, Text, View, type Accessor, type JSX, type Resource } from 'nsh';
-import { Checkbox, Input, Select, type SelectItem } from 'nsh/base';
-import { fmt } from '../features/budgets/budgetSeries';
-import { isNegativeWire, isZeroWire } from '../lib/decimal';
-import { bindSubmit, saveWithFeedback } from '../controls';
+import { token, Text, View, type Accessor, type JSX, type Resource, type Signal } from 'nsh';
+import { Row, Body, Caption, Note, Problem } from '../primitives';
+import { Checkbox } from 'nsh/base';
+import { fmt } from '../../src/features/budgets/budgetSeries';
+import { isNegativeWire, isZeroWire } from '../../src/lib/decimal';
+import { bindSubmit, submission } from '../controls';
 import { ledger, t } from '../store';
-import { Button, colors, Icon, Modal } from '../ui';
+import { Button, ToolButton, Icon, Modal } from '../ui';
 import { budget, locked } from './session';
+
+export { BudgetChoice as Choice } from '../controls';
+
+// Keep edit actions locked together while the budget snapshot is stale.
+function editControl(Control: typeof Button) {
+  return (props: Parameters<typeof Button>[0]) => (
+    <Control {...props} disabled={locked() || props.disabled} />
+  );
+}
+export const EditTool = editControl(ToolButton);
+export const EditButton = editControl(Button);
+
+/** A single selected filter, with a stable native button per option. */
+export function Filters<K extends string | number>(props: {
+  id?: string;
+  options: readonly (readonly [K, string])[];
+  value: K | undefined;
+  onChange: (key: K) => void;
+  outlined?: boolean;
+}) {
+  return (
+    <View class="flex-row flex-wrap max-w-full gap-1">
+      <Each of={props.options} key={(option) => option[0]}>
+        {(option) => (
+          <ToolButton
+            testID={props.id && props.id + '-' + option()[0]}
+            label={option()[1]}
+            tone={props.value === option()[0] ? 'selected' : props.outlined ? 'default' : 'ghost'}
+            onPress={() => props.onChange(option()[0])}
+          />
+        )}
+      </Each>
+    </View>
+  );
+}
 
 export function money(value: string | null, currency: string) {
   return value === null ? t('Pending') : fmt(value, currency) + ' ' + currency;
 }
 
 export function balanceColor(value: string | null) {
-  if (value === null) return colors().warning;
-  if (isZeroWire(value)) return colors().muted;
-  return isNegativeWire(value) ? colors().negative : colors().positive;
+  if (value === null) return token('warning');
+  if (isZeroWire(value)) return token('muted');
+  return token(isNegativeWire(value) ? 'negative' : 'positive');
 }
 
-export function AmountField(props: {
-  class?: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  testID?: string;
-  autoFocus?: boolean;
-  placeholder?: string;
-}) {
-  return (
-    <View class={`min-w-0 gap-1 ${props.class ?? ''}`}>
-      <Text class="text-xs text-muted font-medium">{props.label}</Text>
-      <Input
-        class="h-8 rounded-[2px] border border-strong bg-slip px-2 text-right text-[13px] font-bold tabular-nums text-ink placeholder:text-muted focus:border-accent"
-        testID={props.testID}
-        accessibilityLabel={props.label}
-        autoFocus={props.autoFocus}
-        placeholder={props.placeholder}
-        value={props.value}
-        autoCorrect={false}
-        autoCapitalize="none"
-        onChange={({ value }) => props.onChange(value)}
-      />
-    </View>
-  );
-}
+export type Metric = [label: string, amount: string | null, accent?: boolean];
 
-export function Value(props: {
-  label: string;
-  amount: string | null;
-  currency: string;
-  accent?: boolean;
-}) {
+export function Values(props: { currency: string; items: Metric[] }) {
+  function color([, amount, accent]: Metric) {
+    if (amount && isNegativeWire(amount)) return token('negative');
+    return token(accent ? 'accent' : 'ink');
+  }
   return (
-    <View class="min-w-[126px] flex-1 gap-1">
-      <Text class="text-xs text-muted">{props.label}</Text>
-      <Text
-        class="text-sm font-semibold tabular-nums"
-        style={{
-          color:
-            props.amount && isNegativeWire(props.amount)
-              ? colors().negative
-              : props.accent
-                ? colors().accent
-                : colors().ink,
-        }}
-      >
-        {money(props.amount, props.currency)}
-      </Text>
-    </View>
-  );
-}
-
-export function Choice(props: {
-  label: string;
-  options: SelectItem[];
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  testID?: string;
-}) {
-  return (
-    <View class="min-w-[132px] flex-1 gap-1">
-      <Text class="text-xs font-medium text-muted">{props.label}</Text>
-      <Select
-        testID={props.testID}
-        class="self-stretch"
-        cover={false}
-        margin={8}
-        listClass="max-h-72"
-        items={props.options}
-        value={props.value}
-        onChange={({ value }) => {
-          if (value != null) props.onChange(value);
-        }}
-        accessibilityLabel={props.label}
-        searchable={props.options.length > 8}
-        searchPlaceholder={t('Search')}
-        searchClass="rounded-[3px] bg-subtle p-2 text-sm text-ink"
-        offset={4}
-        popupClass="max-w-[380px] rounded-[2px] border border-strong border-t-2 border-t-ink bg-slip p-1 text-ink shadow-md"
-        backdropClass="bg-black/30"
-        itemClass="rounded-[3px] px-3 py-2 text-sm text-ink focus:bg-selected disabled:opacity-40"
-        trigger={
-          <View class="h-8 flex-row items-center gap-1 rounded-[2px] border border-strong bg-slip px-2 hover:bg-subtle focus-visible:border-accent">
-            <Text class="flex-1 text-sm text-ink" style={{ numberOfLines: 1 }}>
-              {props.options.find((o) => o.value === props.value)?.title ??
-                props.placeholder ??
-                props.value}
-            </Text>
-            <Icon name="chevron-down" size={14} color={colors().muted} />
-          </View>
-        }
-      />
-    </View>
+    <Each of={props.items} key="index">
+      {(item) => (
+        <View class="min-w-[126px] flex-1 gap-1">
+          <Caption>{item()[0]}</Caption>
+          <Text class="text-sm font-semibold tabular-nums" style={{ color: color(item()) }}>
+            {money(item()[1], props.currency)}
+          </Text>
+        </View>
+      )}
+    </Each>
   );
 }
 
@@ -132,16 +91,16 @@ export function Tick(props: {
       indicatorClass="size-[18px] items-center justify-center rounded-[1.5px] border border-line bg-paper checked:border-accent checked:bg-accent"
       indicator={
         <If when={props.checked}>
-          <Icon name="check" size={14} color={colors().paper} />
+          <Icon name="check" size={14} tone="paper" />
         </If>
       }
     >
-      <View class="flex-row flex-wrap items-center justify-between gap-1 flex-1">
-        <Text class="text-sm text-ink">{props.label}</Text>
-        <If when={props.detail}>
-          <Text class="ml-auto text-right text-xs tabular-nums text-muted">{props.detail}</Text>
-        </If>
-      </View>
+      <Row class="flex-wrap justify-between gap-1 flex-1">
+        <Body>{props.label}</Body>
+        <Caption when={props.detail} class="ml-auto text-right tabular-nums">
+          {props.detail}
+        </Caption>
+      </Row>
     </Checkbox>
   );
 }
@@ -156,26 +115,16 @@ export function Editor(props: {
 }) {
   const session = budget();
   const { source } = session.dialog()!;
-  const stale = () => ledger.budgets.sourceChanged(source);
-  const saving = signal(false);
-  const error = signal('');
+  const stale = () => ledger.sourceChanged(source);
+  const { saving, error, submit } = submission(() => props.submit(), session.dismiss);
   const disabled = () => locked() || stale() || saving() || !!props.disabled;
   const close = () => {
     if (!saving()) session.dismiss();
   };
-  async function save() {
-    if (disabled()) return;
-    error.set('');
-    saving.set(true);
-    try {
-      if (await saveWithFeedback(props.submit, error.set)) session.dismiss();
-    } catch (err) {
-      error.set(err instanceof Error ? err.message : String(err));
-    } finally {
-      saving.set(false);
-    }
+  function save() {
+    if (!disabled()) void submit();
   }
-  if (!props.destructive) bindSubmit(() => void save());
+  if (!props.destructive) bindSubmit(save);
   return (
     <Modal
       title={props.title}
@@ -183,19 +132,15 @@ export function Editor(props: {
       width={612}
       footer={
         <View class="flex-1 gap-2">
-          <If when={stale() || error()}>
-            <Text accessibilityLiveRegion="polite" class="text-sm text-negative">
-              {stale() ? ledger.budgets.conflictMessage() : error()}
-            </Text>
-          </If>
-          <If when={ledger.budgetSnapshotStale && !ledger.budgetLoading}>
-            <Button
-              small
-              label={t('Refresh payments')}
-              onPress={() => void ledger.refreshBudgetOverview()}
-            />
-          </If>
-          <View class="flex-row flex-wrap items-center justify-end gap-2">
+          <Problem when={stale() || error()} accessibilityLiveRegion="polite">
+            {stale() ? ledger.conflictMessage() : error()}
+          </Problem>
+          <ToolButton
+            when={ledger.budgetSnapshotStale && !ledger.budgetLoading}
+            label={t('Refresh payments')}
+            onPress={() => void ledger.refreshBudgetOverview()}
+          />
+          <Row class="flex-wrap justify-end gap-2">
             <Button label={t('Cancel')} onPress={close} disabled={saving()} />
             <Button
               testID="budget-submit"
@@ -204,7 +149,7 @@ export function Editor(props: {
               disabled={disabled()}
               tone={props.destructive ? 'danger' : 'primary'}
             />
-          </View>
+          </Row>
         </View>
       }
     >
@@ -226,44 +171,35 @@ export function Data<T>(props: {
           else={<If when={props.value()}>{(data) => props.children(data)}</If>}
         >
           <View class="gap-2">
-            <Text class="text-sm text-negative">{String(props.value.error())}</Text>
-            <Button small label={t('Retry')} onPress={() => props.value.refetch()} />
+            <Problem>{String(props.value.error())}</Problem>
+            <ToolButton label={t('Retry')} onPress={() => props.value.refetch()} />
           </View>
         </If>
       }
     >
-      <Text class="text-sm text-muted">{t('Loading…')}</Text>
+      <Note>{t('Loading…')}</Note>
     </If>
   );
 }
 
-export function Pager(props: {
-  total: number;
-  offset: number;
-  size: number;
-  change: (offset: number) => void;
-}) {
+export function Pager(props: { total: number; offset: Signal<number>; size: number }) {
   return (
-    <If when={props.total > props.size}>
-      <View class="flex-row flex-wrap justify-between items-center gap-2">
-        <Button
-          small
-          icon="arrow-left"
-          label={t('Previous')}
-          onPress={() => props.change(Math.max(0, props.offset - props.size))}
-          disabled={!props.offset}
-        />
-        <Text class="text-xs text-muted tabular-nums">
-          {props.offset + 1}–{Math.min(props.total, props.offset + props.size)} / {props.total}
-        </Text>
-        <Button
-          small
-          label={t('Next')}
-          icon="arrow-right"
-          onPress={() => props.change(props.offset + props.size)}
-          disabled={props.offset + props.size >= props.total}
-        />
-      </View>
-    </If>
+    <Row when={props.total > props.size} class="flex-wrap justify-between gap-2">
+      <ToolButton
+        icon="arrow-left"
+        label={t('Previous')}
+        onPress={() => props.offset.set(Math.max(0, props.offset() - props.size))}
+        disabled={!props.offset()}
+      />
+      <Caption class="tabular-nums">
+        {props.offset() + 1}–{Math.min(props.total, props.offset() + props.size)} / {props.total}
+      </Caption>
+      <ToolButton
+        label={t('Next')}
+        icon="arrow-right"
+        onPress={() => props.offset.set(props.offset() + props.size)}
+        disabled={props.offset() + props.size >= props.total}
+      />
+    </Row>
   );
 }

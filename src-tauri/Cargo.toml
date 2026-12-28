@@ -6,6 +6,7 @@ license.workspace = true
 description = "Tauri v2 desktop host for YAP local-first double-entry ledger"
 
 [lib]
+path = "src/desktop.rs"
 name = "yap_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 

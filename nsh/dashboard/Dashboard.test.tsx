@@ -1,38 +1,30 @@
-import { expect, open, test } from 'nsh/test';
-import { mockLedgerModule } from '../testing/mockBridge';
+import { keyAndWait, pressAndWait } from '../testing/actions';
+import { openDemo } from '../testing/app';
+import { expect, test } from 'nsh/test';
 
-async function dashboard(width = 1360, time = '2026-12-20', language = 'en-US') {
-  const app = await open('../App.tsx', {
-    modules: { 'yap-native': mockLedgerModule() },
+function dashboard(width = 1360, time = '2026-12-20', language = 'en-US') {
+  return openDemo({
     width,
     height: 900,
-    platform: 'linux',
-    reducedMotion: true,
+    date: time,
     storage: { 'ledger-language': language },
-    clock: { time: new Date(time + 'T12:00:00Z') },
   });
-  await app.waitFor('id:dashboard-total');
-  return app;
 }
 
 test('selecting a chart month scopes the flow and expense rows, and reselecting it restores the period', async () => {
   const app = await dashboard();
-  await app.press('id:dashboard-rate-toggle');
-  await app.waitFor('Save %');
-  await app.press('id:dashboard-range-12');
-  await app.waitFor('id:dashboard-month-2026-01');
+  await pressAndWait(app, 'id:dashboard-rate-toggle', 'Save %');
+  await pressAndWait(app, 'id:dashboard-range-12', 'id:dashboard-month-2026-01');
   await app.press('id:dashboard-month-2026-11');
   await app.waitFor('id:dashboard-category-Expenses:Housing:Rent');
   expect(app.shows('id:dashboard-range-12')).toBe(false);
   expect(app.texts()).toContain('+¥35,929.68');
   expect(app.texts('id:dashboard-category-Expenses:Housing:Rent').join('')).toContain('45%');
-  await app.press('id:dashboard-month-2026-11');
-  await app.waitFor('id:dashboard-range-12');
+  await pressAndWait(app, 'id:dashboard-month-2026-11', 'id:dashboard-range-12');
   await app.waitFor('No expenses in this period.');
   await app.press('id:dashboard-mode-networth');
   expect(app.shows('id:dashboard-rate-toggle')).toBe(false);
-  await app.press('id:dashboard-analytics-link');
-  await app.waitFor('id:analytics-tab-networth');
+  await pressAndWait(app, 'id:dashboard-analytics-link', 'id:analytics-tab-networth');
   expect(app.accessibility('id:analytics-tab-networth')?.selected).toBe(true);
 });
 
@@ -52,21 +44,16 @@ test('the asset breakdown opens the selected statement and survives a trip back'
   const cmb = 'id:dashboard-category-Assets:Bank:CMB';
   await app.waitFor(cmb);
   expect(app.texts(cmb).join('')).toContain('¥228,005.00');
-  await app.press(cmb);
-  await app.waitFor('id:account-statement');
-  await app.keyboard.press('ctrl+left');
-  await app.waitFor(cmb);
-  await app.press('id:dashboard-treemap-link');
-  await app.waitFor('id:breakdown-map');
+  await pressAndWait(app, cmb, 'id:account-statement');
+  await keyAndWait(app, 'ctrl+left', cmb);
+  await pressAndWait(app, 'id:dashboard-treemap-link', 'id:breakdown-map');
   expect(app.accessibility('id:analytics-tab-breakdown')?.selected).toBe(true);
 });
 
 test('the quote tape opens only one local history at a time', async () => {
   const app = await dashboard();
-  await app.press('id:fx-quote-row-USD');
-  await app.waitFor('id:fx-history-chart-USD');
-  await app.press('id:fx-quote-row-JPY');
-  await app.waitFor('id:fx-history-chart-JPY');
+  await pressAndWait(app, 'id:fx-quote-row-USD', 'id:fx-history-chart-USD');
+  await pressAndWait(app, 'id:fx-quote-row-JPY', 'id:fx-history-chart-JPY');
   expect(app.shows('id:fx-history-chart-USD')).toBe(false);
   await app.press('id:fx-quote-row-JPY');
   expect(app.shows('id:fx-history-drawer-JPY')).toBe(false);
@@ -74,8 +61,7 @@ test('the quote tape opens only one local history at a time', async () => {
 
 test('the empty upcoming note starts a transaction one day after the cutoff', async () => {
   const app = await dashboard();
-  await app.press('id:upcoming-schedule-btn');
-  await app.waitFor('id:transaction-date');
+  await pressAndWait(app, 'id:upcoming-schedule-btn', 'id:transaction-date');
   expect(app.value('id:transaction-date')).toBe('2026-12-21');
 });
 
@@ -92,9 +78,7 @@ test('a past cutoff shows upcoming payments and opens the matching activity repo
   await app.waitFor('id:upcoming-expenses-list');
   expect(app.texts('id:upcoming-expenses-total')).toContain('¥20,242.20');
   expect(app.texts('id:upcoming-valuation-stamp')).toContain('STALE');
-  await app.press('id:upcoming-toggle-more');
-  await app.waitFor('SHOW FEWER');
-  await app.press('id:upcoming-runway-link');
-  await app.waitFor('id:analytics-tab-activity');
+  await pressAndWait(app, 'id:upcoming-toggle-more', 'SHOW FEWER');
+  await pressAndWait(app, 'id:upcoming-runway-link', 'id:analytics-tab-activity');
   expect(app.accessibility('id:analytics-tab-activity')?.selected).toBe(true);
 });

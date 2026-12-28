@@ -1,18 +1,24 @@
 import { expect, test } from 'nsh/test';
-import type { DashboardMonthPointDto, ValuedTotalDto } from '../api/types';
-import { mockSavingsRate } from '../testing/mockBridge';
+import { valued as total } from '../testing/fixture';
+import type { DashboardMonthPointDto } from '../api/types';
+import {
+  divRoundHalfToEven,
+  parseExactDecimal,
+  formatExactDecimal,
+  pow10,
+} from '../../src/lib/decimal';
 import { breakdownRows, chartLayout, savingsRate } from './model';
 
-function total(amount: string | null): ValuedTotalDto {
-  return {
-    displayCurrency: 'CNY',
-    amount,
-    status: amount === null ? 'unvalued' : 'complete',
-    nativeBreakdown: [],
-    oldestQuoteDate: null,
-    staleCurrencies: [],
-    missingCurrencies: [],
-  };
+function mockSavingsRate(net: string | null, income: string | null) {
+  const value = net !== null ? parseExactDecimal(net) : null;
+  const base = income !== null ? parseExactDecimal(income) : null;
+  if (!value || !base || base.mantissa <= 0n) return null;
+  // A tenth of a percent is one thousandth of the unscaled ratio.
+  const mantissa = divRoundHalfToEven(
+    value.mantissa * pow10(base.scale + 3),
+    base.mantissa * pow10(value.scale),
+  );
+  return formatExactDecimal({ mantissa, scale: 1 });
 }
 
 const month: DashboardMonthPointDto = {

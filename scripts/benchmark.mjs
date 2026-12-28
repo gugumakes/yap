@@ -1,7 +1,8 @@
-// Compare production web renderers, using the same mock ledger and the same browser.
-// Run `bun run bench:frontend` or, after building both apps, `node scripts/benchmark.mjs`.
+// Browser timings use the same demo ledger. NSH normally ships QuickJS
+// bytecode. If a web build is present, also compare it in the same browser.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, sep } from 'node:path';
@@ -140,8 +141,8 @@ async function sample(browser, url) {
     });
     await page.addInitScript(observe, date);
     async function waitForStep(step) {
-      await page.waitForFunction((name) => window.timings[name] > 0, step);
-      return page.evaluate((name) => window.timings[name], step);
+      const timing = await page.waitForFunction((name) => window.timings[name], step);
+      return timing.jsonValue();
     }
     await page.goto(url);
     const cold = await waitForStep('dashboard');
@@ -192,7 +193,7 @@ async function sample(browser, url) {
   }
 }
 
-const results = { Svelte: [], NSH: [] };
+const results = {};
 function summarize() {
   const summary = {};
   for (const [label, data] of Object.entries(results)) {
@@ -212,10 +213,12 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN }
 const sites = {};
 try {
   sites.Svelte = await serve('dist/svelte');
-  sites.NSH = await serve('dist/YAP');
+  if (existsSync('dist/YAP/index.html')) sites.NSH = await serve('dist/YAP');
+  const labels = Object.keys(sites);
+  for (const label of labels) results[label] = [];
   // Discard two warm-up pairs and alternate order to distribute machine drift.
   for (let pair = -2; pair < runs; pair++) {
-    for (const label of pair % 2 ? ['NSH', 'Svelte'] : ['Svelte', 'NSH']) {
+    for (const label of pair % 2 ? labels.toReversed() : labels) {
       console.log(label, pair < 0 ? 'warm-up' : pair + 1);
       const data = await sample(browser, sites[label].url);
       if (pair >= 0) results[label].push(data);

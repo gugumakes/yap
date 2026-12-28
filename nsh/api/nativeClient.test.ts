@@ -1,8 +1,9 @@
+import { expectStale } from '../testing/actions';
+import { counted, gate, transaction } from '../testing/fixture';
 import { expect, test } from 'nsh/test';
-import { LedgerStore } from '../ledgerStore';
-import { createMockTypedModules } from '../testing/mockBridge';
-import type { GitBackupStatus, WorkspaceAppEvent } from './bridge';
-import { createNativeLedgerClient } from './nativeClient';
+import { testStore, createMockTypedModules } from '../testing/mockBridge';
+import type { GitBackupStatus, WorkspaceAppEvent } from 'yap-native';
+import { createNativeLedgerClient, NativeLedgerClient } from './nativeClient';
 import { EMPTY_REGISTER_FILTER as filter, type LedgerApi } from './types';
 
 test('each of the 51 client operations calls its typed method once and propagates failure', async () => {
@@ -47,167 +48,105 @@ test('each of the 51 client operations calls its typed method once and propagate
     memo: null,
   };
 
-  const routes = {
-    getWorkspaceSummary: [Workspace.getSummary, () => api.getWorkspaceSummary()],
-    getOverview: [Dashboard.read, () => api.getOverview()],
-    getAccountTree: [Dashboard.read, () => api.getAccountTree()],
-    getCashflowAnalytics: [Analytics.readCashflow, () => api.getCashflowAnalytics()],
-    getHierarchyBreakdown: [
-      Analytics.readHierarchy,
-      () => api.getHierarchyBreakdown({ rootType: 'assets' }),
-    ],
-    getNetWorthAnalytics: [
-      Analytics.readNetWorth,
-      () => api.getNetWorthAnalytics({ groupBy: 'owner' }),
-    ],
-    getActivityAnalytics: [
-      Analytics.readActivity,
-      () => api.getActivityAnalytics({ dimension: 'tag' }),
-    ],
-    getFxHistory: [Analytics.readFxHistory, () => api.getFxHistory({ currency: 'USD' })],
-    queryRegister: [
-      Register.queryRegister,
-      () => api.queryRegister({ filter, sortDirection: 'asc', limit: 20, offset: 0 }),
-    ],
-    getRegisterArchiveIndex: [
-      Register.readWindow,
-      () => api.getRegisterArchiveIndex({ filter, sortDirection: 'asc' }),
-    ],
-    getRegisterFilterOptions: [Catalog.read, () => api.getRegisterFilterOptions(filter, date)],
-    getAutocompleteCatalog: [Catalog.read, () => api.getAutocompleteCatalog()],
-    upsertTransaction: [
-      Transactions.upsert,
-      () =>
-        api.upsertTransaction(
-          {
-            id: null,
-            date,
-            kind: 'standard',
-            status: 'pending',
-            project: null,
-            tags: [],
-            memo: '',
-            postings: [],
-          },
-          2,
-        ),
-    ],
-    createTransactionsBatch: [
-      Transactions.createBatch,
-      () => api.createTransactionsBatch({ transactions: [] }, 2),
-    ],
-    deleteTransaction: [Transactions.delete, () => api.deleteTransaction(1, 2)],
+  type Operation = Exclude<keyof LedgerApi, 'subscribeEvents'>;
+  type Routes = { [K in Operation]: [Method, ...Parameters<LedgerApi[K]>] };
+  const routes: Routes = {
+    getWorkspaceSummary: [Workspace.getSummary],
+    getOverview: [Dashboard.read],
+    getAccountTree: [Dashboard.read],
+    getCashflowAnalytics: [Analytics.readCashflow],
+    getHierarchyBreakdown: [Analytics.readHierarchy, { rootType: 'assets' }],
+    getNetWorthAnalytics: [Analytics.readNetWorth, { groupBy: 'owner' }],
+    getActivityAnalytics: [Analytics.readActivity, { dimension: 'tag' }],
+    getFxHistory: [Analytics.readFxHistory, { currency: 'USD' }],
+    queryRegister: [Register.queryRegister, { filter, sortDirection: 'asc', limit: 20, offset: 0 }],
+    getRegisterArchiveIndex: [Register.readWindow, { filter, sortDirection: 'asc' }],
+    getRegisterFilterOptions: [Catalog.read, filter, date],
+    getAutocompleteCatalog: [Catalog.read],
+    upsertTransaction: [Transactions.upsert, { ...transaction(date, ''), status: 'pending' }, 2],
+    createTransactionsBatch: [Transactions.createBatch, { transactions: [] }, 2],
+    deleteTransaction: [Transactions.delete, 1, 2],
     createBalanceAssertion: [
       Transactions.createBalanceAssertion,
-      () =>
-        api.createBalanceAssertion({ date, account: 'Assets:Cash', amount: '1', currency: 'USD' }),
+      { date, account: 'Assets:Cash', amount: '1', currency: 'USD' },
     ],
-    deleteBalanceAssertion: [
-      Transactions.deleteBalanceAssertion,
-      () => api.deleteBalanceAssertion(1),
-    ],
-    undoLastAction: [History.undo, () => api.undoLastAction()],
-    redoLastAction: [History.redo, () => api.redoLastAction()],
-    reloadWorkspace: [Workspace.reload, () => api.reloadWorkspace()],
-    switchWorkspace: [Workspace.switchOutcome, () => api.switchWorkspace()],
+    deleteBalanceAssertion: [Transactions.deleteBalanceAssertion, 1],
+    undoLastAction: [History.undo],
+    redoLastAction: [History.redo],
+    reloadWorkspace: [Workspace.reload],
+    switchWorkspace: [Workspace.switchOutcome],
     autoBalancePostings: [
       Transactions.autoBalancePostings,
-      () => api.autoBalancePostings({ postings: [], targetIndex: 0, kind: 'standard' }),
+      { postings: [], targetIndex: 0, kind: 'standard' },
     ],
-    syncLatestFxRates: [FX.syncLatestRates, () => api.syncLatestFxRates()],
-    getGitBackupStatus: [GitBackup.getStatus, () => api.getGitBackupStatus()],
-    initGitBackup: [GitBackup.init, () => api.initGitBackup()],
+    syncLatestFxRates: [FX.syncLatestRates],
+    getGitBackupStatus: [GitBackup.getStatus],
+    initGitBackup: [GitBackup.init],
     updateGitBackupSettings: [
       GitBackup.updateSettings,
-      () =>
-        api.updateGitBackupSettings({
-          enabled: true,
-          autoCommitDebounceSeconds: 10,
-          autoSyncIntervalMinutes: 30,
-        }),
+      {
+        enabled: true,
+        autoCommitDebounceSeconds: 10,
+        autoSyncIntervalMinutes: 30,
+      },
     ],
-    syncGitBackupNow: [GitBackup.syncNow, () => api.syncGitBackupNow()],
-    resolveGitConflict: [GitBackup.resolveConflict, () => api.resolveGitConflict('merge')],
-    openWorkspaceInTerminal: [Workspace.openInTerminal, () => api.openWorkspaceInTerminal()],
-    openWorkspaceInFolder: [Workspace.openInFolder, () => api.openWorkspaceInFolder()],
-    getBudgetCashFlow: [Budgets.getCashFlow, () => api.getBudgetCashFlow(cash)],
+    syncGitBackupNow: [GitBackup.syncNow],
+    resolveGitConflict: [GitBackup.resolveConflict, 'merge'],
+    openWorkspaceInTerminal: [Workspace.openInTerminal],
+    openWorkspaceInFolder: [Workspace.openInFolder],
+    getBudgetCashFlow: [Budgets.getCashFlow, cash],
     getBudgetCashActivity: [
       Budgets.getCashActivity,
-      () => api.getBudgetCashActivity({ ...cash, currency: 'USD', offset: 0, limit: 20 }),
+      { ...cash, currency: 'USD', offset: 0, limit: 20 },
     ],
-    getBudgetResolutionItems: [
-      Budgets.getResolutionItems,
-      () => api.getBudgetResolutionItems({ asOfDate: date }),
-    ],
-    previewBudgetResolution: [
-      Budgets.previewResolution,
-      () => api.previewBudgetResolution(resolution),
-    ],
-    applyBudgetResolution: [Budgets.applyResolution, () => api.applyBudgetResolution(resolution)],
+    getBudgetResolutionItems: [Budgets.getResolutionItems, { asOfDate: date }],
+    previewBudgetResolution: [Budgets.previewResolution, resolution],
+    applyBudgetResolution: [Budgets.applyResolution, resolution],
     previewBudgetImpact: [
       Budgets.previewImpact,
-      () =>
-        api.previewBudgetImpact({ ...resolution, kind: 'startDate', payload: { startDate: date } }),
+      { ...resolution, kind: 'startDate', payload: { startDate: date } },
     ],
-    getBudgetOverview: [Budgets.readOverview, () => api.getBudgetOverview()],
-    getBudgetAllocations: [Budgets.getAllocations, () => api.getBudgetAllocations()],
-    upsertProject: [Projects.upsert, () => api.upsertProject(project)],
-    upsertProjectWithCaps: [
-      Projects.upsertWithCaps,
-      () => api.upsertProjectWithCaps({ project, caps: [] }),
-    ],
-    previewCloseProject: [
-      Projects.previewClose,
-      () => api.previewCloseProject({ name: 'Trip', closeDate: date }),
-    ],
-    closeProject: [
-      Projects.close,
-      () => api.closeProject({ name: 'Trip', closeDate: date, status: 'completed' }, 2),
-    ],
-    setAccountsOnBudget: [
-      Budgets.setAccountsOnBudget,
-      () => api.setAccountsOnBudget([], undefined, 2),
-    ],
-    setBudgetStartDate: [Budgets.setStartDate, () => api.setBudgetStartDate(null, 2)],
+    getBudgetOverview: [Budgets.readOverview],
+    getBudgetAllocations: [Budgets.getAllocations],
+    upsertProject: [Projects.upsert, project],
+    upsertProjectWithCaps: [Projects.upsertWithCaps, { project, caps: [] }],
+    previewCloseProject: [Projects.previewClose, { name: 'Trip', closeDate: date }],
+    closeProject: [Projects.close, { name: 'Trip', closeDate: date, status: 'completed' }, 2],
+    setAccountsOnBudget: [Budgets.setAccountsOnBudget, [], undefined, 2],
+    setBudgetStartDate: [Budgets.setStartDate, null, 2],
     upsertBudgetEnvelope: [
       Budgets.upsertEnvelope,
-      () =>
-        api.upsertBudgetEnvelope(
-          {
-            name: 'Food',
-            project: null,
-            currency: 'USD',
-            categories: [],
-            matchAllOutflows: false,
-            cadence: { kind: 'total' },
-            target: '30',
-            archived: false,
-          },
-          2,
-        ),
+      {
+        name: 'Food',
+        project: null,
+        currency: 'USD',
+        categories: [],
+        matchAllOutflows: false,
+        cadence: { kind: 'total' },
+        target: '30',
+        archived: false,
+      },
+      2,
     ],
-    deleteBudgetEnvelope: [Budgets.deleteEnvelope, () => api.deleteBudgetEnvelope(1, 2)],
+    deleteBudgetEnvelope: [Budgets.deleteEnvelope, 1, 2],
     upsertProjectBudgetCap: [
       Projects.upsertBudgetCap,
-      () => api.upsertProjectBudgetCap({ project: 'Trip', currency: 'USD', target: '100' }),
+      { project: 'Trip', currency: 'USD', target: '100' },
     ],
-    deleteProjectBudgetCap: [
-      Projects.deleteBudgetCap,
-      () => api.deleteProjectBudgetCap('Trip', 'USD'),
-    ],
-    upsertBudgetAllocation: [
-      Budgets.upsertAllocation,
-      () => api.upsertBudgetAllocation(allocation, 2),
-    ],
-    deleteBudgetAllocation: [Budgets.deleteAllocation, () => api.deleteBudgetAllocation(1, 2)],
+    deleteProjectBudgetCap: [Projects.deleteBudgetCap, 'Trip', 'USD'],
+    upsertBudgetAllocation: [Budgets.upsertAllocation, allocation, 2],
+    deleteBudgetAllocation: [Budgets.deleteAllocation, 1, 2],
     createBudgetAllocationsBatch: [
       Budgets.createAllocationsBatch,
-      () => api.createBudgetAllocationsBatch({ allocations: [allocation] }, 2),
+      { allocations: [allocation] },
+      2,
     ],
-  } satisfies Record<Exclude<keyof LedgerApi, 'subscribeEvents'>, [Method, () => Promise<unknown>]>;
-  expect(Object.keys(routes)).toHaveLength(51);
-  for (const [method, invoke] of Object.values(routes)) {
-    await expect(invoke()).rejects.toThrow('native failure');
+  };
+  const operations = Object.keys(routes) as Operation[];
+  expect(operations).toHaveLength(51);
+  for (const name of operations) {
+    const [method, ...args] = routes[name];
+    await expect(Reflect.apply(api[name], api, args)).rejects.toThrow('native failure');
     expect(calls).toHaveLength(1);
     expect(calls.pop()).toBe(method);
   }
@@ -241,7 +180,15 @@ test('native picker forwards null, preserves switch outcomes and rejects failure
 });
 
 test('both factory signatures initialize the supplied session and keep it isolated', async () => {
-  const first = createNativeLedgerClient({ modules: createMockTypedModules() });
+  const modules = createMockTypedModules();
+  const init = counted(modules.Workspace.init);
+  modules.Workspace.init = init;
+  const direct = new NativeLedgerClient(modules, {});
+  expect(init.calls).toBe(0);
+  direct.init();
+  expect(init.calls).toBe(1);
+  const first = createNativeLedgerClient({ modules });
+  expect(init.calls).toBe(2);
   const second = createNativeLedgerClient(undefined, { modules: createMockTypedModules() });
   const original = await second.getWorkspaceSummary();
   first.openAt('/tmp/another');
@@ -252,8 +199,9 @@ test('both factory signatures initialize the supplied session and keep it isolat
 });
 
 test('startup consumes the restore warning once and rejects native failures', async () => {
-  let warning: string | null =
+  const message =
     'Could not reopen the last workspace: folder unavailable\nOpened /tmp/data/workspace instead.';
+  let warning: string | null = message;
   const alerts: string[] = [];
   const modules = createMockTypedModules();
   const dirs: (string | null | undefined)[] = [];
@@ -281,9 +229,7 @@ test('startup consumes the restore warning once and rejects native failures', as
   expect(dirs).toEqual(['/tmp/data', '/tmp/data']);
   await api.getWorkspaceSummary();
   await api.getWorkspaceSummary();
-  expect(alerts).toEqual([
-    'Could not reopen the last workspace: folder unavailable\nOpened /tmp/data/workspace instead.',
-  ]);
+  expect(alerts).toEqual([message]);
   await expect(api.getOverview()).rejects.toThrow('read failed');
   await expect(api.syncLatestFxRates()).rejects.toThrow('sync failed');
 });
@@ -316,10 +262,7 @@ test('one subscription receives all three event payloads and detaches exactly on
 test('workspace changes discard stale Git results, drafts and previous subscriptions', async () => {
   const modules = createMockTypedModules();
   const removed: number[] = [];
-  let release!: (result: GitBackupStatus) => void;
-  const delayed = new Promise<GitBackupStatus>((resolve) => {
-    release = resolve;
-  });
+  const { pending: delayed, release } = gate<GitBackupStatus>();
   const getStatus = modules.GitBackup.getStatus;
   const oldStatus = await getStatus();
   let defer = false;
@@ -330,7 +273,7 @@ test('workspace changes discard stale Git results, drafts and previous subscript
     unsubscribe(id);
   };
   const api = createNativeLedgerClient({ modules, pickFolder: async () => '/tmp/second' });
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   await store.init();
   await store.reload();
   expect(store.summary?.snapshotVersion).toBe(2);
@@ -367,11 +310,8 @@ test('the higher-version A page arrives after the first B page', async () => {
     modules: createMockTypedModules(),
     pickFolder: async () => '/tmp/second',
   });
-  const store = new LedgerStore(api);
-  let release!: () => void;
-  const delayed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const store = testStore(api);
+  const { hold, release } = gate();
   try {
     await store.init();
     await store.reload();
@@ -379,9 +319,8 @@ test('the higher-version A page arrives after the first B page', async () => {
     // Delay delivery after the mock has read A. The native sync export stays synchronous.
     const read = api.queryRegister.bind(api);
     api.queryRegister = async (request) => {
-      const page = await read(request);
+      const page = await hold(read(request));
       expect(page.snapshotVersion).toBe(2);
-      await delayed;
       return page;
     };
     const previous = store.reloadRegisterFromStart();
@@ -398,7 +337,6 @@ test('the higher-version A page arrives after the first B page', async () => {
     expect(store.registerLoadedVersion).toBe(1);
   } finally {
     release();
-    store.destroy();
   }
 });
 
@@ -465,15 +403,13 @@ test('typed assertion and project writes use the supplied version, including the
   expect(preview.snapshotVersion).toBe(await api.getWorkspaceSnapshotVersion());
   await api.upsertProjectBudgetCap(cap, preview.snapshotVersion);
   const assertion = { account: 'Assets:Cash', date: '2026-05-20', currency: 'CNY', amount: '0' };
-  await expect(api.createBalanceAssertion(assertion, old)).rejects.toThrow('STALE_SNAPSHOT');
-  await expect(api.deleteBalanceAssertion(1, old)).rejects.toThrow('STALE_SNAPSHOT');
-  await expect(api.upsertProject(project, old)).rejects.toThrow('STALE_SNAPSHOT');
-  await expect(api.upsertProjectWithCaps({ project, caps: [] }, old)).rejects.toThrow(
-    'STALE_SNAPSHOT',
-  );
-  await expect(api.upsertProjectBudgetCap(cap, old)).rejects.toThrow('STALE_SNAPSHOT');
-  await expect(api.deleteProjectBudgetCap(name, 'CNY', old)).rejects.toThrow('STALE_SNAPSHOT');
-  await expect(api.closeProject(close, preview.snapshotVersion)).rejects.toThrow('STALE_SNAPSHOT');
+  await expectStale(api.createBalanceAssertion(assertion, old));
+  await expectStale(api.deleteBalanceAssertion(1, old));
+  await expectStale(api.upsertProject(project, old));
+  await expectStale(api.upsertProjectWithCaps({ project, caps: [] }, old));
+  await expectStale(api.upsertProjectBudgetCap(cap, old));
+  await expectStale(api.deleteProjectBudgetCap(name, 'CNY', old));
+  await expectStale(api.closeProject(close, preview.snapshotVersion));
 });
 
 test('composite reads select only the requested data and preserve its version', async () => {

@@ -93,6 +93,10 @@ export function suggestAccountCurrency(
 
 const heroAmountCache = new Map<string, HeroAmountDisplay>();
 
+export function clearAmountCache() {
+  heroAmountCache.clear();
+}
+
 export function formatHeroAmount(raw: string, currency: string): HeroAmountDisplay {
   const cacheKey = `${raw}\0${currency}`;
   const hit = heroAmountCache.get(cacheKey);

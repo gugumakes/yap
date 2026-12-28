@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { buildInitialTransactions } from '../api/mockSeed';
 import { DemoLedgerBackend } from '../api/mockBackend';
 import {
   EMPTY_REGISTER_FILTER,
@@ -27,6 +28,49 @@ function deferred<T>() {
 }
 
 describe('LedgerStore async safety, mutation handling & modal layering (P1.4, P1.5, P1.7)', () => {
+  test('classic editors open synchronously and keep their original lock message', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    const tx = buildInitialTransactions()[0];
+    store.busy = true;
+    store.openEditTransaction(tx);
+    expect(store.activeModal).toEqual({ kind: 'transaction', seq: 1, mode: 'edit', initial: tx });
+    store.closeModal();
+    store.busy = false;
+    const summary = await api.getWorkspaceSummary();
+    store.summary = { ...summary, health: { ...summary.health, mutationsLocked: true } };
+    store.openEditTransaction(tx);
+    expect(store.toasts.at(-1)?.message).toBe('Editing is locked while viewing LKG snapshot.');
+    store.destroy();
+  });
+
+  test('classic balance assertions are independent of newer register snapshots', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    store.summary = await api.getWorkspaceSummary();
+    store.openNewBalanceAssertion();
+    expect(store.activeModal).toEqual({ kind: 'balance', seq: 1, defaultAccount: null });
+    store.summary = await api.reloadWorkspace();
+    const input = { date: '2026-12-10', account: 'Assets:Bank:CMB', currency: 'CNY', amount: '0' };
+    expect(await store.saveBalanceAssertion(input)).toBe(true);
+    store.destroy();
+  });
+
+  test('a concurrent change cannot rebase a budget write after preview', async () => {
+    const api = new DemoLedgerBackend();
+    const store = new LedgerStore(api);
+    store.summary = { ...(await api.getWorkspaceSummary()), hasBudgetResolutions: true };
+    const preview = api.previewBudgetImpact.bind(api);
+    api.previewBudgetImpact = async (input) => {
+      const result = await preview(input);
+      store.summary = (await api.setBudgetStartDate('2025-01-01', input.expectedVersion)).summary;
+      return { ...result, affected: [] };
+    };
+    expect(await store.setBudgetStartDate(null)).toBe(false);
+    expect(store.toasts.at(-1)?.message).toContain('STALE_SNAPSHOT');
+    store.destroy();
+  });
+
   test('one-step navigation shares immutable transaction ID filters', async () => {
     const store = new LedgerStore(new DemoLedgerBackend());
     await store.init();

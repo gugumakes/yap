@@ -1,4 +1,5 @@
 import {
+  token,
   cleanup,
   computed,
   effect,
@@ -11,14 +12,15 @@ import {
   type ScrollRef,
   type WheelEvent,
 } from 'nsh';
+import { Block, Meta } from '../primitives';
 import {
   findHorizontalItemIndexForRow,
   type DayColumnDensity,
   type BookshelfLedgerItem,
-} from '../features/register/registerLayout';
+} from '../../src/features/register/registerLayout';
 import { trackScroll } from '../runtime';
 import { ledger, t } from '../store';
-import { Button, contentWidth, colors, Icon } from '../ui';
+import { Button, ToolButton, contentWidth, Icon } from '../ui';
 import { BookSpine, VerticalLabel } from './Spine';
 import { Folio } from './Folio';
 import {
@@ -46,19 +48,18 @@ function afterCommit(run: () => void) {
 function EmptyShelf() {
   return (
     <View class="flex-1 items-center justify-center gap-2">
-      <View
-        class="rounded-[3px] border border-strong bg-paper p-3"
-        style={{ borderStyle: 'dashed' }}
-      >
-        <Icon name="filter" size={20} color={colors().muted} />
+      <View class="rounded-[3px] border border-strong bg-paper p-3 border-dashed">
+        <Icon name="filter" size={20} tone="muted" />
       </View>
       <Text class="font-display text-[19px] text-ink">{t('No matching register entries')}</Text>
       <Text class="max-w-[330px] text-[15px] text-muted text-center">
         {t('Adjust your active filters or press New to type a transaction slip.')}
       </Text>
-      <If when={ledger.hasActiveFilter}>
-        <Button label={t('Clear all filters')} onPress={() => void ledger.resetFilter()} />
-      </If>
+      <Button
+        when={ledger.hasActiveFilter}
+        label={t('Clear all filters')}
+        onPress={() => void ledger.resetFilter()}
+      />
     </View>
   );
 }
@@ -85,50 +86,46 @@ function Column(props: {
           <Folio width={props.width} item={item()} showAuto={props.showAuto} pan={props.pan} />
         )}
       </If>
-      <If when={props.item.kind === 'month-divider'}>
-        <View class="flex-1 rounded-[2px] bg-subtle border border-line">
-          <VerticalLabel
-            strong
-            color={colors().muted}
-            text={props.item.kind === 'month-divider' ? props.item.label : ''}
-          />
-        </View>
-      </If>
-      <If when={props.item.kind === 'opened-book-endcap'}>
-        <View
-          class="flex-1 rounded-r-[3px] border border-strong border-l-0 bg-book-cloth"
-          style={{ boxShadow: '2px 2px 6px rgba(28,25,22,0.1)' }}
+      <Block
+        when={props.item.kind === 'month-divider'}
+        class="flex-1 rounded-[2px] bg-subtle border border-line"
+      >
+        <VerticalLabel
+          strong
+          color={token('muted')}
+          text={props.item.kind === 'month-divider' ? props.item.label : ''}
         />
-      </If>
-      <If when={props.item.kind === 'opened-book-error'}>
-        <View
-          class="flex-1 items-center justify-center rounded-[3px] border border-negative bg-paper gap-3 p-4"
-          style={{ borderStyle: 'dashed' }}
-        >
-          <Text class="text-[13px] text-negative">
-            {props.item.kind === 'opened-book-error' ? props.item.message : ''}
-          </Text>
-          <Button label={t('Retry')} onPress={() => void ledger.reloadOpenArchiveMonth()} />
-          <Button label={t('Fold book')} onPress={() => ledger.closeArchiveMonth()} />
-        </View>
-      </If>
-      <If when={props.item.kind === 'skeleton'}>
-        <View class="flex-1 bg-paper rounded-[3px] border border-line p-3 gap-2">
-          <Text class="text-[13px] text-muted">{t('Loading...')}</Text>
-          <If when={ledger.refreshError}>
-            <Button
-              small
-              label={t('Retry')}
-              onPress={() => {
-                const item = props.item;
-                if (item.kind === 'skeleton') ensureRows(item.startIndex, item.startIndex);
-              }}
-            />
-          </If>
-          <View class="bg-slip rounded-[2px] border border-line h-[88px]" />
-          <View class="bg-slip rounded-[2px] border border-line h-[88px]" />
-        </View>
-      </If>
+      </Block>
+      <Block
+        when={props.item.kind === 'opened-book-endcap'}
+        class="flex-1 rounded-r-[3px] border border-strong border-l-0 bg-book-cloth shadow-[2px_2px_6px] shadow-paper-shade/10"
+      />
+      <Block
+        when={props.item.kind === 'opened-book-error'}
+        class="flex-1 items-center justify-center rounded-[3px] border border-negative bg-paper gap-3 p-4 border-dashed"
+      >
+        <Text class="text-[13px] text-negative">
+          {props.item.kind === 'opened-book-error' ? props.item.message : ''}
+        </Text>
+        <Button label={t('Retry')} onPress={() => void ledger.reloadOpenArchiveMonth()} />
+        <Button label={t('Fold book')} onPress={() => ledger.closeArchiveMonth()} />
+      </Block>
+      <Block
+        when={props.item.kind === 'skeleton'}
+        class="flex-1 bg-paper rounded-[3px] border border-line p-3 gap-2"
+      >
+        <Meta>{t('Loading...')}</Meta>
+        <ToolButton
+          when={ledger.refreshError}
+          label={t('Retry')}
+          onPress={() => {
+            const item = props.item;
+            if (item.kind === 'skeleton') ensureRows(item.startIndex, item.startIndex);
+          }}
+        />
+        <View class="bg-slip rounded-[2px] border border-line h-[88px]" />
+        <View class="bg-slip rounded-[2px] border border-line h-[88px]" />
+      </Block>
     </>
   );
 }
@@ -273,9 +270,9 @@ export function Shelf(props: { density: DayColumnDensity; showAuto: boolean }) {
           <If when={!items().length && !ledger.loading}>
             <EmptyShelf />
           </If>
-          <If when={ledger.loading}>
-            <Text class="p-4 text-[13px] text-muted">{t('Loading...')}</Text>
-          </If>
+          <Meta when={ledger.loading} class="p-4">
+            {t('Loading...')}
+          </Meta>
           <Each of={visible()} key={(c) => c.item.key}>
             {(c) => (
               <View

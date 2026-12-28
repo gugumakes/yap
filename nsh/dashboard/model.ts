@@ -1,9 +1,6 @@
-import type {
-  DashboardCategoryItemDto,
-  DashboardMonthPointDto,
-  ValuedTotalDto,
-} from '../api/types';
-import { niceCeiling } from '../lib/chart';
+import type * as api from '../api/types';
+import { plotValue } from '../reports/model';
+import { niceCeiling } from '../../src/lib/chart';
 
 export type ChartMode = 'cashflow' | 'networth';
 export type BreakdownMode = 'expenses' | 'assets';
@@ -13,26 +10,19 @@ export function savingsRate(exact: string | null | undefined, signed = false) {
   return (signed && exact !== '0.0' && !exact.startsWith('-') ? '+' : '') + exact + '%';
 }
 
-// Only geometry uses floating point. Labels always use the original decimal.
-function coordinate(total: ValuedTotalDto): number | null {
-  if (total.amount === null || total.status === 'unvalued') return null;
-  const n = Number(total.amount);
-  return Number.isFinite(n) ? n : null;
-}
-
-export function breakdownRows(items: DashboardCategoryItemDto[]) {
-  const weights = items.map((item) => Math.max(0, coordinate(item.total) ?? 0));
+export function breakdownRows(items: api.DashboardCategoryItemDto[]) {
+  const weights = items.map((item) => Math.max(0, plotValue(item.total) ?? 0));
   const sum = weights.reduce((a, b) => a + b, 0);
   return items.map((item, i) => {
     const pct =
-      sum && coordinate(item.total) !== null ? Math.round((100 * weights[i]!) / sum) : null;
+      sum && plotValue(item.total) !== null ? Math.round((100 * weights[i]!) / sum) : null;
     const filled = pct ? Math.max(1, Math.round(pct / 5)) : 0;
     return { ...item, pct, filled };
   });
 }
 
 export function chartLayout(
-  points: DashboardMonthPointDto[],
+  points: api.DashboardMonthPointDto[],
   mode: ChartMode,
   width: number,
   showRate: boolean,
@@ -45,7 +35,7 @@ export function chartLayout(
   const span = Math.max(1, width - left - right);
   const amount = points
     .flatMap((p) =>
-      worth ? [coordinate(p.netWorth)] : [coordinate(p.income), coordinate(p.expenses)],
+      worth ? [plotValue(p.netWorth)] : [plotValue(p.income), plotValue(p.expenses)],
     )
     .filter((v): v is number => v !== null);
   const min = amount.length ? Math.min(...amount) : 0;
@@ -77,8 +67,8 @@ export function chartLayout(
   const gap = Math.min(1.5, band / 8);
   const barWidth = Math.min(24, Math.max(0.5, (band - 2 * gap) / 2));
   const zero = y(0);
-  const bar = (total: ValuedTotalDto) => {
-    const n = coordinate(total);
+  const bar = (total: api.ValuedTotalDto) => {
+    const n = plotValue(total);
     return n === null
       ? { top: zero - 12, height: 12, missing: true, stale: false }
       : {
@@ -90,7 +80,7 @@ export function chartLayout(
   };
   const columns = points.map((point, i) => {
     const x = left + (count === 1 ? span / 2 : step * (worth ? i : i + 0.5));
-    const value = coordinate(point.netWorth);
+    const value = plotValue(point.netWorth);
     const rate = rates[i];
     return {
       point,

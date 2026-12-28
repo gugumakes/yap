@@ -1,4 +1,4 @@
-import { t } from '../../lib/i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type { BudgetCadence } from '../../api/types';
 import { addDaysIso, periodicIndexAndBounds, periodicStartForIndex } from '../../lib/ledger/budget';
 import {

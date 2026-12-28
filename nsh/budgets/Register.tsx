@@ -1,42 +1,38 @@
-import { Canvas, cleanup, computed, effect, keymap, reduceMotion, signal, Text, View } from 'nsh';
+import { token, Canvas, cleanup, computed, reduceMotion, signal, Text, View } from 'nsh';
+import { Block, Row, Caption, Note, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
-import { autoAllocationNotice, fmt } from '../features/budgets/budgetSeries';
-import { isNegativeWire, isZeroWire, subWireDecimals } from '../lib/decimal';
-import { formatCadenceLabel } from '../lib/ledger/budget';
-import { blocked } from '../controls';
+import { autoAllocationNotice, fmt } from '../../src/features/budgets/budgetSeries';
+import { isNegativeWire, isZeroWire, subWireDecimals } from '../../src/lib/decimal';
+import { formatCadenceLabel } from '../../src/lib/ledger/budget';
+import { bindKeys } from '../controls';
 import { ledger, t } from '../store';
-import { Button, colors, Empty, Field, Hint, Icon } from '../ui';
-import { balanceColor, money, Tick } from './controls';
-import { budget, locked, type Envelope, type Group, type Snapshot } from './session';
+import { ToolButton, Empty, Field, Hint, Icon } from '../ui';
+import { EditTool, balanceColor, money, Tick } from './controls';
+import { budget, type Envelope, type Group, type Snapshot } from './session';
 
 function Legend() {
   return (
     <View class="gap-2">
-      <View class="flex-row flex-wrap items-center gap-3">
-        <View class="flex-row items-center gap-1">
-          <View class="w-[18px] h-1.5" style={{ backgroundColor: colors().barSpent }} />
-          <Text class="text-xs" style={{ color: colors().spentInk }}>
-            {t('Spent')}
-          </Text>
-        </View>
-        <View class="flex-row items-center gap-1">
-          <View class="w-[18px] h-1.5" style={{ backgroundColor: colors().barAssigned }} />
+      <Row class="flex-wrap gap-3">
+        <Row class="gap-1">
+          <View class="w-[18px] h-1.5 bg-bar-spent" />
+          <Text class="text-xs text-spent-ink">{t('Spent')}</Text>
+        </Row>
+        <Row class="gap-1">
+          <View class="w-[18px] h-1.5 bg-bar-assigned" />
           <Text class="text-xs text-accent">{t('Assigned')}</Text>
-        </View>
-        <View class="flex-row items-center gap-1">
-          <View class="w-[18px] h-1.5" style={{ backgroundColor: colors().barOpen }}>
-            <View
-              class="absolute -top-[3px] -bottom-[3px] right-0 w-0.5"
-              style={{ backgroundColor: colors().barMarker }}
-            />
+        </Row>
+        <Row class="gap-1">
+          <View class="w-[18px] h-1.5 bg-bar-open">
+            <View class="absolute -top-[3px] -bottom-[3px] right-0 w-0.5 bg-bar-marker" />
           </View>
           <Text class="text-xs text-secondary">{t('Target')}</Text>
-        </View>
-        <View class="ml-auto flex-row items-center gap-1">
+        </Row>
+        <Row class="ml-auto gap-1">
           <View class="size-[5px] bg-positive" />
           <Text class="text-xs font-bold text-positive">{t('Available')}</Text>
-        </View>
-      </View>
+        </Row>
+      </Row>
       <View class="h-[3px] border-t border-b border-line" />
     </View>
   );
@@ -57,22 +53,15 @@ function Track(props: { env: Envelope }) {
     };
   });
   return (
-    <View
-      testID={'track-' + props.env.id}
-      class="h-[7px]"
-      style={{ backgroundColor: colors().barOpen }}
-    >
+    <View testID={'track-' + props.env.id} class="h-[7px] bg-bar-open">
       <View
-        class="absolute left-0 h-full"
-        style={{ width: `${lengths().assigned}%`, backgroundColor: colors().barAssigned }}
+        class="absolute left-0 h-full bg-bar-assigned"
+        style={{ width: `${lengths().assigned}%` }}
       />
       <View
         testID={'spent-' + props.env.id}
-        class="absolute left-0 h-full"
-        style={{
-          width: `${Math.min(lengths().spent, lengths().assigned)}%`,
-          backgroundColor: colors().barSpent,
-        }}
+        class="absolute left-0 h-full bg-bar-spent"
+        style={{ width: `${Math.min(lengths().spent, lengths().assigned)}%` }}
       />
       <If when={lengths().spent > lengths().assigned}>
         <Canvas
@@ -84,7 +73,7 @@ function Track(props: { env: Envelope }) {
             width: `${lengths().spent - lengths().assigned}%`,
           }}
           draw={(ctx, size) => {
-            ctx.strokeStyle = colors().negative;
+            ctx.strokeStyle = token('negative');
             ctx.lineWidth = 3;
             ctx.beginPath();
             for (let x = -size.height; x < size.width; x += 7) {
@@ -95,23 +84,18 @@ function Track(props: { env: Envelope }) {
           }}
         />
       </If>
-      <If when={lengths().assigned > 0 && lengths().assigned < 100}>
-        <View
-          class="absolute h-full w-px bg-slip"
-          style={{ right: `${100 - lengths().assigned}%` }}
-        />
-      </If>
+      <Block
+        when={lengths().assigned > 0 && lengths().assigned < 100}
+        class="absolute h-full w-px bg-slip"
+        style={{ right: `${100 - lengths().assigned}%` }}
+      />
       <If when={lengths().target > 0}>
         {/* Clamp the span to the marker width and align its trailing edge to the target. */}
         <View
           class="absolute left-0 -top-[3px] -bottom-[3px] min-w-[2px] max-w-full items-end"
           style={{ width: `${lengths().target}%` }}
         >
-          <View
-            testID={'target-' + props.env.id}
-            class="h-full w-[2px]"
-            style={{ backgroundColor: colors().barMarker }}
-          />
+          <View testID={'target-' + props.env.id} class="h-full w-[2px] bg-bar-marker" />
         </View>
       </If>
     </View>
@@ -183,7 +167,7 @@ function EnvelopeCard(props: { env: Envelope; width: number }) {
       accessibilityLabel={label()}
       tooltip={<Hint text={label()} />}
     >
-      <View class="flex-row grow items-center gap-1.5 pb-3">
+      <Row class="grow gap-1.5 pb-3">
         <Text
           class="flex-1 min-w-0 text-[15px] font-bold"
           classList={{
@@ -194,16 +178,13 @@ function EnvelopeCard(props: { env: Envelope; width: number }) {
         >
           {props.env.name}
         </Text>
-        <If when={warning()}>
-          <View class="size-[5px] bg-warning" />
-        </If>
+        <Block when={warning()} class="size-[5px] bg-warning" />
         <View class="flex-row items-baseline max-w-[64%] gap-1">
           <Text class="text-[11px] text-muted">{props.env.currency}</Text>
           <Text
             adjustsFontSizeToFit
-            class="min-w-0 shrink text-right font-display tabular-nums tracking-[-0.04em]"
+            class="min-w-0 shrink text-right font-display tabular-nums tracking-[-0.04em] line-clamp-1"
             style={{
-              numberOfLines: 1,
               fontSize: props.env.available === null ? 14 : 19,
               color: balanceColor(props.env.available),
             }}
@@ -211,30 +192,24 @@ function EnvelopeCard(props: { env: Envelope; width: number }) {
             {amounts().available}
           </Text>
         </View>
-      </View>
+      </Row>
       <Track env={props.env} />
       <View class="flex-row gap-1 mt-[7px]">
         <Text
           adjustsFontSizeToFit
-          class="flex-1 text-[13px] tabular-nums"
-          style={{ numberOfLines: 1, color: colors().spentInk }}
+          class="flex-1 text-[13px] tabular-nums line-clamp-1 text-spent-ink"
         >
           {amounts().spent}
         </Text>
         <Text
           adjustsFontSizeToFit
-          class="flex-1 text-[13px] tabular-nums text-center text-accent"
-          style={{ numberOfLines: 1 }}
+          class="flex-1 text-[13px] tabular-nums text-center text-accent line-clamp-1"
         >
           {amounts().assigned}
         </Text>
-        <Text
-          adjustsFontSizeToFit
-          class="flex-1 text-[13px] tabular-nums text-right text-secondary"
-          style={{ numberOfLines: 1 }}
-        >
+        <Secondary adjustsFontSizeToFit class="flex-1 tabular-nums text-right line-clamp-1">
           {amounts().target}
-        </Text>
+        </Secondary>
       </View>
       <If when={props.env.archived ? null : notice()}>
         {(n) => (
@@ -257,93 +232,75 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
     return { gap, width: Math.floor((w - gap * (cols - 1)) / cols) };
   });
   function add(catchAll?: string) {
-    ledger.selectedBudgetProject = props.group.name;
-    session.open({
-      kind: 'envelope',
-      preset: catchAll
+    session.newEnvelope(
+      props.group.name,
+      catchAll
         ? {
             name: props.group.name ? t('All Project Outflows') : t('Unplanned Buffer'),
             currency: catchAll,
             matchAllOutflows: true,
           }
         : undefined,
-    });
+    );
   }
   return (
     <View class="border-b border-line gap-2 pb-3">
-      <View class="flex-row items-center flex-wrap gap-1.5">
+      <Row class="flex-wrap gap-1.5">
         <Pressable
           class="flex-row items-center gap-2 grow max-w-full rounded-[3px] hover:bg-subtle focus-visible:bg-selected"
           onPress={props.toggle}
           testID={'scope-' + (props.group.name ?? 'general')}
           accessibilityState={{ expanded: !props.collapsed }}
         >
-          <Icon
-            name={props.collapsed ? 'chevron-right' : 'chevron-down'}
-            size={13}
-            color={colors().muted}
-          />
-          <Text class="text-[15px] font-bold text-ink shrink" style={{ numberOfLines: 2 }}>
+          <Icon name={props.collapsed ? 'chevron-right' : 'chevron-down'} size={13} tone="muted" />
+          <Text class="text-[15px] font-bold text-ink shrink line-clamp-2">
             {props.group.name ?? t('General')}
           </Text>
-          <Text class="text-xs text-muted tabular-nums">{props.group.rows.length}</Text>
+          <Caption class="tabular-nums">{props.group.rows.length}</Caption>
         </Pressable>
         <If when={props.group.project}>
           {(project) => (
             <>
-              <Button
+              <EditTool
                 icon="pencil"
-                label=""
-                small
                 tone="ghost"
-                disabled={locked()}
                 accessibilityLabel={t('Edit Project {0}', project().name)}
                 onPress={() => session.open({ kind: 'project', project: project() })}
               />
               <If
                 when={project().status === 'active'}
                 else={
-                  <Button
+                  <EditTool
                     label={t('Reopen')}
                     testID={'reopen-project-' + project().name}
-                    small
-                    disabled={locked()}
                     onPress={() => void ledger.reopenProject(project())}
                   />
                 }
               >
-                <Button
+                <EditTool
                   label={t('Close project')}
                   testID={'close-project-' + project().name}
-                  small
                   tone="ghost"
-                  disabled={locked()}
                   onPress={() => session.open({ kind: 'close', project: project() })}
                 />
               </If>
             </>
           )}
         </If>
-        <If when={!props.group.project || props.group.project.status === 'active'}>
-          <Button
-            icon="plus"
-            small
-            label=""
-            tone="selected"
-            disabled={locked()}
-            accessibilityLabel={t('New envelope for {0}', props.group.name ?? t('General'))}
-            onPress={() => add()}
-          />
-        </If>
-      </View>
+        <EditTool
+          when={!props.group.project || props.group.project.status === 'active'}
+          icon="plus"
+          tone="selected"
+          accessibilityLabel={t('New envelope for {0}', props.group.name ?? t('General'))}
+          onPress={() => add()}
+        />
+      </Row>
       <If when={!props.collapsed}>
         <If when={props.group.project}>
           {(project) => (
             <View class="gap-1">
-              <If when={project().description}>
-                <Text class="text-sm text-muted">{project().description}</Text>
-              </If>
-              <Text class="text-xs text-muted">
+              <Note when={project().description}>{project().description}</Note>
+              <Caption>
                 {[
                   project().status === 'active'
                     ? t('Active')
@@ -355,7 +312,7 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
                 ]
                   .filter(Boolean)
                   .join('  ·  ')}
-              </Text>
+              </Caption>
               <Each of={project().currencies} key={(c) => c.currency}>
                 {(c) => (
                   <View class="flex-row flex-wrap gap-2 justify-between">
@@ -363,9 +320,7 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
                       {t('Assigned {0}', money(c().assignedTotal, c().currency))}
                       {c().capTarget ? ' / ' + money(c().capTarget, c().currency) : ''}
                     </Text>
-                    <Text class="text-xs text-muted">
-                      {t('Available {0}', money(c().availableTotal, c().currency))}
-                    </Text>
+                    <Caption>{t('Available {0}', money(c().availableTotal, c().currency))}</Caption>
                   </View>
                 )}
               </Each>
@@ -378,28 +333,23 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
           style={{ gap: grid().gap }}
           onLayout={({ bounds }) => gridWidth.set(bounds.size.width)}
         >
-          <If when={!props.group.rows.length}>
-            <Empty text={t('No envelopes yet.')} />
-          </If>
+          <Empty when={!props.group.rows.length} text={t('No envelopes yet.')} />
           <Each of={props.group.rows} key={(e) => e.id}>
             {(env) => <EnvelopeCard env={env()} width={grid().width} />}
           </Each>
         </View>
-        <If
+        <Row
           when={
             props.group.catchAll &&
             (!props.group.project || props.group.project.status === 'active')
           }
+          class="flex-wrap gap-2"
         >
-          <View class="flex-row items-center flex-wrap gap-2">
-            <Button
-              small
-              label={t('Create catch-all ({0})', props.group.catchAll)}
-              disabled={locked()}
-              onPress={() => add(props.group.catchAll)}
-            />
-          </View>
-        </If>
+          <EditTool
+            label={t('Create catch-all ({0})', props.group.catchAll)}
+            onPress={() => add(props.group.catchAll)}
+          />
+        </Row>
       </If>
     </View>
   );
@@ -410,28 +360,24 @@ export function Register(props: { snapshot: Snapshot }) {
   const { groups, folded } = s;
   const foldAll = computed(() => groups().some((g) => !folded(g)));
   const toggleAll = () => s.setFolded(groups(), foldAll());
-  effect(() => {
+  bindKeys({ when: 'notEditing', forFocus: true }, () => {
     const id = s.focused();
-    if (id == null || s.dialog() || blocked()) return;
+    if (id == null || s.dialog()) return;
     const step = (delta: number) => {
       const index = s.visible().findIndex((env) => env.id === id);
       const next = index < 0 ? undefined : s.visible()[index + delta];
       if (next) s.focusRow(next.id);
     };
-    return keymap.bind(
-      { up: () => step(-1), down: () => step(1) },
-      { when: 'notEditing', forFocus: true },
-    );
+    return { up: () => step(-1), down: () => step(1) };
   });
   return (
     <>
-      <View class="flex-row flex-wrap items-center gap-2">
+      <Row class="flex-wrap gap-2">
         <Field
           class="flex-1 min-w-[180px]"
           testID="budget-search"
-          value={s.query()}
+          model={s.query}
           placeholder={t('Find project or envelope')}
-          onChange={s.query.set}
         />
         <If when={props.snapshot.envelopes.some((e) => e.archived)}>
           <Tick
@@ -441,26 +387,24 @@ export function Register(props: { snapshot: Snapshot }) {
             onChange={s.archived.set}
           />
         </If>
-        <Button
-          small
+        <ToolButton
           tone="ghost"
           disabled={!groups().length}
           label={foldAll() ? t('Collapse all') : t('Expand all')}
           onPress={toggleAll}
         />
-      </View>
+      </Row>
       <Legend />
-      <If when={!groups().length}>
-        <Empty text={t('No matching envelopes.')} />
-      </If>
+      <Empty when={!groups().length} text={t('No matching envelopes.')} />
       <Each of={groups()} key={(g) => (g.name == null ? 'general' : 'project:' + g.name)}>
         {(group, index) => (
           <>
-            <If when={group().section && group().section !== groups()[index() - 1]?.section}>
-              <Text class="text-sm font-semibold text-muted">
-                {group().section === 1 ? t('Outside budget period') : t('Closed projects')}
-              </Text>
-            </If>
+            <Note
+              when={group().section && group().section !== groups()[index() - 1]?.section}
+              class="font-semibold"
+            >
+              {group().section === 1 ? t('Outside budget period') : t('Closed projects')}
+            </Note>
             <ProjectGroup
               group={group()}
               collapsed={folded(group())}
@@ -480,64 +424,50 @@ export function Pools(props: { snapshot: Snapshot }) {
   return (
     <View class="flex-row flex-wrap gap-2">
       <Each of={props.snapshot.pools} key={(p) => p.currency}>
-        {(pool) => (
-          <Pressable
-            testID={'pool-' + pool().currency}
-            accessibilityLabel={t('Filter by {0}', pool().currency)}
-            tooltip={
-              <Hint
-                text={
-                  ledger.selectedBudgetCurrency === pool().currency
-                    ? t('Clear filter')
-                    : t('Filter by {0}', pool().currency)
-                }
-              />
-            }
-            accessibilityState={{ selected: ledger.selectedBudgetCurrency === pool().currency }}
-            class="min-w-[180px] flex-1 border-b py-2 px-1 gap-1 hover:bg-subtle focus-visible:border-accent"
-            style={{
-              backgroundColor:
-                ledger.selectedBudgetCurrency === pool().currency
-                  ? colors().selected
-                  : colors().slip,
-              borderColor:
-                ledger.selectedBudgetCurrency === pool().currency ? colors().accent : colors().line,
-            }}
-            onPress={() => {
-              ledger.selectedBudgetCurrency =
-                ledger.selectedBudgetCurrency === pool().currency ? null : pool().currency;
-            }}
-          >
-            <View class="flex-row flex-wrap justify-between items-center gap-1">
-              <Text class="text-xs font-medium text-muted">{t('Ready to Assign')}</Text>
-              <Text class="text-xs font-semibold text-accent">
-                {pool().currency}
-                {ledger.selectedBudgetCurrency === pool().currency ? ' ×' : ''}
-              </Text>
-            </View>
-            <Text
-              adjustsFontSizeToFit
-              class="font-semibold tabular-nums"
+        {(pool) => {
+          const code = () => pool().currency;
+          const selected = () => ledger.selectedBudgetCurrency === code();
+          const label = () => t('Filter by {0}', code());
+          return (
+            <Pressable
+              testID={'pool-' + code()}
+              accessibilityLabel={label()}
+              tooltip={<Hint text={selected() ? t('Clear filter') : label()} />}
+              accessibilityState={{ selected: selected() }}
+              class="min-w-[180px] flex-1 border-b py-2 px-1 gap-1 hover:bg-subtle focus-visible:border-accent"
               style={{
-                fontSize: 16,
-                numberOfLines: 1,
-                color: balanceColor(pool().readyToAssign),
+                backgroundColor: token(selected() ? 'selected' : 'slip'),
+                borderColor: token(selected() ? 'accent' : 'line'),
+              }}
+              onPress={() => {
+                ledger.selectedBudgetCurrency = selected() ? null : code();
               }}
             >
-              {fmt(pool().readyToAssign, pool().currency)}
-            </Text>
-            <View class="flex-row flex-wrap items-center justify-between gap-1">
-              <Text class="text-xs text-muted tabular-nums">
-                {t('Reserved')} {fmt(pool().reservedTotal, pool().currency)}
-              </Text>
-              <If when={!isZeroWire(pool().unbudgetedOutflowTotal)}>
-                <Text class="text-xs text-muted tabular-nums">
-                  {t('Unbudgeted')} {fmt(pool().unbudgetedOutflowTotal, pool().currency)}
+              <Row class="flex-wrap justify-between gap-1">
+                <Caption class="font-medium">{t('Ready to Assign')}</Caption>
+                <Text class="text-xs font-semibold text-accent">
+                  {code()}
+                  {selected() ? ' ×' : ''}
                 </Text>
-              </If>
-            </View>
-          </Pressable>
-        )}
+              </Row>
+              <Text
+                adjustsFontSizeToFit
+                class="font-semibold tabular-nums line-clamp-1"
+                style={{ fontSize: 16, color: balanceColor(pool().readyToAssign) }}
+              >
+                {fmt(pool().readyToAssign, code())}
+              </Text>
+              <Row class="flex-wrap justify-between gap-1">
+                <Caption class="tabular-nums">
+                  {t('Reserved')} {fmt(pool().reservedTotal, code())}
+                </Caption>
+                <Caption when={!isZeroWire(pool().unbudgetedOutflowTotal)} class="tabular-nums">
+                  {t('Unbudgeted')} {fmt(pool().unbudgetedOutflowTotal, code())}
+                </Caption>
+              </Row>
+            </Pressable>
+          );
+        }}
       </Each>
     </View>
   );

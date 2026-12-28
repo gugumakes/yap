@@ -1,5 +1,5 @@
 /**
- * Typed IPC Contract (v3.0) shared between Svelte 5 Frontend and Tauri v2 Rust Host (`src-tauri/`).
+ * Shared ledger contract for the Tauri, NSH and in-memory clients.
  *
  * Contract Invariants (§3.1 & §4.1):
  * - All monetary amounts cross IPC as exact decimal strings (`WireDecimal = string`).
@@ -124,11 +124,18 @@ export interface UpsertTransactionInput {
   project: string | null;
   tags: string[];
   memo: string;
-  /** Business postings only; backend auto-generates Equity:Trading:<CCY> when kind === 'exchange'. */
+  /** Exchange preflight returns a complete list. Legacy business-only input is also valid. */
   postings: PostingInput[];
 }
 
+export interface RefundRequest {
+  sourceId: EntityId;
+  sourcePostingIndex: number;
+  refundPostingIndex: number;
+}
+
 export interface CreateTransactionsBatchInput {
+  refund?: RefundRequest;
   sourceTxUpdate?: UpsertTransactionInput | null;
   transactions: UpsertTransactionInput[];
   description?: string | null;
@@ -183,6 +190,35 @@ export interface RegisterRowDto {
   balanceAssertion: BalanceAssertionStatusDto | null;
   /** Filtered account activity through this transaction, for the currencies it contributes. */
   runningBalance?: CurrencyAmount[];
+  /** Offsets in transaction.postings, before hiding automatic trading legs. */
+  matchedPostingIndices?: number[];
+  matchedNet?: CurrencyAmount[];
+}
+
+/** Raw ledger signs. Classification and chronological order come from the ledger. */
+export interface RegisterCurrencyStatsDto {
+  currency: string;
+  postingCount: number;
+  net: WireDecimal;
+  inflow: WireDecimal;
+  outflow: WireDecimal;
+  refund: WireDecimal;
+  monthlyAverage: WireDecimal;
+  months: { month: string; net: WireDecimal }[];
+  eod: {
+    date: IsoDate;
+    balance: WireDecimal;
+    assertionPassed?: boolean;
+    /** Absolute assertion actual. All other points are cumulative period activity. */
+    assertionOnly?: boolean;
+  }[];
+  topPayees: { payee: string; amount: WireDecimal; count: number }[];
+}
+
+export interface RegisterAccountStatsDto {
+  txCount: number;
+  postingCount: number;
+  currencies: RegisterCurrencyStatsDto[];
 }
 
 export interface RegisterPageResponse {
@@ -192,6 +228,8 @@ export interface RegisterPageResponse {
   rows: RegisterRowDto[];
   /** Filtered account activity over the entire result, including all pages. */
   finalBalance?: CurrencyAmount[];
+  /** Full filtered period for accountPrefix queries, independent of offset and limit. */
+  accountStats?: RegisterAccountStatsDto;
 }
 
 export interface RegisterArchiveIndexRequest {
@@ -235,6 +273,7 @@ export interface FxQuoteDisplayDto {
 }
 
 export interface DashboardMonthPointDto {
+  savingsRatePctExact?: string | null;
   month: string; // YYYY-MM
   income: ValuedTotalDto;
   expenses: ValuedTotalDto;
@@ -260,6 +299,7 @@ export interface UpcomingExpenseItemDto {
 }
 
 export interface OverviewDto {
+  savingsRatePctExact?: string | null;
   asOfDate: IsoDate;
   month: string; // YYYY-MM
   displayCurrency: string;
@@ -291,6 +331,7 @@ export interface OverviewDto {
 export type SankeyColumn = 'income' | 'hub' | 'expense' | 'savings';
 
 export interface CashflowMonthPointDto {
+  savingsRatePctExact?: string | null;
   month: string; // YYYY-MM
   income: ValuedTotalDto;
   expenses: ValuedTotalDto;
@@ -317,6 +358,7 @@ export interface SankeyLinkDto {
 }
 
 export interface CashflowAnalyticsDto {
+  savingsRatePctExact?: string | null;
   asOfDate: IsoDate;
   periodFrom: IsoDate | null;
   periodTo: IsoDate;
@@ -950,8 +992,11 @@ export interface LedgerApi {
     expectedVersion: number,
   ): Promise<BatchMutationResultDto>;
   deleteTransaction(id: EntityId, expectedVersion: number): Promise<MutationResultDto>;
-  createBalanceAssertion(input: CreateBalanceAssertionInput): Promise<MutationResultDto>;
-  deleteBalanceAssertion(id: EntityId): Promise<MutationResultDto>;
+  createBalanceAssertion(
+    input: CreateBalanceAssertionInput,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
+  deleteBalanceAssertion(id: EntityId, expectedVersion?: number): Promise<MutationResultDto>;
   undoLastAction(): Promise<UndoRedoResultDto>;
   redoLastAction(): Promise<UndoRedoResultDto>;
   reloadWorkspace(): Promise<WorkspaceSummaryDto>;
@@ -975,8 +1020,11 @@ export interface LedgerApi {
   previewBudgetImpact(input: BudgetImpact): Promise<BudgetPreview>;
   getBudgetOverview(params?: { asOfDate?: IsoDate | null }): Promise<BudgetOverviewDto>;
   getBudgetAllocations(filter?: BudgetAllocationFilterDto | null): Promise<BudgetAllocationDto[]>;
-  upsertProject(input: RawProjectDto): Promise<MutationResultDto>;
-  upsertProjectWithCaps(input: UpsertProjectWithCapsInputDto): Promise<MutationResultDto>;
+  upsertProject(input: RawProjectDto, expectedVersion?: number): Promise<MutationResultDto>;
+  upsertProjectWithCaps(
+    input: UpsertProjectWithCapsInputDto,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
   previewCloseProject(input: PreviewCloseProjectInputDto): Promise<BudgetEnvelopeEvaluationDto[]>;
   closeProject(input: CloseProjectInputDto, expectedVersion: number): Promise<MutationResultDto>;
   setAccountsOnBudget(
@@ -993,8 +1041,15 @@ export interface LedgerApi {
     expectedVersion: number,
   ): Promise<MutationResultDto>;
   deleteBudgetEnvelope(id: EntityId, expectedVersion: number): Promise<MutationResultDto>;
-  upsertProjectBudgetCap(input: ProjectBudgetCapDto): Promise<MutationResultDto>;
-  deleteProjectBudgetCap(project: string, currency: string): Promise<MutationResultDto>;
+  upsertProjectBudgetCap(
+    input: ProjectBudgetCapDto,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
+  deleteProjectBudgetCap(
+    project: string,
+    currency: string,
+    expectedVersion?: number,
+  ): Promise<MutationResultDto>;
   upsertBudgetAllocation(
     input: UpsertBudgetAllocationInput,
     expectedVersion: number,
@@ -1139,4 +1194,61 @@ export interface BudgetImpact {
     startDate?: IsoDate | null;
     updates?: AccountOnBudgetUpdateDto[];
   };
+}
+
+export type WorkspaceSwitchOutcome = 'cancelled' | 'same_root' | 'switched';
+export interface RegisterWindowResponse extends RegisterPageResponse {
+  selected?: { index: number; row: RegisterRowDto };
+  archiveIndex?: RegisterArchiveIndexDto;
+  months: { yearMonth: string; page: RegisterPageResponse }[];
+}
+export type RegisterWindowRequest = Omit<RegisterPageRequest, 'offset'> & {
+  offset?: number;
+  expandedMonths?: { yearMonth: string; offset: number; limit: number }[];
+  selectedId?: number | null;
+  includeArchiveIndex?: boolean;
+  includeAccountStats?: boolean;
+};
+type Versioned<T> = { snapshotVersion: number; data: T };
+export interface VersionedReads<WindowRequest = RegisterWindowRequest> {
+  readDashboard?(
+    req?: Parameters<LedgerApi['getOverview']>[0] & { includeAccountTree?: boolean },
+  ): Promise<{
+    snapshotVersion: number;
+    overview: OverviewDto;
+    accountTree?: AccountTreeNodeDto[];
+  }>;
+  readCatalog?(req?: {
+    filter?: RegisterFilter;
+    asOfDate?: IsoDate | null;
+    includeFilterOptions?: boolean;
+    includeAutocompleteCatalog?: boolean;
+  }): Promise<{
+    snapshotVersion: number;
+    autocompleteCatalog?: AutocompleteCatalogDto;
+    filterOptions?: RegisterFilterOptions;
+  }>;
+  getWorkspaceHealth?(): Promise<WorkspaceHealthDto>;
+  getWorkspaceSnapshotVersion?(): Promise<number>;
+  getWorkspaceWritable?(): Promise<boolean>;
+  readPreviewCloseProject?(
+    input: PreviewCloseProjectInputDto,
+  ): Promise<Versioned<BudgetEnvelopeEvaluationDto[]>>;
+  readCashflowAnalyticsVersioned?(
+    req?: Parameters<LedgerApi['getCashflowAnalytics']>[0],
+  ): Promise<Versioned<CashflowAnalyticsDto>>;
+  readHierarchyBreakdownVersioned?(
+    req: Parameters<LedgerApi['getHierarchyBreakdown']>[0],
+  ): Promise<Versioned<HierarchyBreakdownDto>>;
+  readNetWorthAnalyticsVersioned?(
+    req?: Parameters<LedgerApi['getNetWorthAnalytics']>[0],
+  ): Promise<Versioned<NetWorthAnalyticsDto>>;
+  readActivityAnalyticsVersioned?(
+    req?: Parameters<LedgerApi['getActivityAnalytics']>[0],
+  ): Promise<Versioned<ActivityAnalyticsDto>>;
+  readFxHistoryVersioned?(
+    req: Parameters<LedgerApi['getFxHistory']>[0],
+  ): Promise<Versioned<FxHistoryDto>>;
+  readRegisterWindow?: (req: WindowRequest) => Promise<RegisterWindowResponse>;
+  switchWorkspaceOutcome?: () => Promise<WorkspaceSwitchOutcome>;
 }

@@ -30,7 +30,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-**Try the NSH port.** Svelte remains the default. Run `bun run dev:nsh` to open the same sample ledger in [Native Shell](https://nsh.dev/). The first launch requires `tar`. See [Development](docs/development.md) for desktop options and the frontend benchmark.
+**Try the NSH port.** [Native Shell](https://nsh.dev/) reads and writes a local ledger through Rust. In a POSIX shell, run `YAP_WORKSPACE="$(mktemp -d)" bun run dev:nsh` to try it with a temporary ledger. Svelte remains the default. See [Development](docs/development.md).
 
 <a id="desktop"></a>
 

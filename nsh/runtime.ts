@@ -1,5 +1,19 @@
 import { cleanup, computed, context, signal, type ScrollRef } from 'nsh';
+import type { BudgetSource } from '../src/state/budget';
 import type { AppPage } from './ledgerStore';
+export { batch, setColorScheme } from 'nsh';
+export { writePreference, THEME_KEY, REGISTER_VIEW_STORAGE_KEY } from './lib/preferences';
+export { createNativeLedgerClient as getLedgerClient } from './api/nativeClient';
+export type { LedgerStoreApi, RegisterWindowResponse, WorkspaceSwitchOutcome } from './api/types';
+
+export const native = true;
+export function captureFocus(): (() => void) | undefined {
+  return undefined;
+}
+export function initPreferences(_target: unknown) {}
+export function reloadWindow() {}
+export type DemoHealthMode = 'healthy';
+export function setDemoHealthMode(_mode: DemoHealthMode) {}
 
 export const PageScope = context<AppPage | null>(null);
 
@@ -44,14 +58,14 @@ export function trackScroll(key: string) {
 export function readScroll(page: AppPage) {
   const offsets = new Map<string, [number, number]>();
   for (const [key, entry] of scrollers) {
-    if (entry.page === page) offsets.set(key, [entry.x, entry.y]);
+    if (entry.page === page) offsets.set(key.slice(page.length + 1), [entry.x, entry.y]);
   }
   return offsets;
 }
 
-export function restoreScroll(offsets: ReturnType<typeof readScroll>) {
+export function restoreScroll(page: AppPage, offsets: ReturnType<typeof readScroll>) {
   for (const [key, [x, y]] of offsets) {
-    const entry = scrollers.get(key);
+    const entry = scrollers.get(page + '/' + key);
     if (entry && (entry.x !== x || entry.y !== y)) {
       entry.view.scrollTo({ x, y, animated: false });
     }
@@ -77,4 +91,12 @@ export class LoadingFrame {
     if (this.pending !== null) cancelAnimationFrame(this.pending);
     this.pending = null;
   }
+}
+
+// Budget dialogs on NSH pin the snapshot they opened on.
+export type BudgetEdit<T extends unknown[] = []> = [source: BudgetSource, ...T];
+export function budgetEdit<T extends unknown[]>(
+  args: BudgetEdit<T>,
+): [BudgetSource | undefined, ...T] {
+  return args;
 }

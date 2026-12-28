@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.svelte';
+import { t } from '#yap-i18n';
 /**
  * Pure exact helpers for transaction posting drafts & auto-balance:
  * - Single consistent empty-row predicate (P2.3)

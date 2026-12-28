@@ -1,16 +1,11 @@
-import type {
-  BudgetCadence,
-  ProjectBudgetCapDto,
-  UpsertBudgetEnvelopeInput,
-  UpsertProjectWithCapsInputDto,
-} from '../api/types';
-import { formatExactDecimal, isValidCurrencyCode, parseExactDecimal } from '../lib/decimal';
+import type * as api from '../api/types';
+import { formatExactDecimal, isValidCurrencyCode, parseExactDecimal } from '../../src/lib/decimal';
 import {
   isValidPersistedIsoDate,
   MAX_CADENCE_COUNTS,
   periodicIndexAndBounds,
   resolveTotalCadenceBounds,
-} from '../lib/ledger/budget';
+} from '../../src/lib/ledger/budget';
 import { t } from '../store';
 import type { OpenBudgetDialog, Envelope, Project, Snapshot } from './session';
 
@@ -24,7 +19,7 @@ export interface EnvelopeDraft {
   categories: string[];
   category: string;
   mode: Mode;
-  kind: BudgetCadence['kind'];
+  kind: api.BudgetCadence['kind'];
   count: string;
   anchor: string;
   start: string;
@@ -90,7 +85,7 @@ export function funding(d: EnvelopeDraft, overview: Snapshot, env?: Envelope) {
   return { from, active, enabled: d.automatic ?? active };
 }
 
-function cadenceFor(d: EnvelopeDraft, project?: Project): BudgetCadence {
+function cadenceFor(d: EnvelopeDraft, project?: Project): api.BudgetCadence {
   if (d.kind === 'total') {
     const start = d.start.trim() || null;
     const end = d.end.trim() || null;
@@ -129,7 +124,7 @@ export function envelopeInput(
   d: EnvelopeDraft,
   snapshot: Snapshot,
   env?: Envelope,
-): UpsertBudgetEnvelopeInput {
+): api.UpsertBudgetEnvelopeInput {
   if (!d.name.trim()) throw Error(t('Envelope name is required.'));
   const currency = d.currency.trim().toUpperCase();
   if (!isValidCurrencyCode(currency))
@@ -215,14 +210,14 @@ export function checkProjectDates(
   }
 }
 
-type Cap = Omit<ProjectBudgetCapDto, 'project'>;
+type Cap = Omit<api.ProjectBudgetCapDto, 'project'>;
 export function projectInput(
-  project: UpsertProjectWithCapsInputDto['project'],
+  project: api.UpsertProjectWithCapsInputDto['project'],
   caps: Cap[],
   original: Cap[] | null,
   snapshot: Snapshot,
   catalog: readonly { name: string }[],
-): UpsertProjectWithCapsInputDto {
+): api.UpsertProjectWithCapsInputDto {
   const name = project.name.trim();
   if (!name) throw Error(t('Project name is required.'));
   if (

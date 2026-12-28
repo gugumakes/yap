@@ -1,5 +1,5 @@
 import { expect, test } from 'nsh/test';
-import base from './zh-CN.base.json';
+import base from '../src/lib/i18n/zh-CN.json';
 import native from './zh-CN.json';
 
 test('Chinese catalogs have unique messages and preserve all placeholder tokens', () => {

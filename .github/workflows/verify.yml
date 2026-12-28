@@ -29,4 +29,3 @@ jobs:
       - run: cargo test --locked --workspace
         env:
           YAP_WORKSPACE: ${{ runner.temp }}/ledger
-      - run: cargo test --locked --manifest-path ext/yap-native/Cargo.toml

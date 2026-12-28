@@ -12,9 +12,23 @@
     }
   },
   "icon": "src-tauri/icons/icon.png",
-  "window": { "title": "YAP — Yet Another Penny", "defaultSize": { "width": 1360, "height": 860 } },
+  "window": {
+    "title": "YAP — Yet Another Penny",
+    "defaultSize": {
+      "width": 1360,
+      "height": 860
+    }
+  },
+  "resolve": {
+    "alias": {
+      "#yap-i18n": "./nsh/i18n.ts",
+      "#yap-runtime": "./nsh/runtime.ts"
+    }
+  },
   "dependencies": {
-    "yap-native": { "path": "ext/yap-native" }
+    "yap-native": {
+      "path": "ext/yap-native"
+    }
   },
   "watch": {
     "ignore": ["dist", "target", "docs", "src-tauri", "crates", "workspace", ".ledger-state"]

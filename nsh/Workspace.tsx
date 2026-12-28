@@ -1,74 +1,57 @@
 import { signal, Text, View, windowSize } from 'nsh';
+import { Block, Row, Body, Caption, Note, Problem, Warning } from './primitives';
 import { languagePreference, languages, setLanguage } from './i18n';
-import { formatCalendarDate, parseCompleteNativeDate, todayIso } from './lib/date';
-import { overlay, workspaceName } from './Navigation';
+import { formatCalendarDate, parseCompleteNativeDate, todayIso } from '../src/lib/date';
+import { workspaceName } from './Navigation';
+import { actions, readOnly, overlay } from './actions';
 import { DayInput } from './controls';
 import { Choices } from './reports/parts';
-import { ledger, t } from './store';
-import { Button, colors, Icon, Modal, Section, compact } from './ui';
+import { choices, ledger, t } from './store';
+import { Button, ToolButton, Icon, Modal, Section, compact } from './ui';
 import { ExchangeRates } from './ExchangeRates';
 
 const close = () => overlay.set(null);
-function launch(action: () => void) {
-  close();
-  action();
+function item(action: keyof typeof actions, dismiss: 'close' | 'stay' = 'close') {
+  const { icon, run } = actions[action];
+  return {
+    icon,
+    get label() {
+      return actions[action].value;
+    },
+    onPress() {
+      if (dismiss === 'close') close();
+      run();
+    },
+  };
 }
 
 export function WorkspaceTools() {
   return (
     <>
-      <Button
-        small
-        icon="folder"
-        label={t('Open folder')}
-        onPress={() => ledger.openWorkspaceInFolder()}
-      />
-      <Button
-        small
-        icon="terminal"
-        label={t('Open terminal')}
-        onPress={() => ledger.openWorkspaceInTerminal()}
-      />
+      <ToolButton {...item('folder', 'stay')} />
+      <ToolButton {...item('terminal', 'stay')} />
     </>
   );
 }
 
 function Settings() {
-  const locked = () => ledger.isMutationsLocked || ledger.busy || ledger.loading;
   return (
     <Modal title={t('Settings')} onClose={close} width={480}>
-      <View class="flex-row gap-3 items-center">
+      <Row class="gap-3">
         <View class="size-[30px] items-center justify-center rounded-[3px] bg-selected">
-          <Icon name="book-open" color={colors().accent} size={16} />
+          <Icon name="book-open" tone="accent" size={16} />
         </View>
         <View class="flex-1 gap-1">
           <Text class="text-[16px] font-display text-ink">{workspaceName()}</Text>
-          <Text class="text-xs text-muted select-text">{ledger.summary?.workspacePath}</Text>
+          <Caption class="select-text">{ledger.summary?.workspacePath}</Caption>
         </View>
-      </View>
-      <View class="flex-row flex-wrap items-center gap-[5px]">
-        <Button
-          small
-          icon="arrow-left-right"
-          label={t('Switch workspace')}
-          disabled={!ledger.canSwitchWorkspace}
-          onPress={() => launch(() => ledger.switchWorkspace())}
-        />
-        <Button
-          small
-          icon="refresh"
-          disabled={ledger.busy}
-          label={t('Reload workspace')}
-          onPress={() => launch(() => ledger.reload())}
-        />
-        <Button
-          small
-          icon="circle-check"
-          label={t('Workspace Diagnostics')}
-          onPress={() => overlay.set('health')}
-        />
+      </Row>
+      <Row class="flex-wrap gap-[5px]">
+        <ToolButton {...item('switch')} disabled={!ledger.canSwitchWorkspace} />
+        <ToolButton {...item('reload')} disabled={ledger.busy} />
+        <ToolButton {...item('diagnostics', 'stay')} />
         <WorkspaceTools />
-      </View>
+      </Row>
       <View class="h-px bg-line" />
       <Section title={t('Language')}>
         <Choices
@@ -84,28 +67,16 @@ function Settings() {
           id="theme"
           label={t('Appearance')}
           value={ledger.theme}
-          options={
-            [
-              ['light', t('Light')],
-              ['dark', t('Dark')],
-            ] as const
-          }
+          options={choices({ light: 'Light', dark: 'Dark' })}
           onChange={(theme) => {
             if (theme !== ledger.theme) ledger.toggleTheme();
           }}
         />
       </Section>
       <View class="h-px bg-line" />
-      <View class="flex-row flex-wrap items-center gap-[5px]">
-        <Button
-          small
-          icon="scale"
-          label={t('New Balance Assertion')}
-          disabled={locked()}
-          onPress={() => launch(() => ledger.openNewBalanceAssertion(ledger.filter.accountPrefix))}
-        />
-        <Button
-          small
+      <Row class="flex-wrap gap-[5px]">
+        <ToolButton {...item('assertion')} disabled={readOnly()} />
+        <ToolButton
           icon="calendar"
           label={
             t('As of') +
@@ -115,46 +86,13 @@ function Settings() {
           testID="workspace-as-of"
           onPress={() => overlay.set('date')}
         />
-        <Button
-          small
-          icon="globe"
-          label={t('Exchange rates')}
-          onPress={() => overlay.set('rates')}
-        />
-        <Button
-          small
-          icon="git-branch"
-          testID="workspace-menu-git-backup"
-          label={t('Git backup')}
-          onPress={() => launch(() => ledger.openGitBackupModal())}
-        />
-        <Button
-          small
-          icon="command"
-          label={t('Commands')}
-          onPress={() => launch(() => ledger.openCommandPalette())}
-        />
-        <Button
-          small
-          icon="help"
-          label={t('Shortcuts')}
-          onPress={() => launch(() => ledger.openShortcutsHelp())}
-        />
-        <Button
-          small
-          icon="undo"
-          label={t('Undo')}
-          disabled={locked() || !ledger.summary?.canUndo}
-          onPress={() => launch(() => ledger.undo())}
-        />
-        <Button
-          small
-          icon="redo"
-          label={t('Redo')}
-          disabled={locked() || !ledger.summary?.canRedo}
-          onPress={() => launch(() => ledger.redo())}
-        />
-      </View>
+        <ToolButton {...item('rates', 'stay')} />
+        <ToolButton {...item('git')} testID="workspace-menu-git-backup" />
+        <ToolButton {...item('palette')} />
+        <ToolButton {...item('shortcuts')} />
+        <ToolButton {...item('undo')} disabled={readOnly() || !ledger.summary?.canUndo} />
+        <ToolButton {...item('redo')} disabled={readOnly() || !ledger.summary?.canRedo} />
+      </Row>
     </Modal>
   );
 }
@@ -168,20 +106,12 @@ function Diagnostics() {
       footer={
         <>
           <WorkspaceTools />
-          <Button
-            icon="refresh"
-            tone="primary"
-            label={t('Reload workspace')}
-            disabled={ledger.busy}
-            onPress={() => ledger.reload()}
-          />
+          <Button {...item('reload', 'stay')} tone="primary" disabled={ledger.busy} />
         </>
       }
     >
       <If when={ledger.refreshError}>
-        <Text role="alert" class="text-negative text-sm">
-          {ledger.refreshError}
-        </Text>
+        <Problem role="alert">{ledger.refreshError}</Problem>
         <Button label={t('Dismiss')} onPress={() => ledger.dismissRefreshError()} />
       </If>
       <View class="rounded-[3px] bg-subtle gap-2 px-4 py-3">
@@ -196,33 +126,25 @@ function Diagnostics() {
               ? t('Healthy')
               : t('Check workspace')}
         </Text>
-        <Text class="text-sm text-muted">{ledger.summary?.workspacePath}</Text>
-        <If when={ledger.health?.usingLkg}>
-          <Text class="text-warning text-sm">
-            {t('Writes are locked while viewing LKG snapshot. Fix diagnostics first.')}
-          </Text>
-        </If>
-        <If when={ledger.gitBackup?.mutationsLocked}>
-          <Button
-            icon="git-branch"
-            label={t('Git backup')}
-            onPress={() => launch(() => ledger.openGitBackupModal())}
-          />
-        </If>
+        <Note>{ledger.summary?.workspacePath}</Note>
+        <Warning when={ledger.health?.usingLkg}>
+          {t('Writes are locked while viewing LKG snapshot. Fix diagnostics first.')}
+        </Warning>
+        <Button {...item('git')} when={ledger.gitBackup?.mutationsLocked} />
       </View>
       <Each of={ledger.health?.syncConflictFiles ?? []}>
-        {(file) => <Text class="text-sm text-warning select-text">{file()}</Text>}
+        {(file) => <Warning class="select-text">{file()}</Warning>}
       </Each>
       <Each of={ledger.health?.diagnostics ?? []}>
         {(d) => (
           <View class="gap-1">
-            <Text class="text-sm font-semibold text-ink">
+            <Body class="font-semibold">
               {d().code} · {d().severity}
-            </Text>
-            <Text class="text-sm text-ink select-text">{d().message}</Text>
-            <If when={d().file}>
-              <Text class="text-xs text-muted select-text">{d().file}</Text>
-            </If>
+            </Body>
+            <Body class="select-text">{d().message}</Body>
+            <Caption when={d().file} class="select-text">
+              {d().file}
+            </Caption>
           </View>
         )}
       </Each>
@@ -258,8 +180,7 @@ function AsOf() {
         class="w-full"
         accessibilityLabel={t('As of')}
         testID="as-of-input"
-        value={day()}
-        onChange={day.set}
+        model={day}
         autoFocus
       />
       <Text class={valid() ? 'text-muted text-sm' : 'text-negative text-sm'}>
@@ -302,7 +223,7 @@ export function WorkspaceDialogs() {
             </>
           }
         >
-          <Text class="text-ink text-sm">{t('Your unsaved edits will be lost.')}</Text>
+          <Body>{t('Your unsaved edits will be lost.')}</Body>
         </Modal>
       </If>
       <If when={ledger.switchingWorkspace}>
@@ -316,37 +237,34 @@ export function WorkspaceDialogs() {
 
 export function ToastStack() {
   return (
-    <If when={ledger.toasts.length}>
-      <View
-        class="absolute right-4 gap-2 pointer-events-none"
-        style={{ bottom: 24, width: Math.min(400, windowSize().width - 32) }}
-      >
-        <Each of={ledger.toasts.slice(compact() ? -1 : -3)} key={(notice) => notice.id}>
-          {(notice) => (
-            <View
-              role="alert"
-              class="shadow-lg flex-row items-center gap-2 rounded-[3px] border border-line border-t-2 pl-[10px] pr-[5px] py-[5px]"
-              classList={{
-                'bg-negative-soft border-t-negative': notice().tone === 'error',
-                'bg-warning-soft border-t-warning': notice().tone === 'warning',
-                'bg-positive-soft border-t-positive': notice().tone === 'success',
-                'bg-slip border-t-ink': notice().tone === 'info',
-              }}
-            >
-              <Text class="text-sm text-ink flex-1">{notice().message}</Text>
-              <Button
-                class="pointer-events-auto"
-                label=""
-                icon="x"
-                accessibilityLabel={t('Dismiss')}
-                tone="ghost"
-                small
-                onPress={() => ledger.dismissToast(notice().id)}
-              />
-            </View>
-          )}
-        </Each>
-      </View>
-    </If>
+    <Block
+      when={ledger.toasts.length}
+      class="absolute right-4 gap-2 pointer-events-none"
+      style={{ bottom: 24, width: Math.min(400, windowSize().width - 32) }}
+    >
+      <Each of={ledger.toasts.slice(compact() ? -1 : -3)} key={(notice) => notice.id}>
+        {(notice) => (
+          <Row
+            role="alert"
+            class="shadow-lg gap-2 rounded-[3px] border border-line border-t-2 pl-[10px] pr-[5px] py-[5px]"
+            classList={{
+              'bg-negative-soft border-t-negative': notice().tone === 'error',
+              'bg-warning-soft border-t-warning': notice().tone === 'warning',
+              'bg-positive-soft border-t-positive': notice().tone === 'success',
+              'bg-slip border-t-ink': notice().tone === 'info',
+            }}
+          >
+            <Body class="flex-1">{notice().message}</Body>
+            <ToolButton
+              class="pointer-events-auto"
+              icon="x"
+              accessibilityLabel={t('Dismiss')}
+              tone="ghost"
+              onPress={() => ledger.dismissToast(notice().id)}
+            />
+          </Row>
+        )}
+      </Each>
+    </Block>
   );
 }

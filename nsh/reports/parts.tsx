@@ -1,31 +1,80 @@
-import { computed, signal, Text, View, type JSX, type ViewRef } from 'nsh';
-import { Area, Bar, Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
+import { token, computed, signal, Text, View, type JSX, type ViewRef } from 'nsh';
+import { Block, Row, ConditionalText, FinePrint } from '../primitives';
+import { Area, Bar, Grid, Line, Plot, PlotAxis, PlotLabel } from 'nsh/base/plot';
 import type { AccountRootType, ValuedTotalDto } from '../api/types';
 import { amountTick, monthTicks } from '../axes';
-import { valuationStampInfo } from '../lib/charts/format';
-import { formatShortMonth, monthDateRange } from '../lib/date';
+import { valuationStampInfo } from '../../src/lib/charts/format';
+import { formatShortMonth, monthDateRange } from '../../src/lib/date';
 import { ledger, t } from '../store';
-import { colors, compact, contentWidth, Icon } from '../ui';
+import type { Label } from '../i18n';
+import type { ColorToken } from '../icons';
+import { rootColor, compact, contentWidth, Empty, Icon } from '../ui';
 import { ticks } from './model';
 
-export function rootColor(rootType: AccountRootType) {
-  const c = colors();
-  switch (rootType) {
-    case 'assets':
-      return c.accent;
-    case 'liabilities':
-      return c.negative;
-    case 'equity':
-      return c.muted;
-    case 'income':
-      return c.positive;
-    case 'expenses':
-      return c.warning;
-  }
+const description = 'text-[12px] text-secondary shrink truncate line-clamp-1';
+const leaders = {
+  account: ['text-[12px] text-muted', description],
+  flow: [description, 'text-[12px] font-bold text-ink tabular-nums shrink-0'],
+  currency: ['text-[11px] font-bold text-muted', 'text-[11px] text-secondary tabular-nums'],
+  exposure: ['text-[12px] text-muted tabular-nums', 'text-[12px] text-secondary tabular-nums'],
+} as const;
+
+export function DottedRow(props: { kind: keyof typeof leaders; label: string; value: string }) {
+  return (
+    <View class="flex-row items-baseline gap-1.5">
+      <Text class={leaders[props.kind][0]}>{props.label}</Text>
+      <View class="flex-1 min-w-[8px] border-b border-line border-dotted" />
+      <Text class={leaders[props.kind][1]}>{props.value}</Text>
+    </View>
+  );
+}
+
+const gaugeCells = Array.from({ length: 20 }, (_, i) => i);
+const denseCells = gaugeCells.slice(0, 10);
+
+export function Gauge(props: { filled: number; dense?: boolean; below?: boolean }) {
+  return (
+    <View
+      class="flex-row gap-[2px]"
+      classList={{ 'absolute bottom-[3px] left-0 right-0': props.below, 'flex-1': !props.below }}
+    >
+      <Each of={props.dense ? denseCells : gaugeCells}>
+        {(cell) => (
+          <View
+            class={props.dense ? 'flex-1 h-[6px]' : 'flex-1 h-[9px]'}
+            classList={{
+              'bg-ink': cell() < props.filled,
+              'group-hover:bg-warning': !props.dense && cell() < props.filled,
+              'border border-line/80 bg-slip': cell() >= props.filled,
+            }}
+          />
+        )}
+      </Each>
+    </View>
+  );
+}
+
+export function ReportLabel(props: {
+  children: JSX.Element;
+  role?: 'status';
+  tone?: 'warning' | 'negative' | 'accent';
+  fixed?: boolean;
+  tabular?: boolean;
+}) {
+  return (
+    <Text
+      role={props.role}
+      class="text-[11px] font-bold uppercase tracking-[0.66px]"
+      classList={{ 'shrink-0': !!props.fixed, 'tabular-nums': !!props.tabular }}
+      style={{ color: token(props.tone ?? 'muted') }}
+    >
+      {props.children}
+    </Text>
+  );
 }
 
 export function rootTitleColor(rootType: AccountRootType) {
-  return rootType === 'equity' ? colors().secondary : rootColor(rootType);
+  return rootType === 'equity' ? token('secondary') : rootColor(rootType);
 }
 
 export function Choices<K extends string | number>(props: {
@@ -34,12 +83,35 @@ export function Choices<K extends string | number>(props: {
   value: K | null;
   options: readonly (readonly [K, string])[];
   onChange: (value: K) => void;
+  size?: 'small' | 'dense';
   tabs?: boolean;
   borderless?: boolean;
 }) {
+  const narrow = () => contentWidth() < 350;
+  const sizing = () => {
+    if (props.size === 'dense') return { height: 20, paddingHorizontal: 4.69 };
+    if (props.size === 'small') return { height: 22, paddingHorizontal: 7.81 };
+    return undefined;
+  };
+  const itemClass = (active: boolean, first: boolean) => {
+    if (props.tabs) {
+      return [
+        'rounded-t-[3px] border items-center',
+        narrow() ? 'px-1.5' : 'px-2.5',
+        active
+          ? '-mb-px h-8 border-line border-t-2 border-t-ink border-b-paper bg-paper'
+          : 'h-7 border-transparent hover:border-line/75 hover:bg-hover/60',
+      ].join(' ');
+    }
+    return [
+      first ? '' : 'border-l border-line',
+      props.size ? '' : narrow() ? 'items-center h-[26px] px-1.5' : 'items-center h-[26px] px-2',
+      active ? 'bg-ink' : props.size ? 'hover:bg-subtle' : 'hover:bg-hover',
+    ].join(' ');
+  };
   const refs = new Map<K, ViewRef>();
   function move(from: number, key: string) {
-    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+    if (props.size || (key !== 'ArrowLeft' && key !== 'ArrowRight')) return;
     const length = props.options.length;
     const next = props.options[(from + (key === 'ArrowLeft' ? -1 : 1) + length) % length]![0];
     props.onChange(next);
@@ -50,17 +122,16 @@ export function Choices<K extends string | number>(props: {
     <View
       role={props.tabs ? 'tablist' : 'group'}
       accessibilityLabel={props.label}
-      class={
-        props.tabs
-          ? [
-              'flex-row flex-wrap items-end',
-              contentWidth() < 350 ? 'gap-0.5' : 'gap-1',
-              props.borderless ? '' : 'border-b border-line',
-            ]
-              .filter(Boolean)
-              .join(' ')
-          : 'flex-row flex-wrap items-center overflow-hidden rounded-[1.5px] border border-line bg-slip'
-      }
+      class="flex-row"
+      classList={{
+        'flex-wrap': !props.size,
+        'items-end': !!props.tabs,
+        'gap-0.5': !!props.tabs && narrow(),
+        'gap-1': !!props.tabs && !narrow(),
+        'border-b border-line': !!props.tabs && !props.borderless,
+        'overflow-hidden rounded-[1.5px] border border-line bg-slip': !props.tabs,
+        'items-center': !props.tabs && !props.size,
+      }}
     >
       <Each of={props.options} key={(option) => option[0]}>
         {(item, index) => {
@@ -73,36 +144,23 @@ export function Choices<K extends string | number>(props: {
               testID={props.id + '-' + item()[0]}
               role={props.tabs ? 'tab' : 'button'}
               accessibilityState={props.tabs ? { selected: active() } : { pressed: active() }}
-              captureKeys={['ArrowLeft', 'ArrowRight']}
+              captureKeys={props.size ? undefined : ['ArrowLeft', 'ArrowRight']}
               onKeyDown={(event) => move(index(), event.key)}
               onPress={() => props.onChange(item()[0])}
-              class="items-center justify-center focus-visible:outline-2 focus-visible:outline-accent"
-              classList={{
-                'rounded-t-[3px] border': !!props.tabs,
-                'px-2.5': !!props.tabs && contentWidth() >= 350,
-                'px-1.5': contentWidth() < 350,
-                '-mb-px h-8 border-line border-t-2 border-t-ink border-b-paper bg-paper':
-                  !!props.tabs && active(),
-                'h-7 border-transparent hover:border-line/75 hover:bg-hover/60':
-                  !!props.tabs && !active(),
-                'h-[26px]': !props.tabs,
-                'px-2': !props.tabs && contentWidth() >= 350,
-                'border-l border-line': !props.tabs && index() > 0,
-                'bg-ink': !props.tabs && active(),
-                'hover:bg-hover': !props.tabs && !active(),
-              }}
+              class={`justify-center focus-visible:outline-2 focus-visible:outline-accent ${itemClass(active(), index() === 0)}`}
+              style={sizing()}
             >
               <Text
                 class={
-                  props.tabs
-                    ? active()
+                  !active()
+                    ? 'text-secondary'
+                    : props.tabs
                       ? 'font-bold text-ink'
-                      : 'text-secondary'
-                    : active()
-                      ? 'font-bold text-slip'
-                      : 'text-secondary'
+                      : 'font-bold text-slip'
                 }
-                style={{ fontSize: props.tabs ? (compact() ? 13 : 14) : 12 }}
+                style={{
+                  fontSize: props.tabs ? (compact() ? 13 : 14) : props.size === 'small' ? 13 : 12,
+                }}
               >
                 {item()[1]}
               </Text>
@@ -120,41 +178,34 @@ export function ChartFrame(props: {
   bordered?: boolean;
   total?: ValuedTotalDto | null;
   controls?: JSX.Element;
-  legend?: JSX.Element;
-  testID?: string;
+  empty?: string | false;
   children?: JSX.Element;
 }) {
   return (
     <View
-      testID={props.testID}
       class={
         props.bordered === false
           ? 'py-3 gap-2.5'
           : 'border-t border-dashed border-line pt-4 pb-3 gap-2.5'
       }
     >
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="flex-row flex-wrap items-center gap-2 min-w-0 shrink">
-          <Text
-            role="header"
-            class="text-[12px] font-bold uppercase text-ink"
-            style={{ letterSpacing: 0.72 }}
-          >
+      <Row class="flex-wrap justify-between gap-2">
+        <Row class="flex-wrap gap-2 min-w-0 shrink">
+          <Text role="header" class="text-[12px] font-bold uppercase text-ink tracking-[0.72px]">
             {props.title}
           </Text>
-          <If when={props.subtitle}>
-            <Text class="text-[12px] text-muted tabular-nums">· {props.subtitle}</Text>
-          </If>
+          <FinePrint when={props.subtitle} class="tabular-nums">
+            · {props.subtitle}
+          </FinePrint>
           <If when={props.total}>{(total) => <Valuation total={total()} />}</If>
-        </View>
-        <If when={'legend' in props || 'controls' in props}>
-          <View class="flex-row flex-wrap items-center gap-2.5">
-            {props.legend}
-            {props.controls}
-          </View>
-        </If>
-      </View>
-      {props.children}
+        </Row>
+        <Row when={'controls' in props} class="flex-wrap gap-2.5">
+          {props.controls}
+        </Row>
+      </Row>
+      <If when={!props.empty} else={<Empty text={props.empty || ''} />}>
+        {props.children}
+      </If>
     </View>
   );
 }
@@ -175,14 +226,16 @@ export function Arrow(props: {
       class="size-7 rounded-[2px] items-center justify-center hover:bg-hover disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-accent"
       testID={props.testID}
     >
-      <Icon name={props.prev ? 'chevron-left' : 'chevron-right'} size={15} color={colors().muted} />
+      <Icon name={props.prev ? 'chevron-left' : 'chevron-right'} size={15} tone="muted" />
     </View>
   );
 }
 
-export function Metrics(props: {
-  items: { label: string; value: string; color?: string; note?: string }[];
-}) {
+export function metric(label: string, value: string, tone: ColorToken = 'ink', note?: string) {
+  return { label, value, color: token(tone), note };
+}
+
+export function Metrics(props: { items: ReturnType<typeof metric>[] }) {
   return (
     <View class="gap-0">
       <View class="flex-row flex-wrap pb-3">
@@ -196,27 +249,25 @@ export function Metrics(props: {
                 paddingRight: compact() ? 10 : 14,
               }}
             >
-              <If when={index() % (compact() ? 2 : 4) !== 0}>
-                <View class="absolute left-0 top-1.5 bottom-1.5 w-px bg-line" />
-              </If>
-              <Text
-                class="text-[11px] font-bold uppercase text-muted"
-                style={{ letterSpacing: 0.72 }}
-              >
+              <Block
+                when={index() % (compact() ? 2 : 4) !== 0}
+                class="absolute left-0 top-1.5 bottom-1.5 w-px bg-line"
+              />
+              <Text class="text-[11px] font-bold uppercase text-muted tracking-[0.72px]">
                 {item().label}
               </Text>
               <Text
                 class="font-display tabular-nums"
                 style={{
-                  color: item().color ?? colors().ink,
+                  color: item().color,
                   fontSize: compact() || item().value.length > 13 ? 18 : 22,
                 }}
               >
                 {item().value}
               </Text>
-              <If when={item().note}>
-                <Text class="text-[11px] text-muted tabular-nums">{item().note}</Text>
-              </If>
+              <ConditionalText when={item().note} class="text-[11px] text-muted tabular-nums">
+                {item().note}
+              </ConditionalText>
             </View>
           )}
         </Each>
@@ -226,14 +277,18 @@ export function Metrics(props: {
   );
 }
 
-export function Valuation(props: { total: ValuedTotalDto }) {
-  const info = computed(() =>
-    valuationStampInfo(
-      props.total.status,
-      props.total.missingCurrencies,
-      props.total.staleCurrencies,
-    ),
-  );
+export function valuation(total: ValuedTotalDto) {
+  return valuationStampInfo(total.status, total.missingCurrencies, total.staleCurrencies);
+}
+
+export function Valuation(props: { total: ValuedTotalDto; plain?: true }) {
+  const info = computed(() => valuation(props.total));
+  if ('plain' in props)
+    return (
+      <ConditionalText when={info()} class="text-[12px]" style={{ color: token(info()!.tone) }}>
+        {info()!.detail ?? info()!.label}
+      </ConditionalText>
+    );
   return (
     <If when={info()}>
       {(stamp) => (
@@ -245,12 +300,9 @@ export function Valuation(props: { total: ValuedTotalDto }) {
             'border-warning/65 bg-warning-soft': stamp().tone === 'warning',
           }}
         >
-          <Text
-            class="text-[11px] font-bold uppercase tabular-nums"
-            style={{ letterSpacing: 0.66, color: colors()[stamp().tone] }}
-          >
+          <ReportLabel tone={stamp().tone} tabular>
             {stamp().detail ?? stamp().label}
-          </Text>
+          </ReportLabel>
         </View>
       )}
     </If>
@@ -266,6 +318,12 @@ export function toggleMonth(month: string) {
   });
 }
 
+const monthLabels = { 6: '6M', 12: '1Y', 36: '3Y', 60: 'ALL' } as const;
+export function monthOptions<K extends keyof typeof monthLabels>(...months: K[]) {
+  const label = (n: keyof typeof monthLabels) => t(monthLabels[n]);
+  return months.map((n) => [n, label(n)] as const);
+}
+
 export function Range(props: { report: 'cashflow' | 'networth' }) {
   const cashflow = () => props.report === 'cashflow';
   return (
@@ -273,14 +331,7 @@ export function Range(props: { report: 'cashflow' | 'networth' }) {
       <Choices
         id={props.report + '-range'}
         label={cashflow() ? t('Cashflow window') : t('Net worth range')}
-        options={
-          [
-            [6, t('6M')],
-            [12, t('1Y')],
-            [36, t('3Y')],
-            [60, t('ALL')],
-          ] as const
-        }
+        options={monthOptions(6, 12, 36, 60)}
         value={cashflow() ? ledger.analyticsCashflowMonths : ledger.analyticsNetWorthMonths}
         onChange={(months) =>
           cashflow()
@@ -292,42 +343,37 @@ export function Range(props: { report: 'cashflow' | 'networth' }) {
   );
 }
 
-export const gold = '#D69742';
-export const coral = '#D87358';
-export const palette = () => [
-  colors().accent,
-  gold,
-  '#6894AA',
-  coral,
-  '#6DAC9A',
-  '#8C4A32',
-  '#AF936D',
-  '#7D9A51',
-];
+export const palette = computed(() => [
+  token('accent'),
+  token('series-expenses'),
+  token('series-savings'),
+  token('series-other'),
+  token('series-5'),
+  token('series-6'),
+  token('series-7'),
+  token('series-8'),
+]);
 
-export function Key(props: { color: string; label: string; line?: boolean; dashed?: boolean }) {
+function Key(props: { item: Series }) {
   return (
-    <View class="flex-row gap-1.5 items-center">
+    <Row class="gap-1.5">
       <If
-        when={props.line && props.dashed}
+        when={props.item.line && props.item.dashed}
         else={
           <View
             class="rounded-[1px]"
             style={{
-              width: props.line ? 14 : 9,
-              height: props.line ? 2 : 9,
-              backgroundColor: props.color,
+              width: props.item.line ? 14 : 9,
+              height: props.item.line ? 2 : 9,
+              backgroundColor: props.item.color,
             }}
           />
         }
       >
-        <View
-          class="w-3.5 border-t-2"
-          style={{ borderColor: props.color, borderStyle: 'dashed' }}
-        />
+        <View class="w-3.5 border-t-2 border-dashed" style={{ borderColor: props.item.color }} />
       </If>
-      <Text class="text-[12px] font-medium text-muted">{props.label}</Text>
-    </View>
+      <FinePrint class="font-medium">{props.item.label}</FinePrint>
+    </Row>
   );
 }
 
@@ -340,7 +386,14 @@ export const motion = {
   appear: { duration: 340, easing: 'easeOut' },
 } as const;
 export const axisLabel = 'text-muted text-[11px] tabular-nums';
-export type Series = { key: string; color: string; label: string; stack?: string };
+type TrendStyle = { dashed?: boolean; percent?: boolean; dots?: boolean };
+export function trend(key: string, label: Label, tone: ColorToken, style?: TrendStyle) {
+  return { key, label: t(label), color: token(tone), line: true as const, ...style };
+}
+type Series = { key: string; color: string; label: string } & (
+  | ({ line: true } & TrendStyle)
+  | { line?: false; stack?: string }
+);
 export type ChartRow = { month: string; [key: string]: string | number | null };
 
 /** A native plot handles hover, keyboard exploration and the two scales. The stepper
@@ -349,12 +402,11 @@ export function MonthChart(props: {
   id: string;
   title: string;
   rows: ChartRow[];
-  bars: Series[];
-  line?: Series;
-  percent?: boolean;
+  series: Series[];
+  boundary?: { x: number; y: number; label: string };
   areas?: boolean;
   detail: (index: number) => string;
-  onSelect: (month: string) => void;
+  onSelect: (month: string, index: number) => void;
   onInspect?: (index: number) => void;
 }) {
   const hovered = signal<number | null>(null);
@@ -368,7 +420,9 @@ export function MonthChart(props: {
   const month = () => props.rows[current()]?.month;
   const tickLabel = computed(() => monthTicks(props.rows));
   const width = signal(0);
-  const percent = () => !!props.line && !!props.percent;
+  const lines = computed(() => props.series.filter((item) => item.line === true));
+  const bars = computed(() => props.series.filter((item) => !item.line));
+  const percent = () => lines().some((line) => line.percent);
   const right = () => (percent() ? 46 : 22);
   const areas = () => props.areas && props.rows.length > 1;
   const select = (index: number) => {
@@ -378,14 +432,11 @@ export function MonthChart(props: {
 
   return (
     <View class="gap-2.5">
-      <View class="flex-row items-center flex-wrap gap-3">
-        <Each of={props.areas ? [] : props.bars} key={(bar) => bar.key}>
-          {(bar) => <Key color={bar().color} label={bar().label} />}
+      <Row class="flex-wrap gap-3">
+        <Each of={props.areas ? lines() : props.series} key={(series) => series.key}>
+          {(item) => <Key item={item()} />}
         </Each>
-        <If when={props.line}>
-          {(line) => <Key line color={line().color} label={line().label} />}
-        </If>
-      </View>
+      </Row>
       <View
         class="mt-2 mb-5 ml-[50px]"
         style={{ marginRight: right() }}
@@ -400,7 +451,7 @@ export function MonthChart(props: {
                 : Math.floor(ratio * props.rows.length)
               : current();
           const point = props.rows[index];
-          if (point) props.onSelect(point.month);
+          if (point) props.onSelect(point.month, index);
         }}
       >
         <Plot
@@ -430,7 +481,26 @@ export function MonthChart(props: {
           style={{ height: compact() ? 165 : 205 }}
         >
           <Grid ticks={4} class="stroke-line" />
-          <Each of={props.bars} key={(bar) => bar.key}>
+          <If when={props.boundary}>
+            {(mark) => (
+              <>
+                <Grid y={[0]} class="stroke-strong" />
+                <Grid x={[mark().x]} class="stroke-strong" style={{ strokeDasharray: '4 3' }} />
+                <PlotLabel
+                  texts={[
+                    {
+                      text: mark().label,
+                      x: mark().x,
+                      y: mark().y,
+                      align: 'center',
+                      class: 'text-[10px] font-bold uppercase text-muted bg-paper px-1',
+                    },
+                  ]}
+                />
+              </>
+            )}
+          </If>
+          <Each of={bars()} key={(bar) => bar.key}>
             {(bar) => (
               <If
                 when={areas()}
@@ -454,19 +524,25 @@ export function MonthChart(props: {
               </If>
             )}
           </Each>
-          <Grid y={[0]} class="stroke-strong" />
-          <If when={props.line}>
+          <If when={!props.boundary}>
+            <Grid y={[0]} class="stroke-strong" />
+          </If>
+          <Each of={lines()} key={(line) => line.key}>
             {(line) => (
               <Line
                 y={line().key}
                 curve="linear"
-                scale={percent() ? 'y2' : 'y'}
-                dot={props.rows.length <= 12}
+                scale={line().percent ? 'y2' : 'y'}
+                dot={line().dots ?? props.rows.length <= 12}
                 dotStyle={{ width: 5, height: 5, borderRadius: 0, backgroundColor: line().color }}
-                style={{ stroke: line().color, strokeWidth: 2 }}
+                style={{
+                  stroke: line().color,
+                  strokeWidth: 2,
+                  strokeDasharray: line().dashed ? '5 3' : undefined,
+                }}
               />
             )}
-          </If>
+          </Each>
           <PlotAxis
             placement="left"
             ticks={4}
@@ -489,8 +565,8 @@ export function MonthChart(props: {
           />
         </Plot>
       </View>
-      <View class="flex-row flex-wrap gap-2 items-center justify-between border-t border-dashed border-line pt-2">
-        <View class="flex-row items-center">
+      <Row class="flex-wrap gap-2 justify-between border-t border-dashed border-line pt-2">
+        <Row>
           <Arrow
             prev
             label={t('Previous period')}
@@ -498,32 +574,32 @@ export function MonthChart(props: {
             disabled={current() <= 0}
             onPress={() => select(current() - 1)}
           />
-          <View
+          <Row
             role="button"
-            class="flex-row items-center gap-1 rounded-[2px] hover:bg-selected px-1.5 py-1"
+            class="gap-1 rounded-[2px] hover:bg-selected px-1.5 py-1"
             accessibilityLabel={t('Filter journal to {0}', month())}
             testID={props.id + '-open'}
-            onPress={() => props.onSelect(month()!)}
+            onPress={() => props.onSelect(month()!, current())}
           >
             <Text class="text-accent text-[13px] font-bold tabular-nums">
               {formatShortMonth(month() ?? '')}
             </Text>
-            <Icon name="arrow-up-right" size={13} color={colors().accent} />
-          </View>
+            <Icon name="arrow-up-right" size={13} tone="accent" />
+          </Row>
           <Arrow
             label={t('Next period')}
             testID={props.id + '-next'}
             disabled={current() >= props.rows.length - 1}
             onPress={() => select(current() + 1)}
           />
-        </View>
+        </Row>
         <Text
           class="text-[13px] tabular-nums text-ink font-medium max-w-full"
           testID={props.id + '-detail'}
         >
           {props.detail(current())}
         </Text>
-      </View>
+      </Row>
     </View>
   );
 }

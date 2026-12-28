@@ -1,10 +1,13 @@
-import { Canvas, computed, effect, resource, signal, Text, View } from 'nsh';
+import { actions } from '../actions';
+import { token, Canvas, computed, effect, signal, Text, View } from 'nsh';
+import { Block, Row, ConditionalText, FinePrint, Meta, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type { FxHistoryDto, OverviewDto } from '../api/types';
-import { formatSignedPct } from '../lib/charts/format';
-import { daysBetweenIso } from '../lib/date';
+import { formatSignedPct } from '../../src/lib/charts/format';
+import { daysBetweenIso } from '../../src/lib/date';
 import { ledger, t } from '../store';
-import { colors, Hint, Icon } from '../ui';
+import { fxHistory } from '../fxHistory';
+import { Hint, Icon } from '../ui';
 import { axisFont, ChartTooltip, Stamp } from './Paper';
 
 function historyLayout(history: FxHistoryDto, width: number) {
@@ -46,39 +49,37 @@ function HistoryChart(props: { history: FxHistoryDto }) {
       accessibilityLabel={t('12-month history')}
       class="rounded-[3px] border border-dashed border-line bg-paper px-[8px] py-[6px] gap-[3px]"
     >
-      <View class="flex-row flex-wrap items-center justify-between gap-[5px]">
+      <Row class="flex-wrap justify-between gap-[5px]">
         <Stamp>
           1 {base()} → {counter()}
         </Stamp>
         <View class="flex-row gap-[5px]">
-          <If when={props.history.minRate && props.history.maxRate}>
-            <Text class="text-muted text-[12px]">
-              {props.history.minRate}–{props.history.maxRate}
-            </Text>
-          </If>
-          <If when={props.history.changePct !== null}>
-            <Text
-              class="text-[12px] font-bold"
-              style={{
-                color:
-                  props.history.changePct! > 0
-                    ? colors().positive
-                    : props.history.changePct! < 0
-                      ? colors().negative
-                      : colors().secondary,
-              }}
-            >
-              {formatSignedPct(props.history.changePct!, 2)}
-            </Text>
-          </If>
+          <FinePrint when={props.history.minRate && props.history.maxRate}>
+            {props.history.minRate}–{props.history.maxRate}
+          </FinePrint>
+          <ConditionalText
+            when={props.history.changePct !== null}
+            class="text-[12px] font-bold"
+            style={{
+              color: token(
+                props.history.changePct! > 0
+                  ? 'positive'
+                  : props.history.changePct! < 0
+                    ? 'negative'
+                    : 'secondary',
+              ),
+            }}
+          >
+            {formatSignedPct(props.history.changePct!, 2)}
+          </ConditionalText>
         </View>
-      </View>
+      </Row>
       <If
         when={props.history.points.length}
         else={
-          <Text class="py-[13px] text-center text-muted text-[13px]">
+          <Meta class="py-[13px] text-center">
             {t('No local FX quotes on or before {0}.', props.history.asOfDate)}
-          </Text>
+          </Meta>
         }
       >
         <View
@@ -92,11 +93,11 @@ function HistoryChart(props: { history: FxHistoryDto }) {
             accessibilityElementsHidden
             draw={(cx) => {
               const { left, right, points, ticks, first, last } = graph();
-              const c = colors();
+
               cx.textAlign = 'right';
               cx.font = axisFont;
-              cx.fillStyle = c.muted;
-              cx.strokeStyle = c.line;
+              cx.fillStyle = token('muted');
+              cx.strokeStyle = token('line');
               cx.setLineDash([2, 3]);
               for (const tick of ticks) {
                 cx.beginPath();
@@ -108,7 +109,7 @@ function HistoryChart(props: { history: FxHistoryDto }) {
               if (first !== last) cx.fillText(last, right, 108);
               cx.textAlign = 'left';
               cx.fillText(first, left, 108);
-              cx.strokeStyle = c.accent;
+              cx.strokeStyle = token('accent');
               cx.lineWidth = 1.75;
               points.forEach((point, i) => {
                 if (!i) return;
@@ -122,8 +123,10 @@ function HistoryChart(props: { history: FxHistoryDto }) {
               cx.setLineDash([]);
               cx.lineWidth = 1.4;
               points.forEach((point, i) => {
-                cx.fillStyle = active() === i ? c.accent : point.isStale ? c.warningSoft : c.paper;
-                cx.strokeStyle = point.isStale ? c.warning : c.accent;
+                cx.fillStyle = token(
+                  active() === i ? 'accent' : point.isStale ? 'warning-soft' : 'paper',
+                );
+                cx.strokeStyle = token(point.isStale ? 'warning' : 'accent');
                 cx.fillRect(point.x - 2.5, point.y - 2.5, 5, 5);
                 cx.strokeRect(point.x - 2.5, point.y - 2.5, 5, 5);
               });
@@ -166,20 +169,7 @@ function HistoryChart(props: { history: FxHistoryDto }) {
 }
 
 function History(props: { currency: string; asOfDate: string }) {
-  const history = resource(
-    () => ({
-      currency: props.currency,
-      asOfDate: props.asOfDate,
-      version: ledger.summary?.snapshotVersion,
-    }),
-    async ({ currency, asOfDate, version }) => {
-      const req = { currency, asOfDate, rangeMonths: 12 };
-      const res = await ledger.api.readFxHistoryVersioned?.(req);
-      if (!res) return ledger.api.getFxHistory(req);
-      if (res.snapshotVersion !== version) throw Error('STALE_SNAPSHOT Refresh FX history');
-      return res.data;
-    },
-  );
+  const history = fxHistory(props);
   const error = () => history.error();
   return (
     <View testID={'fx-history-drawer-' + props.currency} class="pt-[3px] pb-[8px]">
@@ -203,7 +193,7 @@ function History(props: { currency: string; asOfDate: string }) {
   );
 }
 
-export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
+export function Quotes(props: { data: OverviewDto }) {
   const selected = signal<string | null>(null);
   effect(() => {
     if (selected() !== null && !props.data.fxQuotes.some((quote) => quote.currency === selected()))
@@ -214,9 +204,9 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
       testID="dashboard-fx-quotes"
       class="rounded-[2px] border border-line bg-slip px-[11px] py-[9px] shadow-sm"
     >
-      <View class="flex-row flex-wrap items-center justify-between gap-[6px] mb-[6px] pb-[5px] border-b border-line border-dashed">
+      <Row class="flex-wrap justify-between gap-[6px] mb-[6px] pb-[5px] border-b border-line border-dashed">
         <Pressable
-          onPress={() => props.showRates?.()}
+          onPress={actions.rates.run}
           accessibilityLabel={t('Exchange rates')}
           class="hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
         >
@@ -229,16 +219,12 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
           class="flex-row items-center gap-[3px] border rounded-[1.5px] border-line bg-paper px-[5px] py-[1.5px] hover:border-strong disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-accent"
           onPress={() => void ledger.syncLatestFxRates()}
         >
-          <Icon
-            name="refresh"
-            size={12}
-            color={ledger.fxSyncing ? colors().accent : colors().secondary}
-          />
-          <Text class="text-[12px] font-bold text-secondary" style={{ lineHeight: 17 }}>
+          <Icon name="refresh" size={12} tone={ledger.fxSyncing ? 'accent' : 'secondary'} />
+          <Text class="text-[12px] font-bold text-secondary leading-[17px]">
             {ledger.fxSyncing ? t('Syncing…') : t('Sync rates')}
           </Text>
         </Pressable>
-      </View>
+      </Row>
       <If when={ledger.lastFxSync}>
         {(sync) => (
           <View
@@ -251,99 +237,92 @@ export function Quotes(props: { data: OverviewDto; showRates?: () => void }) {
             }}
           >
             <View class="flex-row flex-wrap justify-between gap-x-[6px]">
-              <Text class="text-secondary text-[13px]">
+              <Secondary>
                 {sync().syncedCount > 0
                   ? t('Synced {0} → {1}', sync().syncedCount, sync().priceFile)
                   : t('No rates written ({0})', sync().date)}
-              </Text>
-              <If when={sync().provider}>
-                <Text class="text-muted text-[13px]">{sync().provider}</Text>
-              </If>
+              </Secondary>
+              <Meta when={sync().provider}>{sync().provider}</Meta>
             </View>
-            <If when={sync().missingCurrencies.length}>
-              <Text class="text-warning text-[13px] mt-[2px] font-bold">
-                {t('Unmatched: {0}', sync().missingCurrencies.join(', '))}
-              </Text>
-            </If>
+            <ConditionalText
+              when={sync().missingCurrencies.length}
+              class="text-warning text-[13px] mt-[2px] font-bold"
+            >
+              {t('Unmatched: {0}', sync().missingCurrencies.join(', '))}
+            </ConditionalText>
           </View>
         )}
       </If>
-      <If when={props.data.fxQuotes.length}>
-        <View testID="fx-quotes-table">
-          <View class="flex-row items-center pb-[5px] border-b border-dashed border-line">
-            <View class="w-[78px]">
-              <Stamp muted>{t('CCY')}</Stamp>
-            </View>
-            <View class="flex-1 items-end">
-              <Stamp muted>{t('Rate')}</Stamp>
-            </View>
-            <View class="w-[92px] items-end">
-              <Stamp muted>{t('Quote Date')}</Stamp>
-            </View>
+      <Block when={props.data.fxQuotes.length} testID="fx-quotes-table">
+        <Row class="pb-[5px] border-b border-dashed border-line">
+          <View class="w-[78px]">
+            <Stamp muted>{t('CCY')}</Stamp>
           </View>
-          <Each of={props.data.fxQuotes} key={(quote) => quote.currency}>
-            {(quote, index) => {
-              const currency = () => quote().currency;
-              const stale = () => quote().isStale;
-              const active = () => selected() === currency();
-              return (
-                <View classList={{ 'border-t border-dashed border-line/75': index() > 0 }}>
-                  <Pressable
-                    testID={'fx-quote-row-' + currency()}
-                    accessibilityLabel={t('Toggle {0} FX quote history', currency())}
-                    accessibilityState={{ expanded: active() }}
-                    tooltip={stale() ? <Hint text={t('Stale FX quote')} /> : undefined}
-                    class="flex-row items-center py-[5px] focus-visible:ring-1 focus-visible:ring-accent"
-                    classList={{ 'bg-selected': active(), 'hover:bg-hover': !active() }}
-                    onPress={() => selected.set(active() ? null : currency())}
+          <View class="flex-1 items-end">
+            <Stamp muted>{t('Rate')}</Stamp>
+          </View>
+          <View class="w-[92px] items-end">
+            <Stamp muted>{t('Quote Date')}</Stamp>
+          </View>
+        </Row>
+        <Each of={props.data.fxQuotes} key={(quote) => quote.currency}>
+          {(quote, index) => {
+            const currency = () => quote().currency;
+            const stale = () => quote().isStale;
+            const active = () => selected() === currency();
+            return (
+              <View classList={{ 'border-t border-dashed border-line/75': index() > 0 }}>
+                <Pressable
+                  testID={'fx-quote-row-' + currency()}
+                  accessibilityLabel={t('Toggle {0} FX quote history', currency())}
+                  accessibilityState={{ expanded: active() }}
+                  tooltip={stale() ? <Hint text={t('Stale FX quote')} /> : undefined}
+                  class="flex-row items-center py-[5px] focus-visible:ring-1 focus-visible:ring-accent"
+                  classList={{ 'bg-selected': active(), 'hover:bg-hover': !active() }}
+                  onPress={() => selected.set(active() ? null : currency())}
+                >
+                  <Row class="w-[78px]">
+                    <Text class="font-bold text-ink text-[13px] shrink truncate">{currency()}</Text>
+                    <ConditionalText
+                      when={stale()}
+                      class="ml-[3px] border border-dashed border-warning/60 rounded-[1.5px] px-[3px] text-[11px] text-warning font-bold bg-warning-soft leading-[17px]"
+                    >
+                      {t('STALE')}
+                    </ConditionalText>
+                  </Row>
+                  <Text
+                    class="flex-1 text-right tabular-nums text-[16px] font-display text-ink leading-[23px] line-clamp-1"
+                    adjustsFontSizeToFit
+                    accessibilityLabel={
+                      quote().rate === null ? t('No rate for {0}', currency()) : undefined
+                    }
                   >
-                    <View class="w-[78px] flex-row items-center">
-                      <Text class="font-bold text-ink text-[13px] shrink truncate">
-                        {currency()}
-                      </Text>
-                      <If when={stale()}>
-                        <Text
-                          class="ml-[3px] border border-dashed border-warning/60 rounded-[1.5px] px-[3px] text-[11px] text-warning font-bold bg-warning-soft"
-                          style={{ lineHeight: 17 }}
-                        >
-                          {t('STALE')}
-                        </Text>
-                      </If>
-                    </View>
-                    <Text
-                      class="flex-1 text-right tabular-nums text-[16px] font-display text-ink"
-                      style={{ lineHeight: 23, numberOfLines: 1 }}
-                      adjustsFontSizeToFit
-                      accessibilityLabel={
-                        quote().rate === null ? t('No rate for {0}', currency()) : undefined
-                      }
-                    >
-                      {quote().rate ?? ''}
-                    </Text>
-                    <Text
-                      class="w-[92px] text-right text-[13px]"
-                      classList={{ 'text-warning font-bold': stale(), 'text-muted': !stale() }}
-                    >
-                      {quote().quoteDate ?? ''}
-                    </Text>
-                  </Pressable>
-                  <If when={active()}>
-                    <History currency={currency()} asOfDate={props.data.asOfDate} />
-                  </If>
-                </View>
-              );
-            }}
-          </Each>
-        </View>
-      </If>
-      <If when={props.data.missingFxCurrencies.length}>
-        <Text class="mt-[6px] pt-[5px] border-t border-dashed border-line text-[13px] font-bold text-negative">
-          {t(
-            'Unpriced currencies excluded from totals: {0}',
-            props.data.missingFxCurrencies.join(', '),
-          )}
-        </Text>
-      </If>
+                    {quote().rate ?? ''}
+                  </Text>
+                  <Text
+                    class="w-[92px] text-right text-[13px]"
+                    classList={{ 'text-warning font-bold': stale(), 'text-muted': !stale() }}
+                  >
+                    {quote().quoteDate ?? ''}
+                  </Text>
+                </Pressable>
+                <If when={active()}>
+                  <History currency={currency()} asOfDate={props.data.asOfDate} />
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </Block>
+      <ConditionalText
+        when={props.data.missingFxCurrencies.length}
+        class="mt-[6px] pt-[5px] border-t border-dashed border-line text-[13px] font-bold text-negative"
+      >
+        {t(
+          'Unpriced currencies excluded from totals: {0}',
+          props.data.missingFxCurrencies.join(', '),
+        )}
+      </ConditionalText>
     </View>
   );
 }

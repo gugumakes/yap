@@ -1,4 +1,6 @@
+import { Block, Row } from '../primitives';
 import {
+  token,
   Canvas,
   createMotion,
   effect,
@@ -12,33 +14,33 @@ import {
   View,
   windowSize,
   type JSX,
+  type Signal,
   type ViewRef,
 } from 'nsh';
 import { Button } from 'nsh/base';
 import type { TxKind, TxStatus } from '../api/types';
 import type { ActiveModal } from '../ledgerStore';
-import { formatPostingLinkLabel } from '../lib/ledger/links';
-import { DOUBLE_ESC_WINDOW_MS } from '../lib/shortcuts';
+import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+import { escapeSequence } from '../lib/shortcuts';
 import { blocked } from '../controls';
 import { ledger, t } from '../store';
-import { colors, Hint, Icon } from '../ui';
+import { Hint, Icon } from '../ui';
 
 type Mode = Extract<ActiveModal, { kind: 'transaction' }>['mode'];
 
 export function ReceiptHeader(props: {
   mode: Mode;
   link?: string | null;
-  kind: TxKind;
+  kind: Signal<TxKind>;
   status: TxStatus;
   disabled: boolean;
-  setKind: (value: TxKind) => void;
   toggleStatus: () => void;
 }) {
   const cleared = () => props.status === 'cleared';
-  const exchange = () => props.kind === 'exchange';
+  const exchange = () => props.kind() === 'exchange';
   return (
-    <View class="min-h-[33px] flex-row flex-wrap items-center justify-between gap-[5px] border-b border-dashed border-line bg-paper px-[9px] py-1">
-      <View class="flex-row items-center gap-[5px]">
+    <Row class="min-h-[33px] flex-wrap justify-between gap-[5px] border-b border-dashed border-line bg-paper px-[9px] py-1">
+      <Row class="gap-[5px]">
         <View
           class={`h-[22px] justify-center rounded-[2px] border border-dashed px-[5px] ${props.mode === 'edit' || props.mode === 'refund' ? 'border-accent/55 bg-selected' : 'border-ink/45 bg-subtle'}`}
         >
@@ -59,8 +61,8 @@ export function ReceiptHeader(props: {
         <If when={props.mode === 'refund' ? props.link : null}>
           {(link) => <Text class="text-xs text-accent">{formatPostingLinkLabel(link())}</Text>}
         </If>
-      </View>
-      <View class="flex-row items-center gap-[5px]">
+      </Row>
+      <Row class="gap-[5px]">
         <View
           role="group"
           accessibilityLabel={t('Kind')}
@@ -72,7 +74,7 @@ export function ReceiptHeader(props: {
             accessibilityLabel={t('Standard')}
             selected={!exchange()}
             disabled={props.disabled}
-            onPress={() => props.setKind('standard')}
+            onPress={() => props.kind.set('standard')}
           >
             <Text class={`font-bold text-[12px] ${exchange() ? 'text-muted' : 'text-slip'}`}>
               {t('Standard')}
@@ -84,13 +86,9 @@ export function ReceiptHeader(props: {
             accessibilityLabel={t('Exchange')}
             selected={exchange()}
             disabled={props.disabled}
-            onPress={() => props.setKind('exchange')}
+            onPress={() => props.kind.set('exchange')}
           >
-            <Icon
-              name="arrow-left-right"
-              color={exchange() ? colors().accent : colors().muted}
-              size={10}
-            />
+            <Icon name="arrow-left-right" tone={exchange() ? 'accent' : 'muted'} size={10} />
             <Text class={`font-bold text-[12px] ${exchange() ? 'text-accent' : 'text-muted'}`}>
               {t('Exchange')}
             </Text>
@@ -111,8 +109,8 @@ export function ReceiptHeader(props: {
             {t(cleared() ? 'Cleared' : 'Pending')}
           </Text>
         </Button>
-      </View>
-    </View>
+      </Row>
+    </Row>
   );
 }
 
@@ -137,7 +135,7 @@ export function Barcode(props: { seed: string }) {
           x += width + (i % 3 === 0 ? 2 : 1.25);
         }
         cx.scale(size.width / x, 1);
-        cx.fillStyle = colors().ink;
+        cx.fillStyle = token('ink');
         for (const bar of bars) cx.fillRect(bar.x, 1, bar.width, 12);
       }}
     />
@@ -150,7 +148,7 @@ function TearEdge() {
       accessibilityElementsHidden
       class="h-[5px] shrink-0"
       draw={(cx, size) => {
-        cx.fillStyle = colors().paper;
+        cx.fillStyle = token('paper');
         cx.beginPath();
         cx.moveTo(0, size.height);
         for (let x = 0; x < size.width; x += 8) {
@@ -188,46 +186,42 @@ function PrinterBase(props: PrinterProps) {
   return (
     <View
       testID="pos-printer-base"
-      class="shrink-0 gap-[6px] rounded-t-[8px] border border-b-0 border-bezel-line bg-bezel px-[9px] pt-[5px] pb-2"
-      style={{ boxShadow: '0 -6px 24px rgba(0,0,0,0.28)' }}
+      class="shrink-0 gap-[6px] rounded-t-[8px] border border-b-0 border-bezel-line bg-bezel px-[9px] pt-[5px] pb-2 shadow-[0_-6px_24px] shadow-scrim/28"
     >
-      <View class="h-[6px] rounded-[2px] border border-bezel-line bg-black/80" />
-      <View class="h-[18px] flex-row items-center gap-[6px]">
-        <View
-          class="size-[6px] rounded-[1px] bg-[#4ec493]"
-          style={{ boxShadow: '0 0 5px rgba(78,196,147,0.65)' }}
-        />
-        <Text class="text-[12px] font-bold text-[#efe9dc]">NO.80 PRESS</Text>
-        <Text class="min-w-0 flex-1 truncate text-[12px] text-[#8f8679]">
+      <View class="h-[6px] rounded-[2px] border border-bezel-line bg-press-slot/80" />
+      <Row class="h-[18px] gap-[6px]">
+        <View class="size-[6px] rounded-[1px] bg-press-lamp shadow-[0_0_5px] shadow-press-lamp/65" />
+        <Text class="text-[12px] font-bold text-press-title">NO.80 PRESS</Text>
+        <Text class="min-w-0 flex-1 truncate text-[12px] text-press-caption">
           {t('· DOUBLE-ENTRY TICKET')}
         </Text>
         <Button
-          class="size-[18px] items-center justify-center rounded-[2px] hover:bg-[#35322e] focus-visible:ring-1 focus-visible:ring-[#efe9dc]"
+          class="size-[18px] items-center justify-center rounded-[2px] hover:bg-press-hover focus-visible:ring-1 focus-visible:ring-press-title"
           disabled={props.saving}
           accessibilityLabel={t('Close modal')}
           tooltip={<Hint text={t('Close printer (Esc×2)')} />}
           onPress={() => props.close()}
         >
-          <Icon name="x" color="#b8b0a1" size={13} />
+          <Icon name="x" tone="press-icon" size={13} />
         </Button>
-      </View>
-      <View class="flex-row flex-wrap items-center gap-[5px]">
+      </Row>
+      <Row class="flex-wrap gap-[5px]">
         <Button
-          class="h-[27px] justify-center rounded-[2px] border border-bezel-line bg-[#292724] px-[8px] hover:border-[#524c44] focus-visible:ring-1 focus-visible:ring-[#efe9dc]"
+          class="h-[27px] justify-center rounded-[2px] border border-bezel-line bg-press-cancel px-[8px] hover:border-press-cancel-edge focus-visible:ring-1 focus-visible:ring-press-title"
           disabled={props.saving}
           onPress={() => props.close()}
         >
-          <Text class="text-[13px] font-bold text-[#cfc7b8]">{t('Cancel')}</Text>
+          <Text class="text-[13px] font-bold text-press-cancel-ink">{t('Cancel')}</Text>
         </Button>
         <View class="ml-auto flex-row gap-[5px]">
           <If when={props.mode !== 'refund'}>
             <Button
               testID="tx-save-next"
-              class="h-[27px] justify-center rounded-[2px] border border-[#595249] bg-[#312e29] px-[8px] hover:border-[#787064] hover:bg-[#3b3731] disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-[#efe9dc]"
+              class="h-[27px] justify-center rounded-[2px] border border-press-next-edge bg-press-next px-[8px] hover:border-press-next-hover-edge hover:bg-press-next-hover disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-press-title"
               disabled={busy()}
               onPress={() => props.submit(true)}
             >
-              <Text class="text-[13px] font-bold text-[#f4efe4]">{t('Save & New')}</Text>
+              <Text class="text-[13px] font-bold text-press-next-ink">{t('Save & New')}</Text>
             </Button>
           </If>
           <Button
@@ -241,7 +235,7 @@ function PrinterBase(props: PrinterProps) {
             <Text class="text-[13px] font-bold text-ink">{action()}</Text>
           </Button>
         </View>
-      </View>
+      </Row>
     </View>
   );
 }
@@ -284,24 +278,13 @@ export function Receipt(
     enter: { keyframes: { translateY: [78, 0], opacity: [0.7, 1] }, duration: 180 },
   });
   const feed = createMotion();
-  let lastEscape = 0;
+  const escape = escapeSequence();
   effect(() => {
-    lastEscape = 0;
+    escape.reset();
     if (blocked()) return;
-    return keymap.bind(
-      'escape',
-      () => {
-        const now = Date.now();
-        if (lastEscape && now - lastEscape <= DOUBLE_ESC_WINDOW_MS) {
-          lastEscape = 0;
-          props.close();
-        } else {
-          lastEscape = now;
-          Keyboard.dismiss();
-        }
-      },
-      { when: 'always' },
-    );
+    return keymap.bind('escape', () => (escape.press() ? props.close() : Keyboard.dismiss()), {
+      when: 'always',
+    });
   });
   let height = 360;
   effect(() => {
@@ -310,24 +293,21 @@ export function Receipt(
   });
   return (
     <View class="absolute inset-0" style={{ pointerEvents: 'box-none' }}>
-      <If when={ledger.activePage !== 'transactions'}>
-        <View
-          class="absolute inset-0 bg-black/15"
-          focusable={false}
-          onPress={() => props.close()}
-        />
-      </If>
+      <Block
+        when={ledger.activePage !== 'transactions'}
+        class="absolute inset-0 bg-scrim/15"
+        focusable={false}
+        onPress={() => props.close()}
+      />
       <View
         role="dialog"
         accessibilityLabel={props.title}
         testID="transaction-form"
         class="absolute"
         onKeyDown={({ key }) => {
-          if (key !== 'Escape') lastEscape = 0;
+          if (key !== 'Escape') escape.reset();
         }}
-        onFocusIn={() => {
-          lastEscape = 0;
-        }}
+        onFocusIn={escape.reset}
         style={{
           ...dock.style,
           left: left(),
@@ -348,13 +328,10 @@ export function Receipt(
             <TearEdge />
             <Scroll
               testID="tx-receipt-scroll"
-              class="shrink border-x border-strong bg-slip"
+              class="shrink border-x border-strong bg-slip shadow-[0_-4px_18px] shadow-paper-shade/14"
               keyboardShouldPersistTaps="handled"
               scrollable={scrollTicket()}
-              style={{
-                boxShadow: '0 -4px 18px rgba(28,25,22,0.14)',
-                maxHeight: paperHeight(),
-              }}
+              style={{ maxHeight: paperHeight() }}
             >
               <View
                 class="shrink-0"

@@ -1,10 +1,15 @@
 import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
-import { loadCashActivity, loadCashFlow, type CashFlow } from '../features/budgets/budgetSeries';
-import { subWireDecimals as sub } from '../lib/decimal';
-import { ledger, t } from '../store';
-import { Button, Empty, Section } from '../ui';
-import { Data, money, Pager, Value } from './controls';
-import { budget, locked, type Pool, type Snapshot } from './session';
+import { Block, Row, Body, Caption, Figure, Warning } from '../primitives';
+import {
+  loadCashActivity,
+  loadCashFlow,
+  type CashFlow,
+} from '../../src/features/budgets/budgetSeries';
+import { subWireDecimals as sub } from '../../src/lib/decimal';
+import { ledger, resetOn, t } from '../store';
+import { ToolButton, Empty, Section } from '../ui';
+import { EditTool, Data, Filters, money, Pager, Values } from './controls';
+import { budget, type Pool, type Snapshot } from './session';
 import { Timeline } from './Timeline';
 
 function Outflows(props: { pool: Pool; asOf: string }) {
@@ -12,45 +17,36 @@ function Outflows(props: { pool: Pool; asOf: string }) {
   return (
     <View class="gap-2 border-t border-line pt-2">
       <Section title={t('Unbudgeted Outflow ({0})', props.pool.unbudgetedItems.length)}>
-        <Text class="text-sm font-semibold text-warning tabular-nums">
+        <Warning class="font-semibold tabular-nums">
           {money(props.pool.unbudgetedOutflowTotal, props.pool.currency)}
-        </Text>
+        </Warning>
       </Section>
       <Each of={props.pool.unbudgetedItems}>
         {(item) => (
-          <View class="flex-row flex-wrap items-center gap-2 border-t border-line pt-3">
+          <Row class="flex-wrap gap-2 border-t border-line pt-3">
             <View class="flex-1 min-w-[162px] gap-1">
-              <Text class="text-sm font-medium text-ink">{item().account}</Text>
-              <Text class="text-xs text-muted">
+              <Body class="font-medium">{item().account}</Body>
+              <Caption>
                 {item().project ?? t('General')} · {item().txCount} {t('Transactions')}
-              </Text>
+              </Caption>
             </View>
-            <Text class="text-sm font-semibold text-ink tabular-nums">
-              {money(item().amount, props.pool.currency)}
-            </Text>
-            <Button
+            <Figure class="font-semibold">{money(item().amount, props.pool.currency)}</Figure>
+            <ToolButton
               label={t('View Txs')}
-              small
               onPress={() => void ledger.drillUnbudgetedToTransactions(item(), props.asOf)}
             />
-            <Button
+            <EditTool
               label={t('Envelope')}
               icon="plus"
-              small
-              disabled={locked()}
-              onPress={() => {
-                ledger.selectedBudgetProject = item().project;
-                session.open({
-                  kind: 'envelope',
-                  preset: {
-                    currency: props.pool.currency,
-                    name: item().account.split(':').at(-1),
-                    categories: [item().account],
-                  },
-                });
-              }}
+              onPress={() =>
+                session.newEnvelope(item().project, {
+                  currency: props.pool.currency,
+                  name: item().account.split(':').at(-1),
+                  categories: [item().account],
+                })
+              }
             />
-          </View>
+          </Row>
         )}
       </Each>
     </View>
@@ -70,10 +66,7 @@ function Flow(props: {
   const last = () => props.flow.points.at(-1)!;
   const now = () => props.flow.points.find((p) => p.date === asOf())!;
   const highlight = signal<string | null>(null);
-  const fullOffset = linkedSignal(() => {
-    void props.flow;
-    return 0;
-  });
+  const fullOffset = resetOn(() => props.flow, 0);
   const offset = computed(() => (props.condensed ? 0 : fullOffset()));
   const limit = 20;
   const activity = resource(
@@ -85,7 +78,7 @@ function Flow(props: {
       offset: offset(),
       limit,
     }),
-    (request, { signal }) => loadCashActivity(ledger.api, request, signal),
+    (request, { signal }) => loadCashActivity(ledger.api, request, [], signal),
   );
   const labels = () => [t('Inflow'), t('Assigned'), t('Outflow')];
   return (
@@ -93,34 +86,24 @@ function Flow(props: {
       <View class="gap-2 border-t border-line pt-2">
         <If when={!props.condensed}>
           <Section title={code() + '  ·  ' + t('Cash flow')}>
-            <Button
-              small
+            <ToolButton
               label={t('Show {0} envelopes', code())}
               onPress={() => {
                 ledger.selectedBudgetCurrency = code();
                 session.show('envelopes');
               }}
             />
-            <Button
-              small
-              disabled={locked()}
-              label={t('Allocate')}
-              onPress={() => session.allocate(undefined, code())}
-            />
+            <EditTool label={t('Allocate')} onPress={() => session.allocate(undefined, code())} />
           </Section>
           <View class="flex-row flex-wrap gap-3 border-b border-line pb-3">
-            <Value
+            <Values
               currency={code()}
-              label={t('Opening · {0}', props.flow.points[0]!.date)}
-              amount={props.flow.opening}
-            />
-            <Value currency={code()} label={t('On-budget balance')} amount={props.pool.cashPool} />
-            <Value currency={code()} label={t('Reserved')} amount={props.pool.reservedTotal} />
-            <Value
-              currency={code()}
-              label={t('Ready to assign')}
-              amount={props.pool.readyToAssign}
-              accent
+              items={[
+                [t('Opening · {0}', props.flow.points[0]!.date), props.flow.opening],
+                [t('On-budget balance'), props.pool.cashPool],
+                [t('Reserved'), props.pool.reservedTotal],
+                [t('Ready to assign'), props.pool.readyToAssign, true],
+              ]}
             />
           </View>
         </If>
@@ -132,78 +115,59 @@ function Flow(props: {
           cash
           highlight={highlight()}
         />
-        <If when={!props.condensed}>
-          <View class="flex-row flex-wrap gap-3 border-t border-line pt-3">
-            <Value
-              currency={code()}
-              label={t('Future inflow')}
-              amount={sub(last().values[0], now().values[0])}
-            />
-            <Value
-              currency={code()}
-              label={t('Scheduled outflow')}
-              amount={sub(last().values[2], now().values[2])}
-            />
-            <Value
-              currency={code()}
-              label={t('Balance · {0}', last().date)}
-              amount={sub(last().values[0], last().values[2])}
-            />
-          </View>
-        </If>
+        <Block when={!props.condensed} class="flex-row flex-wrap gap-3 border-t border-line pt-3">
+          <Values
+            currency={code()}
+            items={[
+              [t('Future inflow'), sub(last().values[0], now().values[0])],
+              [t('Scheduled outflow'), sub(last().values[2], now().values[2])],
+              [t('Balance · {0}', last().date), sub(last().values[0], last().values[2])],
+            ]}
+          />
+        </Block>
       </View>
       <If when={!props.condensed && props.pool.unbudgetedItems.length}>
         <Outflows pool={props.pool} asOf={asOf()} />
       </If>
       <View class="gap-2 border-t border-line pt-2">
-        <View class="flex-row justify-between items-center">
-          <Text class="text-sm font-bold text-ink">{t('Activity')}</Text>
-          <If when={props.condensed}>
-            <Button
-              small
-              tone="ghost"
-              label={t('Cash flow')}
-              icon="arrow-right"
-              onPress={() => session.show('cash')}
-            />
-          </If>
-        </View>
+        <Row class="justify-between">
+          <Body class="font-bold">{t('Activity')}</Body>
+          <ToolButton
+            when={props.condensed}
+            tone="ghost"
+            label={t('Cash flow')}
+            icon="arrow-right"
+            onPress={() => session.show('cash')}
+          />
+        </Row>
         <Data value={activity}>
           {(page) => (
             <>
               <If when={!props.condensed}>
-                <Pager
-                  offset={offset()}
-                  total={page().total}
-                  size={limit}
-                  change={fullOffset.set}
-                />
+                <Pager offset={fullOffset} total={page().total} size={limit} />
               </If>
-              <If when={!page().rows.length}>
-                <Empty text={t('No activity in this range.')} />
-              </If>
+              <Empty when={!page().rows.length} text={t('No activity in this range.')} />
               <Each of={props.condensed ? page().rows.slice(0, 5) : page().rows}>
                 {(row, i) => (
                   <>
-                    <If
+                    <Body
                       when={
                         !i() || (page().rows[i() - 1]?.date ?? '') > asOf() !== row().date > asOf()
                       }
+                      class="font-semibold"
                     >
-                      <Text class="text-sm font-semibold text-ink">
-                        {row().date > asOf() ? t('Upcoming') : t('Posted')}
-                      </Text>
-                    </If>
-                    <View
-                      class="flex-row flex-wrap gap-2 items-center border-t border-line pt-2"
+                      {row().date > asOf() ? t('Upcoming') : t('Posted')}
+                    </Body>
+                    <Row
+                      class="flex-wrap gap-2 border-t border-line pt-2"
                       onMouseEnter={() => highlight.set(row().date)}
                       onMouseLeave={() => highlight.set(null)}
                     >
                       <View class="min-w-[136px] flex-1 gap-1">
-                        <Text class="text-sm text-ink">{row().name}</Text>
-                        <Text class="text-xs text-muted">
+                        <Body>{row().name}</Body>
+                        <Caption>
                           {row().date} · {labels()[row().series]}
-                        </Text>
+                        </Caption>
                       </View>
                       <Text
                         class={
@@ -214,17 +178,12 @@ function Flow(props: {
                       >
                         {money(row().amount, code())}
                       </Text>
-                    </View>
+                    </Row>
                   </>
                 )}
               </Each>
               <If when={!props.condensed}>
-                <Pager
-                  offset={offset()}
-                  total={page().total}
-                  size={limit}
-                  change={fullOffset.set}
-                />
+                <Pager offset={fullOffset} total={page().total} size={limit} />
               </If>
             </>
           )}
@@ -246,33 +205,22 @@ export function Cash(props: { snapshot: Snapshot; condensed: boolean }) {
   );
   return (
     <>
-      <View class="flex-row flex-wrap justify-between items-center gap-2">
-        <View class="flex-row flex-wrap max-w-full gap-1">
-          <Each of={props.snapshot.pools} key={(p) => p.currency}>
-            {(p) => (
-              <Button
-                small
-                label={p().currency}
-                testID={'cash-' + p().currency}
-                tone={p().currency === pool()?.currency ? 'selected' : 'default'}
-                onPress={() => currency.set(p().currency)}
-              />
-            )}
-          </Each>
-        </View>
-        <View class="flex-row flex-wrap max-w-full gap-1">
-          <Each of={[30, 90, 180]}>
-            {(days) => (
-              <Button
-                small
-                label={props.condensed ? '±' + days() : t('± {0} days', days())}
-                tone={days() === horizon() ? 'selected' : 'ghost'}
-                onPress={() => horizon.set(days())}
-              />
-            )}
-          </Each>
-        </View>
-      </View>
+      <Row class="flex-wrap justify-between gap-2">
+        <Filters
+          id="cash"
+          outlined
+          value={pool()?.currency}
+          onChange={currency.set}
+          options={props.snapshot.pools.map(({ currency }) => [currency, currency] as const)}
+        />
+        <Filters
+          value={horizon()}
+          onChange={horizon.set}
+          options={[30, 90, 180].map(
+            (days) => [days, props.condensed ? '±' + days : t('± {0} days', days)] as const,
+          )}
+        />
+      </Row>
       <If when={pool()} else={<Empty text={t('No activity in this range.')} />}>
         {(p) => (
           <Data value={data}>

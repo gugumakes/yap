@@ -1,4 +1,4 @@
-import { t } from '../../lib/i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../../api/types';
 import { parseExactDecimal, type ExactDecimal } from '../../lib/decimal';
 import {

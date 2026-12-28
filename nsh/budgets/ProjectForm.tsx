@@ -1,12 +1,13 @@
 import { computed, resource, signal, Text, View } from 'nsh';
+import { Caption, Problem, Warning } from '../primitives';
 import { EMPTY_REGISTER_FILTER } from '../api/types';
-import { sumWireDecimals } from '../lib/decimal';
-import { addDaysIso, isValidPersistedIsoDate } from '../lib/ledger/budget';
-import { positiveAmount } from '../features/budgets/payment';
-import { DayInput, Suggest } from '../controls';
-import { ledger, t } from '../store';
-import { Button, Field, Section } from '../ui';
-import { AmountField, Choice, Data, Editor, Tick, money } from './controls';
+import { sumWireDecimals } from '../../src/lib/decimal';
+import { addDaysIso, isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+import { positiveAmount } from '../../src/features/budgets/payment';
+import { formFields, DayInput, Suggest } from '../controls';
+import { selectItems, ledger, t } from '../store';
+import { Button, ToolButton, Field, Section } from '../ui';
+import { Choice, Data, Editor, Tick, money } from './controls';
 import { checkProjectDates, projectInput } from './forms';
 import { budget, type Project } from './session';
 
@@ -14,6 +15,7 @@ export function ProjectForm(props: { project?: Project }) {
   const session = budget();
   const { snapshot: source, sourceVersion } = session.dialog()!.source;
   const project = props.project;
+  const field = formFields('project');
   const name = signal(project?.name ?? '');
   const description = signal(project?.description ?? '');
   const start = signal(project?.startDate ?? '');
@@ -57,54 +59,28 @@ export function ProjectForm(props: { project?: Project }) {
       label={project ? t('Save changes') : t('Create project')}
       submit={save}
     >
-      <Field
-        testID="project-name"
-        label={t('Name')}
-        disabled={!!project}
-        autoFocus={!project}
-        value={name()}
-        onChange={name.set}
-      />
-      <Field
-        testID="project-description"
-        label={t('Description')}
-        value={description()}
-        onChange={description.set}
-      />
+      <Field {...field('name', 'Name')} disabled={!!project} autoFocus={!project} model={name} />
+      <Field {...field('description', 'Description')} model={description} />
       <View class="flex-row flex-wrap gap-3">
-        <DayInput
-          accessibilityLabel={t('Start')}
-          class="min-w-[128px] flex-1"
-          label={t('Start')}
-          testID="project-start"
-          value={start()}
-          onChange={start.set}
-        />
-        <DayInput
-          accessibilityLabel={t('End')}
-          class="min-w-[128px] flex-1"
-          label={t('End')}
-          testID="project-end"
-          value={end()}
-          onChange={end.set}
-        />
+        <DayInput class="min-w-[128px] flex-1" {...field('start', 'Start')} model={start} />
+        <DayInput class="min-w-[128px] flex-1" {...field('end', 'End')} model={end} />
       </View>
       <Section title={t('Budget caps')}>
-        <Button testID="add-cap" label={t('Add cap')} icon="plus" small onPress={addCap} />
+        <ToolButton testID="add-cap" label={t('Add cap')} icon="plus" onPress={addCap} />
       </Section>
       <Each of={caps()} key="index">
         {(cap, i) => (
           <View class="flex-row flex-wrap items-end gap-2">
             <Suggest
               items={ledger.catalog.currencies.map((value) => ({ value }))}
-              accessibilityLabel={t('Currency')}
               class="w-[100px]"
               label={t('Currency')}
               testID={'cap-currency-' + i()}
               value={cap().currency}
               onChange={(currency) => update(i(), { currency })}
             />
-            <AmountField
+            <Field
+              amount
               class="min-w-[110px] flex-1"
               label={t('Target')}
               testID={'cap-target-' + i()}
@@ -199,27 +175,16 @@ export function CloseProject(props: { project: Project }) {
         <Choice
           label={t('Status')}
           value={status()}
-          options={[
-            { value: 'completed', title: t('Completed') },
-            { value: 'archived', title: t('Archived') },
-          ]}
+          items={selectItems({ completed: 'Completed', archived: 'Archived' })}
           onChange={(value) => status.set(value === 'archived' ? 'archived' : 'completed')}
         />
         <DayInput
-          accessibilityLabel={t('Close / Sweep Date')}
           class="min-w-[138px] flex-1"
           label={t('Close / Sweep Date')}
           testID="project-close-date"
-          value={date()}
-          onChange={date.set}
+          model={date}
         />
-        <DayInput
-          accessibilityLabel={t('Project End Date')}
-          class="min-w-[138px] flex-1"
-          label={t('Project End Date')}
-          value={end()}
-          onChange={end.set}
-        />
+        <DayInput class="min-w-[138px] flex-1" label={t('Project End Date')} model={end} />
       </View>
       <Tick
         label={t(
@@ -228,29 +193,20 @@ export function CloseProject(props: { project: Project }) {
         checked={sweep()}
         onChange={sweep.set}
       />
-      <If
-        when={request()}
-        else={
-          <Text class="text-sm text-negative">{t('Please enter a valid YYYY-MM-DD date.')}</Text>
-        }
-      >
+      <If when={request()} else={<Problem>{t('Please enter a valid YYYY-MM-DD date.')}</Problem>}>
         <Data value={preview}>
           {(value) => (
             <View class="gap-1.5 rounded-[1.5px] bg-subtle p-2.5">
-              <Text class="text-xs text-muted">
-                {t('Remaining Positive Balances to Return (as of {0})', date())}
-              </Text>
+              <Caption>{t('Remaining Positive Balances to Return (as of {0})', date())}</Caption>
               <Text class="font-semibold text-ink text-right tabular-nums">
                 {value().amounts.join(' · ') || '—'}
               </Text>
-              <If when={value().future}>
-                <Text class="text-sm text-warning">
-                  {t(
-                    '{0} allocations or transactions are scheduled after the close date.',
-                    value().future,
-                  )}
-                </Text>
-              </If>
+              <Warning when={value().future}>
+                {t(
+                  '{0} allocations or transactions are scheduled after the close date.',
+                  value().future,
+                )}
+              </Warning>
             </View>
           )}
         </Data>

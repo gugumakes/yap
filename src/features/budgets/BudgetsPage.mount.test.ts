@@ -37,6 +37,17 @@ function openEnvelope(target: HTMLElement, id: number) {
   expect(target.querySelector('[data-testid="envelope-detail"]')).toBeTruthy();
 }
 
+// The chart mounts when both activity and projections arrive, which can
+// take a different number of event-loop turns on each run.
+async function envelopePlot(target: HTMLElement) {
+  const plot = () =>
+    target.querySelector<HTMLElement>('[data-testid="envelope-detail"] [role="slider"]');
+  const deadline = performance.now() + 2000;
+  while (!plot() && performance.now() < deadline) await flushAsync(1);
+  expect(plot()).toBeTruthy();
+  return plot()!;
+}
+
 function backToEnvelopes(target: HTMLElement) {
   target.querySelector<HTMLButtonElement>('[data-testid="envelope-back"]')!.click();
   flushSync();
@@ -291,11 +302,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
       detail()!.scrollTop = 0;
       release();
       // The scroll offset is restored after the activity and projection requests finish.
-      // Wait for the loaded plot even if those requests span more than four event-loop turns.
-      const plot = () => detail()?.querySelector('[role="slider"]');
-      const deadline = performance.now() + 2000;
-      while (!plot() && performance.now() < deadline) await flushAsync(1);
-      expect(plot()).toBeTruthy();
+      await envelopePlot(target);
       expect(detail()!.scrollTop).toBe(420);
 
       await ledger.navigate('dashboard');
@@ -319,10 +326,7 @@ describe('BudgetsPage & Zero-Based Project Lifecycle Svelte 5 UI tests', () => {
     await ledger.setBudgetAsOfDate('2026-11-15');
     await flushAsync();
     openEnvelope(target, 2026090180000102);
-    await flushAsync();
-    const plot = target.querySelector<HTMLElement>(
-      '[data-testid="envelope-detail"] [role="slider"]',
-    )!;
+    const plot = await envelopePlot(target);
     const left = (options: KeyboardEventInit) => {
       const event = new KeyboardEvent('keydown', {
         key: 'ArrowLeft',
@@ -2086,7 +2090,7 @@ test('period navigation, calendar, targets and overviews stay local to the recur
   mountedApps.push(mount(BudgetsPage, { target }));
   await flushAsync();
   openEnvelope(target, 2026090180000102);
-  await flushAsync(10);
+  await envelopePlot(target);
   const detail = target.querySelector('[data-testid="envelope-detail"]')!;
   const click = (name: string) => {
     const button = [...detail.querySelectorAll('button')].find(

@@ -1,7 +1,7 @@
 import type { ResolutionItem, ResolutionPart, ResolutionRequest } from '../api/types';
-import { isReceiptSplit, positiveAmount, remainder } from '../features/budgets/payment';
-import { isZeroWire } from '../lib/decimal';
-import { isSettledExpense, paymentPending, pricePart } from '../lib/ledger/budgetSettlement';
+import { isReceiptSplit, positiveAmount, remainder } from '../../src/features/budgets/payment';
+import { isZeroWire } from '../../src/lib/decimal';
+import { isSettledExpense, paymentPending, pricePart } from '../../src/lib/ledger/budgetSettlement';
 import { t } from '../store';
 import type { Snapshot } from './session';
 

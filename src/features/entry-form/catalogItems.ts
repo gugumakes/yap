@@ -1,4 +1,4 @@
-import { t } from '../../lib/i18n/index.svelte';
+import { t } from '#yap-i18n';
 import type { AutocompleteCatalogDto } from '../../api/types';
 import type { FuzzyItem } from '../../lib/fuzzy';
 

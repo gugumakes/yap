@@ -1,6 +1,6 @@
 import { computed, locale, signal } from 'nsh';
 import { LANGUAGE_KEY, readPreference, writePreference } from './lib/preferences';
-import base from './zh-CN.base.json';
+import base from '../src/lib/i18n/zh-CN.json';
 import native from './zh-CN.json';
 
 // Keep the native-only messages separate while shipping both catalogs with NSH.
@@ -59,4 +59,19 @@ export function t<S extends Message>(message: S, ...args: ArgumentsFor<S>): stri
 export function systemLabel(label: string): string {
   const catalog = catalogs[currentLocale()];
   return Object.hasOwn(catalog, label) ? (catalog[label as Message] ?? label) : label;
+}
+
+// Stable string keys identify choices across locales. A false label hides an option.
+export type Label = Exclude<Message, `${string}{0}${string}`>;
+export function choices<K extends string>(labels: Record<K, Label | false>) {
+  const items: [K, string][] = [];
+  for (const key in labels) {
+    const label = labels[key];
+    if (label) items.push([key, t(label)]);
+  }
+  return items;
+}
+
+export function selectItems(labels: Record<string, Label>) {
+  return choices(labels).map(([value, title]) => ({ value, title }));
 }

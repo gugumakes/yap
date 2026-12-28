@@ -1,42 +1,64 @@
-import { computed, effect, keymap, linkedSignal, signal, Text, View, type InputRef } from 'nsh';
-import { Combobox, DatePicker, Input, Select, type CalendarEntry } from 'nsh/base';
 import {
-  formatCalendarDate,
-  monthName,
-  isValidIsoDate,
-  nudgeIsoDate,
-  nudgeIsoDateMonths,
-  todayIso,
-} from './lib/date';
-import { rankFuzzyItems, type FuzzyItem } from './lib/fuzzy';
+  computed,
+  effect,
+  keymap,
+  linkedSignal,
+  signal,
+  Text,
+  View,
+  type InputRef,
+  type KeyBindingOptions,
+} from 'nsh';
+import { Row, Caption, Note, Problem, whenVisible } from './primitives';
+import { Combobox, DatePicker, Input, Select, type CalendarEntry, type SelectItem } from 'nsh/base';
+import * as dates from '../src/lib/date';
+import { rankFuzzyItems, type FuzzyItem } from '../src/lib/fuzzy';
 import { PageScope } from './runtime';
+import type { Label as FieldLabel } from './i18n';
 import { ledger, t } from './store';
-import { Button, colors, Icon } from './ui';
+import { Button, ToolButton, Icon, type FieldOptions, textBinding } from './ui';
+
+// Keep the localized label and the form's lock live when forwarding input props.
+export function formFields(prefix: string, disabled?: () => boolean) {
+  return (name: string, label: FieldLabel) => ({
+    testID: prefix + '-' + name,
+    get label() {
+      return t(label);
+    },
+    get disabled() {
+      return disabled?.();
+    },
+  });
+}
 
 export interface FocusTarget {
   focus(): void;
 }
 
-interface InputOptions {
-  label?: string;
-  accessibilityLabel: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  class?: string;
-  boxClass?: string;
-  inputClass?: string;
-  testID?: string;
-  disabled?: boolean;
-  autoFocus?: boolean;
-  onRef?: (target: FocusTarget) => void;
-}
+type InputOptions = FieldOptions &
+  (
+    | { label: string; accessibilityLabel?: string }
+    | { label?: string; accessibilityLabel: string }
+  ) & {
+    boxClass?: string;
+    onRef?: (target: FocusTarget) => void;
+  };
+
+const popup = { offset: 4, margin: 8, backdropClass: 'bg-scrim/30' };
+const optionsPopup = {
+  ...popup,
+  popupClass:
+    'min-w-[110px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-1 shadow-md transition-opacity duration-150',
+  popupStartingClass: 'opacity-0',
+  popupEndingClass: 'opacity-0',
+  itemClass: 'rounded-[2px] px-2 py-1 text-sm text-ink focus:bg-selected selected:text-accent',
+};
 
 function Label(props: { value?: string }) {
   return (
-    <If when={props.value}>
-      <Text class="text-xs font-medium text-muted">{props.value}</Text>
-    </If>
+    <Caption when={props.value} class="font-medium">
+      {props.value}
+    </Caption>
   );
 }
 
@@ -52,10 +74,11 @@ export function Suggest(
     onPick?: (value: string) => void;
   },
 ) {
+  const field = textBinding(props);
   const query = signal('');
   const isOpen = signal(false);
   const matches = computed(() => {
-    const value = props.value;
+    const value = field.value;
     const text = query();
     const start = props.tags ? Math.max(text.lastIndexOf(','), text.lastIndexOf(' ')) + 1 : 0;
     const prefix = text.slice(0, start);
@@ -77,49 +100,41 @@ export function Suggest(
     <View class={`min-w-0 gap-1.5 ${props.class ?? 'flex-1'}`}>
       <Label value={props.label} />
       <Combobox
+        {...optionsPopup}
         class={
           props.boxClass ??
-          `${props.label ? 'h-9' : 'h-8'} flex-row items-center rounded-[2px] border bg-slip px-2.5 focus-within:border-accent disabled:opacity-50 ${props.filter && props.value ? 'border-accent' : 'border-line'}`
+          `${props.label ? 'h-9' : 'h-8'} flex-row items-center rounded-[2px] border bg-slip px-2.5 focus-within:border-accent disabled:opacity-50 ${props.filter && field.value ? 'border-accent' : 'border-line'}`
         }
         inputClass={props.inputClass ?? 'min-w-0 flex-1 text-sm text-ink placeholder:text-muted'}
         inputTestID={props.testID}
-        accessibilityLabel={props.accessibilityLabel}
+        accessibilityLabel={field.label}
         placeholder={props.placeholder ?? props.label}
         items={matches()}
-        value={props.value ? [props.value] : []}
+        value={field.value ? [field.value] : []}
         query={query()}
         autoFocus={props.autoFocus}
         cleanable={props.filter}
         disabled={props.disabled}
         filterable={false}
-        offset={4}
-        margin={8}
         clearButtonAccessibilityLabel={t('Clear filter')}
-        clearButton={<Icon name="x" size={12} color={colors().muted} />}
+        clearButton={<Icon name="x" size={12} tone="muted" />}
         clearButtonClass="p-1"
         triggerButton={
-          props.hideChevron ? undefined : (
-            <Icon name="chevron-down" size={12} color={colors().muted} />
-          )
+          props.hideChevron ? undefined : <Icon name="chevron-down" size={12} tone="muted" />
         }
-        popupClass="min-w-[110px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-1 shadow-md transition-opacity duration-150"
-        popupStartingClass="opacity-0"
-        popupEndingClass="opacity-0"
         listClass="max-h-72"
-        itemClass="rounded-[2px] px-2 py-1 text-sm text-ink focus:bg-selected selected:text-accent"
-        backdropClass="bg-black/30"
-        empty={<Text class="p-3 text-sm text-muted">{t('{0} (no matches)', query())}</Text>}
+        empty={<Note class="p-3">{t('{0} (no matches)', query())}</Note>}
         ref={(node) => props.onRef?.(node)}
         onFocusIn={() => props.onFocus?.()}
         onOpenChange={({ open }) => isOpen.set(open)}
         onConfirm={() => query.set('')}
         onQueryChange={({ query: value }) => {
           query.set(value);
-          if (!props.filter) props.onChange(value);
+          if (!props.filter) field.set(value);
         }}
         onChange={({ value }) => {
           const next = value[0] ?? '';
-          props.onChange(next);
+          field.set(next);
           props.onPick?.(next);
         }}
       />
@@ -127,50 +142,73 @@ export function Suggest(
   );
 }
 
-export function Choice(props: InputOptions & { items: { value: string; title: string }[] }) {
-  return (
-    <View class={`min-w-0 gap-1.5 ${props.class ?? 'flex-1'}`}>
-      <Label value={props.label} />
-      <Select
-        class="self-stretch"
-        testID={props.testID}
-        disabled={props.disabled}
-        accessibilityLabel={props.accessibilityLabel}
-        cover={false}
-        offset={4}
-        margin={8}
-        value={props.value}
-        items={props.items}
-        onChange={({ value }) => props.onChange(value ?? '')}
-        popupClass="min-w-[110px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-1 shadow-md transition-opacity duration-150"
-        popupStartingClass="opacity-0"
-        popupEndingClass="opacity-0"
-        backdropClass="bg-black/30"
-        itemClass="rounded-[2px] px-2 py-1 text-sm text-ink focus:bg-selected selected:text-accent"
-        trigger={
-          <View
-            class={
-              props.boxClass ??
-              `${props.label ? 'h-9' : 'h-8'} flex-row items-center gap-1.5 rounded-[2px] border border-line bg-slip px-2.5 hover:bg-subtle focus-visible:border-accent`
-            }
-          >
-            <Text class={props.inputClass ?? 'min-w-0 flex-1 truncate text-sm text-ink'}>
-              {props.items.find((item) => item.value === props.value)?.title ?? props.placeholder}
-            </Text>
-            <Icon name="chevron-down" size={12} color={colors().muted} />
-          </View>
-        }
-      />
-    </View>
-  );
+const budgetPopup = {
+  ...popup,
+  listClass: 'max-h-72',
+  searchClass: 'rounded-[3px] bg-subtle p-2 text-sm text-ink',
+  popupClass:
+    'max-w-[380px] rounded-[2px] border border-strong border-t-2 border-t-ink bg-slip p-1 text-ink shadow-md',
+  itemClass: 'rounded-[3px] px-3 py-2 text-sm text-ink focus:bg-selected disabled:opacity-40',
+};
+
+// Budget fields require a selection and keep its raw value visible until
+// the options arrive. Filters also support clearing the current selection.
+function selectField(mode: 'default' | 'budget') {
+  const budget = mode === 'budget';
+  const options = budget ? budgetPopup : optionsPopup;
+  const display = budget
+    ? 'text-sm text-ink flex-1 line-clamp-1'
+    : 'min-w-0 flex-1 truncate text-sm text-ink';
+  return (props: InputOptions & { items: SelectItem[] }) => {
+    const field = textBinding(props);
+    const title = () =>
+      props.items.find((item) => item.value === field.value)?.title ??
+      props.placeholder ??
+      (budget ? field.value : undefined);
+    const box = () =>
+      budget
+        ? 'h-8 flex-row items-center gap-1 rounded-[2px] border border-strong bg-slip px-2 hover:bg-subtle focus-visible:border-accent'
+        : (props.boxClass ??
+          `${props.label ? 'h-9' : 'h-8'} flex-row items-center gap-1.5 rounded-[2px] border border-line bg-slip px-2.5 hover:bg-subtle focus-visible:border-accent`);
+    return (
+      <View
+        class={budget ? 'min-w-[132px] flex-1 gap-1' : `min-w-0 gap-1.5 ${props.class ?? 'flex-1'}`}
+      >
+        <Label value={props.label} />
+        <Select
+          {...options}
+          class="self-stretch"
+          testID={props.testID}
+          disabled={props.disabled}
+          accessibilityLabel={field.label}
+          cover={false}
+          value={field.value}
+          items={props.items}
+          searchable={budget && props.items.length > 8}
+          searchPlaceholder={budget ? t('Search') : undefined}
+          onChange={({ value }) => {
+            if (!budget || value != null) field.set(value ?? '');
+          }}
+          trigger={
+            <View class={box()}>
+              <Text class={props.inputClass ?? display}>{title()}</Text>
+              <Icon name="chevron-down" size={budget ? 14 : 12} tone="muted" />
+            </View>
+          }
+        />
+      </View>
+    );
+  };
 }
+export const Choice = whenVisible(selectField('default'));
+export const BudgetChoice = whenVisible(selectField('budget'));
 
 function calendarItem(item: CalendarEntry) {
   if (item.kind === 'previous' || item.kind === 'next') {
     return (
       <Icon
         name={item.kind === 'previous' ? 'chevron-left' : 'chevron-right'}
-        color={colors().muted}
+        tone="muted"
         size={16}
       />
     );
@@ -178,14 +216,12 @@ function calendarItem(item: CalendarEntry) {
   if (item.kind === 'weekday') {
     // CalendarEntry uses Sunday = 0. 1 January 2023 was a Sunday.
     const date = new Date(Date.UTC(2023, 0, item.value + 1));
-    return (
-      <Text class="text-xs font-medium text-muted">{formatCalendarDate(date, 'weekday')}</Text>
-    );
+    return <Caption class="font-medium">{dates.formatCalendarDate(date, 'weekday')}</Caption>;
   }
   if (item.kind === 'monthToggle' || item.kind === 'month') {
     return (
       <Text class="font-medium">
-        {monthName(item.month || item.value, item.kind === 'monthToggle')}
+        {dates.monthName(item.month || item.value, item.kind === 'monthToggle')}
       </Text>
     );
   }
@@ -196,33 +232,34 @@ function calendarItem(item: CalendarEntry) {
   );
 }
 
-export function DayInput(props: InputOptions & { filter?: boolean; max?: string | null }) {
+export const DayInput = whenVisible(function DayInput(
+  props: InputOptions & { filter?: boolean; max?: string | null },
+) {
+  const field = textBinding(props);
   const text = linkedSignal(() => {
     if (props.filter) void ledger.filterResetSeq;
-    return props.value;
+    return field.value;
   });
   const focused = signal(false);
-  const valid = (value: string) => isValidIsoDate(value) && (!props.max || value <= props.max);
+  const valid = (value: string) =>
+    dates.isValidIsoDate(value) && (!props.max || value <= props.max);
   function edit(raw: string) {
     const value = raw.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
     text.set(value);
-    if (!props.filter || !value || valid(value)) props.onChange(value);
+    if (!props.filter || !value || valid(value)) field.set(value);
   }
-  effect(() => {
-    if (!focused() || blocked() || props.disabled) return;
-    const move = (n: number) => edit(nudgeIsoDate(text(), n));
-    return keymap.bind(
-      {
-        t: () => edit(todayIso()),
-        '[': () => move(-1),
-        ']': () => move(1),
-        w: () => move(7),
-        b: () => move(-7),
-        ',': () => edit(nudgeIsoDateMonths(text(), -1)),
-        '.': () => edit(nudgeIsoDateMonths(text(), 1)),
-      },
-      { when: 'always', forFocus: true },
-    );
+  bindKeys({ when: 'always', forFocus: true }, () => {
+    if (!focused() || props.disabled) return;
+    const move = (n: number) => edit(dates.nudgeIsoDate(text(), n));
+    return {
+      t: () => edit(dates.todayIso()),
+      '[': () => move(-1),
+      ']': () => move(1),
+      w: () => move(7),
+      b: () => move(-7),
+      ',': () => edit(dates.nudgeIsoDateMonths(text(), -1)),
+      '.': () => edit(dates.nudgeIsoDateMonths(text(), 1)),
+    };
   });
   return (
     <View class={`min-w-0 gap-1.5 ${props.class ?? 'flex-1'}`}>
@@ -240,7 +277,7 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
             props.inputClass ??
             'min-w-0 flex-1 text-[13px] tabular-nums text-ink placeholder:text-muted'
           }
-          accessibilityLabel={props.accessibilityLabel}
+          accessibilityLabel={field.label}
           value={text()}
           placeholder={props.placeholder ?? 'YYYY-MM-DD'}
           maxLength={10}
@@ -253,20 +290,17 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
           onFocus={() => focused.set(true)}
           onBlur={() => {
             focused.set(false);
-            if (props.filter) text.set(props.value);
+            if (props.filter) text.set(field.value);
           }}
         />
-        <If when={props.filter && props.value}>
-          <Button
-            small
-            tone="ghost"
-            label=""
-            icon="x"
-            class="w-[16px] h-[20px]"
-            accessibilityLabel={t('Clear {0}', props.accessibilityLabel)}
-            onPress={() => edit('')}
-          />
-        </If>
+        <ToolButton
+          when={props.filter && field.value}
+          tone="ghost"
+          icon="x"
+          class="w-[16px] h-[20px]"
+          accessibilityLabel={t('Clear {0}', field.label)}
+          onPress={() => edit('')}
+        />
         <DatePicker
           testID={props.testID ? props.testID + '-picker' : undefined}
           value={valid(text()) ? text() : null}
@@ -275,11 +309,9 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
           renderItem={calendarItem}
           previousAccessibilityLabel={t('Previous')}
           nextAccessibilityLabel={t('Next')}
-          accessibilityLabel={props.accessibilityLabel}
-          offset={4}
-          margin={8}
+          accessibilityLabel={field.label}
+          {...popup}
           popupClass="min-w-[110px] rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip p-3 text-ink shadow-md"
-          backdropClass="bg-black/30"
           headerClass="flex-row items-center justify-between text-ink"
           rowClass="flex-row justify-between"
           itemClass="h-9 min-w-9 items-center justify-center rounded-[2px] text-sm text-ink hover:bg-subtle focus-visible:border-accent selected:bg-accent selected:text-paper disabled:opacity-40"
@@ -288,14 +320,14 @@ export function DayInput(props: InputOptions & { filter?: boolean; max?: string 
           }}
           trigger={
             <View class="size-5 items-center justify-center rounded-[1.5px] hover:bg-subtle focus-visible:bg-selected">
-              <Icon name="calendar" size={12} color={colors().muted} />
+              <Icon name="calendar" size={12} tone="muted" />
             </View>
           }
         />
       </View>
     </View>
   );
-}
+});
 
 export function blocked() {
   // Native visibility excludes focus and hits, but keymap bindings are global.
@@ -323,58 +355,81 @@ export async function saveWithFeedback(
   return saved;
 }
 
-export function bindSubmit(submit: (again: boolean) => void) {
+// Shortcut bindings outlive native visibility. Unbind the whole map while
+// its page is hidden or a dialog owns the keyboard, and on unmount.
+export function bindKeys(
+  options: KeyBindingOptions,
+  bindings: () => Record<string, () => void> | undefined,
+) {
   effect(() => {
     if (blocked()) return;
-    return keymap.bind(
-      {
-        'mod+enter': () => submit(false),
-        'mod+shift+enter': () => submit(true),
-      },
-      { when: 'always', overFocused: true },
-    );
+    const keys = bindings();
+    if (keys) return keymap.bind(keys, options);
   });
 }
 
-export function FormActions(props: {
-  error?: string | null;
-  submitting: boolean;
-  action: string;
-  submit: (again: boolean) => void;
-  close: () => void;
-  continuous?: boolean;
-}) {
+export function bindSubmit(submit: (again: boolean) => void) {
+  bindKeys({ when: 'always', overFocused: true }, () => ({
+    'mod+enter': () => submit(false),
+    'mod+shift+enter': () => submit(true),
+  }));
+}
+
+// Keep submission state local to the mounted dialog. Only a successful
+// write can dismiss it. Validation and backend errors stay with the draft.
+export function submission(save: () => Promise<boolean>, done: () => void) {
+  const saving = signal(false);
+  const error = signal('');
+  async function submit() {
+    if (saving()) return;
+    error.set('');
+    saving.set(true);
+    try {
+      if (await saveWithFeedback(save, error.set)) done();
+    } catch (e) {
+      error.set(e instanceof Error ? e.message : String(e));
+    } finally {
+      saving.set(false);
+    }
+  }
+  return { saving, error, submit };
+}
+
+export function entryForm(seq: number, save: () => Promise<boolean>) {
+  const finish = () => ledger.closeModal(seq);
+  const form = submission(save, finish);
+  const submit = () => {
+    if (!ledger.isMutationsLocked && !ledger.busy && !blocked()) void form.submit();
+  };
+  const close = () => {
+    if (!form.saving() && !blocked()) finish();
+  };
+  bindSubmit(submit);
+  return { ...form, submit, close };
+}
+
+export function FormActions(props: ReturnType<typeof entryForm> & { action: string }) {
   return (
     <View class="flex-1 gap-2">
-      <If when={props.error}>
-        <Text class="text-sm text-negative" accessibilityLiveRegion="polite">
-          {props.error}
-        </Text>
-      </If>
-      <View class="flex-row flex-wrap items-center justify-end gap-2">
+      <Problem when={props.error()} accessibilityLiveRegion="polite">
+        {props.error()}
+      </Problem>
+      <Row class="flex-wrap justify-end gap-2">
         <Button
           class="px-2"
           label={t('Cancel')}
           tone="ghost"
           onPress={props.close}
-          disabled={props.submitting}
+          disabled={props.saving()}
         />
-        <If when={props.continuous}>
-          <Button
-            testID="tx-save-next"
-            label={t('Save & New')}
-            disabled={props.submitting || ledger.isMutationsLocked || ledger.busy}
-            onPress={() => props.submit(true)}
-          />
-        </If>
         <Button
           testID="entry-submit"
-          label={props.submitting ? t('Recording...') : props.action}
+          label={props.saving() ? t('Recording...') : props.action}
           tone="primary"
-          disabled={props.submitting || ledger.isMutationsLocked || ledger.busy}
-          onPress={() => props.submit(false)}
+          disabled={props.saving() || ledger.isMutationsLocked || ledger.busy}
+          onPress={props.submit}
         />
-      </View>
+      </Row>
     </View>
   );
 }

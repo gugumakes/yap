@@ -1,4 +1,4 @@
-import { t } from './i18n/index.svelte';
+import { t } from '#yap-i18n';
 /**
  * Pure BigInt ExactDecimal arithmetic for the frontend.
  *
@@ -513,6 +513,9 @@ export function sumWireDecimals(values: readonly WireDecimal[]): WireDecimal {
   return formatExactDecimal(acc);
 }
 
+const displayCache = new Map<string, string>();
+const displayCacheLimit = 2000;
+
 /**
  * Formats a WireDecimal string with thousands grouping purely via string manipulation.
  * Never touches IEEE-754 floats.
@@ -521,13 +524,15 @@ export function formatAmountDisplay(
   raw: WireDecimal,
   options: { showPlus?: boolean; minDecimals?: number } = {},
 ): string {
+  const min = options.minDecimals ?? 0;
+  const key = (options.showPlus ? '+' : '') + min + ':' + raw;
+  const cached = displayCache.get(key);
+  if (cached !== undefined) return cached;
+
   const parsed = parseExactDecimal(raw);
   if (!parsed) return raw;
 
-  const formatted = formatExactDecimal(
-    parsed,
-    options.minDecimals !== undefined ? Math.max(parsed.scale, options.minDecimals) : parsed.scale,
-  );
+  const formatted = formatExactDecimal(parsed, min);
 
   const isNeg = formatted.startsWith('-');
   const unsigned = isNeg ? formatted.slice(1) : formatted;
@@ -537,7 +542,13 @@ export function formatAmountDisplay(
 
   const groupedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const sign = isNeg ? '-' : options.showPlus && !isZeroExact(parsed) ? '+' : '';
-  return `${sign}${groupedInt}${fracPart}`;
+  const result = `${sign}${groupedInt}${fracPart}`;
+  if (raw.length <= 64) {
+    if (displayCache.size >= displayCacheLimit)
+      displayCache.delete(displayCache.keys().next().value!);
+    displayCache.set(key, result);
+  }
+  return result;
 }
 
 export function defaultDisplayDecimals(currency: string): number {

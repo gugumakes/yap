@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.svelte';
+import { t } from '#yap-i18n';
 /**
  * Shared Plotter Chart Formatting & Valuation Stamp Utilities.
  */
@@ -16,7 +16,7 @@ export function parseWireNumber(wire: WireDecimal | null | undefined): number {
 }
 
 export function formatValuedFull(
-  total: ValuedTotalDto | null | undefined,
+  total: Pick<ValuedTotalDto, 'amount' | 'status' | 'displayCurrency'> | null | undefined,
   options: { showPlus?: boolean } = {},
 ): string {
   if (!total) return '--';

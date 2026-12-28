@@ -1,3 +1,4 @@
+import { gate, transaction, counted } from '../testing/fixture';
 import { expect, test } from 'nsh/test';
 import {
   EMPTY_REGISTER_FILTER,
@@ -5,14 +6,12 @@ import {
   type RegisterWindowRequest,
   type RegisterRowDto,
 } from '../api/types';
-import { LedgerStore } from '../ledgerStore';
-import { createMockTypedModules, createMockLedgerApi } from '../testing/mockBridge';
+import { testStore, createMockTypedModules, createMockLedgerApi } from '../testing/mockBridge';
 
 function fixture(count: number) {
   const api: LedgerStoreApi = createMockLedgerApi();
   const state = { count, version: 1 };
   const windows: RegisterWindowRequest[] = [];
-  let pages = 0;
   function page(request: RegisterWindowRequest) {
     const { sortDirection, limit, selectedId } = request;
     const { count: totalCount, version: snapshotVersion } = state;
@@ -24,13 +23,8 @@ function fixture(count: number) {
       kind: 'transaction',
       balanceAssertion: null,
       transaction: {
+        ...transaction('2026-11-01', String(snapshotVersion)),
         id: sortDirection === 'asc' ? index + 1 : totalCount - index,
-        date: '2026-11-01',
-        status: 'cleared',
-        kind: 'standard',
-        memo: String(snapshotVersion),
-        tags: [],
-        project: null,
         postings: [],
       },
     });
@@ -45,19 +39,17 @@ function fixture(count: number) {
       selected: index >= 0 && index < totalCount ? { index, row: row(index) } : undefined,
     };
   }
-  api.queryRegister = async (request) => {
-    pages++;
-    return page(request);
-  };
+  const pages = counted(async (request: RegisterWindowRequest) => page(request));
+  api.queryRegister = pages;
   api.readRegisterWindow = async (request) => {
     windows.push(request);
     return page(request);
   };
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   store.activePage = 'transactions';
   store.registerViewPref = 'days';
   store.sortDirection = 'desc';
-  return { store, api, state, windows, pages: () => pages };
+  return { store, api, state, windows, pages };
 }
 
 test('T06 static windows read once for empty, page edges, both directions and tail deletion', async () => {
@@ -65,7 +57,7 @@ test('T06 static windows read once for empty, page edges, both directions and ta
     const { store, state, windows, pages } = fixture(count);
     expect(await store.reloadRegisterPreservingWindow()).toBe(true);
     expect(windows.length).toBe(1);
-    expect(pages()).toBe(0);
+    expect(pages.calls).toBe(0);
     expect(store.registerTotalCount).toBe(count);
     expect(store.registerRows.size).toBe(Math.min(200, count));
     expect(store.getRowAt(0)?.transaction?.id).toBe(count || undefined);
@@ -98,35 +90,27 @@ test('T06 append version change replaces the bounded window and retains the sele
   expect(windows.length).toBe(1);
   expect(windows[0].selectedId).toBe(id);
   expect(windows[0].limit <= 600).toBe(true);
-  expect(pages()).toBe(2);
+  expect(pages.calls).toBe(2);
   expect(store.registerLoadedVersion).toBe(2);
   expect(store.selectedRowIndex).toBe(31);
   expect(store.getSelectedRow()?.transaction?.id).toBe(id);
   expect(store.transactionSource(store.getSelectedRow()!.transaction!)?.sourceVersion).toBe(2);
   expect(store.getRowAt(820)?.transaction?.memo).toBe('2');
   expect([...store.registerRows.values()].every((r) => r.transaction?.memo === '2')).toBe(true);
-  store.destroy();
 });
 
 test('T06 superseded query, filter and workspace replies cannot publish', async () => {
   const { store, api, state } = fixture(201);
   await store.init();
   const read = api.readRegisterWindow!;
-  let release!: () => void;
-  const wait = new Promise<void>((done) => {
-    release = done;
-  });
-  api.readRegisterWindow = async (request) => {
-    const result = await read(request);
-    await wait;
-    return result;
-  };
+  const filterChange = gate();
+  api.readRegisterWindow = (req) => filterChange.hold(read(req));
   const old = store.reloadRegisterPreservingWindow();
   store.filter = { ...store.filter, search: 'new' };
   state.count = 199;
   api.readRegisterWindow = read;
   expect(await store.reloadRegisterPreservingWindow()).toBe(true);
-  release();
+  filterChange.release();
   expect(await old).toBe(false);
   expect(store.registerTotalCount).toBe(199);
   const rows = store.registerRows;
@@ -134,41 +118,37 @@ test('T06 superseded query, filter and workspace replies cannot publish', async 
   store.filter = { ...store.filter, search: 'newer' };
   expect(await pending).toBe(false);
   expect(store.registerRows).toBe(rows);
-  let finish!: () => void;
-  const blocked = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  api.readRegisterWindow = async (req) => {
-    const result = await read(req);
-    await blocked;
-    return result;
-  };
+  const switchWorkspace = gate();
+  api.readRegisterWindow = (req) => switchWorkspace.hold(read(req));
   const previous = store.reloadRegisterPreservingWindow();
   api.readRegisterWindow = read;
   api.switchWorkspaceOutcome = async () => 'switched';
   await store.switchWorkspace();
   expect(store.workspaceEpoch).toBe(1);
-  finish();
+  switchWorkspace.release();
   expect(await previous).toBe(false);
   expect(store.registerRows.size).toBe(0);
-  store.destroy();
 });
 
-test('T06 mock archive resolves global selection to a local row across months in one call', async () => {
-  const bridge = createMockTypedModules();
-  const api: LedgerStoreApi = createMockLedgerApi(bridge);
-  const store = new LedgerStore(api);
+function archive() {
+  const api = createMockLedgerApi();
+  const store = testStore(api);
   store.activePage = 'transactions';
   store.registerViewPref = 'books';
   store.manualBooksOverride = true;
-  store.filter = { ...EMPTY_REGISTER_FILTER, dateTo: '2026-12-26' };
   store.openArchiveMonth = '2026-11';
+  return { store, api, read: api.readRegisterWindow! };
+}
+
+test('T06 mock archive resolves global selection to a local row across months in one call', async () => {
+  const { store, api, read } = archive();
+  store.filter = { ...EMPTY_REGISTER_FILTER, dateTo: '2026-12-26' };
   let calls = 0;
   api.readRegisterWindow = async (req) => {
     calls++;
     expect(req.limit).toBe(0);
     expect(req.includeArchiveIndex).toBe(true);
-    return bridge.Register.readWindow(req);
+    return read(req);
   };
   for (const direction of ['desc', 'asc'] as const) {
     store.sortDirection = direction;
@@ -180,7 +160,6 @@ test('T06 mock archive resolves global selection to a local row across months in
     store.archiveMonthSelectedIndex = 3;
   }
   expect(calls).toBe(2);
-  store.destroy();
 });
 
 test('T05 T06 strict mock validates requests and includes statistics only when requested', () => {
@@ -235,11 +214,14 @@ test('T06 a detached page-start selection is not a loaded page', async () => {
   expect(windows[0]).toMatchObject({ offset: 600, limit: 400, selectedId: id });
   expect(store.getSelectedRow()?.transaction?.id).toBe(id);
   expect(store.getRowAt(1)).toBe(null);
-  const before = pages();
-  await store.ensureRangeLoaded(1, 5);
-  expect(pages()).toBe(before + 1);
+  const before = pages.calls;
+  const [loaded] = await Promise.all([
+    store.loadPageChunksQuietly(1, 5),
+    store.ensureRangeLoaded(1, 5),
+  ]);
+  expect(loaded).toBe(true);
+  expect(pages.calls).toBe(before + 1);
   expect(store.getRowAt(1)?.transaction?.id).toBe(1000);
-  store.destroy();
 });
 
 test('T06 failed replacement reports once without publishing or retrying', async () => {
@@ -258,17 +240,10 @@ test('T06 failed replacement reports once without publishing or retrying', async
   expect(attempts).toBe(1);
   expect(store.registerRows).toBe(original);
   expect(store.registerLoadedVersion).toBe(1);
-  store.destroy();
 });
 
 test('T06 archive version change replaces the month and rejects a mismatched response atomically', async () => {
-  const api = createMockLedgerApi();
-  const store = new LedgerStore(api);
-  store.activePage = 'transactions';
-  store.registerViewPref = 'books';
-  store.manualBooksOverride = true;
-  store.openArchiveMonth = '2026-11';
-  const read = api.readRegisterWindow!;
+  const { store, api, read } = archive();
   let calls = 0;
   api.readRegisterWindow = async (request) => {
     calls++;
@@ -290,12 +265,11 @@ test('T06 archive version change replaces the month and rejects a mismatched res
   expect(calls).toBe(3);
   expect(store.archiveMonthRows).toBe(rows);
   expect(store.archiveIndex).toBe(index);
-  store.destroy();
 });
 
 test('T06 account window requests and publishes full statistics with its rows', async () => {
   const api = createMockLedgerApi();
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   store.activePage = 'accounts';
   store.filter = { ...EMPTY_REGISTER_FILTER, accountPrefix: 'Assets' };
   const expected = await api.queryRegister({
@@ -312,18 +286,16 @@ test('T06 account window requests and publishes full statistics with its rows', 
   expect(store.registerAccountStats).toEqual(expected.accountStats);
   expect(store.registerFinalBalance).toEqual(expected.finalBalance);
   expect([...store.registerRows.values()]).toEqual(expected.rows);
-  store.destroy();
 });
 
 test('T06 oversized scroll callbacks remain lazy and cannot request a ledger-sized window', async () => {
   const { store, pages, windows } = fixture(10001);
   await store.reloadRegisterFromStart();
   await store.ensureRangeLoaded(0, 10000);
-  expect(pages()).toBe(3);
+  expect(pages.calls).toBe(3);
   expect(store.registerRows.size).toBe(600);
   await store.reloadRegisterPreservingWindow();
   expect(windows).toHaveLength(1);
   expect(windows[0].limit).toBe(600);
   expect(store.registerRows.size).toBe(600);
-  store.destroy();
 });

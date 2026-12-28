@@ -1,5 +1,4 @@
-import { appWindow, cell, systemLanguage, writePreference } from '#yap-runtime';
-import { LANGUAGE_KEY, readPreference } from '../preferences';
+import { LANGUAGE_KEY, readPreference, writePreference } from '../preferences';
 import zhCN from './zh-CN.json';
 
 // English source messages are also the fallback. Only pass application copy to t,
@@ -21,36 +20,38 @@ export function resolveLocale(preference: string | null, system: string): Locale
   );
 }
 
-const preference = cell<Preference>('system');
-const locale = cell<Locale>('en-US');
+let preference = $state<Preference>('system');
+let locale = $state<Locale>('en-US');
 
 export function currentLocale() {
-  return locale.get();
+  return locale;
 }
 
 export function languagePreference() {
-  return preference.get();
+  return preference;
 }
 
 function applyLanguage(value: string | null) {
-  preference.set(value && Object.hasOwn(languages, value) ? (value as Locale) : 'system');
-  locale.set(resolveLocale(preference.get(), systemLanguage()));
-  const root = appWindow()?.document.documentElement;
-  if (root) root.lang = locale.get();
+  preference = value && Object.hasOwn(languages, value) ? (value as Locale) : 'system';
+  locale = resolveLocale(
+    preference,
+    typeof navigator === 'undefined' ? 'en-US' : navigator.language,
+  );
+  if (typeof document !== 'undefined') document.documentElement.lang = locale;
 }
 
 export function setLanguage(value: string) {
   applyLanguage(value);
-  writePreference(LANGUAGE_KEY, preference.get());
+  writePreference(LANGUAGE_KEY, preference);
 }
 
 export function initLanguage(initial: string | null = null) {
   const saved = readPreference(LANGUAGE_KEY);
   applyLanguage(initial && Object.hasOwn(languages, initial) ? initial : saved);
   function onLanguageChange() {
-    if (preference.get() === 'system') applyLanguage('system');
+    if (preference === 'system') applyLanguage('system');
   }
-  const host = appWindow();
+  const host = typeof window === 'undefined' ? undefined : window;
   host?.addEventListener('languagechange', onLanguageChange);
   return () => host?.removeEventListener('languagechange', onLanguageChange);
 }
@@ -63,13 +64,13 @@ export type ArgumentsFor<
 > = S extends `${string}{${Args['length']}}${string}` ? ArgumentsFor<S, [...Args, unknown]> : Args;
 
 export function t<S extends Message>(message: S, ...args: ArgumentsFor<S>): string {
-  const template = catalogs[locale.get()][message] ?? message;
+  const template = catalogs[locale][message] ?? message;
   if (!args.length) return template;
   return template.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)]));
 }
 
 // For synthetic labels supplied by the desktop and demo backends only.
 export function systemLabel(label: string): string {
-  const catalog = catalogs[locale.get()];
+  const catalog = catalogs[locale];
   return Object.hasOwn(catalog, label) ? (catalog[label as Message] ?? label) : label;
 }

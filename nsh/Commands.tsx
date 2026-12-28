@@ -1,4 +1,5 @@
 import {
+  cleanup,
   computed,
   effect,
   Keyboard,
@@ -10,16 +11,17 @@ import {
   View,
   windowSize,
 } from 'nsh';
+import { Row, Body } from './primitives';
 import { Button as Pressable, Dialog, Input } from 'nsh/base';
-import { accountRootType, rootDotClass } from './lib/ledger/account';
-import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
-import { DOUBLE_ESC_WINDOW_MS, isMacPlatform } from './lib/shortcuts';
-import { filters, navigate, overlay, pages } from './Navigation';
+import { accountRootType } from '../src/lib/ledger/account';
+import { type FuzzyItem, rankFuzzyItems } from '../src/lib/fuzzy';
+import { escapeSequence, primary } from './lib/shortcuts';
+import { filters, navigate, pages } from './Navigation';
+import { actions, readOnly, overlay, command } from './actions';
 import { focusSearch } from './register';
 import { ledger, t } from './store';
-import { colors, compact, Empty, Icon, Modal, Section } from './ui';
+import { Swatch, rootColor, compact, Empty, Icon, Modal, Section } from './ui';
 
-const primary = isMacPlatform() ? '⌘' : 'Ctrl+';
 const blocked = () =>
   ledger.discardConfirmOpen ||
   !!ledger.budgetImpact ||
@@ -29,16 +31,14 @@ const blocked = () =>
   ledger.budgetModalOpen ||
   ledger.shortcutsHelpOpen;
 const idle = () => !blocked() && !ledger.commandPaletteOpen && ledger.activeModal.kind === 'none';
-const readOnly = () => ledger.busy || ledger.loading || ledger.isMutationsLocked;
-const create = () =>
-  ledger.openNewTransaction(
-    ledger.isRegisterActive ? ledger.getSelectedRowDate() : null,
-    ledger.filter.accountPrefix,
-  );
-const edit = () => {
-  const transaction = ledger.getSelectedRow()?.transaction;
-  if (transaction) ledger.openEditTransaction(transaction);
-};
+const create = actions.create.run;
+function selected(
+  action: 'openEditTransaction' | 'openDuplicateTransaction' | 'openPostingActions',
+) {
+  const tx = ledger.getSelectedRow()?.transaction;
+  if (tx) ledger[action](tx);
+}
+const edit = () => selected('openEditTransaction');
 
 function search() {
   if (ledger.activePage === 'budgets') navigate('transactions');
@@ -48,130 +48,77 @@ function search() {
 
 /** Scope native key bindings to the visible page so text editing, dialogs and pickers retain their own keys. */
 export function bindCommands() {
-  let lastEscape = 0;
+  const escape = escapeSequence();
   effect(() => {
     if (blocked()) return;
     return keymap.bind(
       'mod+k',
-      () =>
-        ledger.commandPaletteOpen ? ledger.closeCommandPalette() : ledger.openCommandPalette(),
+      () => (ledger.commandPaletteOpen ? ledger.closeCommandPalette() : actions.palette.run()),
       { when: 'always' },
     );
   });
   effect(() => {
     if (!idle()) {
-      lastEscape = 0;
+      escape.reset();
       return;
     }
     let goUntil = 0;
-    const dialogKeys = keymap.bind(
-      {
-        'mod+n': create,
-        'mod+b': () => ledger.openNewBalanceAssertion(),
-      },
-      { when: 'always' },
-    );
-    const register = () => ledger.isRegisterActive;
-    const visit = (key: string, action?: () => void) => {
+    function visit(key: string, action?: () => void) {
       const page = pages.find((p) => p.chord === key);
       const go = Date.now() <= goUntil;
       goUntil = 0;
       if (go && page) navigate(page.id);
-      else if (register()) action?.();
-    };
-    const keys = keymap.bind(
-      {
-        'mod+left': () => {
-          if (ledger.canGoBack) void ledger.goBack();
-        },
-        'mod+z': () => {
-          if (!readOnly() && ledger.summary?.canUndo) void ledger.undo();
-        },
-        'mod+shift+z': () => {
-          if (!readOnly() && ledger.summary?.canRedo) void ledger.redo();
-        },
-        'shift+/': () => ledger.openShortcutsHelp(),
-        '/': search,
-        g: () => {
-          goUntil = Date.now() + 700;
-        },
-        t: () => visit('t'),
-        b: () => visit('b'),
-        a: () => visit('a', create),
-        d: () =>
-          visit('d', () => {
-            const tx = ledger.getSelectedRow()?.transaction;
-            if (tx) ledger.openDuplicateTransaction(tx);
-          }),
-        r: () =>
-          visit('r', () => {
-            const tx = ledger.getSelectedRow()?.transaction;
-            if (tx) ledger.openPostingActions(tx);
-          }),
+      else if (ledger.isRegisterActive) action?.();
+    }
+    const shortcuts = (keys: Record<string, () => void>, repeat = false) =>
+      cleanup(keymap.bind(keys, { when: 'notEditing', repeat }));
+    cleanup(keymap.bind({ 'mod+n': create, 'mod+b': actions.assertion.run }, { when: 'always' }));
+    shortcuts({
+      'mod+left': () => {
+        if (ledger.canGoBack) void ledger.goBack();
       },
-      { when: 'notEditing' },
-    );
-    const escape =
-      ledger.activePage === 'budgets'
-        ? undefined
-        : keymap.bind(
-            'escape',
-            () => {
-              const now = Date.now();
-              goUntil = 0;
-              Keyboard.dismiss();
-              filters.set(false);
-              if (lastEscape && now - lastEscape <= DOUBLE_ESC_WINDOW_MS) {
-                lastEscape = 0;
-                void ledger.resetAccountTreeFilter();
-              } else {
-                lastEscape = now;
-                void ledger.resetFilterBar();
-              }
-            },
-            { when: 'always' },
-          );
-    const rows = register()
-      ? keymap.bind(
-          {
-            enter: edit,
-            e: edit,
-            c: () => ledger.clearSelectedTransaction(),
-          },
-          { when: 'notEditing' },
-        )
-      : undefined;
+      'mod+z': () => {
+        if (!readOnly() && ledger.summary?.canUndo) actions.undo.run();
+      },
+      'mod+shift+z': () => {
+        if (!readOnly() && ledger.summary?.canRedo) actions.redo.run();
+      },
+      'shift+/': actions.shortcuts.run,
+      '/': search,
+      g: () => {
+        goUntil = Date.now() + 700;
+      },
+      t: () => visit('t'),
+      b: () => visit('b'),
+      a: () => visit('a', create),
+      d: () => visit('d', () => selected('openDuplicateTransaction')),
+      r: () => visit('r', () => selected('openPostingActions')),
+    });
+    function clearFilters() {
+      goUntil = 0;
+      Keyboard.dismiss();
+      filters.set(false);
+      if (escape.press()) void ledger.resetAccountTreeFilter();
+      else void ledger.resetFilterBar();
+    }
+    if (ledger.activePage !== 'budgets')
+      cleanup(keymap.bind('escape', clearFilters, { when: 'always' }));
+    if (!ledger.isRegisterActive) return;
     function day(direction: 1 | -1) {
       if (ledger.activePage === 'transactions') ledger.moveSelectionByDay(direction);
       else ledger.moveSelection(direction);
     }
-    const movement = register()
-      ? keymap.bind(
-          {
-            up: () => ledger.moveSelection(-1),
-            k: () => ledger.moveSelection(-1),
-            down: () => ledger.moveSelection(1),
-            j: () => ledger.moveSelection(1),
-            left: () => day(-1),
-            right: () => day(1),
-          },
-          { when: 'notEditing', repeat: true },
-        )
-      : undefined;
-    return () => {
-      dialogKeys();
-      keys();
-      escape?.();
-      rows?.();
-      movement?.();
-    };
+    const up = () => ledger.moveSelection(-1);
+    const down = () => ledger.moveSelection(1);
+    shortcuts({ enter: edit, e: edit, c: () => ledger.clearSelectedTransaction() });
+    shortcuts({ up, k: up, down, j: down, left: () => day(-1), right: () => day(1) }, true);
   });
 }
 
 type Command = FuzzyItem & { icon: string; category?: string; hint?: string; run: () => void };
 
 function commands(): Command[] {
-  const actions: Command[] = [
+  const list: Command[] = [
     ...pages.map((page) => ({
       value: t(page.name),
       sublabel: t('Go to {0}', t(page.name)),
@@ -180,61 +127,34 @@ function commands(): Command[] {
       hint: 'G ' + page.chord.toUpperCase(),
       run: () => navigate(page.id),
     })),
-    { value: t('Search transactions'), icon: 'search', hint: '/', run: search },
-    { value: t('Clear Global Filters'), icon: 'x', hint: 'Esc', run: () => ledger.resetFilter() },
-    {
-      value: t('Filter: Pending Transactions'),
-      icon: 'clock',
-      run: () => ledger.drillToTransactions({ status: 'pending' }),
-    },
-    {
-      value: t('Filter: Exchange Transactions'),
-      icon: 'arrow-left-right',
-      run: () => ledger.drillToTransactions({ kind: 'exchange' }),
-    },
-    { value: t('Exchange rates'), icon: 'globe', run: () => overlay.set('rates') },
-    { value: t('Git backup'), icon: 'git-branch', run: () => ledger.openGitBackupModal() },
-    { value: t('Workspace Diagnostics'), icon: 'circle-check', run: () => overlay.set('health') },
-    { value: t('Reload workspace'), icon: 'refresh', run: () => ledger.reload() },
-    { value: t('Shortcuts'), icon: 'help', hint: '?', run: () => ledger.openShortcutsHelp() },
-    {
-      value: ledger.theme === 'dark' ? t('Light mode') : t('Dark mode'),
-      icon: 'moon',
-      run: () => ledger.toggleTheme(),
-    },
-    { value: t('Settings'), icon: 'settings', run: () => overlay.set('workspace') },
+    command('Search transactions', 'search', search, '/'),
+    command('Clear Global Filters', 'x', () => ledger.resetFilter(), 'Esc'),
+    command('Filter: Pending Transactions', 'clock', () =>
+      ledger.drillToTransactions({ status: 'pending' }),
+    ),
+    command('Filter: Exchange Transactions', 'arrow-left-right', () =>
+      ledger.drillToTransactions({ kind: 'exchange' }),
+    ),
+    actions.rates,
+    actions.git,
+    actions.diagnostics,
+    actions.reload,
+    actions.shortcuts,
+    command(ledger.theme === 'dark' ? 'Light mode' : 'Dark mode', 'moon', () =>
+      ledger.toggleTheme(),
+    ),
+    command('Settings', 'settings', () => overlay.set('workspace')),
   ];
   if (!readOnly()) {
-    actions.unshift(
-      { value: t('New Transaction'), icon: 'plus', hint: primary + 'N', run: create },
-      {
-        value: t('New Balance Assertion'),
-        icon: 'scale',
-        hint: primary + 'B',
-        run: () => ledger.openNewBalanceAssertion(),
-      },
-      { value: t('New Project'), icon: 'folder', run: () => ledger.openNewProjectInBudgets() },
+    list.unshift(
+      actions.create,
+      actions.assertion,
+      command('New Project', 'folder', () => ledger.openNewProjectInBudgets()),
     );
-    if (ledger.summary?.canUndo)
-      actions.push({
-        value: t('Undo'),
-        icon: 'undo',
-        hint: primary + 'Z',
-        run: () => ledger.undo(),
-      });
-    if (ledger.summary?.canRedo)
-      actions.push({
-        value: t('Redo'),
-        icon: 'redo',
-        hint: primary + 'Shift+Z',
-        run: () => ledger.redo(),
-      });
+    if (ledger.summary?.canUndo) list.push(actions.undo);
+    if (ledger.summary?.canRedo) list.push(actions.redo);
     if (!ledger.fxSyncing)
-      actions.push({
-        value: t('Sync rates'),
-        icon: 'refresh',
-        run: () => ledger.syncLatestFxRates(),
-      });
+      list.push(command('Sync rates', 'refresh', () => ledger.syncLatestFxRates()));
   }
   const catalog = ledger.filterCatalog;
   function items(
@@ -244,7 +164,7 @@ function commands(): Command[] {
     run: (value: string) => void,
   ) {
     for (const item of collection)
-      actions.push({
+      list.push({
         value: item.name,
         sublabel: category,
         category,
@@ -262,7 +182,7 @@ function commands(): Command[] {
   items(catalog.payees, t('Payee'), 'receipt', (name) =>
     ledger.drillToTransactions({ payee: name }),
   );
-  return actions;
+  return list;
 }
 
 function Keycap(props: { keys: string }) {
@@ -309,14 +229,14 @@ export function Palette() {
       accessibilityLabel={t('Commands')}
       onCancel={() => ledger.closeCommandPalette()}
       class="mx-auto rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip shadow-xl"
-      backdropClass="bg-black/40"
+      backdropClass="bg-scrim/40"
       style={{
         width: Math.min(570, windowSize().width - 24),
         marginTop: windowSize().height * 0.12,
       }}
     >
-      <View class="h-[42px] flex-row items-center gap-[8px] px-[11px] bg-paper border-b border-dashed border-line">
-        <Icon name="command" size={15} color={colors().muted} />
+      <Row class="h-[42px] gap-[8px] px-[11px] bg-paper border-b border-dashed border-line">
+        <Icon name="command" size={15} tone="muted" />
         <Input
           autoFocus
           testID="command-search"
@@ -336,7 +256,7 @@ export function Palette() {
         <Pressable accessibilityLabel={t('Close')} onPress={() => ledger.closeCommandPalette()}>
           <Keycap keys="Esc" />
         </Pressable>
-      </View>
+      </Row>
       <If when={matches().length} else={<Empty text={t('No matching commands')} />}>
         <List
           testID="command-results"
@@ -365,21 +285,10 @@ export function Palette() {
               >
                 <If
                   when={item().category === t('Account')}
-                  else={
-                    <Icon
-                      name={item().icon}
-                      size={13}
-                      color={active() ? colors().accent : colors().muted}
-                    />
-                  }
+                  else={<Icon name={item().icon} size={13} tone={active() ? 'accent' : 'muted'} />}
                 >
                   <View class="w-[13px] items-center">
-                    <View
-                      class={
-                        'size-[5px] rounded-[1px] ' +
-                        (root() === 'equity' ? 'bg-muted' : rootDotClass(root()))
-                      }
-                    />
+                    <Swatch color={rootColor(root())} />
                   </View>
                 </If>
                 <Text
@@ -407,10 +316,10 @@ function Bindings(props: { title: string; items: readonly (readonly [string, str
       <Section title={props.title} />
       <Each of={props.items}>
         {(item) => (
-          <View class="flex-row gap-3 items-center">
-            <Text class="text-sm text-ink flex-1">{item()[1]}</Text>
+          <Row class="gap-3">
+            <Body class="flex-1">{item()[1]}</Body>
             <Keycap keys={item()[0]} />
-          </View>
+          </Row>
         )}
       </Each>
     </View>

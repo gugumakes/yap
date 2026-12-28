@@ -20,15 +20,13 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 ```
 :::
 
-## 对比前端
+## NSH 原生应用
 
-默认的浏览器演示、文档演示和 Tauri 应用使用 Svelte。运行 `bun run dev:nsh` 可在 1420 端口启动 [Native Shell](https://nsh.dev/) 版本。先关闭同端口的 Vite 服务。首次运行会查找 NSH 0.11.1。若未找到，脚本会下载官方命令行工具和 Web 渲染器，校验后通过 `tar` 解压到 `.nsh/tools`。
+浏览器演示、文档站和 Tauri 应用默认使用 Svelte。NSH 通过进程内的 Rust 模块读写本地账本。安装 Rust 和 [NSH 平台依赖](https://nsh.dev/docs/installation)后，启动脚本会查找 NSH 0.11.1，必要时下载并校验官方发行包，用 `tar` 解压到 `.nsh/tools`。
 
-运行 `bun run verify:nsh` 可检查类型、测试并构建 NSH 版本。运行 `bun run preview:nsh` 可预览 `dist/YAP`，Svelte 构建产物位于 `dist/svelte`。直接用 `file://` 打开打包目录下的 `index.html` 会触发浏览器的跨域限制。
+在 POSIX 终端运行 `YAP_WORKSPACE="$(mktemp -d)" bun run dev:nsh` 可用临时账本启动热重载。将 `dev:nsh` 换成 `dev:native` 可直接运行。省略环境变量时，应用会按照工作区偏好打开账本。
 
-启动 Tauri 时可加上 `--config src-tauri/tauri.nsh.conf.json` 试用 NSH 的 Web 渲染器。运行 `bun run dev:native` 可用原生桌面控件预览示例账本，需先安装[平台依赖](https://nsh.dev/docs/installation)。
-
-设置 `CHROME_BIN` 为 Chrome 或 Chromium 的可执行文件路径，再用 Node.js 22.14+ 和 Bun 运行 `bun run bench:frontend`。脚本会构建两个生产版本，在相同的示例账本、日期和窗口大小下交替测试 30 轮。原始数据和汇总保存在 `dist/frontend-benchmark.json`。
+`bun run verify:nsh` 依次检查类型、运行测试并将 QuickJS 包构建到 `.nsh/out`。`bun run nsh bench` 在临时目录中测试 1,000 笔和 10,000 笔交易的账本，输出原生调用的计时结果。
 
 ## 构建 macOS 应用
 
@@ -43,7 +41,9 @@ cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
 | `src/features` | Svelte 页面与表单 |
 | `src/lib/i18n` | 界面翻译 |
 | `src/api/mockBackend.ts` | 内存演示 |
-| `src-tauri` | 桌面命令、Git 与汇率 |
+| `src-tauri` | Tauri 命令和窗口配置 |
+| `ext/yap-native` | NSH 原生模块与工作区事件 |
+| `crates/ledger-app` | 共用的工作区会话、Git 与汇率 |
 | `crates/ledger-core` | 记账规则与查询 |
 | `crates/ledger-workspace` | TOML、校验与文件操作 |
 

@@ -30,7 +30,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-**试用 NSH 版本。** 默认界面沿用 Svelte。运行 `bun run dev:nsh` 可用相同的示例账本试用 [Native Shell](https://nsh.dev/) 版本。首次运行需要 `tar`。详见[开发指南](docs/zh/development.md)，其中包含两个前端的性能对比方法。
+**试用 NSH 版本。** [Native Shell](https://nsh.dev/) 通过 Rust 读写本地账本。在 POSIX 终端运行 `YAP_WORKSPACE="$(mktemp -d)" bun run dev:nsh` 可用临时账本试用。默认界面仍为 Svelte。详见[开发指南](docs/zh/development.md)。
 
 <a id="desktop"></a>
 

@@ -1,19 +1,4 @@
-import {
-  buildBookshelfLedgerItems,
-  buildHorizontalLedgerItems,
-  buildRegisterDayBlocks,
-  computePrinterAndTargetLayout,
-  countLoadedDistinctDates,
-  DAY_COLUMN_GAP_PX,
-  estimateHorizontalItemStride,
-  findBlockIndexForDate,
-  findBookshelfItemIndexForMonth,
-  monthDateBounds,
-  OPENED_BOOK_COVER_WIDTH_PX,
-  resolveDayColumnWidth,
-  type BookshelfLedgerItem,
-  type DayColumnDensity,
-} from '../features/register/registerLayout';
+import * as layout from '../../src/features/register/registerLayout';
 import { ledger } from '../store';
 
 export const selectedIndex = () =>
@@ -32,25 +17,28 @@ export function ensureRows(from: number, to: number) {
   else void ledger.ensureRangeLoaded(from, to);
 }
 
-export type Spine = Extract<BookshelfLedgerItem, { kind: 'closed-spine' | 'opened-book-cover' }>;
-export type Day = Extract<BookshelfLedgerItem, { kind: 'day' | 'draft-day' }>;
+export type Spine = Extract<
+  layout.BookshelfLedgerItem,
+  { kind: 'closed-spine' | 'opened-book-cover' }
+>;
+export type Day = Extract<layout.BookshelfLedgerItem, { kind: 'day' | 'draft-day' }>;
 export const sidePad = 12;
 
 /** Share the classic register's day grouping, unloaded ranges and draft placement rules. */
-export function registerItems(): BookshelfLedgerItem[] {
+export function registerItems(): layout.BookshelfLedgerItem[] {
   const date = ledger.activeDraftDate;
   const draft = date && !ledger.isDraftDateOutOfRegisterSpan(date) ? date : null;
   const min = ledger.filter.dateFrom;
   const max = ledger.filter.dateTo ?? ledger.registerCutoff;
   if (!ledger.isBookshelfActive) {
-    const days = buildRegisterDayBlocks(
+    const days = layout.buildRegisterDayBlocks(
       ledger.registerTotalCount,
       ledger.registerRows,
       4,
       first(),
       afterLast(),
     );
-    return buildHorizontalLedgerItems(days, draft, ledger.sortDirection, {
+    return layout.buildHorizontalLedgerItems(days, draft, ledger.sortDirection, {
       minDate: min,
       maxDate: max,
       allowWhenEmpty: !ledger.hasSliceFilter,
@@ -59,18 +47,21 @@ export function registerItems(): BookshelfLedgerItem[] {
     });
   }
   const month = ledger.openArchiveMonth;
-  const bounds = month ? monthDateBounds(month) : null;
+  const bounds = month ? layout.monthDateBounds(month) : null;
   const months = ledger.activeArchiveYearMonths;
   const bucket = months.find((m) => m.yearMonth === month);
   const unloaded = bucket
-    ? Math.max(0, Math.min(31, bucket.dayCount - countLoadedDistinctDates(ledger.archiveMonthRows)))
+    ? Math.max(
+        0,
+        Math.min(31, bucket.dayCount - layout.countLoadedDistinctDates(ledger.archiveMonthRows)),
+      )
     : 31;
   const total = ledger.archiveMonthTotalCount;
-  return buildBookshelfLedgerItems({
+  return layout.buildBookshelfLedgerItems({
     yearMonths: months,
     openMonth: month,
     openMonthDayBlocks: month
-      ? buildRegisterDayBlocks(total, ledger.archiveMonthRows, 4, 0, total, unloaded)
+      ? layout.buildRegisterDayBlocks(total, ledger.archiveMonthRows, 4, 0, total, unloaded)
       : [],
     openMonthLoading: ledger.archiveMonthLoading,
     openMonthError: ledger.archiveMonthError,
@@ -89,26 +80,29 @@ export function registerItems(): BookshelfLedgerItem[] {
 }
 
 export function shelfLayout(
-  items: BookshelfLedgerItem[],
-  density: DayColumnDensity,
+  items: layout.BookshelfLedgerItem[],
+  density: layout.DayColumnDensity,
   viewport: number,
 ) {
   const draft = ledger.activeDraftDate;
   const preview = draft && ledger.isDraftDateOutOfRegisterSpan(draft) ? draft : null;
   const printing = ledger.activeModal.kind === 'transaction';
-  const dayWidth = Math.min(resolveDayColumnWidth(density), Math.max(220, viewport - sidePad * 2));
-  const gap = DAY_COLUMN_GAP_PX;
+  const dayWidth = Math.min(
+    layout.resolveDayColumnWidth(density),
+    Math.max(220, viewport - sidePad * 2),
+  );
+  const gap = layout.DAY_COLUMN_GAP_PX;
   const reserve =
-    viewport >= dayWidth + OPENED_BOOK_COVER_WIDTH_PX + gap + sidePad * 2
-      ? OPENED_BOOK_COVER_WIDTH_PX + gap
+    viewport >= dayWidth + layout.OPENED_BOOK_COVER_WIDTH_PX + gap + sidePad * 2
+      ? layout.OPENED_BOOK_COVER_WIDTH_PX + gap
       : 0;
-  const widthFor = (item: BookshelfLedgerItem) =>
-    Math.min(dayWidth, estimateHorizontalItemStride(item, density) - gap);
-  let target = draft && !preview ? findBlockIndexForDate(items, draft) : -1;
+  const widthFor = (item: layout.BookshelfLedgerItem) =>
+    Math.min(dayWidth, layout.estimateHorizontalItemStride(item, density) - gap);
+  let target = draft && !preview ? layout.findBlockIndexForDate(items, draft) : -1;
   if (target < 0 && draft && !preview)
-    target = findBookshelfItemIndexForMonth(items, draft.slice(0, 7));
+    target = layout.findBookshelfItemIndexForMonth(items, draft.slice(0, 7));
   const targetItem = items[target];
-  const dock = computePrinterAndTargetLayout({
+  const dock = layout.computePrinterAndTargetLayout({
     viewportWidth: viewport,
     targetItemWidth: targetItem ? widthFor(targetItem) : dayWidth,
     scrollerPadX: sidePad,

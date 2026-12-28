@@ -1,15 +1,9 @@
-import type {
-  ActivityAnalyticsDto,
-  CashflowAnalyticsDto,
-  HierarchyBreakdownNodeDto,
-  NetWorthAnalyticsDto,
-  ValuedTotalDto,
-} from '../api/types';
-import { daysInMonth } from '../lib/date';
-import { subWireDecimals } from '../lib/decimal';
+import type * as api from '../api/types';
+import { daysInMonth } from '../../src/lib/date';
+import { subWireDecimals } from '../../src/lib/decimal';
 
 // Only chart positions and ratios use floating point. Labels and balances retain wire precision.
-export function plotValue(total: ValuedTotalDto): number | null {
+export function plotValue(total: Pick<api.ValuedTotalDto, 'amount' | 'status'>): number | null {
   if (total.amount === null || total.status === 'unvalued') return null;
   const value = Number(total.amount);
   return Number.isFinite(value) ? value : null;
@@ -21,25 +15,34 @@ export function ticks(count: number, width: number) {
   return Array.from({ length: intervals + 1 }, (_, i) => Math.round((i * (count - 1)) / intervals));
 }
 
-export function flows(report: CashflowAnalyticsDto) {
-  const indices = new Map(report.sankeyNodes.map((node, index) => [node.id, index]));
-  return report.sankeyLinks.flatMap((link) => {
-    const source = indices.get(link.source);
-    const target = indices.get(link.target);
-    const value = Number(link.value);
-    if (
-      source === undefined ||
-      target === undefined ||
-      source === target ||
-      !Number.isFinite(value) ||
-      value <= 0
-    )
-      return [];
-    return [{ source, target, value }];
-  });
+export interface RelatedFlow {
+  direction: 'in' | 'out';
+  peer: api.SankeyNodeDto;
+  value: number;
+  total: api.ValuedTotalDto;
 }
 
-export function branchPath(root: HierarchyBreakdownNodeDto, target: string | null) {
+// The diagram, hit testing and tooltips must all use the same edges.
+export function flows(nodes: api.SankeyNodeDto[], edges: api.SankeyLinkDto[]) {
+  const indices = new Map(nodes.map((node, index) => [node.id, index]));
+  const related: RelatedFlow[][] = nodes.map(() => []);
+  const links = [];
+  for (const edge of edges) {
+    const source = indices.get(edge.source);
+    const target = indices.get(edge.target);
+    const value = Number(edge.value);
+    if (source === undefined || target === undefined || source === target) continue;
+    if (!Number.isFinite(value) || value <= 0) continue;
+    links.push({ source, target, value });
+    const total = edge.total;
+    related[source]!.push({ direction: 'out', peer: nodes[target]!, value, total });
+    related[target]!.push({ direction: 'in', peer: nodes[source]!, value, total });
+  }
+  const topRelated = related.map((list) => list.sort((a, b) => b.value - a.value).slice(0, 3));
+  return { links, topRelated };
+}
+
+export function branchPath(root: api.HierarchyBreakdownNodeDto, target: string | null) {
   const path = [root];
   if (target) {
     let node = root;
@@ -57,7 +60,7 @@ export function branchPath(root: HierarchyBreakdownNodeDto, target: string | nul
   return path;
 }
 
-export function change(report: NetWorthAnalyticsDto) {
+export function change(report: api.NetWorthAnalyticsDto) {
   const first = report.points[0]?.netWorth;
   const last = report.points.at(-1)?.netWorth;
   if (
@@ -78,7 +81,7 @@ export function change(report: NetWorthAnalyticsDto) {
 }
 
 export function calendar(
-  report: Pick<ActivityAnalyticsDto, 'year' | 'asOfDate' | 'dailyCalendar'>,
+  report: Pick<api.ActivityAnalyticsDto, 'year' | 'asOfDate' | 'dailyCalendar'>,
 ) {
   const { year, asOfDate, dailyCalendar } = report;
   const amounts = dailyCalendar
@@ -129,7 +132,7 @@ export function calendar(
 
 /** Stack positive and negative slices independently. The API reports liabilities
  * in display sign, so debt belongs below zero. Missing valuations stay gaps. */
-export function netWorthRows(report: NetWorthAnalyticsDto) {
+export function netWorthRows(report: api.NetWorthAnalyticsDto) {
   return report.points.map((point) => {
     const row: Record<string, number | null> = {};
     let positive = 0;

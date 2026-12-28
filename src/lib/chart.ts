@@ -1,4 +1,4 @@
-import { currentLocale } from './i18n/index.svelte';
+import { currentLocale } from '#yap-i18n';
 /**
  * Shared SVG chart geometry and axis tick formatting helpers.
  */

@@ -11,7 +11,7 @@ export function readPreference(key: string) {
   }
 }
 
-export function writeBrowserPreference(key: string, value: string) {
+export function writePreference(key: string, value: string) {
   try {
     window.localStorage?.setItem(key, value);
   } catch {

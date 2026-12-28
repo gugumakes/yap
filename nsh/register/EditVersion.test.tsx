@@ -1,156 +1,113 @@
-import { mkdir, readFile, readdir, writeFile } from 'fs/promises';
-import { expect, open, test } from 'nsh/test';
-import process from 'process';
-import { Workspace } from 'yap-native';
-import { createNativeLedgerClient } from '../api/nativeClient';
-import { preflightExchange } from '../features/entry-form/txFormModel';
-import { LedgerStore } from '../ledgerStore';
-import { buildTransactionInput } from '../lib/ledger/links';
-import { createMockLedgerApi, mockLedgerModule } from '../testing/mockBridge';
-
-async function until(condition: () => boolean) {
-  const start = Date.now();
-  while (!condition()) {
-    if (Date.now() - start > 5000) throw Error('Expected state was not published');
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
-  }
-}
-
-// The launcher owns and removes the entire temporary files tree.
-async function copyFixture(source: string, target: string) {
-  await mkdir(target, { recursive: true });
-  for (const file of await readdir(source, { withFileTypes: true })) {
-    const from = source + '/' + file.name;
-    const to = target + '/' + file.name;
-    if (file.isDirectory()) await copyFixture(from, to);
-    else await writeFile(to, await readFile(from));
-  }
-}
+import { keyAndWait, pressAll, pressAndWait, replaceInput } from '../testing/actions';
+import { openDemo } from '../testing/app';
+import { counted, until, transaction } from '../testing/fixture';
+import { readFile, writeFile } from 'fs/promises';
+import { expect, test } from 'nsh/test';
+import { storeTest } from '../testing/workspace';
+import { preflightExchange } from './exchange';
+import { buildTransactionInput } from '../../src/lib/ledger/links';
+import { testStore, createMockLedgerApi, mockLedgerModule } from '../testing/mockBridge';
 
 for (const view of ['days', 'books', 'refund'] as const) {
-  test('edit version real watcher protects ' + view, async () => {
-    const dir = process.env.YAP_TEST_DIR;
-    if (!dir) throw Error('Use bun run test:nsh for the temporary ledger');
-    const root = dir + '-' + view;
-    await copyFixture(dir + '-fixture', root);
-    const api = createNativeLedgerClient(undefined, {
-      modules: { Workspace: { ...Workspace, init() {} } },
+  storeTest('edit version real watcher protects ' + view, async (store, api, root) => {
+    store.registerViewPref = view === 'books' ? 'books' : 'days';
+    await store.init();
+    await store.navigate('transactions');
+    if (view === 'books') await store.openArchiveMonthBook('2026-05');
+    const tx = store.getSelectedRow()!.transaction!;
+    expect(tx.memo).toBe('Trip meals');
+    const version = store.summary!.snapshotVersion;
+    if (view === 'refund') {
+      store.openPostingActions(tx);
+      store.openRefundTransaction(tx, 0);
+    } else store.openEditTransaction(tx);
+    const draft = store.activeModal;
+    if (draft.kind !== 'transaction') throw Error('Expected editor');
+    expect(draft.source).toEqual({
+      workspaceEpoch: store.workspaceEpoch,
+      entityId: tx.id,
+      sourceVersion: version,
     });
-    const store = new LedgerStore(api);
-    try {
-      Workspace.openAt(root, 'CNY', dir + '-' + view + '-prefs.json');
-      store.asOfDate = '2026-05-20';
-      store.filter = { ...store.filter, dateTo: store.asOfDate };
-      store.registerViewPref = view === 'books' ? 'books' : 'days';
-      await store.init();
-      await store.navigate('transactions');
-      if (view === 'books') await store.openArchiveMonthBook('2026-05');
-      const tx = store.getSelectedRow()!.transaction!;
-      expect(tx.memo).toBe('Trip meals');
-      const version = store.summary!.snapshotVersion;
-      if (view === 'refund') {
-        store.openPostingActions(tx);
-        store.openRefundTransaction(tx, 0);
-      } else store.openEditTransaction(tx);
-      const draft = store.activeModal;
-      if (draft.kind !== 'transaction') throw Error('Expected editor');
-      expect(draft.source).toEqual({
-        workspaceEpoch: store.workspaceEpoch,
-        entityId: tx.id,
-        sourceVersion: version,
+    if (view === 'refund')
+      expect(draft.refund).toEqual({
+        sourceId: tx.id,
+        sourcePostingIndex: 0,
+        refundPostingIndex: 0,
       });
-      if (view === 'refund')
-        expect(draft.refund).toEqual({
-          sourceId: tx.id,
-          sourcePostingIndex: 0,
-          refundPostingIndex: 0,
-        });
-      store.setDraftDirty(true, draft.seq);
-      const input = { ...buildTransactionInput(draft.initial!), memo: 'My unsaved change' };
-      const path = root + '/journals/2026-05.toml';
-      const external = (await readFile(path, 'utf8')).replace('Trip meals', 'External edit');
-      await writeFile(path, external);
-      await until(
-        () =>
-          store.summary!.snapshotVersion > version &&
-          store.getSelectedRow()?.transaction?.memo === 'External edit',
-      );
-      const before = await api.getWorkspaceSummary();
-      expect(before.snapshotVersion).toBe(version + 1);
-      const saved =
-        view === 'refund'
-          ? await store.saveTransactionsBatch(
-              {
-                refund: draft.refund,
-                transactions: [{ ...input, id: null, date: '2026-05-20' }],
-              },
-              undefined,
-              draft.source,
-            )
-          : await store.saveTransaction(input, draft.source);
-      expect(saved).toBe(false);
-      expect(store.toasts.at(-1)?.message).toContain('STALE_SNAPSHOT');
-      expect(store.toasts.at(-1)?.message).toContain('Reload');
-      expect(store.activeModal).toBe(draft);
-      expect(store.isDraftDirty).toBe(true);
-      expect(await readFile(path, 'utf8')).toBe(external);
-      expect(await api.getWorkspaceSummary()).toEqual(before);
-      expect(before.canUndo).toBe(false);
-      expect(before.txCount).toBe(4);
-    } finally {
-      store.destroy();
-      Workspace.reset();
-    }
+    store.setDraftDirty(true, draft.seq);
+    const input = { ...buildTransactionInput(draft.initial!), memo: 'My unsaved change' };
+    const path = root + '/journals/2026-05.toml';
+    const external = (await readFile(path, 'utf8')).replace('Trip meals', 'External edit');
+    await writeFile(path, external);
+    await until(
+      () =>
+        store.summary!.snapshotVersion > version &&
+        store.getSelectedRow()?.transaction?.memo === 'External edit',
+    );
+    const before = await api.getWorkspaceSummary();
+    expect(before.snapshotVersion).toBe(version + 1);
+    const saved =
+      view === 'refund'
+        ? await store.saveTransactionsBatch(
+            {
+              refund: draft.refund,
+              transactions: [{ ...input, id: null, date: '2026-05-20' }],
+            },
+            undefined,
+            draft.source,
+          )
+        : await store.saveTransaction(input, draft.source);
+    expect(saved).toBe(false);
+    expect(store.toasts.at(-1)?.message).toContain('STALE_SNAPSHOT');
+    expect(store.toasts.at(-1)?.message).toContain('Reload');
+    expect(store.activeModal).toBe(draft);
+    expect(store.isDraftDirty).toBe(true);
+    expect(await readFile(path, 'utf8')).toBe(external);
+    expect(await api.getWorkspaceSummary()).toEqual(before);
+    expect(before.canUndo).toBe(false);
+    expect(before.txCount).toBe(4);
   });
 }
 
 async function mockApp(configure: (bridge: ReturnType<typeof mockLedgerModule>) => void) {
   const bridge = mockLedgerModule();
   configure(bridge);
-  const app = await open('../App.tsx', {
-    width: 1360,
-    height: 860,
-    platform: 'linux',
-    reducedMotion: true,
-    clock: { time: new Date('2026-12-26T12:00:00Z') },
-    modules: {
-      'yap-native': bridge,
-    },
-  });
+  const app = await openDemo({ bridge, date: '2026-12-26' });
   await app.press('id:nav-transactions');
   return app;
 }
 
 test('edit version keyboard shortcut refuses a stale selected row', async () => {
   const app = await mockApp((bridge) => {
-    const read = bridge['Workspace.getSummary'];
-    bridge['Workspace.getSummary'] = () => ({ ...read(), snapshotVersion: 2 });
+    // Only the selected row is stale. Startup and catalog reads must agree.
+    const query = bridge['Register.queryRegister'];
+    bridge['Register.queryRegister'] = (request) => {
+      const page = query(request);
+      return { ...page, snapshotVersion: page.snapshotVersion - 1 };
+    };
   });
-  await app.press('id:view-days');
+  await pressAndWait(app, 'id:view-days', 'id:register-row-3');
   await app.press('id:register-row-3');
   await app.keyboard.press('e');
+  expect(app.texts().join(' ')).toContain('SOURCE_CHANGED');
   expect(app.shows('id:transaction-form')).toBe(false);
   await app.keyboard.press('r');
   expect(app.shows('id:posting-actions-modal')).toBe(false);
 });
 
 test('edit version conflict leaves the typed memo in the receipt', async () => {
-  let writes = 0;
-  const app = await mockApp((bridge) => {
-    bridge['Transactions.upsert'] = () => {
-      writes++;
-      throw Error('STALE_SNAPSHOT refresh before saving');
-    };
+  const save = counted(() => {
+    throw Error('STALE_SNAPSHOT refresh before saving');
   });
-  await app.press('id:month-2026-11');
-  await app.press('id:register-row-3');
-  await app.press('id:edit-transaction');
-  await app.clear('id:transaction-memo');
-  await app.type('id:transaction-memo', 'Keep this text');
+  const app = await mockApp((bridge) => {
+    bridge['Transactions.upsert'] = save;
+  });
+  await pressAll(app, 'id:month-2026-11', 'id:register-row-3', 'id:edit-transaction');
+  await replaceInput(app, 'id:transaction-memo', 'Keep this text');
   await app.press('id:entry-submit');
   expect(app.value('id:transaction-memo')).toBe('Keep this text');
   expect(app.texts().join(' ')).toContain('Reload');
-  expect(writes).toBe(1);
+  expect(save.calls).toBe(1);
 });
 
 test('edit version save and continue starts a fresh create after editing', async () => {
@@ -162,9 +119,7 @@ test('edit version save and continue starts a fresh create after editing', async
       return upsert(request);
     };
   });
-  await app.press('id:month-2026-11');
-  await app.press('id:register-row-3');
-  await app.press('id:edit-transaction');
+  await pressAll(app, 'id:month-2026-11', 'id:register-row-3', 'id:edit-transaction');
   await app.type('id:transaction-memo', 'Edited');
   await app.press('id:tx-save-next');
   await app.waitUntil(() => app.value('id:transaction-memo') === '');
@@ -173,8 +128,7 @@ test('edit version save and continue starts a fresh create after editing', async
   await app.type('id:posting-1-amount', '-123.45');
   await app.type('id:posting-2-account', 'Dining');
   await app.keyboard.press('enter');
-  await app.press('id:posting-2-balance');
-  await app.press('id:entry-submit');
+  await pressAll(app, 'id:posting-2-balance', 'id:entry-submit');
   await app.waitFor('id:transaction-form', { state: 'gone' });
   expect(writes.length).toBe(2);
   expect(writes[0].id !== null).toBe(true);
@@ -183,7 +137,7 @@ test('edit version save and continue starts a fresh create after editing', async
 
 async function mockRegister() {
   const api = createMockLedgerApi(undefined, { pickFolder: async () => '/tmp/second' });
-  const store = new LedgerStore(api);
+  const store = testStore(api);
   store.registerViewPref = 'days';
   store.filter = { ...store.filter, dateTo: '2026-12-26' };
   await store.init();
@@ -194,113 +148,97 @@ async function mockRegister() {
 
 test('edit version rereads detached data by ID, and refuses an old workspace object', async () => {
   const { store, tx } = await mockRegister();
-  try {
-    await store.openEditTransaction({ ...tx, memo: 'Detached stale copy' });
-    expect(store.activeModal).toMatchObject({ kind: 'transaction', initial: { memo: tx.memo } });
-    store.closeModal();
-    const input = buildTransactionInput(tx);
-    const source = store.transactionSource(tx);
-    expect(await store.saveTransaction({ ...input, id: tx.id + 1 }, source)).toBe(false);
-    expect(store.toasts.at(-1)?.message).toContain('SOURCE_CHANGED');
-    await store.switchWorkspace();
-    expect(store.workspaceEpoch).toBe(1);
-    await store.openEditTransaction(tx);
-    expect(store.activeModal.kind).toBe('none');
-    expect(await store.saveTransaction(input, source)).toBe(false);
-    expect(store.toasts.at(-1)?.message).toContain('SOURCE_CHANGED');
-  } finally {
-    store.destroy();
-  }
+  await store.openEditTransaction({ ...tx, memo: 'Detached stale copy' });
+  expect(store.activeModal).toMatchObject({ kind: 'transaction', initial: { memo: tx.memo } });
+  store.closeModal();
+  const input = buildTransactionInput(tx);
+  const source = store.transactionSource(tx);
+  expect(await store.saveTransaction({ ...input, id: tx.id + 1 }, source)).toBe(false);
+  expect(store.toasts.at(-1)?.message).toContain('SOURCE_CHANGED');
+  await store.switchWorkspace();
+  expect(store.workspaceEpoch).toBe(1);
+  await store.openEditTransaction(tx);
+  expect(store.activeModal.kind).toBe('none');
+  expect(await store.saveTransaction(input, source)).toBe(false);
+  expect(store.toasts.at(-1)?.message).toContain('SOURCE_CHANGED');
 });
 
 test('edit version double submit commits once even when the following read fails', async () => {
   const { api, store, tx } = await mockRegister();
-  try {
-    store.openEditTransaction(tx);
-    const input = buildTransactionInput(tx);
-    const save = api.upsertTransaction.bind(api);
-    let writes = 0;
-    api.upsertTransaction = (payload, version) => {
-      writes++;
-      return save(payload, version);
-    };
-    api.readCatalog = async () => {
-      throw Error('Read unavailable');
-    };
-    const first = store.saveTransaction(input, store.transactionSource(tx));
-    const second = store.saveTransaction(input, store.transactionSource(tx));
-    expect(await first).toBe(true);
-    expect(await second).toBe(false);
-    await until(() => !!store.refreshError);
-    expect(store.refreshError).toContain('Read unavailable');
-    expect(writes).toBe(1);
-  } finally {
-    store.destroy();
-  }
+  store.openEditTransaction(tx);
+  const input = buildTransactionInput(tx);
+  const save = counted(api.upsertTransaction.bind(api));
+  api.upsertTransaction = save;
+  api.readCatalog = async () => {
+    throw Error('Read unavailable');
+  };
+  const first = store.saveTransaction(input, store.transactionSource(tx));
+  const second = store.saveTransaction(input, store.transactionSource(tx));
+  expect(await first).toBe(true);
+  expect(await second).toBe(false);
+  await until(() => !!store.refreshError);
+  expect(store.refreshError).toContain('Read unavailable');
+  expect(save.calls).toBe(1);
 });
 
 test('edit version batch preview, cancellation and confirmation use the posting source', async () => {
   const { api, store, tx } = await mockRegister();
-  try {
-    const version = store.summary!.snapshotVersion;
-    store.openPostingActions(tx);
-    store.openRepeatTransaction(tx, 0);
-    const draft = store.activeModal;
-    if (draft.kind !== 'repeat') throw Error('Expected repeat editor');
-    const sourceTxUpdate = buildTransactionInput(tx);
-    const batch = { sourceTxUpdate, transactions: [{ ...sourceTxUpdate, id: null }] };
-    const previews: number[] = [];
-    const writes: number[] = [];
-    const overview = await api.getBudgetOverview();
-    const page = await api.getBudgetResolutionItems({ asOfDate: '2026-12-26' });
-    api.getBudgetResolutionItems = async () => ({
-      ...page,
-      items: [
-        {
-          ...page.items[0],
-          history: [
-            { id: 1, transactionId: tx.id, date: tx.date, sourceHash: 'original', parts: [] },
-          ],
-        },
-      ],
-    });
-    api.previewBudgetImpact = async (request) => {
-      previews.push(request.expectedVersion);
-      return {
-        before: overview,
-        after: overview,
-        affected: [1],
-        snapshotVersion: version,
-        asOfDate: request.asOfDate,
-      };
+  const version = store.summary!.snapshotVersion;
+  store.openPostingActions(tx);
+  store.openRepeatTransaction(tx, 0);
+  const draft = store.activeModal;
+  if (draft.kind !== 'repeat') throw Error('Expected repeat editor');
+  const sourceTxUpdate = buildTransactionInput(tx);
+  const batch = { sourceTxUpdate, transactions: [{ ...sourceTxUpdate, id: null }] };
+  const previews: number[] = [];
+  const writes: number[] = [];
+  const overview = await api.getBudgetOverview();
+  const page = await api.getBudgetResolutionItems({ asOfDate: '2026-12-26' });
+  api.getBudgetResolutionItems = async () => ({
+    ...page,
+    items: [
+      {
+        ...page.items[0],
+        history: [
+          { id: 1, transactionId: tx.id, date: tx.date, sourceHash: 'original', parts: [] },
+        ],
+      },
+    ],
+  });
+  api.previewBudgetImpact = async (request) => {
+    previews.push(request.expectedVersion);
+    return {
+      before: overview,
+      after: overview,
+      affected: [1],
+      snapshotVersion: version,
+      asOfDate: request.asOfDate,
     };
-    api.createTransactionsBatch = async (_, expected) => {
-      writes.push(expected);
-      throw Error('STALE_SNAPSHOT refresh before saving');
-    };
-    store.summary = { ...store.summary!, hasBudgetResolutions: true, snapshotVersion: version + 1 };
-    for (const accept of [false, true]) {
-      const pending = store.saveTransactionsBatch(batch, undefined, draft.source);
-      await until(() => !!store.budgetImpact);
-      if (accept) store.summary = { ...store.summary!, snapshotVersion: version + 2 };
-      store.finishBudgetImpact(accept);
-      expect(await pending).toBe(false);
-      expect(writes.length).toBe(accept ? 1 : 0);
-    }
-    // A resolution read that has already advanced cannot be used for this draft.
-    api.getBudgetResolutionItems = async () => ({
-      ...page,
-      snapshotVersion: version + 1,
-      items: [],
-    });
-    expect(await store.saveTransactionsBatch(batch, undefined, draft.source)).toBe(false);
-    expect(store.toasts.at(-1)?.message).toContain('SOURCE_CHANGED');
-    expect(previews).toEqual([version, version]);
-    expect(writes).toEqual([version]);
-    expect(store.activeModal.kind).toBe('repeat');
-  } finally {
-    store.destroy();
+  };
+  api.createTransactionsBatch = async (_, expected) => {
+    writes.push(expected);
+    throw Error('STALE_SNAPSHOT refresh before saving');
+  };
+  store.summary = { ...store.summary!, hasBudgetResolutions: true, snapshotVersion: version + 1 };
+  for (const accept of [false, true]) {
+    const pending = store.saveTransactionsBatch(batch, undefined, draft.source);
+    await until(() => !!store.budgetImpact);
+    if (accept) store.summary = { ...store.summary!, snapshotVersion: version + 2 };
+    store.finishBudgetImpact(accept);
+    expect(await pending).toBe(false);
+    expect(writes.length).toBe(accept ? 1 : 0);
   }
+  // A resolution read that has already advanced cannot be used for this draft.
+  api.getBudgetResolutionItems = async () => ({
+    ...page,
+    snapshotVersion: version + 1,
+    items: [],
+  });
+  expect(await store.saveTransactionsBatch(batch, undefined, draft.source)).toBe(false);
+  expect(store.toasts.at(-1)?.message).toContain('SOURCE_CHANGED');
+  expect(previews).toEqual([version, version]);
+  expect(writes).toEqual([version]);
+  expect(store.activeModal.kind).toBe('repeat');
 });
 
 test('T04 refund sends only source coordinates and preserves rejected draft', async () => {
@@ -315,9 +253,7 @@ test('T04 refund sends only source coordinates and preserves rejected draft', as
   });
   await app.press('id:month-2026-11');
   await app.press('id:register-row-3');
-  await app.press('id:posting-actions');
-  await app.press('id:posting-refund-btn-0');
-  await app.press('id:entry-submit');
+  await pressAll(app, 'id:posting-actions', 'id:posting-refund-btn-0', 'id:entry-submit');
   await app.waitFor('Refund rejected');
   expect(app.value('id:posting-1-amount')).toBe('145.00');
   expect(batch).toMatchObject({
@@ -344,21 +280,18 @@ test('T04 exchange replaces the preview and preflights again before writing', as
       return upsert(request);
     };
   });
-  await app.type('id:global-filter-search', 'Wise');
-  await app.keyboard.press('enter');
-  await app.waitFor('1 entry');
-  await app.press('id:edit-transaction');
-  await app.waitFor('Equity:Trading:USD');
+  await app.type('id:global-filter-search', 'conversion via Wise');
+  await keyAndWait(app, 'enter', '1 entry');
+  await pressAndWait(app, 'id:edit-transaction', 'Equity:Trading:USD');
   expect(previews).toBe(1);
-  await app.press('id:entry-submit');
-  await app.waitFor('reserved Equity:Trading:USD');
+  await pressAndWait(app, 'id:entry-submit', 'reserved Equity:Trading:USD');
   expect(previews).toBe(2);
   expect(writes).toBe(0);
   expect(app.value('id:posting-1-currency')).toBe('USD');
 });
 
 test('T04 mock exchange rejects reserved and malformed legs and previews idempotently', async () => {
-  const store = new LedgerStore(createMockLedgerApi());
+  const store = testStore(createMockLedgerApi());
   const preview = (exchangePreflight: import('../api/types').PostingDto[]) =>
     store.api.autoBalancePostings({ exchangePreflight });
   const legs = ['USD', 'CNY'].map((currency, i) => ({
@@ -378,41 +311,21 @@ test('T04 mock exchange rejects reserved and malformed legs and previews idempot
     'reserved',
   );
   await expect(preview([...result.postings, result.postings[2]])).rejects.toThrow('invalid');
-  store.destroy();
 });
 
-test('T04 native failed refund leaves no history and a complete FX preview saves once', async () => {
-  const dir = process.env.YAP_TEST_DIR;
-  if (!dir) throw Error('Use bun run test:nsh');
-  const root = dir + '-t04';
-  await copyFixture(dir + '-fixture', root);
-  const store = new LedgerStore(
-    createNativeLedgerClient(undefined, { modules: { Workspace: { ...Workspace, init() {} } } }),
-  );
-  try {
-    Workspace.openAt(root, 'CNY', root + '-prefs.json');
-    const api = store.api;
+storeTest(
+  'T04 native failed refund leaves no history and a complete FX preview saves once',
+  async (store, api, root) => {
     const before = await api.getWorkspaceSummary();
     const path = root + '/journals/2026-05.toml';
     const original = await readFile(path, 'utf8');
-    const input = {
-      id: null,
-      kind: 'standard' as const,
-      status: 'cleared' as const,
-      date: '2026-05-19',
-      memo: 'test',
-      tags: [],
-      project: null,
-      postings: ['Expenses:Food', 'Assets:Cash'].map((account, i) => ({
-        account,
-        currency: 'CNY',
-        amount: i ? '-10' : '10',
-        tags: [],
-        memo: null,
-        payee: null,
-        autoTrading: false,
-      })),
-    };
+    const draft = transaction(
+      '2026-05-19',
+      'test',
+      ['Expenses:Food', '10'],
+      ['Assets:Cash', '-10'],
+    );
+    const input = { ...draft, postings: draft.postings.map((p) => ({ ...p, autoTrading: false })) };
     await expect(
       api.createTransactionsBatch(
         {
@@ -443,11 +356,8 @@ test('T04 native failed refund leaves no history and a complete FX preview saves
     });
     expect(page.rows[0].transaction!.postings).toHaveLength(4);
     expect(page.rows[0].transaction!.postings.filter((p) => p.autoTrading)).toHaveLength(2);
-  } finally {
-    store.destroy();
-    Workspace.reset();
-  }
-});
+  },
+);
 
 test('T04 a changed draft discards late FX results and rejections', async () => {
   let generation = 1;

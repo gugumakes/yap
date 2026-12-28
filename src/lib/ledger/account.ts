@@ -1,4 +1,4 @@
-import { t, currentLocale } from '../i18n/index.svelte';
+import { t, currentLocale } from '#yap-i18n';
 import type { AccountRootType, IsoDate, RegisterRowDto } from '../../api/types';
 import { negExact, type ExactDecimal } from '../decimal';
 
