@@ -2673,6 +2673,51 @@ mod analytics {
     }
 
     #[test]
+    fn activity_ranks_distinct_groups_before_formatting_the_top_sixteen() {
+        use crate::dto::ActivityDimensionDto::{Payee, Tag};
+
+        let (_dir, state) = sample_disk_state();
+        // Insert equal totals in reverse key order, including a tie at the cutoff.
+        for i in (0..18).rev() {
+            let key = format!("shop{i:02}");
+            let mut tx = transaction(
+                d(2026, 5, 10),
+                &key,
+                vec![
+                    posting("Assets:Bank:USD", "-3", "USD", Some(&key), &[]),
+                    posting("Expenses:Food:Groceries", "4", "USD", Some(&key), &[&key]),
+                    posting("Expenses:Food:Groceries", "-1", "USD", Some(&key), &[&key]),
+                ],
+            );
+            tx.tags.push(key);
+            commands::save_transaction(&state.manager, state.manager.version(), tx).unwrap();
+        }
+        for dimension in [Tag, Payee] {
+            let report = commands::activity_analytics_with_cache(
+                &state.manager,
+                Some("2026-05-31".into()),
+                None,
+                Some(2026),
+                dimension,
+                None,
+                Some(6),
+                None,
+            )
+            .unwrap()
+            .data;
+            assert_eq!(report.dimension_items.len(), 16);
+            for (i, item) in report.dimension_items.iter().enumerate() {
+                assert_eq!(item.key, format!("shop{i:02}"));
+                assert_eq!(item.tx_count, 1);
+                assert_eq!(item.gross_expenses.amount.as_ref().unwrap().0, "28.80");
+                assert_eq!(item.net_expenses.amount.as_ref().unwrap().0, "21.60");
+                assert_eq!(item.net_expenses.native_breakdown[0].currency, "USD");
+                assert_eq!(item.net_expenses.native_breakdown[0].amount.0, "3");
+            }
+        }
+    }
+
+    #[test]
     fn activity_analytics_calendar_project_refund_and_upcoming_commitments() {
         let (_dir, state) = sample_disk_state();
         state

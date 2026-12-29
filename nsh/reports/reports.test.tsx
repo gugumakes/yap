@@ -8,6 +8,7 @@ import { valued } from '../testing/fixture';
 import type { NetWorthAnalyticsDto } from '../api/types';
 import { buildRunwaySeries, heatmapPalette } from './Activity';
 import { formatSankeyNodeLabel } from './Analytics';
+import { nodeDomain, nodeIndex, nodeTargets } from './hit';
 import { calendar, change, netWorthRows, ticks } from './model';
 
 async function report(page: 'analytics' | 'accounts', width = 1360, language = 'en-US') {
@@ -199,12 +200,16 @@ test('Sankey labels keep compact amounts and hovering a node reveals the pointer
   checkSankeyLabels(false);
   const app = await report('analytics');
   await app.press('id:sankey-depth-1');
+  const restingLabels = app.texts('id:sankey-plot');
   await app.hover('label:Cashflow Sankey diagram');
   await app.waitFor('id:sankey-tooltip');
   const tip = app.texts('id:sankey-tooltip').join(' ');
   expect(tip).toMatch(/HUB|INCOME|EXPENSE|SAVINGS/);
   expect(tip).toMatch(/¥/);
   expect(tip).toMatch(/←|→/);
+  await app.hover('id:sankey-depth-1');
+  await app.waitUntil(() => !app.shows('id:sankey-tooltip'));
+  expect(app.texts('id:sankey-plot')).toEqual(restingLabels);
 });
 
 test('narrow 390px Sankey keeps compact amounts beside nodes across depths 1, 2, and 3', async () => {
@@ -353,6 +358,30 @@ test('activity heatmap uses warm ochre-to-ink spending ramp, emerald income, and
     position: { x: 4, y: grid.height * 0.65 },
   });
   await app.waitFor('id:transaction-register');
+});
+
+test('one Sankey layout keeps hit targets centered as the plot resizes', () => {
+  const links = [
+    { source: 0, target: 1, value: 10 },
+    { source: 1, target: 2, value: 6 },
+    { source: 1, target: 3, value: 4 },
+  ];
+  const targets = nodeTargets(4, links, 204);
+  expect(targets.map((node) => node.x)).toEqual([0, 0.5, 1, 1]);
+  expect(links[0]!.source).toBe(0);
+  for (const [width, bar] of [
+    [162, 8],
+    [896, 13],
+    [642, 13],
+  ] as const) {
+    const [min, max] = nodeDomain(width, bar);
+    for (const [index, target] of targets.entries()) {
+      const x = (width * (target.x - min)) / (max - min);
+      expect(Math.abs(x - (bar / 2 + (width - bar) * target.x))).toBeLessThan(0.001);
+      expect(nodeIndex(targets, width, bar, { x, y: target.y })).toBe(index);
+    }
+    expect(nodeIndex(targets, width, bar, { x: width / 4, y: 100 })).toBe(-1);
+  }
 });
 
 test('pressing a cashflow band narrows the window and tapping a node filters the Sankey in place', async () => {

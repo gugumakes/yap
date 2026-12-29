@@ -3174,10 +3174,43 @@ pub fn build_activity_analytics(
     // 3. Dimension breakdown (Project / Tag / Payee) & optional ProjectDetail
     #[derive(Default)]
     struct DimAccum {
+        last_tx: Option<ledger_core::TxIdx>,
+        last_posting: Option<usize>,
         tx_count: u32,
         gross_exp: AccountBalance,
         net_exp: AccountBalance,
         income: AccountBalance,
+    }
+
+    impl DimAccum {
+        fn visit(&mut self, tx: ledger_core::TxIdx) {
+            if self.last_tx != Some(tx) {
+                self.last_tx = Some(tx);
+                self.last_posting = None;
+                self.tx_count += 1;
+            }
+        }
+
+        fn add(
+            &mut self,
+            root: AccountType,
+            posting: &ledger_core::Posting,
+        ) -> Result<(), ledger_core::DecimalError> {
+            let amt = posting.amount.sum();
+            let currency = posting.currency_id;
+            match root {
+                AccountType::Expenses => {
+                    if amt.is_positive() {
+                        self.gross_exp.add_amount(currency, amt)?;
+                    }
+                    self.net_exp.add_amount(currency, amt)
+                }
+                AccountType::Income => self
+                    .income
+                    .add_amount(currency, to_display_sign(root, amt)?),
+                _ => Ok(()),
+            }
+        }
     }
 
     let dim_filter = RegisterFilter {
@@ -3186,7 +3219,14 @@ pub fn build_activity_analytics(
         ..filter.cloned().unwrap_or_default()
     };
     let matching_tx_indices = ledger.query_transactions(&dim_filter);
-    let mut dim_map: HashMap<String, DimAccum> = HashMap::new();
+    // IDs are dense within each interner. Only allocate balances for groups in the slice.
+    let names = match dimension {
+        ActivityDimensionDto::Project => &ledger.symbols.projects,
+        ActivityDimensionDto::Tag => &ledger.symbols.tags,
+        ActivityDimensionDto::Payee => &ledger.symbols.payees,
+    };
+    let mut groups: Vec<Option<Box<DimAccum>>> = Vec::new();
+    groups.resize_with(names.len(), || None);
 
     let project_meta_by_name: HashMap<&str, &ledger_core::Project> = ledger
         .projects()
@@ -3205,13 +3245,9 @@ pub fn build_activity_analytics(
         let Some(tx) = ledger.transaction(tx_idx) else {
             continue;
         };
-        let tx_proj_name = tx
-            .project_id
-            .and_then(|pid| ledger.symbols.project_name(pid));
-
         // Project detail tracking (regardless of current `dimension` toggle so UI can inspect project)
-        if let (Some(sel), Some(p_name)) = (selected_proj_trimmed, tx_proj_name) {
-            if sel == p_name {
+        if let (Some(sel), Some(pid)) = (selected_proj_trimmed, tx.project_id) {
+            if ledger.symbols.project_name(pid) == Some(sel) {
                 proj_detail_tx_count += 1;
                 for p in &tx.postings {
                     if !matcher.matches(tx, p) {
@@ -3245,217 +3281,108 @@ pub fn build_activity_analytics(
             }
         }
 
-        match dimension {
-            ActivityDimensionDto::Project => {
-                let Some(p_name) = tx_proj_name else {
-                    continue;
-                };
-                let acc_entry = dim_map.entry(p_name.to_owned()).or_default();
-                acc_entry.tx_count += 1;
-                for p in &tx.postings {
-                    if !matcher.matches(tx, p) {
-                        continue;
-                    }
-                    let Some(acc) = ledger.account(p.account_id) else {
-                        continue;
-                    };
-                    let amt = p.amount.sum();
-                    match acc.root_type {
-                        AccountType::Expenses => {
-                            if amt.is_positive() {
-                                acc_entry
-                                    .gross_exp
-                                    .add_amount(p.currency_id, amt)
-                                    .map_err(valuation_error)?;
-                            }
-                            acc_entry
-                                .net_exp
-                                .add_amount(p.currency_id, amt)
-                                .map_err(valuation_error)?;
-                        }
-                        AccountType::Income => {
-                            let disp = to_display_sign(AccountType::Income, amt)
-                                .map_err(valuation_error)?;
-                            acc_entry
-                                .income
-                                .add_amount(p.currency_id, disp)
-                                .map_err(valuation_error)?;
-                        }
-                        _ => {}
+        // Project counts are transaction-scoped even if no posting passes the slice.
+        if dimension == ActivityDimensionDto::Project {
+            let Some(slot) = tx.project_id.and_then(|id| groups.get_mut(id.as_usize())) else {
+                continue;
+            };
+            let group = slot.get_or_insert_default();
+            group.visit(tx_idx);
+            for p in &tx.postings {
+                if matcher.matches(tx, p) {
+                    if let Some(acc) = ledger.account(p.account_id) {
+                        group.add(acc.root_type, p).map_err(valuation_error)?;
                     }
                 }
             }
-            ActivityDimensionDto::Tag => {
-                let mut seen_tags_in_tx: HashSet<ledger_core::TagId> = HashSet::new();
-                for p in &tx.postings {
-                    if !matcher.matches(tx, p) {
-                        continue;
-                    }
-                    let Some(acc) = ledger.account(p.account_id) else {
-                        continue;
-                    };
-                    let mut posting_tags: BTreeSet<ledger_core::TagId> =
-                        tx.tag_ids.iter().copied().collect();
-                    posting_tags.extend(p.tag_ids.iter().copied());
-                    if posting_tags.is_empty() {
-                        continue;
-                    }
-                    let amt = p.amount.sum();
-                    for tid in posting_tags {
-                        let Some(t_name) = ledger.symbols.tag_name(tid) else {
-                            continue;
-                        };
-                        let acc_entry = dim_map.entry(t_name.to_owned()).or_default();
-                        if seen_tags_in_tx.insert(tid) {
-                            acc_entry.tx_count += 1;
-                        }
-                        match acc.root_type {
-                            AccountType::Expenses => {
-                                if amt.is_positive() {
-                                    acc_entry
-                                        .gross_exp
-                                        .add_amount(p.currency_id, amt)
-                                        .map_err(valuation_error)?;
-                                }
-                                acc_entry
-                                    .net_exp
-                                    .add_amount(p.currency_id, amt)
-                                    .map_err(valuation_error)?;
-                            }
-                            AccountType::Income => {
-                                let disp = to_display_sign(AccountType::Income, amt)
-                                    .map_err(valuation_error)?;
-                                acc_entry
-                                    .income
-                                    .add_amount(p.currency_id, disp)
-                                    .map_err(valuation_error)?;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            ActivityDimensionDto::Payee => {
-                let mut seen_payees_in_tx: HashSet<ledger_core::PayeeId> = HashSet::new();
-                for p in &tx.postings {
-                    if !matcher.matches(tx, p) {
-                        continue;
-                    }
-                    let Some(payee_id) = p.payee_id else {
-                        continue;
-                    };
-                    let Some(payee_name) = ledger
-                        .symbols
-                        .payee_name(payee_id)
-                        .filter(|s| !s.trim().is_empty())
-                    else {
-                        continue;
-                    };
-                    let Some(acc) = ledger.account(p.account_id) else {
-                        continue;
-                    };
-                    let acc_entry = dim_map.entry(payee_name.to_owned()).or_default();
-                    if seen_payees_in_tx.insert(payee_id) {
-                        acc_entry.tx_count += 1;
-                    }
-                    let amt = p.amount.sum();
-                    match acc.root_type {
-                        AccountType::Expenses => {
-                            if amt.is_positive() {
-                                acc_entry
-                                    .gross_exp
-                                    .add_amount(p.currency_id, amt)
-                                    .map_err(valuation_error)?;
-                            }
-                            acc_entry
-                                .net_exp
-                                .add_amount(p.currency_id, amt)
-                                .map_err(valuation_error)?;
-                        }
-                        AccountType::Income => {
-                            let disp = to_display_sign(AccountType::Income, amt)
-                                .map_err(valuation_error)?;
-                            acc_entry
-                                .income
-                                .add_amount(p.currency_id, disp)
-                                .map_err(valuation_error)?;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-
-    let mut ranked_dims: Vec<(
-        Option<ExactDecimal>,
-        Option<ExactDecimal>,
-        Option<ExactDecimal>,
-        DimensionBreakdownItemDto,
-    )> = Vec::with_capacity(dim_map.len());
-
-    for (key, accum) in dim_map {
-        if accum.tx_count == 0 {
             continue;
         }
-        let gross_val = map_valued_total(
-            fx.value_balance(&accum.gross_exp, effective_as_of)
-                .map_err(valuation_error)?,
-        );
-        let net_val = map_valued_total(
-            fx.value_balance(&accum.net_exp, effective_as_of)
-                .map_err(valuation_error)?,
-        );
-        let inc_val = map_valued_total(
-            fx.value_balance(&accum.income, effective_as_of)
-                .map_err(valuation_error)?,
-        );
-        let net_rank = valued_signed_exact(&net_val);
-        let gross_rank = valued_signed_exact(&gross_val);
-        let inc_rank = valued_signed_exact(&inc_val);
-
-        let (status, start_date, end_date) = if dimension == ActivityDimensionDto::Project {
-            if let Some(meta) = project_meta_by_name.get(key.as_str()) {
-                (
-                    Some(meta.status),
-                    meta.start_date.map(format_iso_date),
-                    meta.end_date.map(format_iso_date),
-                )
-            } else {
-                (None, None, None)
+        for (index, p) in tx.postings.iter().enumerate() {
+            if !matcher.matches(tx, p) {
+                continue;
             }
-        } else {
-            (None, None, None)
-        };
-
-        ranked_dims.push((
-            net_rank,
-            gross_rank,
-            inc_rank,
-            DimensionBreakdownItemDto {
-                label: key.clone(),
-                key,
-                tx_count: accum.tx_count,
-                gross_expenses: gross_val,
-                net_expenses: net_val,
-                income: inc_val,
-                status,
-                start_date,
-                end_date,
-            },
-        ));
+            let Some(acc) = ledger.account(p.account_id) else {
+                continue;
+            };
+            if dimension == ActivityDimensionDto::Tag {
+                // Count a transaction once per tag, and its posting once even if
+                // the same tag appears at both the transaction and posting level.
+                for id in tx.tag_ids.iter().chain(&p.tag_ids) {
+                    let Some(slot) = groups.get_mut(id.as_usize()) else {
+                        continue;
+                    };
+                    let group = slot.get_or_insert_default();
+                    group.visit(tx_idx);
+                    if group.last_posting != Some(index) {
+                        group.last_posting = Some(index);
+                        group.add(acc.root_type, p).map_err(valuation_error)?;
+                    }
+                }
+            } else if let Some(id) = p.payee_id {
+                let Some(slot) = groups.get_mut(id.as_usize()) else {
+                    continue;
+                };
+                if slot.is_none()
+                    && names
+                        .resolve(id.as_u32())
+                        .is_none_or(|s| s.trim().is_empty())
+                {
+                    continue;
+                }
+                let group = slot.get_or_insert_default();
+                group.visit(tx_idx);
+                group.add(acc.root_type, p).map_err(valuation_error)?;
+            }
+        }
     }
 
-    ranked_dims.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| b.2.cmp(&a.2))
-            .then_with(|| b.3.tx_count.cmp(&a.3.tx_count))
-            .then_with(|| a.3.key.cmp(&b.3.key))
-    });
-    ranked_dims.truncate(16);
-    let dimension_items: Vec<DimensionBreakdownItemDto> =
-        ranked_dims.into_iter().map(|(_, _, _, dto)| dto).collect();
+    // Use the same rounded FX totals for ranking as for display, but only build
+    // currency legs, formatted amounts and project metadata for the top 16.
+    const DIMENSION_LIMIT: usize = 16;
+    let rank = |balance: &AccountBalance| {
+        fx.rank_amount(balance, effective_as_of)
+            .map_err(valuation_error)
+    };
+    let mut ranked = Vec::new();
+    for ((_, key), group) in names.iter().zip(groups) {
+        let Some(group) = group else { continue };
+        let scores = (
+            rank(&group.net_exp)?,
+            rank(&group.gross_exp)?,
+            rank(&group.income)?,
+            group.tx_count,
+        );
+        ranked.push(((std::cmp::Reverse(scores), key), group));
+    }
+    if ranked.len() > DIMENSION_LIMIT {
+        ranked.select_nth_unstable_by_key(DIMENSION_LIMIT, |row| row.0);
+        ranked.truncate(DIMENSION_LIMIT);
+    }
+    ranked.sort_unstable_by_key(|row| row.0);
+    let value = |balance: &AccountBalance| {
+        fx.value_balance(balance, effective_as_of)
+            .map(map_valued_total)
+            .map_err(valuation_error)
+    };
+    let mut dimension_items = Vec::with_capacity(ranked.len());
+    for ((_, key), group) in ranked {
+        let meta = if dimension == ActivityDimensionDto::Project {
+            project_meta_by_name.get(key)
+        } else {
+            None
+        };
+        dimension_items.push(DimensionBreakdownItemDto {
+            label: key.to_owned(),
+            key: key.to_owned(),
+            tx_count: group.tx_count,
+            gross_expenses: value(&group.gross_exp)?,
+            net_expenses: value(&group.net_exp)?,
+            income: value(&group.income)?,
+            status: meta.map(|m| m.status),
+            start_date: meta.and_then(|m| m.start_date.map(format_iso_date)),
+            end_date: meta.and_then(|m| m.end_date.map(format_iso_date)),
+        });
+    }
 
     let project_detail = if let Some(sel_name) = selected_proj_trimmed {
         let meta = project_meta_by_name.get(sel_name);

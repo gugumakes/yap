@@ -396,6 +396,12 @@ type Series = { key: string; color: string; label: string } & (
 );
 export type ChartRow = { month: string; [key: string]: string | number | null };
 
+// Seed plots with the width inside Analytics' outer padding, border and paper
+// margins. Native layout remains authoritative for resizing and scrollbars.
+export function reportWidth() {
+  return Math.min(contentWidth(), 1260) - (compact() ? 20 + 2 + 18 + 12 : 32 + 2 + 18 + 20);
+}
+
 /** A native plot handles hover, keyboard exploration and the two scales. The stepper
  * keeps every precise value and its drill-down available on touch screens too. */
 export function MonthChart(props: {
@@ -419,11 +425,12 @@ export function MonthChart(props: {
   const current = () => Math.max(0, Math.min(hovered() ?? selected(), props.rows.length - 1));
   const month = () => props.rows[current()]?.month;
   const tickLabel = computed(() => monthTicks(props.rows));
-  const width = signal(0);
   const lines = computed(() => props.series.filter((item) => item.line === true));
   const bars = computed(() => props.series.filter((item) => !item.line));
   const percent = () => lines().some((line) => line.percent);
   const right = () => (percent() ? 46 : 22);
+  const width = signal(reportWidth() - 50 - right());
+  const detail = computed(() => props.detail(current()));
   const areas = () => props.areas && props.rows.length > 1;
   const select = (index: number) => {
     chosen.set(props.rows[index]?.month);
@@ -457,7 +464,7 @@ export function MonthChart(props: {
         <Plot
           data={props.rows}
           accessibilityLabel={props.title}
-          accessibilityValue={{ text: month() + ' · ' + props.detail(current()) }}
+          accessibilityValue={{ text: month() + ' · ' + detail() }}
           xScale={
             areas()
               ? { type: 'point' }
@@ -597,7 +604,7 @@ export function MonthChart(props: {
           class="text-[13px] tabular-nums text-ink font-medium max-w-full"
           testID={props.id + '-detail'}
         >
-          {props.detail(current())}
+          {detail()}
         </Text>
       </Row>
     </View>

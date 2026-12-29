@@ -21,20 +21,12 @@ export function tileIndex(values: (number | null)[], width: number, height: numb
   );
 }
 
-export function nodeTargets(
-  count: number,
-  links: SankeyLink[],
-  width: number,
-  height: number,
-  nodeWidth: number,
-) {
-  if (!count || !links.length || width <= nodeWidth || height <= 0) return [];
+export function nodeTargets(count: number, links: SankeyLink[], height: number) {
+  if (!count || !links.length || height <= 0) return [];
+  // D3 relaxes y independently of width. Keep column positions in [0, 1] so a
+  // layout event can adjust the horizontal scale without rebuilding every row.
   // d3-sankey mutates link endpoints, so only give it copies.
-  const plot = sankey()
-    .size([width, height])
-    .nodeWidth(nodeWidth)
-    .nodePadding(nodeSpacing)
-    .iterations(6);
+  const plot = sankey().size([1, height]).nodeWidth(0).nodePadding(nodeSpacing).iterations(6);
   const { nodes } = plot({
     nodes: Array.from({ length: count }, () => ({})),
     links: links.map((link) => ({ ...link })),
@@ -51,22 +43,29 @@ export function nodeTargets(
     const { top, bottom } = columns.get(x0!)!;
     const halfHeight = Math.max(1, y1! - y0!) / 2;
     return {
-      x: x0! + nodeWidth / 2,
+      x: x0!,
       y: y0! + halfHeight + (height - top - bottom) / 2,
       halfHeight,
     };
   });
 }
 
+// Leave half a bar on either side of the normalized node centers.
+export function nodeDomain(width: number, nodeWidth: number): [number, number] {
+  const inset = nodeWidth / (2 * (width - nodeWidth));
+  return [-inset, 1 + inset];
+}
+
 export function nodeIndex(
   targets: ReturnType<typeof nodeTargets>,
+  width: number,
   nodeWidth: number,
   press: Point,
 ) {
   let nearest = -1;
   let distance = nodeHitRadius;
   for (const [index, node] of targets.entries()) {
-    const dx = Math.abs(press.x - node.x);
+    const dx = Math.abs(press.x - (node.x * (width - nodeWidth) + nodeWidth / 2));
     const dy = Math.abs(press.y - node.y);
     if (dx <= nodeWidth / 2 + 5 && dy <= node.halfHeight + 5) return index;
     const d = Math.hypot(dx, dy);

@@ -2,7 +2,7 @@ import { savingsRate } from '../dashboard/model';
 import { trackScroll } from '../runtime';
 import { token, computed, Scroll, signal, Text, View } from 'nsh';
 import { Block, Row, Body, ConditionalText, Figure, FinePrint, Meta, Problem } from '../primitives';
-import { Dot, Plot, Sankey, type SankeyLink } from 'nsh/base/plot';
+import { Dot, Plot, PlotAppearScope, Sankey, type SankeyLink } from 'nsh/base/plot';
 import type * as api from '../api/types';
 import {
   formatNativeBreakdownLines,
@@ -16,9 +16,10 @@ import { choices, ledger, systemLabel, resetOn, t } from '../store';
 import { Swatch, ToolButton, compact, Icon } from '../ui';
 import { Activity } from './Activity';
 import { Breakdown } from './Breakdown';
-import { nodeHitRadius, nodeIndex, nodeSpacing, nodeTargets } from './hit';
+import { nodeDomain, nodeHitRadius, nodeIndex, nodeSpacing, nodeTargets } from './hit';
 import { change, flows, netWorthRows, plotValue, type RelatedFlow } from './model';
 import {
+  reportWidth,
   ReportLabel,
   DottedRow,
   ChartFrame,
@@ -36,6 +37,11 @@ import {
 
 export function Analytics() {
   const scroll = trackScroll('analytics');
+  // Tab panels are unmounted between visits. Remember completed plot entrances
+  // within the same report scope, while always reading the current report data.
+  const scope = computed(() =>
+    JSON.stringify([ledger.snapshotVersion, ledger.effectiveAsOfDate, ledger.filter]),
+  );
   return (
     <Scroll
       class="flex-1 bg-canvas"
@@ -95,7 +101,7 @@ export function Analytics() {
             <If
               when={ledger.analyticsError}
               else={
-                <View role="tabpanel" class="gap-1">
+                <PlotAppearScope id={scope()} role="tabpanel" class="gap-1">
                   <If when={ledger.analyticsTab === 'cashflow' ? ledger.cashflowAnalytics : null}>
                     {(data) => <Cashflow data={data()} />}
                   </If>
@@ -108,7 +114,7 @@ export function Analytics() {
                   <If when={ledger.analyticsTab === 'activity' ? ledger.activityAnalytics : null}>
                     {(data) => <Activity data={data()} />}
                   </If>
-                </View>
+                </PlotAppearScope>
               }
             >
               <Row class="justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2">
@@ -392,15 +398,14 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
   const hovered = resetOn<number | null>(nodes, null);
   const node = () => nodes()[hovered() ?? -1];
   const status = () => node() ?? selected();
-  const width = signal(0);
+  const width = signal(reportWidth());
   const margin = () => (compact() ? 88 : 146);
   const nodeWidth = () => (compact() ? 8 : 13);
-  const height = () =>
-    Math.max(204, Math.min(540, nodes().filter((n) => n.column === 'expense').length * 29));
-  const plotWidth = () => Math.max(nodeWidth() + 1, width() - 2 * margin());
-  const targets = computed(() =>
-    nodeTargets(nodes().length, graph().links, plotWidth(), height(), nodeWidth()),
+  const height = computed(() =>
+    Math.max(204, Math.min(540, nodes().filter((n) => n.column === 'expense').length * 29)),
   );
+  const plotWidth = () => Math.max(nodeWidth() + 1, width() - 2 * margin());
+  const targets = computed(() => nodeTargets(nodes().length, visible().links, height()));
   const select = (item?: api.SankeyNodeDto) => {
     if (!item?.accountPrefix) return;
     selected.set(item);
@@ -446,7 +451,10 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
           const index =
             hovered() ??
             (clickCount
-              ? nodeIndex(targets(), nodeWidth(), { x: position.x - margin(), y: position.y })
+              ? nodeIndex(targets(), plotWidth(), nodeWidth(), {
+                  x: position.x - margin(),
+                  y: position.y,
+                })
               : -1);
           select(nodes()[index]);
         }}
@@ -456,6 +464,9 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
         <Each of={[graph()]}>
           {(g) => {
             const snap = g();
+            // A field label lets NSH measure the final text on the first layout.
+            // The callback path first mounts empty labels, then measures them again.
+            const points = targets().map((target, i) => ({ ...target, label: snap.labels[i]! }));
             const paint = computed(() => {
               const index = hovered();
               const active = index === null ? null : snap.connected(index);
@@ -466,16 +477,18 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
                   snap.fills[source] +
                   (!active ? '/48' : dim(source) || dim(target) ? '/7' : '/72'),
                 // NSH gives each label slot a single color. Keep both on one baseline.
-                nodeLabel: (_: unknown, i: number) => (dim(i) ? '' : snap.labels[i]!),
+                nodeLabel: active
+                  ? (point: (typeof points)[number], i: number) => (dim(i) ? '' : point.label)
+                  : ('label' as const),
                 valueLabel: (_: unknown, _value: number, i: number) =>
                   dim(i) ? snap.labels[i]! : '',
               };
             });
             return (
               <Plot
-                data={targets()}
+                data={points}
                 x="x"
-                xScale={{ type: 'linear', domain: [0, plotWidth()] }}
+                xScale={{ type: 'linear', domain: nodeDomain(plotWidth(), nodeWidth()) }}
                 yScale={{ type: 'linear', domain: [0, height()], reverse: true }}
                 accessibilityLabel={t('Cashflow Sankey diagram')}
                 accessibilityValue={{
@@ -560,7 +573,7 @@ function NetWorth(props: { data: api.NetWorthAnalyticsDto }) {
   const first = () => data().points[0];
   const last = () => data().points.at(-1);
   const inspected = signal<string | undefined>(undefined);
-  const point = () => data().points.find((item) => item.month === inspected()) ?? last();
+  const point = computed(() => data().points.find((item) => item.month === inspected()) ?? last());
   const series = computed(() => {
     function bars(
       items: api.SeriesKeyDto[],
