@@ -192,12 +192,6 @@ enum InitKey {
     Default {
         config_dir: PathBuf,
         data_dir: PathBuf,
-        overrides: [Option<String>; 2],
-    },
-    #[cfg(test)]
-    ExplicitOverride {
-        config_dir: PathBuf,
-        data_dir: PathBuf,
         workspace_override: Option<PathBuf>,
     },
     Direct {
@@ -503,14 +497,24 @@ impl BridgeState {
             Ok(dir) => dir,
             Err(error) => return self.fail(error),
         };
+        self.init_with_override(data, config, WorkspaceHost::workspace_override_from_env())
+    }
+
+    fn init_with_override(
+        &mut self,
+        data: PathBuf,
+        config: Option<PathBuf>,
+        workspace_override: Option<PathBuf>,
+    ) -> HostResult {
         let config = config.unwrap_or_else(|| data.clone());
         let key = InitKey::Default {
             config_dir: config.clone(),
             data_dir: data.clone(),
-            overrides: ["YAP_WORKSPACE", "MONEY_WORKSPACE"]
-                .map(|key| std::env::var(key).ok().filter(|v| !v.trim().is_empty())),
+            workspace_override: workspace_override.clone(),
         };
-        self.open(key, |sink| WorkspaceHost::open_default(config, data, sink))
+        self.open(key, |sink| {
+            WorkspaceHost::open_default_with_override(config, data, workspace_override, sink)
+        })
     }
 }
 

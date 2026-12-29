@@ -1,7 +1,10 @@
 import { open, type OpenOptions } from 'nsh/test';
 import { mockLedgerModule } from './mockBridge';
 
-type DemoOptions = Pick<OpenOptions, 'width' | 'height' | 'locale' | 'storage'> & {
+type DemoOptions = Pick<
+  OpenOptions,
+  'width' | 'height' | 'locale' | 'storage' | 'reducedMotion'
+> & {
   date?: string;
   bridge?: ReturnType<typeof mockLedgerModule>;
   folder?: string | null;

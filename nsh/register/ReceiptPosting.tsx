@@ -1,6 +1,6 @@
 import { computed, signal, Text, View, type InputRef, type ViewRef } from 'nsh';
-import { Block, Row, ConditionalText, FinePrint, Meta } from '../primitives';
-import { Button, Input } from 'nsh/base';
+import { Row, ConditionalText, FinePrint, Meta } from '../primitives';
+import { Button, Collapsible, Input } from 'nsh/base';
 import type { CatalogFuzzyItems } from './catalogItems';
 import * as draft from './txFormModel';
 import { parsePostingAccountDisplay } from '../lib/ledger/account';
@@ -60,6 +60,7 @@ export function ReceiptPosting(props: {
       <Button
         class="size-[20px] items-center justify-center rounded-[2px] border border-line bg-paper hover:border-strong focus-visible:border-accent disabled:opacity-30"
         accessibilityLabel={action.label}
+        focusable={action.name === 'remove'}
         tooltip={<Hint text={action.label} />}
         disabled={props.disabled || (action.name === 'remove' && !props.canRemove)}
         testID={id(action.name)}
@@ -83,6 +84,7 @@ export function ReceiptPosting(props: {
         return props.disabled;
       },
       onRef: (node: FocusTarget) => props.onRef(field, node),
+      onNavigate: (delta: number) => props.focusAdjacent(delta, field),
     };
   }
 
@@ -118,8 +120,9 @@ export function ReceiptPosting(props: {
     >
       <Row class="gap-[5px]">
         <Button
-          class="h-[26px] min-w-[5px] flex-row items-center gap-[4px] focus-visible:ring-1 focus-visible:ring-accent"
+          class="h-[26px] min-w-[5px] flex-row items-center gap-[4px]"
           testID={id('details')}
+          focusable={false}
           expanded={props.active}
           hitSlop={{ left: 8, right: 4 }}
           accessibilityLabel={t('Posting {0}', props.number) + ' · ' + t('Details')}
@@ -132,6 +135,7 @@ export function ReceiptPosting(props: {
         </Button>
         <Suggest
           {...suggestion('account')}
+          suggestOnInput
           items={props.catalog.accounts}
           autoFocus={props.autoFocus === 'account'}
           boxClass="h-[27px] flex-row items-center rounded-[2px] border border-transparent px-1 hover:border-line focus-within:bg-slip focus-within:border-accent focus-within:ring-1 focus-within:ring-accent"
@@ -198,54 +202,74 @@ export function ReceiptPosting(props: {
           <Meta class="truncate">{summary()}</Meta>
         </Button>
       </If>
-      <Block when={props.active} class="mt-[5px] gap-[5px] pl-[10px]">
-        <View class="flex-row gap-[5px]">
-          <Row class="h-[27px] min-w-0 flex-1 gap-[1px] rounded-[2px] border border-line bg-paper/55 px-[5px] focus-within:border-accent focus-within:bg-slip">
-            <FinePrint>@</FinePrint>
-            <Suggest
-              {...suggestion('payee')}
-              items={props.catalog.payees}
-              placeholder={t('Payee')}
-              boxClass="h-[25px] flex-row items-center"
-              inputClass="min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted/65"
-              accessibilityLabel={t('Posting {0} payee', props.number)}
-              onChange={(payee) => props.change({ payee })}
-            />
-          </Row>
-          <Suggest
-            {...suggestion('tagsInput')}
-            tags
-            items={props.catalog.tags}
-            placeholder={t('#tags (comma sep)')}
-            boxClass="h-[27px] flex-row items-center rounded-[2px] border border-line bg-paper/55 px-[5px] focus-within:border-accent focus-within:bg-slip"
-            inputClass="min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted/65"
-            accessibilityLabel={t('Posting {0} tags', props.number)}
-            onChange={(tagsInput) => props.change({ tagsInput })}
-          />
-        </View>
-        <Row class="gap-[5px]">
-          <Input
-            ref={(node: InputRef) => props.onRef('memo', node)}
-            class="h-[24px] min-w-0 flex-1 rounded-[2px] border border-line bg-paper/55 px-[5px] text-[13px] text-ink placeholder:text-muted/60 focus:border-accent focus:bg-slip"
-            value={props.item.memo}
-            onFocus={() => editing.set('memo')}
-            onBlur={() => editing.set(null)}
-            placeholder={t('Posting memo...')}
-            accessibilityLabel={t('Posting {0} memo', props.number)}
-            testID={id('memo')}
-            readonly={props.disabled}
-            onChange={({ value }) => props.change({ memo: value })}
-          />
-          <Row class="gap-[2px]">
-            <PostingKey name="balance" icon="equal" label={t('Auto-balance this row (=)')} />
-            <PostingKey name="duplicate" icon="copy" label={t('Duplicate row {0}', props.number)} />
-            <PostingKey name="remove" icon="trash-2" label={t('Remove row {0}', props.number)} />
-          </Row>
-        </Row>
-        <ConditionalText when={props.item.links.length} class="text-xs text-accent">
-          {props.item.links.map(formatPostingLinkLabel).join(' · ')}
-        </ConditionalText>
-      </Block>
+      <Collapsible
+        open={props.active}
+        reveal
+        class="transition-opacity"
+        style={{
+          opacity: props.active ? 1 : 0,
+          transitionDuration: 160,
+          transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
+        content={
+          <View class="pt-[5px] gap-[5px] pl-[10px]">
+            <View class="flex-row gap-[5px]">
+              <Row class="h-[27px] min-w-0 flex-1 gap-[1px] rounded-[2px] border border-line bg-paper/55 px-[5px] focus-within:border-accent focus-within:bg-slip">
+                <FinePrint>@</FinePrint>
+                <Suggest
+                  {...suggestion('payee')}
+                  items={props.catalog.payees}
+                  placeholder={t('Payee')}
+                  boxClass="h-[25px] flex-row items-center"
+                  inputClass="min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted/65"
+                  accessibilityLabel={t('Posting {0} payee', props.number)}
+                  onChange={(payee) => props.change({ payee })}
+                />
+              </Row>
+              <Suggest
+                {...suggestion('tagsInput')}
+                tags
+                items={props.catalog.tags}
+                placeholder={t('#tags (comma sep)')}
+                boxClass="h-[27px] flex-row items-center rounded-[2px] border border-line bg-paper/55 px-[5px] focus-within:border-accent focus-within:bg-slip"
+                inputClass="min-w-0 flex-1 text-[13px] text-ink placeholder:text-muted/65"
+                accessibilityLabel={t('Posting {0} tags', props.number)}
+                onChange={(tagsInput) => props.change({ tagsInput })}
+              />
+            </View>
+            <Row class="gap-[5px]">
+              <Input
+                ref={(node: InputRef) => props.onRef('memo', node)}
+                class="h-[24px] min-w-0 flex-1 rounded-[2px] border border-line bg-paper/55 px-[5px] text-[13px] text-ink placeholder:text-muted/60 focus:border-accent focus:bg-slip"
+                value={props.item.memo}
+                onFocus={() => editing.set('memo')}
+                onBlur={() => editing.set(null)}
+                placeholder={t('Posting memo...')}
+                accessibilityLabel={t('Posting {0} memo', props.number)}
+                testID={id('memo')}
+                readonly={props.disabled}
+                onChange={({ value }) => props.change({ memo: value })}
+              />
+              <Row class="gap-[2px]">
+                <PostingKey name="balance" icon="equal" label={t('Auto-balance this row (=)')} />
+                <PostingKey
+                  name="duplicate"
+                  icon="copy"
+                  label={t('Duplicate row {0}', props.number)}
+                />
+                <PostingKey
+                  name="remove"
+                  icon="trash-2"
+                  label={t('Remove row {0}', props.number)}
+                />
+              </Row>
+            </Row>
+            <ConditionalText when={props.item.links.length} class="text-xs text-accent">
+              {props.item.links.map(formatPostingLinkLabel).join(' · ')}
+            </ConditionalText>
+          </View>
+        }
+      />
     </View>
   );
 }

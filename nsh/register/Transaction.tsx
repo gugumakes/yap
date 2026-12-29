@@ -138,7 +138,9 @@ export function Transaction(props: { modal: TransactionModal }) {
   const focusArea = signal<'date' | 'memo' | null>(null);
   let day: FocusTarget | undefined;
   let memoInput: FocusTarget | undefined;
+  let projectInput: FocusTarget | undefined;
   let tagInput: FocusTarget | undefined;
+  let insertedUid: number | undefined;
   let uid = rows().length,
     balanceGeneration = 0;
 
@@ -193,6 +195,7 @@ export function Transaction(props: { modal: TransactionModal }) {
   function focus(index: number, field: PostingFieldKey) {
     if (index < 0) {
       if (field === 'account') day?.focus();
+      else if (field === 'payee' || field === 'tagsInput') projectInput?.focus();
       else tagInput?.focus();
       return;
     }
@@ -208,6 +211,11 @@ export function Transaction(props: { modal: TransactionModal }) {
     current.set(index);
     if (opening) setTimeout(select, 0);
     else select();
+  }
+
+  function navigateMeta(delta: number) {
+    if (delta < 0) memoInput?.focus();
+    else focus(0, 'account');
   }
 
   function update(index: number, patch: Partial<DraftPosting>) {
@@ -231,13 +239,11 @@ export function Transaction(props: { modal: TransactionModal }) {
     const list = [...rows()];
     const index = copy == null ? list.length : copy + 1;
     list.splice(index, 0, newRow);
+    insertedUid = newRow.uid;
     batch(() => {
       rows.set(list);
       current.set(index);
     });
-    setTimeout(() => {
-      if (ownsModal() && rows()[index]?.uid === newRow.uid) focus(index, 'account');
-    }, 0);
   }
   function remove(index: number, onlyEmpty = false) {
     if (disabled() || rows().length <= 2 || !rows()[index]) return;
@@ -588,6 +594,10 @@ export function Transaction(props: { modal: TransactionModal }) {
             accessibilityLabel={t('Transaction project')}
             placeholder={t('Optional project name...')}
             testID="transaction-project"
+            onRef={(target) => {
+              projectInput = target;
+            }}
+            onNavigate={navigateMeta}
             disabled={disabled()}
           />
         </Row>
@@ -606,6 +616,7 @@ export function Transaction(props: { modal: TransactionModal }) {
               tagInput = target;
             }}
             testID="transaction-tags"
+            onNavigate={navigateMeta}
             disabled={disabled()}
           />
         </Row>
@@ -653,7 +664,8 @@ export function Transaction(props: { modal: TransactionModal }) {
                 catalog={catalog()}
                 preview={analysis().expressionPreviews.get(row().uid)}
                 autoFocus={
-                  platform.desktop && index() === 0 && mode() === 'create'
+                  row().uid === insertedUid ||
+                  (platform.desktop && index() === 0 && mode() === 'create')
                     ? 'account'
                     : index() === 0 && mode() === 'refund'
                       ? 'amount'

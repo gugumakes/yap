@@ -39,7 +39,6 @@ if (bench || (args[2] === 'test' && (!path || path === suite || path.startsWith(
     // openAt ignores overrides, but App initializes its own client with init.
     process.env.YAP_TEST_DIR = join(files, 'ledger');
     process.env.YAP_WORKSPACE = join(files, 'ledger', 'first');
-    delete process.env.MONEY_WORKSPACE;
     if (bench) {
       const driver = join(temp, 'nsh/testing/measureNative.test.ts');
       await cp(join(suite, 'testing/measureNative.ts'), driver);

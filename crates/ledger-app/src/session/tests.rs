@@ -92,23 +92,6 @@ fn failed_switch_preserves_active_workspace_and_last_selection() {
     assert_eq!(fs::read(&preference).unwrap(), saved);
 }
 
-#[test]
-fn prefers_new_default_but_keeps_existing_ledgers_accessible() {
-    let root = TempDir::new().unwrap();
-    let app_data = root.path().join("app.yap.ledger");
-    let new = app_data.join("workspace");
-    let previous = root.path().join("app.money.ledger/workspace");
-    assert_eq!(default_workspace_dir(&app_data).unwrap(), new);
-
-    fs::create_dir_all(&previous).unwrap();
-    fs::write(previous.join("workspace.toml"), "").unwrap();
-    assert_eq!(default_workspace_dir(&app_data).unwrap(), previous);
-
-    fs::create_dir_all(&new).unwrap();
-    fs::write(new.join("workspace.toml"), "").unwrap();
-    assert_eq!(default_workspace_dir(&app_data).unwrap(), new);
-}
-
 fn restore_explicit(config: &Path, data: &Path, root: Option<PathBuf>) -> WorkspaceHost {
     WorkspaceHost::open_default_with_override(
         config.into(),
@@ -117,6 +100,28 @@ fn restore_explicit(config: &Path, data: &Path, root: Option<PathBuf>) -> Worksp
         Arc::new(NoopEventSink),
     )
     .unwrap()
+}
+
+#[test]
+fn missing_saved_workspace_warns_without_overwriting_the_preference() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("app.yap.ledger");
+    let preference = dir.path().join("last-workspace.json");
+    let missing = dir.path().join("external/workspace");
+    remember_workspace(&preference, &missing).unwrap();
+
+    let host = restore_explicit(dir.path(), &data, None);
+    let warning = host.take_restore_warning().unwrap();
+    assert!(warning.reason.contains("external"));
+    assert_eq!(
+        warning.fallback_root,
+        data.join("workspace").display().to_string()
+    );
+    assert_eq!(
+        fs::read(&preference).unwrap(),
+        serde_json::to_vec(&missing).unwrap()
+    );
+    assert!(!missing.exists());
 }
 
 #[test]
@@ -231,47 +236,54 @@ fn retired_sinks_cannot_deliver_after_switch_invalidation_or_drop() {
 }
 
 #[test]
-fn explicit_defaults_ignore_environment_and_legacy_data() {
+fn default_workspace_uses_only_yap() {
     // Change only a subprocess's environment, never the parallel test runner's.
     const CHILD: &str = "YAP_LEDGER_APP_OVERRIDE_TEST_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let tmp = TempDir::new().unwrap();
-        let yap = tmp.path().join("env-yap");
-        let money = tmp.path().join("env-money");
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "session::tests::explicit_defaults_ignore_environment_and_legacy_data",
-            ])
-            .env(CHILD, "1")
-            .env("YAP_WORKSPACE", &yap)
-            .env("MONEY_WORKSPACE", &money)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&result.stdout);
-        assert!(
-            result.status.success() && stdout.contains("1 passed"),
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(!yap.exists() && !money.exists());
-        return;
-    }
-
     let tmp = TempDir::new().unwrap();
+    let Some(mode) = std::env::var_os(CHILD) else {
+        for (mode, value) in [
+            ("default", PathBuf::from("  ")),
+            ("override", tmp.path().join("override")),
+        ] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "session::tests::default_workspace_uses_only_yap"])
+                .env(CHILD, mode)
+                .env("YAP_WORKSPACE", value)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(
+                result.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        return;
+    };
+
     let config = tmp.path().join("config");
     let data = tmp.path().join("app.yap.ledger");
-    let legacy = tmp.path().join("app.money.ledger/workspace");
-    drop(AppState::open_or_init(&legacy, "AUD").unwrap());
-    assert_eq!(default_workspace_dir(&data).unwrap(), legacy);
-    let host = restore_explicit(&config, &data, None);
-    let expected = data.join("workspace").canonicalize().unwrap();
+    let current = data.join("workspace");
+    let host =
+        WorkspaceHost::open_default(config.clone(), data.clone(), Arc::new(NoopEventSink)).unwrap();
+    let expected = if mode == "override" {
+        assert!(!current.exists());
+        PathBuf::from(std::env::var_os("YAP_WORKSPACE").unwrap())
+    } else {
+        current.clone()
+    };
     assert_eq!(
         host.current_root().unwrap().canonicalize().unwrap(),
-        expected
+        expected.canonicalize().unwrap()
     );
     assert!(host.take_restore_warning().is_none());
-    assert!(WorkspaceManager::open(&legacy).is_ok());
+    drop(host);
+
+    let host = restore_explicit(&config, &data, None);
+    assert_eq!(
+        host.current_root().unwrap().canonicalize().unwrap(),
+        current.canonicalize().unwrap()
+    );
 }
 
 #[test]

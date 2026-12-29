@@ -6,15 +6,15 @@ Run
 [DTOs](src/dto.rs). The [NSH modules](../../ext/yap-native/src) call the typed
 methods directly, including snapshot-consistent dashboard and register reads.
 
-`open_default` checks `YAP_WORKSPACE`, then `MONEY_WORKSPACE`, then
-`config_dir/last-workspace.json`. The fallback is `fallback_data_dir/workspace`
-with support for the legacy `app.money.ledger` directory. Read the one-shot
+`open_default` checks `YAP_WORKSPACE`, then `config_dir/last-workspace.json`.
+The only fallback is `fallback_data_dir/workspace`. Missing custom paths still
+produce a warning and remain saved for the next launch. Read the one-shot
 warning after opening. It serializes as `{"reason":"…","fallbackRoot":"…"}`.
 
 In tests, use `open_default_with_override(config, data, None, sink)` with both
 directories under a `TempDir`. This reads the supplied config's preference and
-falls back to `data/workspace`. It skips both environment variables and the
-legacy lookup. Pass `Some(root)` to override the preference.
+falls back to `data/workspace` without checking the environment. Pass `Some(root)`
+to override the preference.
 
 ## Queueing and retiring sessions
 

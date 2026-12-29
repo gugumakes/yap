@@ -135,32 +135,6 @@ impl AppState {
     }
 }
 
-fn default_workspace_dir(app_data: &Path) -> std::io::Result<PathBuf> {
-    let workspace = app_data.join("workspace");
-    if !workspace.join("workspace.toml").try_exists()? {
-        // Existing desktop installations keep using their original ledger and its file lock.
-        let previous = app_data
-            .with_file_name("app.money.ledger")
-            .join("workspace");
-        if previous.join("workspace.toml").try_exists()? {
-            return Ok(previous);
-        }
-    }
-    Ok(workspace)
-}
-
-fn workspace_override() -> Option<PathBuf> {
-    // Keep the old override working for users launching from an existing script.
-    for key in ["YAP_WORKSPACE", "MONEY_WORKSPACE"] {
-        if let Ok(path) = std::env::var(key) {
-            if !path.trim().is_empty() {
-                return Some(PathBuf::from(path));
-            }
-        }
-    }
-    None
-}
-
 // Zero is reserved for invalidated hosts. Never recycle a session identity.
 fn next_session_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -320,35 +294,33 @@ impl Drop for WorkspaceHost {
 }
 
 impl WorkspaceHost {
+    /// Read the same launch override for the host and its native session cache.
+    pub fn workspace_override_from_env() -> Option<PathBuf> {
+        std::env::var("YAP_WORKSPACE")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+    }
+
     pub fn open_default(
         config_dir: PathBuf,
         fallback_data_dir: PathBuf,
         sink: Arc<dyn EventSink>,
     ) -> Result<Self, String> {
-        // Resolve the legacy fallback lazily, only after both the override
-        // and preference paths have been considered.
-        Self::restore(config_dir, workspace_override(), sink, || {
-            default_workspace_dir(&fallback_data_dir)
-        })
+        Self::open_default_with_override(
+            config_dir,
+            fallback_data_dir,
+            Self::workspace_override_from_env(),
+            sink,
+        )
     }
 
-    /// Like open_default, with explicit paths only. No environment or legacy directory lookup.
+    /// Like open_default, with explicit paths only. No environment lookup.
     pub fn open_default_with_override(
         config_dir: PathBuf,
         fallback_data_dir: PathBuf,
-        workspace_override: Option<PathBuf>,
-        sink: Arc<dyn EventSink>,
-    ) -> Result<Self, String> {
-        Self::restore(config_dir, workspace_override, sink, || {
-            Ok(fallback_data_dir.join("workspace"))
-        })
-    }
-
-    fn restore(
-        config_dir: PathBuf,
         override_root: Option<PathBuf>,
         sink: Arc<dyn EventSink>,
-        fallback: impl FnOnce() -> std::io::Result<PathBuf>,
     ) -> Result<Self, String> {
         let preference_path = config_dir.join("last-workspace.json");
         let restored = match override_root {
@@ -358,7 +330,7 @@ impl WorkspaceHost {
         let (state, warning) = match restored {
             Ok(Some(state)) => (state, None),
             result => {
-                let root = fallback().map_err(|e| e.to_string())?;
+                let root = fallback_data_dir.join("workspace");
                 let state = AppState::open_or_init(&root, "CNY")?;
                 let warning = result.err().map(|reason| RestoreWarning {
                     reason,

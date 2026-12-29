@@ -1,13 +1,17 @@
 import {
   computed,
   effect,
+  keyboardFrame,
   keymap,
   linkedSignal,
+  safeArea,
   signal,
   Text,
   View,
+  windowSize,
   type InputRef,
   type KeyBindingOptions,
+  type ViewRef,
 } from 'nsh';
 import { Row, Caption, Note, Problem, whenVisible } from './primitives';
 import { Combobox, DatePicker, Input, Select, type CalendarEntry, type SelectItem } from 'nsh/base';
@@ -70,6 +74,8 @@ export function Suggest(
     filter?: boolean;
     hideChevron?: boolean;
     tags?: boolean;
+    suggestOnInput?: boolean;
+    onNavigate?: (delta: number) => void;
     onFocus?: () => void;
     onPick?: (value: string) => void;
   },
@@ -77,6 +83,28 @@ export function Suggest(
   const field = textBinding(props);
   const query = signal('');
   const isOpen = signal(false);
+  const focused = signal(false);
+  let anchor: ViewRef;
+  const listHeight = signal(120);
+  // Combobox flips above the input if the list and its padded border don't fit.
+  effect(() => {
+    if (!props.suggestOnInput || !focused()) return;
+    const height = windowSize().height - Math.max(safeArea().bottom, keyboardFrame().height);
+    void anchor.measure().then((box) => {
+      if (!box) return;
+      const below = height - box.pagePosition.y - box.bounds.size.height;
+      listHeight.set(Math.max(0, Math.floor(below) - popup.offset - popup.margin - 12));
+    });
+  });
+  // A closed native combobox normally uses the arrows to open its list.
+  // In a transaction they move between rows until there are suggestions.
+  bindKeys({ when: 'always', overFocused: true }, () => {
+    if (!focused() || isOpen() || props.disabled || !props.onNavigate) return;
+    return {
+      up: () => props.onNavigate?.(-1),
+      down: () => props.onNavigate?.(1),
+    };
+  });
   const matches = computed(() => {
     const value = field.value;
     const text = query();
@@ -112,6 +140,8 @@ export function Suggest(
         items={matches()}
         value={field.value ? [field.value] : []}
         query={query()}
+        open={props.suggestOnInput ? isOpen() : undefined}
+        presentation={props.suggestOnInput ? 'popover' : 'auto'}
         autoFocus={props.autoFocus}
         cleanable={props.filter}
         disabled={props.disabled}
@@ -123,13 +153,24 @@ export function Suggest(
           props.hideChevron ? undefined : <Icon name="chevron-down" size={12} tone="muted" />
         }
         listClass="max-h-72"
+        listStyle={props.suggestOnInput ? { maxHeight: Math.min(288, listHeight()) } : undefined}
         empty={<Note class="p-3">{t('{0} (no matches)', query())}</Note>}
-        ref={(node) => props.onRef?.(node)}
-        onFocusIn={() => props.onFocus?.()}
-        onOpenChange={({ open }) => isOpen.set(open)}
+        ref={(node) => {
+          anchor = node.node;
+          props.onRef?.(node);
+        }}
+        onFocusIn={() => {
+          focused.set(true);
+          props.onFocus?.();
+        }}
+        onFocusOut={() => focused.set(false)}
+        onOpenChange={({ open }) => {
+          if (!open || !props.suggestOnInput) isOpen.set(open);
+        }}
         onConfirm={() => query.set('')}
         onQueryChange={({ query: value }) => {
           query.set(value);
+          if (props.suggestOnInput) isOpen.set(Boolean(value.trim()));
           if (!props.filter) field.set(value);
         }}
         onChange={({ value }) => {

@@ -19,15 +19,7 @@ fn init_with_explicit_override(
     config: Option<PathBuf>,
     workspace: Option<PathBuf>,
 ) -> HostResult {
-    let config = config.unwrap_or_else(|| data.clone());
-    let key = InitKey::ExplicitOverride {
-        config_dir: config.clone(),
-        data_dir: data.clone(),
-        workspace_override: workspace.clone(),
-    };
-    bridge_mut().open(key, |sink| {
-        WorkspaceHost::open_default_with_override(config, data, workspace, sink)
-    })
+    bridge_mut().init_with_override(data, config, workspace)
 }
 
 /// Serialize the process-wide bridge and stop its watcher **before**
