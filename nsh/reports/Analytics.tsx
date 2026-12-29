@@ -1,6 +1,6 @@
 import { savingsRate } from '../dashboard/model';
 import { trackScroll } from '../runtime';
-import { token, computed, Scroll, signal, Text, View } from 'nsh';
+import { token, computed, effect, Scroll, signal, Text, View } from 'nsh';
 import { Block, Row, Body, ConditionalText, Figure, FinePrint, Meta, Problem } from '../primitives';
 import { Dot, Plot, PlotAppearScope, Sankey, type SankeyLink } from 'nsh/base/plot';
 import type * as api from '../api/types';
@@ -398,13 +398,21 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
   const hovered = resetOn<number | null>(nodes, null);
   const node = () => nodes()[hovered() ?? -1];
   const status = () => node() ?? selected();
-  const width = signal(reportWidth());
+  const width = signal(0);
+  // NSH computes the paths after layout. Let the report paint first and
+  // avoid rasterizing one empty canvas for every node and ribbon.
+  const ready = signal(false);
+  effect(() => {
+    if (ready() || width() <= 0) return;
+    const frame = requestAnimationFrame(() => ready.set(true));
+    return () => cancelAnimationFrame(frame);
+  });
   const margin = () => (compact() ? 88 : 146);
   const nodeWidth = () => (compact() ? 8 : 13);
   const height = computed(() =>
     Math.max(204, Math.min(540, nodes().filter((n) => n.column === 'expense').length * 29)),
   );
-  const plotWidth = () => Math.max(nodeWidth() + 1, width() - 2 * margin());
+  const plotWidth = () => Math.max(nodeWidth() + 1, (width() || reportWidth()) - 2 * margin());
   const targets = computed(() => nodeTargets(nodes().length, visible().links, height()));
   const select = (item?: api.SankeyNodeDto) => {
     if (!item?.accountPrefix) return;
@@ -459,6 +467,7 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
           select(nodes()[index]);
         }}
         class="mt-6"
+        style={{ opacity: ready() ? 1 : 0 }}
         testID="sankey-plot"
       >
         <Each of={[graph()]}>

@@ -199,6 +199,7 @@ function checkSankeyLabels(compact: boolean) {
 test('Sankey labels keep compact amounts and hovering a node reveals the pointer tooltip with related flows', async () => {
   checkSankeyLabels(false);
   const app = await report('analytics');
+  await app.waitUntil(() => app.viewStyle('id:sankey-plot')?.effectiveOpacity === 1);
   await app.press('id:sankey-depth-1');
   const restingLabels = app.texts('id:sankey-plot');
   await app.hover('label:Cashflow Sankey diagram');
@@ -215,6 +216,7 @@ test('Sankey labels keep compact amounts and hovering a node reveals the pointer
 test('narrow 390px Sankey keeps compact amounts beside nodes across depths 1, 2, and 3', async () => {
   checkSankeyLabels(true);
   const app = await report('analytics', 390);
+  await app.waitUntil(() => app.viewStyle('id:sankey-plot')?.effectiveOpacity === 1);
   for (const depth of [1, 2, 3] as const) {
     await app.press('id:sankey-depth-' + depth);
     await app.waitUntil(() => app.texts('id:sankey-plot').length > 0);
