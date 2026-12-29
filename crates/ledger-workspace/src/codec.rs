@@ -31,6 +31,8 @@ use crate::schema::{
     TagsFile, WorkspaceConfig, CURRENT_SCHEMA_VERSION,
 };
 
+mod journal;
+
 pub const WORKSPACE_TOML: &str = "workspace.toml";
 pub const ACCOUNTS_TOML: &str = "accounts.toml";
 pub const PROJECTS_TOML: &str = "metadata/projects.toml";
@@ -1139,7 +1141,10 @@ pub fn parse_tags_file(content: &str) -> WorkspaceResult<TagsFile> {
 }
 
 pub fn parse_journal_file(content: &str, rel_path: &str) -> WorkspaceResult<JournalFile> {
-    let root = parse_root_table(content, rel_path)?;
+    let root = match journal::parse(content) {
+        Some(table) => table,
+        None => parse_root_table(content, rel_path)?,
+    };
     reject_unknown_keys(&root, &["schema_version", "tx", "balance"], rel_path, rel_path)?;
     let schema_version = req_u32(&root, "schema_version", rel_path, rel_path)?;
     validate_schema_version(schema_version, rel_path)?;
