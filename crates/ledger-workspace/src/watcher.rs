@@ -4,7 +4,8 @@ use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::AccessKind;
+use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::{WorkspaceError, WorkspaceResult};
 use crate::manager::WorkspaceStatus;
@@ -58,13 +59,20 @@ impl WorkspaceWatcher {
             .unwrap_or_else(|_| workspace_root.to_path_buf());
         let root_raw = workspace_root.to_path_buf();
 
-        let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
+        let (tx, rx) = mpsc::channel();
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop_flag);
 
         let mut watcher = RecommendedWatcher::new(
-            move |res| {
-                let _ = tx.send(res);
+            move |res: notify::Result<Event>| {
+                // Filter before queuing so a stream of reads cannot delay a pending reload.
+                if let Ok(event) = res {
+                    if !is_relevant_event(&event, &root_raw, &root_canonical) {
+                        return;
+                    }
+                }
+                // Backend errors also trigger a safe re-check after quiescence.
+                let _ = tx.send(());
             },
             Config::default(),
         )
@@ -82,15 +90,7 @@ impl WorkspaceWatcher {
 
                 while !stop_clone.load(Ordering::Acquire) {
                     match rx.recv_timeout(poll_step) {
-                        Ok(Ok(event)) => {
-                            if is_relevant_event(&event, &root_raw, &root_canonical) {
-                                dirty_since = Some(Instant::now());
-                            }
-                        }
-                        Ok(Err(_)) => {
-                            // Notify backend error; trigger a safe re-check after quiescence.
-                            dirty_since = Some(Instant::now());
-                        }
+                        Ok(()) => dirty_since = Some(Instant::now()),
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             if let Some(last) = dirty_since {
                                 if last.elapsed() >= quiescence {
@@ -131,6 +131,14 @@ impl Drop for WorkspaceWatcher {
 }
 
 fn is_relevant_event(event: &Event, root_raw: &PathBuf, root_canonical: &PathBuf) -> bool {
+    if event.need_rescan() {
+        return true;
+    }
+    // On Linux, hashing the workspace emits Open(Any) for every file. Treating
+    // these as changes would schedule another check after every check.
+    if matches!(event.kind, EventKind::Access(AccessKind::Open(_))) {
+        return false;
+    }
     if event.paths.is_empty() {
         return true;
     }
@@ -152,4 +160,47 @@ fn is_relevant_event(event: &Event, root_raw: &PathBuf, root_canonical: &PathBuf
         }
         true
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::{AccessMode, Flag};
+
+    #[test]
+    fn ignore_plain_opens_but_keep_rescans_and_write_closes() {
+        let root = PathBuf::from("workspace");
+        let path = root.join("workspace.toml");
+        let relevant = |event: &Event| is_relevant_event(event, &root, &root);
+
+        for mode in [AccessMode::Any, AccessMode::Read] {
+            let open = Event::new(EventKind::Access(AccessKind::Open(mode))).add_path(path.clone());
+            assert!(!relevant(&open));
+            assert!(relevant(&open.set_flag(Flag::Rescan)));
+        }
+        let close = Event::new(EventKind::Access(AccessKind::Close(AccessMode::Write)));
+        assert!(relevant(&close.add_path(path)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reading_files_during_a_check_does_not_schedule_another_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.toml");
+        std::fs::write(&path, "before").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let watched = path.clone();
+        let _watcher = WorkspaceWatcher::start(dir.path(), Duration::from_millis(50), move || {
+            tx.send(std::fs::read_to_string(&watched).unwrap()).unwrap();
+            WatcherReloadOutcome::IgnoredSelfWrite
+        })
+        .unwrap();
+
+        std::fs::write(path, "after").unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), "after");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(300)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    }
 }
