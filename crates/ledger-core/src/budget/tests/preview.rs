@@ -86,6 +86,69 @@ fn ledger_with_refund() -> Ledger {
     ledger
 }
 
+#[test]
+fn overview_keeps_recent_and_unresolved_items_with_full_totals() {
+    let mut data = ledger_with_refund().to_raw_data();
+    let as_of = d(2026, 3, 25);
+    let cutoff = d(2026, 3, 20);
+    let mut pending = data
+        .transactions
+        .iter()
+        .find(|tx| tx.id == eid(3))
+        .unwrap()
+        .clone();
+    pending.id = eid(200);
+    data.transactions.push(pending);
+    data.transactions
+        .push(purchase(201, d(2026, 3, 19), "4.50"));
+    data.transactions
+        .push(purchase(202, d(2026, 3, 30), "1.25"));
+
+    // A retained refund still needs the original payment outside the window.
+    let ledger = Ledger::build(data.clone()).unwrap();
+    let mut full = evaluate_budgets(&ledger, as_of).unwrap();
+    assert_eq!(full.items.len(), 5);
+    let recent = evaluate_budget_overview(&ledger, as_of, d(2026, 2, 8)).unwrap();
+    full.items.retain(|i| i.transaction_id != eid(2));
+    assert_eq!(recent, full);
+    let overview = evaluate_budget_overview(&ledger, as_of, cutoff).unwrap();
+    full.items
+        .retain(|i| matches!(i.transaction_id.raw(), 4 | 200));
+    assert_eq!(overview, full);
+
+    // Removing a source makes both historical items reviewable. They still
+    // count even if no cash-flow detail is requested.
+    data.transactions.retain(|tx| tx.id != eid(2));
+    let ledger = Ledger::build(data).unwrap();
+    let mut full = evaluate_budgets(&ledger, as_of).unwrap();
+    full.items
+        .retain(|i| matches!(i.transaction_id.raw(), 2 | 3 | 200));
+    assert_eq!(full.items.len(), 3);
+    assert_eq!(
+        evaluate_budget_overview(&ledger, as_of, NaiveDate::MAX).unwrap(),
+        full
+    );
+}
+
+#[test]
+fn refund_can_precede_its_same_day_source_in_canonical_order() {
+    let day = d(2026, 2, 8);
+    let mut data = ledger_with_refund().to_raw_data();
+    data.budget_resolutions.clear();
+    data.transactions.retain(|tx| tx.id != eid(2));
+    data.transactions.push(purchase(200, day, "10"));
+    let mut ledger = Ledger::build(data).unwrap();
+    confirm_direct_refund(&mut ledger, eid(200), eid(3), day);
+
+    let snapshot = evaluate_budget_overview(&ledger, day, day).unwrap();
+    assert_eq!(snapshot.items.len(), 2);
+    assert_eq!(snapshot.items[0].transaction_id, eid(200));
+    assert_eq!(snapshot.items[0].statuses, ["refunded"]);
+    assert_eq!(snapshot.items[1].transaction_id, eid(3));
+    assert_eq!(snapshot.items[1].statuses, ["refund"]);
+    assert_eq!(snapshot.envelopes[0].cumulative_activity, dec("0"));
+}
+
 // The original IPC path rebuilt an independent ledger from the live journal.
 fn rebuilt(data: LedgerData, date: NaiveDate) -> Result<BudgetSnapshot, String> {
     let ledger = Ledger::build(data).map_err(|d| d[0].message.clone())?;

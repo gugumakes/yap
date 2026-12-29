@@ -795,7 +795,8 @@ impl Ledger {
         );
         let mut transactions: Vec<Transaction> = Vec::with_capacity(data.transactions.len());
 
-        for raw_tx in &data.transactions {
+        // Drop each raw posting list as soon as its interned counterpart is built.
+        for raw_tx in data.transactions {
             if !entity_ids.insert(raw_tx.id) {
                 errors.push(
                     Diagnostic::error(
@@ -809,7 +810,7 @@ impl Ledger {
             }
 
             match compile_transaction(
-                raw_tx,
+                &raw_tx,
                 &mut symbols,
                 &accounts,
                 &account_by_id,

@@ -9,6 +9,8 @@ pub(crate) struct BudgetView<'a> {
     pub symbols: &'a SymbolTable,
     pub accounts: &'a [Account],
     pub start_date: Option<NaiveDate>,
+    /// Only limits returned settlement details. All activity still affects totals.
+    pub details_from: NaiveDate,
     account_by_id: &'a HashMap<AccountId, usize>,
     overlay: TransactionOverlay<'a>,
     patch: Option<&'a CheckpointPatch>,
@@ -21,6 +23,7 @@ impl<'a> BudgetView<'a> {
             symbols: &base.symbols,
             accounts: &base.accounts,
             start_date: base.budget_start_date,
+            details_from: NaiveDate::MIN,
             account_by_id: &base.account_by_id,
             overlay: TransactionOverlay::default(),
             patch: None,

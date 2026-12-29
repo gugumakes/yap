@@ -1282,6 +1282,26 @@ pub fn evaluate_budgets(ledger: &Ledger, as_of: NaiveDate) -> Result<BudgetSnaps
     evaluate_budgets_with_overrides(ledger, as_of, None, None, None, None)
 }
 
+/// Evaluate all budget totals and retain detailed settlements only for recent
+/// cash-flow movements and pending/review items (regardless of age).
+pub fn evaluate_budget_overview(
+    ledger: &Ledger,
+    as_of: NaiveDate,
+    details_from: NaiveDate,
+) -> Result<BudgetSnapshot, DecimalError> {
+    let mut view = BudgetView::new(ledger);
+    view.details_from = details_from;
+    evaluate_with_resolutions(
+        &view,
+        as_of,
+        None,
+        None,
+        None,
+        None,
+        ledger.budget_resolutions(),
+    )
+}
+
 /// Evaluate budgets against a borrowed `&Ledger` with optional candidate overrides for
 /// projects, caps, envelopes, or allocations — avoiding any `Ledger::clone()`.
 pub fn evaluate_budgets_with_overrides(

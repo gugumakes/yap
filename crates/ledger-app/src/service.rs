@@ -183,7 +183,10 @@ impl DashboardCache {
         };
         cell.get_or_init(|| {
             validate_safe_int(version, "snapshotVersion")?;
-            let snap = evaluate_budgets(ledger, as_of)
+            let details_from = as_of
+                .checked_sub_days(chrono::Days::new(budget_cash_flow::MAX_HORIZON.into()))
+                .unwrap_or(NaiveDate::MIN);
+            let snap = evaluate_budget_overview(ledger, as_of, details_from)
                 .map_err(|e| format!("failed to evaluate budgets at {as_of}: {e}"))?;
             // A chart-specific decimal overflow must not block the overview.
             let cash_flow = CashFlowIndex::build(ledger, &snap);
@@ -1502,7 +1505,7 @@ fn budget_snapshot_shared_by_horizons_but_isolated_by_date_and_version() {
 
 use crate::dto::{BudgetImpact, BudgetPreview, ResolutionFilter, ResolutionPage};
 use ledger_core::budget::{
-    evaluate_budgets, evaluate_budgets_with_overrides, prepare_resolutions, BudgetSnapshot,
+    evaluate_budget_overview, evaluate_budgets_with_overrides, prepare_resolutions, BudgetSnapshot,
     ResolutionRequest,
 };
 

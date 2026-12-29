@@ -6,13 +6,12 @@ use std::sync::Arc;
 use chrono::{Datelike, NaiveDate};
 use ledger_core::ledger::{PostingSliceMatcher, RegisterAccountBalances};
 use ledger_core::{
-    balance_to_display_sign, compute_net_worth, evaluate_budgets,
-    evaluate_project_close_sweep_snapshot, is_reserved_trading_account_name,
-    is_valid_currency_code, month_end_date, reconcile_difference_valuation, to_display_sign,
-    AccountBalance, AccountBalances, AccountId, AccountType, BalanceMap, EntityId,
-    EnvelopeEvaluation, ExactDecimal, FilteredPostingSummary, FxValuation, KindOrder, Ledger,
-    RawBudgetEnvelope, Transaction, TransactionStatus, ValuationConfig, ValuationStatus,
-    ValuedAmount, YearMonth,
+    balance_to_display_sign, compute_net_worth, evaluate_project_close_sweep_snapshot,
+    is_reserved_trading_account_name, is_valid_currency_code, month_end_date,
+    reconcile_difference_valuation, to_display_sign, AccountBalance, AccountBalances, AccountId,
+    AccountType, BalanceMap, EntityId, EnvelopeEvaluation, ExactDecimal, FilteredPostingSummary,
+    FxValuation, KindOrder, Ledger, RawBudgetEnvelope, Transaction, TransactionStatus,
+    ValuationConfig, ValuationStatus, ValuedAmount, YearMonth,
 };
 
 use crate::dto::{
@@ -3789,7 +3788,7 @@ pub fn build_budget_overview(
     display_currency: &str,
 ) -> Result<BudgetOverviewDto, String> {
     validate_safe_int(snapshot_version, "snapshotVersion")?;
-    let snap = evaluate_budgets(ledger, as_of_date)
+    let snap = ledger_core::budget::evaluate_budget_overview(ledger, as_of_date, NaiveDate::MAX)
         .map_err(|e| format!("failed to evaluate budgets at {as_of_date}: {e}"))?;
 
     map_budget_snapshot(ledger, snapshot_version, display_currency, snap)

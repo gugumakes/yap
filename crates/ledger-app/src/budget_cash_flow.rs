@@ -10,7 +10,7 @@ use ledger_core::{
 
 use crate::dto::{BudgetCashMovementDto, BudgetCashPointDto, BudgetCashSeriesDto, BudgetEnvelopeEvaluationDto};
 
-const MAX_HORIZON: u32 = 180;
+pub(crate) const MAX_HORIZON: u32 = 180;
 const INFLOW: usize = 0;
 const RESERVED: usize = 1;
 const OUTFLOW: usize = 2;
