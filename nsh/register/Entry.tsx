@@ -1,5 +1,5 @@
 import { token, computed, Text, View } from 'nsh';
-import { Block, Row, Body, Caption, ConditionalText, Figure, Note } from '../primitives';
+import { Block, Row, Caption, ConditionalText, Figure, MemoTitle, Note } from '../primitives';
 import { AlertDialog, Button as Pressable } from 'nsh/base';
 import type * as api from '../api/types';
 import * as accounts from '../reports/accountAnalysis';
@@ -144,7 +144,7 @@ export function EntryRow(props: {
         </Caption>
         <View class="min-w-0 flex-1 gap-1">
           <Row class="gap-2">
-            <Body class="min-w-0 shrink truncate font-semibold">{entryTitle(props.row)}</Body>
+            <MemoTitle class="min-w-0 shrink truncate">{entryTitle(props.row)}</MemoTitle>
             <ConditionalText
               when={tx()?.status === 'pending'}
               class="text-xs font-medium text-warning"
@@ -467,7 +467,7 @@ export function EntryDetail(props: {
     <View class="gap-3" testID="entry-detail">
       <View class="gap-1">
         <Caption class="font-medium tabular-nums">{getRowDate(props.row)}</Caption>
-        <Text class="text-[17px] font-semibold text-ink">{entryTitle(props.row)}</Text>
+        <MemoTitle class="text-[17px]">{entryTitle(props.row)}</MemoTitle>
       </View>
       <If when={props.row.transaction}>
         {(tx) => (

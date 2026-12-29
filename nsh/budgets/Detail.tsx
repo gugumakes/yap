@@ -1,6 +1,16 @@
 import { positiveAmount } from './payment';
 import { computed, linkedSignal, resource, signal, Text, untracked, View, type Signal } from 'nsh';
-import { Block, Row, Body, Caption, Figure, Note, Problem, Warning } from '../primitives';
+import {
+  Block,
+  Row,
+  Body,
+  Caption,
+  Figure,
+  MemoTitle,
+  Note,
+  Problem,
+  Warning,
+} from '../primitives';
 import {
   autoAllocationNotice,
   buildSeries,
@@ -336,9 +346,9 @@ function Activity(
                   onMouseLeave={() => props.highlight(null)}
                 >
                   <View class="flex-1 min-w-[148px] gap-1">
-                    <Body class="font-medium">
+                    <MemoTitle>
                       {row().estimate ? t('{0} · Expected', row().name) : row().name}
-                    </Body>
+                    </MemoTitle>
                     <Caption>{row().date}</Caption>
                   </View>
                   <Values currency={code()} items={amounts(row())} />

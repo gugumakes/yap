@@ -1,5 +1,5 @@
 import { token, Canvas, Path2D, resource, signal, Text, View } from 'nsh';
-import { Block, Row, ConditionalText, FinePrint, Meta, Secondary } from '../primitives';
+import { Block, Row, ConditionalText, FinePrint, MemoTitle, Meta, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type { OverviewDto, UpcomingExpenseItemDto, ValuedTotalDto } from '../api/types';
 import { autoAllocationNotice, fmt } from '../budgets/budgetSeries';
@@ -52,9 +52,7 @@ function Expense(props: { item: UpcomingExpenseItemDto; asOfDate: string; first:
             kind() === 'recurring' ? 'warning' : kind() === 'installment' ? 'accent' : 'muted',
           )}
         />
-        <Text class="flex-1 text-[14px] text-ink font-bold truncate leading-[20px]">
-          {props.item.label}
-        </Text>
+        <MemoTitle class="flex-1 truncate leading-[20px]">{props.item.label}</MemoTitle>
         <Text class="text-[14px] text-ink font-bold">{amount(props.item.total)}</Text>
       </Row>
       <Row class="pl-[11px] gap-[5px]">

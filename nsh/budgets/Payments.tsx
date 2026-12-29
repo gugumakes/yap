@@ -1,5 +1,5 @@
 import { token, cleanup, computed, resource, signal, Text, View } from 'nsh';
-import { Row, Body, Caption, Figure, Note, Problem } from '../primitives';
+import { Row, Body, Caption, Figure, MemoTitle, Note, Problem } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type { ResolutionItem, ResolutionPart, ResolutionStatus } from '../api/types';
 import { paymentBalance } from './payment';
@@ -77,7 +77,7 @@ export function Payments(props: { snapshot: Snapshot }) {
                     class="flex-row flex-wrap items-center gap-2 border-t border-line py-3 hover:bg-subtle focus-visible:bg-selected"
                   >
                     <View class="min-w-[126px] flex-1 gap-1">
-                      <Body class="font-medium">{paymentName(item(), data().memos)}</Body>
+                      <MemoTitle>{paymentName(item(), data().memos)}</MemoTitle>
                       <Caption>
                         {item().date} · {item().payments[0]?.account ?? item().expenses[0]?.account}
                       </Caption>
@@ -278,7 +278,7 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
         <Problem when={ledger.sourceChanged(source)} role="alert">
           {ledger.conflictMessage()}
         </Problem>
-        <Text class="text-[17px] text-ink font-semibold">{props.memo}</Text>
+        <MemoTitle class="text-[17px]">{props.memo}</MemoTitle>
         <Caption>
           {item.date} · {label(item)}
         </Caption>

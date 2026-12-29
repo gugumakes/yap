@@ -36,3 +36,12 @@ export const Secondary = textStyle('text-[13px] text-secondary');
 export const Warning = textStyle('text-sm text-warning');
 export const Problem = textStyle('text-sm text-negative');
 export const ConditionalText = textStyle('');
+
+// FangSong has no bold face. Thicken both scripts equally without changing glyphs or advances.
+export function MemoTitle(props: { class?: string; children: JSX.Element }) {
+  return (
+    <Body class={'font-normal ' + (props.class ?? '')} style={{ textShadow: [{ x: 0.4, y: 0 }] }}>
+      {props.children}
+    </Body>
+  );
+}

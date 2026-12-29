@@ -1,5 +1,5 @@
 import { computed, signal, View, type Signal } from 'nsh';
-import { Block, Row, Body, Caption, Figure, Problem, Warning } from '../primitives';
+import { Block, Row, Caption, Figure, MemoTitle, Problem, Warning } from '../primitives';
 import type { TxStatus } from '../api/types';
 import type { ActiveModal } from '../ledgerStore';
 import { buildCatalogFuzzyItems } from './catalogItems';
@@ -218,7 +218,7 @@ export function Schedule(props: { modal: Plan }) {
     >
       <View class="gap-1 rounded-[3px] bg-subtle p-3" testID={kind + '-modal'}>
         <Row class="flex-wrap justify-between gap-2">
-          <Body class="min-w-0 flex-1 font-semibold">{source.memo || target.account}</Body>
+          <MemoTitle class="min-w-0 flex-1">{source.memo || target.account}</MemoTitle>
           <Amount posting={target} />
         </Row>
         <Caption>
