@@ -1,11 +1,11 @@
 import { computed, signal, Text, View } from 'nsh';
 import { Row, Caption, Note } from '../primitives';
 import type { ActiveModal } from '../ledgerStore';
-import { buildCatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
-import { isValidIsoDate, todayIso } from '../../src/lib/date';
-import { isValidCurrencyCode, parseExactDecimal } from '../../src/lib/decimal';
-import { suggestAccountCurrency } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel, getBusinessPostings } from '../../src/lib/ledger/links';
+import { buildCatalogFuzzyItems } from './catalogItems';
+import { isValidIsoDate, todayIso } from '../lib/date';
+import { isValidCurrencyCode, parseExactDecimal } from '../lib/decimal';
+import { suggestAccountCurrency } from '../lib/ledger/currency';
+import { formatPostingLinkLabel, getBusinessPostings } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { ToolButton, Field, Modal } from '../ui';
 import { Amount } from './Entry';

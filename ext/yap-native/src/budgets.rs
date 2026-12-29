@@ -811,7 +811,7 @@ mod tests {
         });
         let v8 = removed.snapshot_version.0;
 
-        // Projects without an explicit version preserve the classic client behavior.
+        // A project can also be created without an explicit version.
         let name = "Renovation";
         let input = project(name, "Kitchen refresh");
         let r_proj = invoke!(Projects::upsert, input, None);

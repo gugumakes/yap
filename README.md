@@ -23,38 +23,26 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 
 <a id="quick-start"></a>
 
-**Browser demo.** Install Bun and run the following from the repository root. Open `http://localhost:1420` to try a sample ledger. The demo keeps edits in memory.
+<a id="desktop"></a>
+
+YAP uses [Native Shell](https://nsh.dev/) and an in-process Rust ledger. Install [Bun](https://bun.sh/), [Rust](https://rustup.rs/) and the [platform dependencies](https://nsh.dev/docs/installation), then run these commands from the repository root.
 
 ```sh
 bun install --frozen-lockfile
 bun run dev
 ```
 
-**Try the NSH port.** [Native Shell](https://nsh.dev/) reads and writes a local ledger through Rust. In a POSIX shell, run `YAP_WORKSPACE="$(mktemp -d)" bun run dev:nsh` to try it with a temporary ledger. Svelte remains the default. See [Development](docs/development.md).
+Open the workspace menu in the upper left and choose **Switch workspace…**. Select a folder containing `workspace.toml` to open a ledger, or an empty folder to create one. YAP remembers your choice. A launch with `YAP_WORKSPACE` overrides that choice for the session.
 
-<a id="desktop"></a>
-
-**Desktop app.** Install Bun, Rust, and the WebView development dependencies for your platform. From the repository root, install the Tauri CLI and frontend dependencies.
+To explore [the sample ledger](tests/fixtures/sample) in a temporary directory, run the following in a POSIX shell.
 
 ```sh
-cargo install tauri-cli --version '^2' --locked
-cargo tauri --version
-bun install --frozen-lockfile
+sample="$(mktemp -d)"
+cp -R tests/fixtures/sample/. "$sample/"
+YAP_WORKSPACE="$sample" bun run preview
 ```
 
-If the browser demo is already running on port 1420, leave it open and start the desktop app in a second terminal. The override skips starting a second Vite server.
-
-```sh
-cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
-```
-
-If port 1420 is free, start both Vite and the desktop app with `cargo tauri dev`.
-
-Click the workspace name in the upper-left corner and choose **Switch workspace…**. Select a folder containing `workspace.toml` to open a ledger, or an empty folder to create one. YAP remembers your selection the next time you open the app.
-
-Setting `YAP_WORKSPACE` explicitly overrides the remembered folder for that launch. On first use, the app saves the ledger under `workspace` in its application data directory. Existing ledgers in the previous default directory are opened in place when the new default has no ledger.
-
-On macOS, run `cargo tauri build` and open `target/release/bundle/macos/YAP.app` in Finder. Use `cargo tauri build --bundles app` to build just the `.app`.
+See [Development](docs/development.md) for checks, benchmarks and desktop packaging.
 
 ## Screenshots
 

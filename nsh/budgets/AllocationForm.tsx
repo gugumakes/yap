@@ -1,7 +1,7 @@
 import { computed, resource, signal, View } from 'nsh';
 import { Row, Problem, Warning } from '../primitives';
-import { fmt } from '../../src/features/budgets/budgetSeries';
-import { isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+import { fmt } from './budgetSeries';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import {
   formatExactDecimal,
   isNegativeWire,
@@ -9,7 +9,7 @@ import {
   negWireDecimal,
   parseExactDecimal,
   subWireDecimals,
-} from '../../src/lib/decimal';
+} from '../lib/decimal';
 import { formFields, DayInput } from '../controls';
 import { ledger, t } from '../store';
 import { Button, ToolButton, Field } from '../ui';

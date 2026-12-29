@@ -15,10 +15,10 @@ if (bench || (args[2] === 'test' && (!path || path === suite || path.startsWith(
     const files = join(temp, 'files');
     await mkdir(files);
     await cp(join(root, 'tests/fixtures/nsh'), join(files, 'ledger-fixture'), { recursive: true });
-    if (!bench) {
-      const { seedDemo } = await import('./testing/seed.mjs');
-      await seedDemo(join(files, 'ledger-demo'));
-    }
+    if (!bench)
+      await cp(join(root, 'tests/fixtures/sample'), join(files, 'ledger-sample'), {
+        recursive: true,
+      });
     const app = await Bun.file(join(root, 'nsh.json')).json();
     app.capabilities = {
       windows: true,
@@ -32,9 +32,7 @@ if (bench || (args[2] === 'test' && (!path || path === suite || path.startsWith(
       filter: (file) => basename(file) !== '.nsh',
     });
     await mkdir(join(root, 'target'), { recursive: true });
-    for (const name of ['assets', 'public', 'src']) {
-      await cp(join(root, name), join(temp, name), { recursive: true });
-    }
+    await cp(join(root, 'assets'), join(temp, 'assets'), { recursive: true });
     for (const name of ['ext', 'target', 'node_modules']) {
       await symlink(join(root, name), join(temp, name), 'junction');
     }

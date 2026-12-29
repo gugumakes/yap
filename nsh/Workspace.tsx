@@ -1,7 +1,7 @@
 import { signal, Text, View, windowSize } from 'nsh';
 import { Block, Row, Body, Caption, Note, Problem, Warning } from './primitives';
 import { languagePreference, languages, setLanguage } from './i18n';
-import { formatCalendarDate, parseCompleteNativeDate, todayIso } from '../src/lib/date';
+import { formatCalendarDate, parseCompleteNativeDate, todayIso } from './lib/date';
 import { workspaceName } from './Navigation';
 import { actions, readOnly, overlay } from './actions';
 import { DayInput } from './controls';

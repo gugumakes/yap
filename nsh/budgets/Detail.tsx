@@ -1,4 +1,4 @@
-import { positiveAmount } from '../../src/features/budgets/payment';
+import { positiveAmount } from './payment';
 import { computed, linkedSignal, resource, signal, Text, untracked, View, type Signal } from 'nsh';
 import { Block, Row, Body, Caption, Figure, Note, Problem, Warning } from '../primitives';
 import {
@@ -7,11 +7,11 @@ import {
   loadEnvelopeSeries,
   projectedAllocations,
   type Movement,
-} from '../../src/features/budgets/budgetSeries';
-import { envelopeHorizon, type PeriodScope } from '../../src/features/budgets/envelopePeriods';
-import { nudgeIsoDate } from '../../src/lib/date';
-import { formatExactDecimal, isZeroWire, parseExactDecimal } from '../../src/lib/decimal';
-import { formatCadenceLabel, isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
+} from './budgetSeries';
+import { envelopeHorizon, type PeriodScope } from './envelopePeriods';
+import { nudgeIsoDate } from '../lib/date';
+import { formatExactDecimal, isZeroWire, parseExactDecimal } from '../lib/decimal';
+import { formatCadenceLabel, isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput, bindKeys } from '../controls';
 import { choices, ledger, resetOn, t } from '../store';
 import { Button, ToolButton, contentWidth, Empty, Field, Section } from '../ui';

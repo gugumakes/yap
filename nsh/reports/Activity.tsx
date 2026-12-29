@@ -3,9 +3,9 @@ import { Block, Row, Body, Caption, ConditionalText, Figure, FinePrint } from '.
 import { Area, Cell, Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
 import type * as api from '../api/types';
 import { amountTick } from '../axes';
-import { formatValuedFull as money } from '../../src/lib/charts/format';
-import { formatIsoWeekday, monthName } from '../../src/lib/date';
-import { sumWireDecimals } from '../../src/lib/decimal';
+import { formatValuedFull as money } from '../lib/charts/format';
+import { formatIsoWeekday, monthName } from '../lib/date';
+import { sumWireDecimals } from '../lib/decimal';
 import { choices, ledger, t } from '../store';
 import { Swatch, ToolButton, compact, Empty, Icon } from '../ui';
 import { calendar, plotValue } from './model';

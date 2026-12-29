@@ -129,7 +129,6 @@ impl SortKey {
 
 /// Severity level for ledger diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum DiagnosticSeverity {
     Error,
@@ -154,7 +153,6 @@ impl fmt::Display for DiagnosticSeverity {
 
 /// Structured machine-readable diagnostic code.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticCode {
     InvalidAccountName,
@@ -239,7 +237,6 @@ impl fmt::Display for DiagnosticCode {
 
 /// Structured validation / assertion / workspace diagnostic surfaced to CLI and UI.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostic {
     pub code: DiagnosticCode,
@@ -308,11 +305,9 @@ impl Diagnostic {
 
 /// Evaluation result of a single End-of-Day `BalanceAssertion`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BalanceAssertionResult {
     pub id: EntityId,
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub date: NaiveDate,
     #[serde(skip)]
     pub account_id: AccountId,
@@ -322,12 +317,9 @@ pub struct BalanceAssertionResult {
     pub currency_id: CurrencyId,
     #[serde(rename = "currency")]
     pub currency_code: String,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub expected: ExactDecimal,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub actual: ExactDecimal,
     /// `actual - expected` (strictly `0` iff `passed == true`).
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub difference: ExactDecimal,
     pub passed: bool,
 }
@@ -418,7 +410,6 @@ pub fn auto_balance_single_currency(
 
 /// Draft posting row passed from the edit UI for backend-driven auto-balancing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutoBalancePostingInput {
     pub amount: String,
@@ -427,7 +418,6 @@ pub struct AutoBalancePostingInput {
 
 /// Request payload for backend-driven transaction auto-balancing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutoBalanceRequest {
     pub postings: Vec<AutoBalancePostingInput>,
@@ -437,7 +427,6 @@ pub struct AutoBalanceRequest {
 
 /// Result of backend-driven transaction auto-balancing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum AutoBalanceOutcome {
     ExchangePreview {

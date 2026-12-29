@@ -1,10 +1,10 @@
 import process from 'process';
 import { AlertDialog } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
-import * as nativeModules from 'yap-native';
+import * as native from 'yap-native';
 import { t } from '../i18n';
-import type { LedgerStoreApi, ResolutionStatus } from './types';
-import * as budget from '../../src/api/budgetInput';
+import type * as Ledger from './types';
+import * as budget from './budgetInput';
 
 // The generated module uses number/string for these two domain-specific
 // discriminants. Reject unexpected native values before the UI consumes them.
@@ -13,7 +13,7 @@ function cashSeries(value: number): 0 | 1 | 2 {
   throw Error(`Invalid cash series: ${value}`);
 }
 
-function resolutionStatus(value: string): ResolutionStatus {
+function resolutionStatus(value: string): Ledger.ResolutionStatus {
   switch (value) {
     case 'direct':
     case 'unbudgeted':
@@ -29,7 +29,13 @@ function resolutionStatus(value: string): ResolutionStatus {
   }
 }
 
-export type TypedNativeModules = typeof nativeModules;
+// The UI uses the same typed client as the integration tests.
+export type LedgerApi = Omit<
+  NativeLedgerClient,
+  'init' | 'openAt' | 'reset' | 'takeRestoreWarning'
+>;
+
+export type TypedNativeModules = typeof native;
 
 export interface NativeClientOptions {
   modules?: Partial<TypedNativeModules>;
@@ -46,26 +52,14 @@ async function showAlert(title: string, description: string) {
   });
 }
 
-function requested<T, K extends keyof T & string>(result: T, key: K): NonNullable<T[K]> {
-  const field = result[key];
-  if (!field) throw Error(`Missing requested ${key}`);
-  return field;
-}
-
-export function createNativeLedgerClient(
-  optionsOrUnused?: NativeClientOptions,
-  options: NativeClientOptions = {},
-) {
-  const config = optionsOrUnused ?? options;
-  const client = new NativeLedgerClient({ ...nativeModules, ...config.modules }, config);
+export function createNativeLedgerClient(config: NativeClientOptions = {}) {
+  const client = new NativeLedgerClient({ ...native, ...config.modules }, config);
   const dataDir = config.dataDir === undefined ? (process.dataDir ?? null) : config.dataDir;
   client.init(dataDir, dataDir);
   return client;
 }
 
-type API = Required<LedgerStoreApi>;
-
-export class NativeLedgerClient implements API {
+export class NativeLedgerClient {
   constructor(
     private readonly modules: TypedNativeModules,
     private readonly options: NativeClientOptions,
@@ -106,67 +100,38 @@ export class NativeLedgerClient implements API {
     return this.modules.Workspace.switchOutcome(path ?? null);
   }
 
-  async switchWorkspace() {
-    return (await this.switchWorkspaceOutcome()) === 'switched';
-  }
+  readDashboard = async (request?: native.DashboardReadRequestInput) =>
+    this.modules.Dashboard.read(request);
+  readCatalog = async (request?: native.CatalogReadRequestInput) =>
+    this.modules.Catalog.read(request);
+  readCashflow = async (request?: native.CashflowAnalyticsRequestInput) =>
+    this.modules.Analytics.readCashflow(request);
+  readHierarchy = async (request: native.HierarchyBreakdownRequestInput) =>
+    this.modules.Analytics.readHierarchy(request);
+  readNetWorth = async (request: native.NetWorthAnalyticsRequestInput = { groupBy: 'category' }) =>
+    this.modules.Analytics.readNetWorth(request);
+  readActivity = async (request: native.ActivityAnalyticsRequestInput = { dimension: 'project' }) =>
+    this.modules.Analytics.readActivity(request);
+  readFxHistory = async (request: native.FxHistoryRequestInput) =>
+    this.modules.Analytics.readFxHistory(request);
+  queryRegister = async (request: Ledger.RegisterPageRequest) =>
+    this.modules.Register.queryRegister(request);
+  readRegisterWindow = async (request: native.RegisterWindowRequestInput) =>
+    this.modules.Register.readWindow(request);
 
-  readDashboard: API['readDashboard'] = async (req) => this.modules.Dashboard.read(req);
-  readCatalog: API['readCatalog'] = async (req) => this.modules.Catalog.read(req);
-  getOverview: API['getOverview'] = async (req) => (await this.readDashboard(req)).overview;
-  getAccountTree: API['getAccountTree'] = async (params) =>
-    requested(await this.readDashboard({ ...params, includeAccountTree: true }), 'accountTree');
-
-  readCashflowAnalyticsVersioned: API['readCashflowAnalyticsVersioned'] = async (req) =>
-    this.modules.Analytics.readCashflow(req);
-  readHierarchyBreakdownVersioned: API['readHierarchyBreakdownVersioned'] = async (req) =>
-    this.modules.Analytics.readHierarchy(req);
-  readNetWorthAnalyticsVersioned: API['readNetWorthAnalyticsVersioned'] = async (
-    req = { groupBy: 'category' },
-  ) => this.modules.Analytics.readNetWorth(req);
-  readActivityAnalyticsVersioned: API['readActivityAnalyticsVersioned'] = async (
-    req = { dimension: 'project' },
-  ) => this.modules.Analytics.readActivity(req);
-  readFxHistoryVersioned: API['readFxHistoryVersioned'] = async (req) =>
-    this.modules.Analytics.readFxHistory(req);
-
-  getCashflowAnalytics: API['getCashflowAnalytics'] = async (req) =>
-    (await this.readCashflowAnalyticsVersioned(req)).data;
-  getHierarchyBreakdown: API['getHierarchyBreakdown'] = async (req) =>
-    (await this.readHierarchyBreakdownVersioned(req)).data;
-  getNetWorthAnalytics: API['getNetWorthAnalytics'] = async (req) =>
-    (await this.readNetWorthAnalyticsVersioned(req)).data;
-  getActivityAnalytics: API['getActivityAnalytics'] = async (req) =>
-    (await this.readActivityAnalyticsVersioned(req)).data;
-  getFxHistory: API['getFxHistory'] = async (req) => (await this.readFxHistoryVersioned(req)).data;
-
-  queryRegister: API['queryRegister'] = async (req) => this.modules.Register.queryRegister(req);
-  readRegisterWindow: API['readRegisterWindow'] = async (req) =>
-    this.modules.Register.readWindow(req);
-
-  getRegisterArchiveIndex: API['getRegisterArchiveIndex'] = async (request) =>
-    requested(
-      await this.readRegisterWindow({ ...request, limit: 0, includeArchiveIndex: true }),
-      'archiveIndex',
-    );
-  getRegisterFilterOptions: API['getRegisterFilterOptions'] = async (filter, asOfDate) =>
-    requested(
-      await this.readCatalog({ filter, asOfDate, includeFilterOptions: true }),
-      'filterOptions',
-    );
-  getAutocompleteCatalog: API['getAutocompleteCatalog'] = async () =>
-    requested(await this.readCatalog({ includeAutocompleteCatalog: true }), 'autocompleteCatalog');
-
-  upsertTransaction: API['upsertTransaction'] = async (input, expectedVersion) =>
+  upsertTransaction = async (input: Ledger.UpsertTransactionInput, expectedVersion: number) =>
     this.modules.Transactions.upsert({ expectedVersion, input });
-  createTransactionsBatch: API['createTransactionsBatch'] = async (input, expectedVersion) =>
-    this.modules.Transactions.createBatch({ expectedVersion, input });
-  deleteTransaction: API['deleteTransaction'] = async (id, expectedVersion) =>
+  createTransactionsBatch = async (
+    input: Ledger.CreateTransactionsBatchInput,
+    expectedVersion: number,
+  ) => this.modules.Transactions.createBatch({ expectedVersion, input });
+  deleteTransaction = async (id: number, expectedVersion: number) =>
     this.modules.Transactions.delete({ expectedVersion, id });
-  createBalanceAssertion: API['createBalanceAssertion'] = async (input, expectedVersion) =>
+  createBalanceAssertion = async (input: native.BalanceAssertionInput, expectedVersion?: number) =>
     this.modules.Transactions.createBalanceAssertion(input, expectedVersion);
-  deleteBalanceAssertion: API['deleteBalanceAssertion'] = async (id, expectedVersion) =>
+  deleteBalanceAssertion = async (id: number, expectedVersion?: number) =>
     this.modules.Transactions.deleteBalanceAssertion({ id, expectedVersion });
-  autoBalancePostings: API['autoBalancePostings'] = async (req) =>
+  autoBalancePostings = async (req: native.AutoBalanceRequestInput) =>
     this.modules.Transactions.autoBalancePostings(req);
   undoLastAction = async () => this.modules.History.undo();
   redoLastAction = async () => this.modules.History.redo();
@@ -174,22 +139,22 @@ export class NativeLedgerClient implements API {
   syncLatestFxRates = async () => this.modules.FX.syncLatestRates();
   getGitBackupStatus = async () => this.modules.GitBackup.getStatus();
   initGitBackup = async (allowNested = false) => this.modules.GitBackup.init({ allowNested });
-  updateGitBackupSettings: API['updateGitBackupSettings'] = async (settings) =>
+  updateGitBackupSettings = async (settings: native.GitBackupSettingsInput) =>
     this.modules.GitBackup.updateSettings(settings);
   syncGitBackupNow = async () => this.modules.GitBackup.syncNow();
-  resolveGitConflict: API['resolveGitConflict'] = async (action) =>
+  resolveGitConflict = async (action: native.GitResolutionAction) =>
     this.modules.GitBackup.resolveConflict({ action });
 
-  getBudgetCashFlow: API['getBudgetCashFlow'] = async (input) =>
+  getBudgetCashFlow = async (input: native.BudgetCashFlowRequestInput) =>
     this.modules.Budgets.getCashFlow(input);
-  getBudgetCashActivity: API['getBudgetCashActivity'] = async (input) => {
+  getBudgetCashActivity = async (input: native.BudgetCashActivityRequestInput) => {
     const result = await this.modules.Budgets.getCashActivity(input);
     return {
       ...result,
       rows: result.rows.map((row) => ({ ...row, series: cashSeries(row.series) })),
     };
   };
-  getBudgetResolutionItems: API['getBudgetResolutionItems'] = async (input) => {
+  getBudgetResolutionItems = async (input: Ledger.ResolutionFilter) => {
     const result = await this.modules.Budgets.getResolutionItems(input);
     return {
       ...result,
@@ -199,61 +164,63 @@ export class NativeLedgerClient implements API {
       })),
     };
   };
-  previewBudgetResolution: API['previewBudgetResolution'] = async (input) =>
+  previewBudgetResolution = async (input: native.BudgetResolutionRequestInput) =>
     this.modules.Budgets.previewResolution(input);
-  applyBudgetResolution: API['applyBudgetResolution'] = async (input) =>
+  applyBudgetResolution = async (input: native.BudgetResolutionRequestInput) =>
     this.modules.Budgets.applyResolution(input);
-  previewBudgetImpact: API['previewBudgetImpact'] = async (input) =>
+  previewBudgetImpact = async (input: Ledger.BudgetImpact) =>
     this.modules.Budgets.previewImpact(input);
-  getBudgetOverview: API['getBudgetOverview'] = async (params) =>
+  getBudgetOverview = async (params?: native.BudgetOverviewRequestInput) =>
     this.modules.Budgets.readOverview(params);
-  getBudgetAllocations: API['getBudgetAllocations'] = async (filter) =>
+  getBudgetAllocations = async (filter?: native.BudgetAllocationFilterInput | null) =>
     this.modules.Budgets.getAllocations(filter);
 
-  upsertProject: API['upsertProject'] = async (input, expectedVersion) =>
+  upsertProject = async (input: Ledger.RawProjectDto, expectedVersion?: number) =>
     this.modules.Projects.upsert(budget.project(input), expectedVersion);
-  upsertProjectWithCaps: API['upsertProjectWithCaps'] = async (input, expectedVersion) =>
-    this.modules.Projects.upsertWithCaps(budget.projectWithCaps(input), expectedVersion);
-  readPreviewCloseProject: API['readPreviewCloseProject'] = async (input) =>
+  upsertProjectWithCaps = async (
+    input: Ledger.UpsertProjectWithCapsInputDto,
+    expectedVersion?: number,
+  ) => this.modules.Projects.upsertWithCaps(budget.projectWithCaps(input), expectedVersion);
+  readPreviewCloseProject = async (input: native.PreviewCloseProjectInput) =>
     this.modules.Projects.readPreviewClose(budget.closing(input));
-  previewCloseProject: API['previewCloseProject'] = async (input) =>
-    this.modules.Projects.previewClose(budget.closing(input));
-  closeProject: API['closeProject'] = async (input, expectedVersion) =>
+  closeProject = async (input: native.CloseProjectInput, expectedVersion: number) =>
     this.modules.Projects.close({
       expectedVersion,
       input: budget.closeProject(input),
     });
-  upsertProjectBudgetCap: API['upsertProjectBudgetCap'] = async (input, expectedVersion) =>
+  upsertProjectBudgetCap = async (input: native.ProjectBudgetCapInput, expectedVersion?: number) =>
     this.modules.Projects.upsertBudgetCap(budget.cap(input), expectedVersion);
-  deleteProjectBudgetCap: API['deleteProjectBudgetCap'] = async (
-    project,
-    currency,
-    expectedVersion,
-  ) => this.modules.Projects.deleteBudgetCap({ project, currency, expectedVersion });
+  deleteProjectBudgetCap = async (project: string, currency: string, expectedVersion?: number) =>
+    this.modules.Projects.deleteBudgetCap({ project, currency, expectedVersion });
 
-  setAccountsOnBudget: API['setAccountsOnBudget'] = async (
-    updates,
-    budgetStartDate,
-    expectedVersion,
+  setAccountsOnBudget = async (
+    updates: native.AccountOnBudgetUpdateInput[],
+    budgetStartDate: string | null | undefined,
+    expectedVersion: number,
   ) =>
     this.modules.Budgets.setAccountsOnBudget({
       expectedVersion,
       updates: updates.map(budget.account),
       budgetStartDate: budgetStartDate ?? null,
     });
-  setBudgetStartDate: API['setBudgetStartDate'] = async (startDate, expectedVersion) =>
+  setBudgetStartDate = async (startDate: string | null, expectedVersion: number) =>
     this.modules.Budgets.setStartDate({ expectedVersion, startDate });
-  upsertBudgetEnvelope: API['upsertBudgetEnvelope'] = async (input, expectedVersion) =>
+  upsertBudgetEnvelope = async (input: Ledger.UpsertBudgetEnvelopeInput, expectedVersion: number) =>
     this.modules.Budgets.upsertEnvelope({ expectedVersion, input: budget.envelope(input) });
-  deleteBudgetEnvelope: API['deleteBudgetEnvelope'] = async (id, expectedVersion) =>
+  deleteBudgetEnvelope = async (id: number, expectedVersion: number) =>
     this.modules.Budgets.deleteEnvelope({ expectedVersion, id });
-  upsertBudgetAllocation: API['upsertBudgetAllocation'] = async (input, expectedVersion) =>
-    this.modules.Budgets.upsertAllocation({ expectedVersion, input: budget.allocation(input) });
-  deleteBudgetAllocation: API['deleteBudgetAllocation'] = async (id, expectedVersion) =>
+  upsertBudgetAllocation = async (
+    input: Ledger.UpsertBudgetAllocationInput,
+    expectedVersion: number,
+  ) => this.modules.Budgets.upsertAllocation({ expectedVersion, input: budget.allocation(input) });
+  deleteBudgetAllocation = async (id: number, expectedVersion: number) =>
     this.modules.Budgets.deleteAllocation({ expectedVersion, id });
-  createBudgetAllocationsBatch: API['createBudgetAllocationsBatch'] = async (
-    { allocations, description },
-    expectedVersion,
+  createBudgetAllocationsBatch = async (
+    {
+      allocations,
+      description,
+    }: { allocations: Ledger.UpsertBudgetAllocationInput[]; description?: string | null },
+    expectedVersion: number,
   ) =>
     this.modules.Budgets.createAllocationsBatch({
       expectedVersion,
@@ -261,7 +228,11 @@ export class NativeLedgerClient implements API {
       description: description ?? null,
     });
 
-  async subscribeEvents(handlers: Parameters<API['subscribeEvents']>[0]) {
+  async subscribeEvents(handlers: {
+    onSnapshotPublished?: (event: native.WorkspaceSnapshotPublishedEvent) => void;
+    onValidityChanged?: (health: native.WorkspaceHealth) => void;
+    onGitBackupStatusChanged?: (status: native.GitBackupStatus) => void;
+  }) {
     let active = true;
     const id = this.modules.Workspace.subscribe((event) => {
       if (!active) return;

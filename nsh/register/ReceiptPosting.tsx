@@ -1,12 +1,12 @@
 import { computed, signal, Text, View, type InputRef, type ViewRef } from 'nsh';
 import { Block, Row, ConditionalText, FinePrint, Meta } from '../primitives';
 import { Button, Input } from 'nsh/base';
-import type { CatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
-import * as draft from '../../src/features/entry-form/txFormModel';
-import { parsePostingAccountDisplay } from '../../src/lib/ledger/account';
-import type { PostingFieldKey } from '../../src/lib/ledger/autoBalance';
-import { suggestAccountCurrency } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+import type { CatalogFuzzyItems } from './catalogItems';
+import * as draft from './txFormModel';
+import { parsePostingAccountDisplay } from '../lib/ledger/account';
+import type { PostingFieldKey } from '../lib/ledger/autoBalance';
+import { suggestAccountCurrency } from '../lib/ledger/currency';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { bindKeys, Suggest, type FocusTarget } from '../controls';
 import { ledger, t } from '../store';
 import { Swatch, rootColor, Hint, Icon } from '../ui';

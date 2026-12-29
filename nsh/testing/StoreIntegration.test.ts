@@ -1,7 +1,7 @@
 import { countSummaryReads } from './stores';
 import { counted, gate } from './fixture';
 import { expect, test } from 'nsh/test';
-import type { LedgerStoreApi } from '../api/types';
+import type { LedgerApi } from '../api/nativeClient';
 import { testStore, createMockLedgerApi, createMockTypedModules } from './mockBridge';
 
 test('dashboard, catalog, analytics and budget reject a different response snapshot', async () => {
@@ -17,8 +17,8 @@ test('dashboard, catalog, analytics and budget reject a different response snaps
   await expect(store.refreshAll()).rejects.toThrow('STALE_SNAPSHOT');
   expect(store.overview).toBe(overview);
   expect(store.catalog).toBe(catalog);
-  const cashflow = api.readCashflowAnalyticsVersioned!.bind(api);
-  api.readCashflowAnalyticsVersioned = async (req) => ({
+  const cashflow = api.readCashflow!.bind(api);
+  api.readCashflow = async (req) => ({
     ...(await cashflow(req)),
     snapshotVersion: 99999,
   });
@@ -30,7 +30,7 @@ test('dashboard, catalog, analytics and budget reject a different response snaps
   await store.navigate('budgets');
   expect(store.budgetError).toContain('STALE_SNAPSHOT');
   expect(store.budgetOverview).toBe(null);
-  api.readCashflowAnalyticsVersioned = cashflow;
+  api.readCashflow = cashflow;
   await store.navigate('analytics');
   expect(!!store.cashflowAnalytics).toBe(true);
 });
@@ -38,7 +38,7 @@ test('dashboard, catalog, analytics and budget reject a different response snaps
 test('summary failure still publishes diagnostics and a late subscription is stopped once', async () => {
   const api = createMockLedgerApi();
   const store = testStore(api);
-  const health = await api.getWorkspaceHealth!();
+  const health = await api.getWorkspaceHealth();
   api.getWorkspaceHealth = async () => ({ ...health, mutationsLocked: true });
   api.getWorkspaceSummary = async () => {
     throw Error('invalid ledger');
@@ -59,8 +59,8 @@ test('summary failure still publishes diagnostics and a late subscription is sto
   expect(stopped).toBe(1);
 });
 
-function interceptEvents(api: LedgerStoreApi) {
-  const handlers: Parameters<LedgerStoreApi['subscribeEvents']>[0] = {};
+function interceptEvents(api: LedgerApi) {
+  const handlers: Parameters<LedgerApi['subscribeEvents']>[0] = {};
   api.subscribeEvents = async (listener) => {
     Object.assign(handlers, listener);
     return () => {};
@@ -131,24 +131,20 @@ test('six checked writes forward their source version and stale form and close s
   expect(store.activeModal.kind).toBe('balance');
 });
 
-test('a delayed echo cannot repeat individual reads without composite API support', async () => {
-  const modules = createMockTypedModules();
-  const api = createMockLedgerApi(modules);
-  // Simulate a consumer with only individual reads. The regular client
-  // implements these by delegating to its own composite methods.
-  api.readCatalog = undefined;
-  api.readDashboard = undefined;
-  api.getOverview = async (req) => modules.Dashboard.read(req).overview;
-  api.getAutocompleteCatalog = async () =>
-    modules.Catalog.read({ includeAutocompleteCatalog: true }).autocompleteCatalog!;
-  api.getRegisterFilterOptions = async (filter, asOfDate) =>
-    modules.Catalog.read({ filter, asOfDate, includeFilterOptions: true }).filterOptions!;
+test('a delayed echo cannot repeat the dashboard or catalog reads', async () => {
+  const api = createMockLedgerApi();
+  const dashboard = counted(api.readDashboard);
+  const catalog = counted(api.readCatalog);
+  api.readDashboard = dashboard;
+  api.readCatalog = catalog;
   const listener = interceptEvents(api);
   const store = testStore(api);
   const calls = countSummaryReads(api);
   await store.init();
   const snapshotVersion = store.summary!.snapshotVersion;
+  const reads = [dashboard.calls, catalog.calls];
   listener.onSnapshotPublished?.({ snapshotVersion });
+  expect([dashboard.calls, catalog.calls]).toEqual(reads);
   expect(calls()).toBe(1);
   expect(!!store.overview).toBe(true);
 });
@@ -169,7 +165,7 @@ test('typed modules share one snapshot, reject six stale writes and publish only
     const saved = await api.upsertProjectWithCaps({ project, caps: [cap] }, before);
     const version = saved.snapshotVersion;
     expect(version).toBeGreaterThan(before);
-    const preview = await api.readPreviewCloseProject!(close);
+    const preview = await api.readPreviewCloseProject(close);
     expect(preview).toEqual({ snapshotVersion: version, data: Projects.previewClose(close) });
     const assertion = {
       date: close.closeDate,

@@ -1,6 +1,6 @@
 import { computed, signal, View } from 'nsh';
 import { Block, Row, Caption, Warning } from '../primitives';
-import { rankFuzzyItems, type FuzzyItem } from '../../src/lib/fuzzy';
+import { rankFuzzyItems, type FuzzyItem } from '../lib/fuzzy';
 import type { Label } from '../i18n';
 import { DayInput, Suggest } from '../controls';
 import { selectItems, ledger, t } from '../store';

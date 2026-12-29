@@ -1,6 +1,6 @@
 # Record a payment
 
-Try this in the [sample ledger](./start) or a new workspace. If you are using real cash, [enter your opening balance](./accounts) first.
+Try this in the [sample ledger](./start#sample) or a new workspace. If you are using real cash, [enter your opening balance](./accounts) first.
 
 ## Lunch for 35 CNY
 

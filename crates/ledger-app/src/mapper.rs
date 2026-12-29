@@ -1534,7 +1534,7 @@ fn compute_savings_rate_pct(
     )
 }
 
-// The classic chart DTO keeps its numeric field. Convert only the rounded result.
+// Round the chart value before converting it to a floating-point number.
 fn chart_percentage(exact: Option<&str>) -> Option<f64> {
     exact?.parse().ok()
 }

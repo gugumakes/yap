@@ -1,26 +1,58 @@
 import { afterEach, beforeEach } from 'nsh/test';
 import process from 'process';
 import * as native from 'yap-native';
-import { buildInitialGitBackup } from '../../src/api/mockSeed';
 import {
   createNativeLedgerClient,
   type TypedNativeModules,
+  type LedgerApi,
   type NativeClientOptions,
 } from '../api/nativeClient';
-import type { LedgerStoreApi } from '../api/types';
 import { copyFixture } from './fixture';
 import { destroyStores } from './stores';
 export { testStore } from './stores';
 
-// Each test runs against a new copy of the shared demo ledger, using the
+function buildInitialGitBackup(): native.GitBackupStatus {
+  return {
+    statusVersion: 1,
+    phase: 'disabled',
+    mutationsLocked: false,
+    settings: {
+      enabled: false,
+      autoCommitDebounceSeconds: 30,
+      autoSyncIntervalMinutes: 10,
+    },
+    gitAvailable: true,
+    gitVersion: 'git version 2.47.0 (Demo)',
+    repoInitialized: false,
+    nestedInParentRepo: false,
+    parentRepoRoot: null,
+    branch: null,
+    remoteName: null,
+    remoteUrl: null,
+    upstreamRef: null,
+    identityConfigured: true,
+    userName: 'Demo User',
+    userEmail: 'demo@yap.local',
+    hasUncommittedChanges: false,
+    ahead: 0,
+    behind: 0,
+    lastCommitAt: null,
+    lastSyncAt: null,
+    lastError: null,
+    lastBackupBranch: null,
+    divergence: null,
+  };
+}
+
+// Each test runs against a new copy of the sample ledger, using the
 // native register, analytics, mutation, undo and budget implementations.
 let initial: string;
 
 async function freshLedger() {
   const root = process.env.YAP_TEST_DIR;
   if (!root) throw Error('Run via bun run test:nsh to use a private workspace');
-  const dir = root + '-demo-' + crypto.randomUUID();
-  await copyFixture(root + '-demo', dir + '/ledger');
+  const dir = root + '-sample-' + crypto.randomUUID();
+  await copyFixture(root + '-sample', dir + '/ledger');
   return dir;
 }
 
@@ -166,8 +198,8 @@ export function createMockTypedModules(): TypedNativeModules {
 export function createMockLedgerApi(
   modules = createMockTypedModules(),
   options: Pick<NativeClientOptions, 'pickFolder' | 'showAlert'> = {},
-): LedgerStoreApi {
-  return createNativeLedgerClient(undefined, { ...options, modules });
+): LedgerApi {
+  return createNativeLedgerClient({ ...options, modules });
 }
 
 // App VMs use dotted module keys. Derive the method signatures from the

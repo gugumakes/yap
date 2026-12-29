@@ -1,4 +1,5 @@
-import type { LedgerApi, PostingInput } from '../api/types';
+import type { LedgerApi } from '../api/nativeClient';
+import type { PostingInput } from '../api/types';
 import { t } from '../i18n';
 
 // An older preflight may finish after a newer draft, submission, or modal dismissal.

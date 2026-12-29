@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'fs/promises';
 import { expect, test } from 'nsh/test';
 import { storeTest } from '../testing/workspace';
 import { preflightExchange } from './exchange';
-import { buildTransactionInput } from '../../src/lib/ledger/links';
+import { buildTransactionInput } from '../lib/ledger/links';
 import { testStore, createMockLedgerApi, mockLedgerModule } from '../testing/mockBridge';
 
 for (const view of ['days', 'books', 'refund'] as const) {
@@ -299,6 +299,7 @@ test('T04 mock exchange rejects reserved and malformed legs and previews idempot
     amount: i ? '70' : '-10',
     currency,
     autoTrading: false,
+    links: [],
     payee: null,
     memo: null,
     tags: [],

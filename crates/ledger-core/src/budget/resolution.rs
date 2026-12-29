@@ -5,7 +5,6 @@ use crate::model::Transaction;
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum PartKind {
     #[default]
@@ -17,7 +16,6 @@ pub enum PartKind {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum ValueSource {
     Payment,
@@ -28,7 +26,6 @@ pub enum ValueSource {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionPart {
     pub id: Option<EntityId>,
@@ -37,28 +34,22 @@ pub struct ResolutionPart {
     pub payment_index: Option<usize>,
     pub expense_index: Option<usize>,
     pub paid_currency: Option<String>,
-    #[cfg_attr(feature="specta", specta(type = Option<WireDecimal>))]
     pub paid_amount: Option<ExactDecimal>,
     pub expense_currency: Option<String>,
-    #[cfg_attr(feature="specta", specta(type = Option<WireDecimal>))]
     pub expense_amount: Option<ExactDecimal>,
     pub target_currency: Option<String>,
-    #[cfg_attr(feature="specta", specta(type = Option<WireDecimal>))]
     pub target_amount: Option<ExactDecimal>,
     pub value_source: ValueSource,
     pub settled: bool,
     pub original_transaction_id: Option<EntityId>,
     pub original_part_id: Option<EntityId>,
-    #[cfg_attr(feature="specta", specta(type = Option<WireDecimal>))]
     pub reversed_paid_amount: Option<ExactDecimal>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawBudgetResolution {
     pub id: EntityId,
-    #[cfg_attr(feature="specta", specta(type = String))]
     pub date: NaiveDate,
     pub transaction_id: EntityId,
     pub source_hash: String,
@@ -66,59 +57,46 @@ pub struct RawBudgetResolution {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionChange {
     pub transaction_id: EntityId,
-    #[cfg_attr(feature="specta", specta(type = String))]
     pub effective_date: NaiveDate,
     pub source_hash: String,
     pub parts: Vec<ResolutionPart>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionRequest {
     pub expected_version: u64,
-    #[cfg_attr(feature="specta", specta(type = String))]
     pub as_of_date: NaiveDate,
     pub changes: Vec<ResolutionChange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetLeg {
     pub index: usize,
     pub account: String,
     pub currency: String,
-    #[cfg_attr(feature="specta", specta(type = WireDecimal))]
     pub amount: ExactDecimal,
     pub candidates: Vec<EntityId>,
     pub links: Vec<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TrueBalance {
     pub currency: String,
-    #[cfg_attr(feature="specta", specta(type = WireDecimal))]
     pub assigned: ExactDecimal,
-    #[cfg_attr(feature="specta", specta(type = WireDecimal))]
     pub spent: ExactDecimal,
-    #[cfg_attr(feature="specta", specta(type = WireDecimal))]
     pub available: ExactDecimal,
-    #[cfg_attr(feature="specta", specta(type = WireDecimal))]
     pub overflow: ExactDecimal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ResolutionItem {
     pub transaction_id: EntityId,
-    #[cfg_attr(feature="specta", specta(type = String))]
     pub date: NaiveDate,
     pub source_hash: String,
     pub payments: Vec<BudgetLeg>,
@@ -127,7 +105,6 @@ pub struct ResolutionItem {
     pub statuses: Vec<String>,
     pub history: Vec<RawBudgetResolution>,
     pub conflict: Option<String>,
-    #[cfg_attr(feature="specta", specta(type = BTreeMap<EntityId, WireDecimal>))]
     pub refunded: BTreeMap<EntityId, ExactDecimal>,
 }
 

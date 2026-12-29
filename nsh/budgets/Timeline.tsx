@@ -1,7 +1,7 @@
 import { token, computed, signal, Text, View } from 'nsh';
 import { Block, Row, Caption, Figure } from '../primitives';
 import { Grid, Line, Plot, PlotAxis } from 'nsh/base/plot';
-import { fmt, type Point } from '../../src/features/budgets/budgetSeries';
+import { fmt, type Point } from './budgetSeries';
 import { amountTick } from '../axes';
 import { t } from '../store';
 import { compact } from '../ui';

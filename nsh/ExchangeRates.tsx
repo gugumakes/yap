@@ -3,8 +3,8 @@ import { Row, Body, Caption, ConditionalText, Figure, Note, Warning } from './pr
 import { Button as Pressable } from 'nsh/base';
 import { Grid, Line, Plot } from 'nsh/base/plot';
 import type { FxHistoryDto } from './api/types';
-import { formatSignedPct } from '../src/lib/charts/format';
-import { daysBetweenIso } from '../src/lib/date';
+import { formatSignedPct } from './lib/charts/format';
+import { daysBetweenIso } from './lib/date';
 import { fxHistory } from './fxHistory';
 import { ledger, t } from './store';
 import { Button, Empty, Icon, Modal } from './ui';

@@ -1,5 +1,5 @@
 import type { AccountRootType, RegisterAccountStatsDto } from '../api/types';
-import * as accounts from '../../src/features/accounts/accountAnalysis';
+import * as accounts from './accountAnalysis';
 import {
   addExact,
   defaultDisplayDecimals,
@@ -11,8 +11,8 @@ import {
   roundDisplayDecimal,
   ZERO_DECIMAL,
   type ExactDecimal,
-} from '../../src/lib/decimal';
-import { formatCurrencyMap } from '../../src/lib/ledger/currency';
+} from '../lib/decimal';
+import { formatCurrencyMap } from '../lib/ledger/currency';
 
 function exactToChartNumber(val: ExactDecimal): number {
   const n = Number(formatExactDecimal(val));

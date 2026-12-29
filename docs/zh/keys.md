@@ -1,6 +1,6 @@
 # 快捷键
 
-这些快捷键用于 YAP 应用。下表的 **Mod** 在 macOS 上代表 **⌘**，在 Windows 和 Linux 上代表 **Ctrl**。浏览器演示中部分组合键可能被浏览器占用。
+这些快捷键用于 YAP 应用。下表的 **Mod** 在 macOS 上代表 **⌘**，在 Windows 和 Linux 上代表 **Ctrl**。
 
 ## 导航
 

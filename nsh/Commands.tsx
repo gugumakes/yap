@@ -13,8 +13,8 @@ import {
 } from 'nsh';
 import { Row, Body } from './primitives';
 import { Button as Pressable, Dialog, Input } from 'nsh/base';
-import { accountRootType } from '../src/lib/ledger/account';
-import { type FuzzyItem, rankFuzzyItems } from '../src/lib/fuzzy';
+import { accountRootType } from './lib/ledger/account';
+import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
 import { escapeSequence, primary } from './lib/shortcuts';
 import { filters, navigate, pages } from './Navigation';
 import { actions, readOnly, overlay, command } from './actions';

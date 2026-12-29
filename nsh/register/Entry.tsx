@@ -2,11 +2,11 @@ import { token, computed, Text, View } from 'nsh';
 import { Block, Row, Body, Caption, ConditionalText, Figure, Note } from '../primitives';
 import { AlertDialog, Button as Pressable } from 'nsh/base';
 import type * as api from '../api/types';
-import * as accounts from '../../src/features/accounts/accountAnalysis';
-import { formatAmountDisplay, type ExactDecimal } from '../../src/lib/decimal';
-import { getRowDate, parsePostingAccountDisplay } from '../../src/lib/ledger/account';
-import { formatCompactCurrencyList, formatHeroAmount } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel, getBusinessPostings } from '../../src/lib/ledger/links';
+import * as accounts from '../reports/accountAnalysis';
+import { formatAmountDisplay, type ExactDecimal } from '../lib/decimal';
+import { getRowDate, parsePostingAccountDisplay } from '../lib/ledger/account';
+import { formatCompactCurrencyList, formatHeroAmount } from '../lib/ledger/currency';
+import { formatPostingLinkLabel, getBusinessPostings } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { ToolButton, Icon, Hint } from '../ui';
 

@@ -3,13 +3,9 @@ import { Block, Row, Body, Caption, ConditionalText, Figure, FinePrint, Meta } f
 import { Button as Pressable } from 'nsh/base';
 import { Plot, Treemap } from 'nsh/base/plot';
 import type { HierarchyBreakdownDto, HierarchyBreakdownNodeDto } from '../api/types';
-import {
-  formatPct,
-  formatValuedCompact,
-  formatValuedFull as money,
-} from '../../src/lib/charts/format';
-import { rootLabel } from '../../src/lib/ledger/account';
-import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import { formatPct, formatValuedCompact, formatValuedFull as money } from '../lib/charts/format';
+import { rootLabel } from '../lib/ledger/account';
+import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { choices, ledger, resetOn, t } from '../store';
 import { Swatch, compact, contentWidth, Empty, Icon } from '../ui';
 import { ChartFrame, Choices, DottedRow, motion, palette, Valuation } from './parts';

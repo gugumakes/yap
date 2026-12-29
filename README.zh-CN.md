@@ -23,38 +23,26 @@ YAP 是一款本地多币种复式记账桌面应用。账本以 TOML 纯文本�
 
 <a id="quick-start"></a>
 
-**浏览器演示。** 安装 Bun 后，在仓库根目录运行以下命令，然后打开 `http://localhost:1420` 试用示例账本。演示中的修改仅保存在内存里。
+<a id="desktop"></a>
+
+YAP 使用 [Native Shell](https://nsh.dev/) 和进程内的 Rust 账本。安装 [Bun](https://bun.sh/)、[Rust](https://rustup.rs/) 和 [NSH 平台依赖](https://nsh.dev/docs/installation) 后，在仓库根目录运行以下命令。
 
 ```sh
 bun install --frozen-lockfile
 bun run dev
 ```
 
-**试用 NSH 版本。** [Native Shell](https://nsh.dev/) 通过 Rust 读写本地账本。在 POSIX 终端运行 `YAP_WORKSPACE="$(mktemp -d)" bun run dev:nsh` 可用临时账本试用。默认界面仍为 Svelte。详见[开发指南](docs/zh/development.md)。
+点击左上角的工作区名称，选择 **切换工作区…**。选中含有 `workspace.toml` 的目录即可打开已有账本，选中空目录则会新建账本。YAP 会记住上次选择的目录。设置 `YAP_WORKSPACE` 可以覆盖本次启动的目录。
 
-<a id="desktop"></a>
-
-**桌面应用。** 安装 Bun、Rust 和平台所需的 WebView 开发依赖，然后在仓库根目录安装 Tauri CLI 和前端依赖。
+如需体验[示例账本](tests/fixtures/sample)，在 POSIX 终端运行以下命令，打开临时副本。
 
 ```sh
-cargo install tauri-cli --version '^2' --locked
-cargo tauri --version
-bun install --frozen-lockfile
+sample="$(mktemp -d)"
+cp -R tests/fixtures/sample/. "$sample/"
+YAP_WORKSPACE="$sample" bun run preview
 ```
 
-如果已按上面的步骤运行浏览器演示，保留占用 1420 端口的 Vite，在另一个终端执行以下命令。这里的覆盖配置会跳过第二次启动 Vite。
-
-```sh
-cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
-```
-
-如果 1420 端口空闲，直接用 `cargo tauri dev` 同时启动 Vite 和桌面应用。
-
-点击左上角的工作区名称，选择 **切换工作区…**（Switch workspace…）。选中含有 `workspace.toml` 的目录即可打开已有账本，选中空目录则会新建账本。下次打开应用时，YAP 会记住并打开上次选择的目录。
-
-启动时显式设置 `YAP_WORKSPACE` 可以覆盖这次启动的目录。首次使用时，账本默认保存在应用数据目录的 `workspace` 下。升级后若新默认目录尚无账本，应用会继续在原目录打开已有账本。
-
-在 macOS 上运行 `cargo tauri build`，然后在 Finder 中打开 `target/release/bundle/macos/YAP.app`。只需生成 `.app` 时，可运行 `cargo tauri build --bundles app`。
+测试、性能基准和桌面打包步骤见[开发指南](docs/zh/development.md)。
 
 ## 屏幕截图
 

@@ -13,7 +13,6 @@ const digests = {
   'nsh-macos-arm64.tar.gz': 'd9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd',
   'nsh-windows-x86_64.zip': '1fd76c6694523373cdcc0e7fdc9c9c18d3e8d4e8bd88e7c925d0a51134435be6',
   'nsh-windows-arm64.zip': 'b78a87133f4de4ce191f59957b5bffda5e6de70e1ff722b3b099801c599d24d2',
-  'nsh-web.tar.gz': 'ff93fe790e0443219fe157598dee6bf35bc5cd7c7b6cfbd9a352f2ad72d613f3',
 };
 const root = resolve(import.meta.dir, '..');
 const cache = join(root, '.nsh', 'tools');
@@ -53,7 +52,6 @@ async function cli() {
   const temp = await mkdtemp(join(cache, 'install-'));
   try {
     await extract(asset, temp);
-    await extract('nsh-web.tar.gz', temp);
     // Another command may have finished installing while this one downloaded.
     if (!existsSync(executable)) await rename(join(temp, 'nsh'), runtime);
   } finally {
@@ -63,8 +61,7 @@ async function cli() {
 }
 
 const command = await cli();
-// Keep NSH's compiler separate from Svelte's TypeScript 5 API. Bun verifies and
-// installs the native compiler for this OS only, including on offline rebuilds.
+// Use the native TypeScript compiler installed for this platform by Bun.
 const tsc = join(
   root,
   'node_modules',

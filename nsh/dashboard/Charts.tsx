@@ -2,9 +2,9 @@ import { token, Canvas, computed, signal, Text, View, type CanvasRenderingContex
 import { Block, Row, FinePrint, Meta, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type { DashboardMonthPointDto, OverviewDto, ValuedTotalDto } from '../api/types';
-import { formatAxisTick, formatValuedFull as money } from '../../src/lib/charts/format';
-import { formatShortMonthTick } from '../../src/lib/date';
-import { formatCompactCurrencyList } from '../../src/lib/ledger/currency';
+import { formatAxisTick, formatValuedFull as money } from '../lib/charts/format';
+import { formatShortMonthTick } from '../lib/date';
+import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { Choices, Gauge, monthOptions, toggleMonth, Valuation } from '../reports/parts';
 import { choices, ledger, resetOn, t } from '../store';
 import { contentWidth } from '../ui';

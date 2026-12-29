@@ -10,8 +10,8 @@ import {
   formatSignedPct,
   formatValuedCompact,
   formatValuedFull as money,
-} from '../../src/lib/charts/format';
-import { isNegativeWire } from '../../src/lib/decimal';
+} from '../lib/charts/format';
+import { isNegativeWire } from '../lib/decimal';
 import { choices, ledger, systemLabel, resetOn, t } from '../store';
 import { Swatch, ToolButton, compact, Icon } from '../ui';
 import { Activity } from './Activity';

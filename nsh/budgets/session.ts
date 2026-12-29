@@ -1,4 +1,4 @@
-import type { BudgetDialog, BudgetSource } from '../../src/state/budget';
+import type { BudgetDialog, BudgetSource } from './types';
 import { computed, context, linkedSignal, signal, type ViewRef } from 'nsh';
 import type {
   BudgetEnvelopeEvaluationDto,
@@ -7,7 +7,7 @@ import type {
   ProjectBudgetSummaryDto,
   ResolutionFilter,
 } from '../api/types';
-import { isZeroWire } from '../../src/lib/decimal';
+import { isZeroWire } from '../lib/decimal';
 import { ledger, t } from '../store';
 
 export type Envelope = BudgetEnvelopeEvaluationDto;
@@ -16,7 +16,7 @@ export type Pool = CurrencyBudgetPoolDto;
 export type Project = ProjectBudgetSummaryDto;
 export type PaymentFilter = Pick<ResolutionFilter, 'envelopeId' | 'transactionId' | 'status'>;
 
-export type { BudgetDialog, OpenBudgetDialog, BudgetSource } from '../../src/state/budget';
+export type { BudgetDialog, OpenBudgetDialog, BudgetSource } from './types';
 
 export const locked = () =>
   ledger.isMutationsLocked || ledger.budgetSnapshotStale || ledger.budgetLoading || ledger.busy;
@@ -86,7 +86,7 @@ function registerGroups(snap: Snapshot, currency: string | null, archived: boole
 
 export function createSession() {
   const selectedPane = signal<Pane>('envelopes');
-  const dialog = ledger.budgetDialog.get;
+  const dialog = ledger.budgetDialog;
   const open = (input: BudgetDialog, source?: BudgetSource) => ledger.openDialog(input, source);
   const opened = () => ledger.openBudgetEnvelope;
   const payments = signal<PaymentFilter>({});

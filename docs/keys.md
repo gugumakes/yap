@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-These shortcuts apply inside YAP. Use **⌘** on macOS or **Ctrl** on Windows and Linux for **Mod**. Some shortcuts are reserved by the browser in demo mode.
+These shortcuts apply inside YAP. Use **⌘** on macOS or **Ctrl** on Windows and Linux for **Mod**.
 
 ## Navigate
 

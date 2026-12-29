@@ -1803,7 +1803,7 @@ pub fn preview_budget_impact_in_state(
     })
 }
 
-// Declare each signature once. The public adapter sees only command names,
+// Declare each signature once. The JSON adapter sees only command names,
 // arguments and results. Conversions and guards stay in the service.
 macro_rules! host_commands {
     (
@@ -1817,8 +1817,6 @@ macro_rules! host_commands {
             host_commands!(@$kind $name($($arg: $ty $(=> $borrow)?),*) -> $out => $call);
         )*
 
-        /// All classic commands except the two that use a desktop dialog.
-        #[macro_export]
         macro_rules! ledger_commands {
             ($adapter:ident) => {
                 $adapter! {
@@ -1849,7 +1847,7 @@ macro_rules! host_commands {
         }
         host_commands!(@with_state $name($($arg: $ty),*) -> $out => (|state| $in_state(state, $($arg),*)));
     };
-    // Legacy callers omit the version. Native editors may require it.
+    // JSON commands omit the version. Editors can check it when saving.
     (@optional_version $name:ident ($arg:ident: $ty:ty) -> $out:ty =>
         ($in_state:ident, $checked:ident, $write:ident, $save:ident)) => {
         host_commands!(@write $name($arg: $ty) -> $out => ($in_state, $write));
@@ -1861,7 +1859,7 @@ macro_rules! host_commands {
             $save(&state.manager, input, version)
         }));
     };
-    // Only the classic interface unwraps the snapshot and stringifies errors.
+    // JSON commands unwrap the snapshot and stringify errors.
     (@report $name:ident ($($arg:ident: $ty:ty $(=> $borrow:ident)?),*) -> $out:ty =>
         ($versioned:ident, $read:ident)) => {
         host_commands!(@host $name($($arg: $ty),*) -> $out => (|self| {
@@ -2185,7 +2183,7 @@ impl PinnedAsyncSession {
 
 #[cfg(test)]
 #[test]
-fn snapshot_reads_share_cache_cells_with_classic_reads_until_version_changes() {
+fn snapshot_reads_share_cache_cells_with_unversioned_reads_until_version_changes() {
     let (_dir, host) = crate::tests::empty_host();
     let date = || Some("2026-05-20".to_owned());
     let query = DashboardReadRequest {

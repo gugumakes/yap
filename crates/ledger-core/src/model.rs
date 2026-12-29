@@ -15,8 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::budget::{RawBudgetAllocation, RawBudgetEnvelope, RawProjectBudgetCap};
 use crate::decimal::{DecimalError, ExactDecimal, PostingAmount};
-#[cfg(feature = "specta")]
-use crate::decimal::WireDecimal;
 use crate::id::{
     deserialize_entity_id_or_unassigned, AccountId, CurrencyId, EntityId, LinkId, PayeeId,
     ProjectId, TagId, TxIdx,
@@ -269,7 +267,6 @@ impl SymbolTable {
 
 /// Five canonical double-entry root account categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum AccountType {
     Assets,
@@ -353,7 +350,6 @@ pub struct Account {
 
 /// Lifecycle status of a registered `Project`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectStatus {
     #[default]
@@ -396,7 +392,6 @@ pub struct TagMeta {
 
 /// Transaction balancing mode (§3.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum TransactionKind {
     /// Strict per-currency zero-sum without auto-generated trading legs.
@@ -418,7 +413,6 @@ impl TransactionKind {
 
 /// Clearing status of a transaction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum TransactionStatus {
     #[default]
@@ -745,15 +739,12 @@ fn is_false(value: &bool) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawAccount {
     pub name: String,
     pub root_type: AccountType,
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub open_date: NaiveDate,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub close_date: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_currencies: Option<Vec<String>>,
@@ -762,24 +753,20 @@ pub struct RawAccount {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawProject {
     pub name: String,
     #[serde(default)]
     pub status: ProjectStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub start_date: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub end_date: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawTagMeta {
     pub name: String,
@@ -817,11 +804,9 @@ impl RawTagMeta {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawPosting {
     pub account: String,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub amount: PostingAmount,
     pub currency: String,
     #[serde(default)]
@@ -837,12 +822,10 @@ pub struct RawPosting {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawTransaction {
     #[serde(default, deserialize_with = "deserialize_entity_id_or_unassigned")]
     pub id: EntityId,
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub date: NaiveDate,
     #[serde(default)]
     pub kind: TransactionKind,
@@ -860,28 +843,22 @@ pub struct RawTransaction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawBalanceAssertion {
     #[serde(default, deserialize_with = "deserialize_entity_id_or_unassigned")]
     pub id: EntityId,
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub date: NaiveDate,
     pub account: String,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub amount: ExactDecimal,
     pub currency: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawFxRate {
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub date: NaiveDate,
     pub base: String,
     pub quote: String,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub rate: ExactDecimal,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,

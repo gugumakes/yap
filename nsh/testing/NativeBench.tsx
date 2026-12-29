@@ -5,7 +5,7 @@ import { Window } from 'nsh/desktop';
 import * as native from 'yap-native';
 import { createNativeLedgerClient } from '../api/nativeClient';
 import { Dashboard } from '../dashboard/Dashboard';
-import { buildTransactionInput } from '../../src/lib/ledger/links';
+import { buildTransactionInput } from '../lib/ledger/links';
 import { until } from './fixture';
 import { ledger } from '../ledgerStore';
 import { Register } from '../register';

@@ -1,11 +1,7 @@
 import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
 import { Block, Row, Body, Caption, Figure, Warning } from '../primitives';
-import {
-  loadCashActivity,
-  loadCashFlow,
-  type CashFlow,
-} from '../../src/features/budgets/budgetSeries';
-import { subWireDecimals as sub } from '../../src/lib/decimal';
+import { loadCashActivity, loadCashFlow, type CashFlow } from './budgetSeries';
+import { subWireDecimals as sub } from '../lib/decimal';
 import { ledger, resetOn, t } from '../store';
 import { ToolButton, Empty, Section } from '../ui';
 import { EditTool, Data, Filters, money, Pager, Values } from './controls';
@@ -78,7 +74,7 @@ function Flow(props: {
       offset: offset(),
       limit,
     }),
-    (request, { signal }) => loadCashActivity(ledger.api, request, [], signal),
+    (request, { signal }) => loadCashActivity(ledger.api, request, signal),
   );
   const labels = () => [t('Inflow'), t('Assigned'), t('Outflow')];
   return (

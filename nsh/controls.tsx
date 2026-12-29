@@ -11,8 +11,8 @@ import {
 } from 'nsh';
 import { Row, Caption, Note, Problem, whenVisible } from './primitives';
 import { Combobox, DatePicker, Input, Select, type CalendarEntry, type SelectItem } from 'nsh/base';
-import * as dates from '../src/lib/date';
-import { rankFuzzyItems, type FuzzyItem } from '../src/lib/fuzzy';
+import * as dates from './lib/date';
+import { rankFuzzyItems, type FuzzyItem } from './lib/fuzzy';
 import { PageScope } from './runtime';
 import type { Label as FieldLabel } from './i18n';
 import { ledger, t } from './store';

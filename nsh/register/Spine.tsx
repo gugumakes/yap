@@ -1,7 +1,7 @@
 import { token, Text, View } from 'nsh';
 import { Block, ConditionalText } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
-import { formatMonthShort, formatMonthFull } from '../../src/features/register/registerLayout';
+import { formatMonthShort, formatMonthFull } from './registerLayout';
 import { ledger, t } from '../store';
 import { Icon, Hint } from '../ui';
 import type { ColorToken } from '../icons';

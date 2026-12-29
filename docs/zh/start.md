@@ -1,12 +1,10 @@
 # 快速开始
 
-先在[主页试用示例账本](./#demo)，无需安装。可以跟着[午餐示例](./transactions)记一笔账。刷新或重置后修改会清空。
+已经打开 YAP？直接跳到[创建或打开账本](#workspace)。
 
-已经打开桌面应用？直接跳到[创建账本](#workspace)。
+## 从源码启动
 
-## 在本地运行演示
-
-如果需要在本机运行源码，请先安装 [Bun](https://bun.sh/) 和 Git。
+安装 Git、[Bun](https://bun.sh/)、[Rust](https://rustup.rs/) 和 [Native Shell 平台依赖](https://nsh.dev/docs/installation)。首次启动会编译 Rust 依赖，可能需要几分钟。
 
 ```sh
 git clone https://github.com/gugumakes/yap.git
@@ -15,18 +13,17 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-打开 `http://localhost:1420`，试试[午餐记账示例](./transactions)。刷新页面就能重新开始。需要长期保留的数据请用桌面应用记录。
+## 体验示例账本 {#sample}
 
-## 运行桌面应用
-
-安装 [Rust 和 Tauri 2 平台开发依赖](https://v2.tauri.app/start/prerequisites/)。若演示仍在运行，先用 `Ctrl+C` 停止它，释放 1420 端口。完成上面的依赖安装后，在同一个仓库目录运行以下命令。
+退出 YAP，在仓库根目录的 POSIX 终端运行以下命令。YAP 会打开一份独立副本，练习时的修改只会写入这个临时目录。
 
 ```sh
-cargo install tauri-cli --version '^2' --locked
-cargo tauri dev
+sample="$(mktemp -d)"
+cp -R tests/fixtures/sample/. "$sample/"
+YAP_WORKSPACE="$sample" bun run preview
 ```
 
-首次编译 Rust 依赖可能需要几分钟。如需生成 macOS 应用或复用正在运行的演示服务，请参阅[开发指南](./development)。
+将查看日期设为 `2026-11-30`，试试[记录一顿午餐](./transactions)。重新执行这组命令即可换用一份新副本。要继续使用自己的账本，退出后运行 `bun run dev`。
 
 ## 创建或打开账本 {#workspace}
 

@@ -17,28 +17,24 @@ import { Block, Row, Caption, ConditionalText, FinePrint, Meta, Secondary } from
 import { Button, Input } from 'nsh/base';
 import type { PostingDto, TxKind, TxStatus, UpsertTransactionInput } from '../api/types';
 import type { ActiveModal } from '../ledgerStore';
-import { buildCatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
+import { buildCatalogFuzzyItems } from './catalogItems';
 import {
   analyzeTransactionDraft,
   buildTransactionPostings,
   createEmptyDraftPosting,
   parseCsvTags,
   type DraftPosting,
-} from '../../src/features/entry-form/txFormModel';
-import { formatIsoWeekday, isValidIsoDate, todayIso } from '../../src/lib/date';
-import {
-  defaultDisplayDecimals,
-  formatExactDecimal,
-  parseExactDecimal,
-} from '../../src/lib/decimal';
+} from './txFormModel';
+import { formatIsoWeekday, isValidIsoDate, todayIso } from '../lib/date';
+import { defaultDisplayDecimals, formatExactDecimal, parseExactDecimal } from '../lib/decimal';
 import {
   buildAutoBalanceRequest,
   findFirstEmptyPostingTarget,
   isPostingRowEmpty,
   type PostingFieldKey,
-} from '../../src/lib/ledger/autoBalance';
-import { suggestAccountCurrency } from '../../src/lib/ledger/currency';
-import { getBusinessPostings } from '../../src/lib/ledger/links';
+} from '../lib/ledger/autoBalance';
+import { suggestAccountCurrency } from '../lib/ledger/currency';
+import { getBusinessPostings } from '../lib/ledger/links';
 import { ledger, resetOn, t } from '../store';
 import { Icon } from '../ui';
 import { Barcode, Receipt, ReceiptHeader } from './Receipt';
@@ -374,7 +370,9 @@ export function Transaction(props: { modal: TransactionModal }) {
         await ledger.openArchiveMonthBook(month);
         if (!ownsModal()) return;
       }
-      ledger.markJustPasted(payload.date, payload.memo, payload.id ?? ledger.lastSavedEntityId, {
+      ledger.markJustPasted({
+        date: payload.date,
+        id: payload.id ?? ledger.lastSavedEntityId,
         mutationKind: payload.id !== null ? 'update' : 'create',
       });
       if (again && mode() !== 'refund') clearDraft();

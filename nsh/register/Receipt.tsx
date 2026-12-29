@@ -20,7 +20,7 @@ import {
 import { Button } from 'nsh/base';
 import type { TxKind, TxStatus } from '../api/types';
 import type { ActiveModal } from '../ledgerStore';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { escapeSequence } from '../lib/shortcuts';
 import { blocked } from '../controls';
 import { ledger, t } from '../store';

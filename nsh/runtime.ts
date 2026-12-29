@@ -1,28 +1,7 @@
-import { cleanup, computed, context, signal, type ScrollRef } from 'nsh';
-import type { BudgetSource } from '../src/state/budget';
+import { cleanup, context, type ScrollRef } from 'nsh';
 import type { AppPage } from './ledgerStore';
-export { batch, setColorScheme } from 'nsh';
-export { writePreference, THEME_KEY, REGISTER_VIEW_STORAGE_KEY } from './lib/preferences';
-export { createNativeLedgerClient as getLedgerClient } from './api/nativeClient';
-export type { LedgerStoreApi, RegisterWindowResponse, WorkspaceSwitchOutcome } from './api/types';
-
-export const native = true;
-export function captureFocus(): (() => void) | undefined {
-  return undefined;
-}
-export function initPreferences(_target: unknown) {}
-export function reloadWindow() {}
-export type DemoHealthMode = 'healthy';
-export function setDemoHealthMode(_mode: DemoHealthMode) {}
 
 export const PageScope = context<AppPage | null>(null);
-
-export function cell<T>(initial: T) {
-  const value = signal(initial);
-  return { get: value, set: value.set };
-}
-
-export const memo = computed;
 
 // The shared navigation history stores coordinates only. Keep native handles
 // scoped to their mounted view so going back never reuses a disposed ref.
@@ -91,12 +70,4 @@ export class LoadingFrame {
     if (this.pending !== null) cancelAnimationFrame(this.pending);
     this.pending = null;
   }
-}
-
-// Budget dialogs on NSH pin the snapshot they opened on.
-export type BudgetEdit<T extends unknown[] = []> = [source: BudgetSource, ...T];
-export function budgetEdit<T extends unknown[]>(
-  args: BudgetEdit<T>,
-): [BudgetSource | undefined, ...T] {
-  return args;
 }

@@ -1,12 +1,10 @@
 # Get started
 
-[Try the sample ledger on the homepage](./#demo) without installing anything. Follow the [lunch example](./transactions) and reset or refresh to clear your edits.
+Already running YAP? Skip to [opening a ledger](#workspace).
 
-Already running the desktop app? Skip to [opening a ledger](#workspace).
+## Run from source
 
-## Run the demo locally
-
-To work with the source on your computer, install [Bun](https://bun.sh/) and Git first.
+Install Git, [Bun](https://bun.sh/), [Rust](https://rustup.rs/) and the [Native Shell platform dependencies](https://nsh.dev/docs/installation). The first launch can take several minutes while Rust dependencies compile.
 
 ```sh
 git clone https://github.com/gugumakes/yap.git
@@ -15,18 +13,17 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open `http://localhost:1420` and try the [lunch example](./transactions). Refresh the page to start over. Use the desktop app for records you want to keep.
+## Explore the sample ledger {#sample}
 
-## Run the desktop app
-
-Install [Rust and the platform prerequisites for Tauri 2](https://v2.tauri.app/start/prerequisites/). If the demo is running, stop it with `Ctrl+C` to free port 1420. In the same repository, run these commands after installing the dependencies above.
+Quit YAP and run these commands in a POSIX shell from the repository root. Your practice entries will be saved in a temporary copy of the sample ledger.
 
 ```sh
-cargo install tauri-cli --version '^2' --locked
-cargo tauri dev
+sample="$(mktemp -d)"
+cp -R tests/fixtures/sample/. "$sample/"
+YAP_WORKSPACE="$sample" bun run preview
 ```
 
-The first build compiles Rust dependencies and may take several minutes. See [Development](./development) to build a macOS app or reuse a running demo server.
+Set the viewing date to `2026-11-30` and try [recording lunch](./transactions). Repeat the commands for a fresh copy. To return to your own ledger, quit and run `bun run dev`.
 
 ## Open or create a ledger {#workspace}
 

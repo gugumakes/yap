@@ -11,8 +11,7 @@ export function fxHistory(props: { currency: string; asOfDate?: string }) {
     }),
     async ({ currency, asOfDate, version }) => {
       const req = { currency, asOfDate, rangeMonths: 12 };
-      const res = await ledger.api.readFxHistoryVersioned?.(req);
-      if (!res) return ledger.api.getFxHistory(req);
+      const res = await ledger.api.readFxHistory(req);
       if (res.snapshotVersion !== version) throw Error('STALE_SNAPSHOT Refresh FX history');
       return res.data;
     },

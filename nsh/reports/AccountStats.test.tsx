@@ -9,8 +9,8 @@ import {
   type RegisterAccountStatsDto,
   type UpsertTransactionInput,
 } from '../api/types';
-import { analyzeTransactionForAccount } from '../../src/features/accounts/accountAnalysis';
-import { parseExactDecimal } from '../../src/lib/decimal';
+import { analyzeTransactionForAccount } from './accountAnalysis';
+import { parseExactDecimal } from '../lib/decimal';
 import { createMockLedgerApi, mockLedgerModule } from '../testing/mockBridge';
 
 const date = '2026-12-20';
@@ -34,7 +34,7 @@ function metrics(stats: RegisterAccountStatsDto, raw = false) {
 
 test('account stats original posting offsets survive hidden auto-trading legs', () => {
   const input = split();
-  const postings = input.postings.map((p) => ({ ...p, autoTrading: false }));
+  const postings = input.postings.map((p) => ({ ...p, links: p.links ?? [], autoTrading: false }));
   postings.unshift({ ...postings[2], autoTrading: true });
   const tx = { ...input, id: 42, postings };
   for (const showAuto of [true, false]) {

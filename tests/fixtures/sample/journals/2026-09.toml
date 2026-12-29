@@ -1,0 +1,33 @@
+schema_version = 1
+balance = []
+
+[[tx]]
+id = 2026090132400101
+date = 2026-09-01
+kind = "standard"
+status = "cleared"
+memo = "Opening liquid cash balances"
+postings = [
+  { account = "Assets:Bank:CMB", amount = "168000.00", currency = "CNY" },
+  { account = "Assets:Wallet:Alipay", amount = "4200.00", currency = "CNY" },
+  { account = "Equity:OpeningBalances", amount = "-172200.00", currency = "CNY" },
+  { account = "Assets:Bank:USD", amount = "14500.00", currency = "USD" },
+  { account = "Equity:OpeningBalances", amount = "-14500.00", currency = "USD" },
+]
+
+[[tx]]
+id = 2026090132400102
+date = 2026-09-01
+kind = "standard"
+status = "cleared"
+memo = "Opening brokerage & foreign travel cash"
+postings = [
+  { account = "Assets:Broker:IndexFund", amount = "95000.00", currency = "CNY" },
+  { account = "Equity:OpeningBalances", amount = "-95000.00", currency = "CNY" },
+  { account = "Assets:Broker:IndexFund", amount = "22000.00", currency = "USD" },
+  { account = "Equity:OpeningBalances", amount = "-22000.00", currency = "USD" },
+  { account = "Assets:Cash:JPY", amount = "85000", currency = "JPY" },
+  { account = "Equity:OpeningBalances", amount = "-85000", currency = "JPY" },
+  { account = "Assets:Cash:EUR", amount = "620.00", currency = "EUR" },
+  { account = "Equity:OpeningBalances", amount = "-620.00", currency = "EUR" },
+]

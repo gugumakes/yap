@@ -19,8 +19,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "specta")]
-use crate::decimal::WireDecimal;
 use crate::decimal::{DecimalError, ExactDecimal};
 use crate::id::{deserialize_entity_id_or_unassigned, AccountId, EntityId};
 use crate::ledger::{BudgetView, Diagnostic, DiagnosticCode, Ledger};
@@ -51,76 +49,60 @@ fn max_persisted_date() -> NaiveDate {
 
 /// Target evaluation cadence for a budget envelope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum BudgetCadence {
     Total {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "specta", specta(type = Option<String>))]
         start: Option<NaiveDate>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "specta", specta(type = Option<String>))]
         end: Option<NaiveDate>,
     },
     Days {
         count: u32,
-        #[cfg_attr(feature = "specta", specta(type = String))]
         anchor: NaiveDate,
     },
     Weeks {
         count: u32,
-        #[cfg_attr(feature = "specta", specta(type = String))]
         anchor: NaiveDate,
     },
     Months {
         count: u32,
-        #[cfg_attr(feature = "specta", specta(type = String))]
         anchor: NaiveDate,
     },
     Years {
         count: u32,
-        #[cfg_attr(feature = "specta", specta(type = String))]
         anchor: NaiveDate,
     },
 }
 
 /// Per-currency overall budget target cap for a registered `Project` (`budgets/envelopes.toml`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawProjectBudgetCap {
     pub project: String,
     pub currency: String,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub target: ExactDecimal,
 }
 
 /// An automatic target effective at period openings on or after `from`.
 /// A missing target switches off automatic funding without losing history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AutoAllocateRule {
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub from: NaiveDate,
-    #[cfg_attr(feature = "specta", specta(type = Option<WireDecimal>))]
     pub target: Option<ExactDecimal>,
 }
 
 /// A derived grant, never a persistent allocation or journal entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutoAllocation {
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub date: NaiveDate,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub amount: ExactDecimal,
 }
 
 /// Persistent budget envelope definition (`budgets/envelopes.toml`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawBudgetEnvelope {
     #[serde(default, deserialize_with = "deserialize_entity_id_or_unassigned")]
@@ -134,14 +116,12 @@ pub struct RawBudgetEnvelope {
     #[serde(default)]
     pub match_all_outflows: bool,
     pub cadence: BudgetCadence,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub target: ExactDecimal,
     #[serde(default)]
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auto_allocate_rules: Vec<AutoAllocateRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub archived_at: Option<NaiveDate>,
 }
 
@@ -172,19 +152,16 @@ impl RawBudgetEnvelope {
 /// - `from_envelope == None`: allocate from the currency's Ready-to-Assign pool.
 /// - `to_envelope == None`: return funds back to the currency's Ready-to-Assign pool.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawBudgetAllocation {
     #[serde(default, deserialize_with = "deserialize_entity_id_or_unassigned")]
     pub id: EntityId,
-    #[cfg_attr(feature = "specta", specta(type = String))]
     pub date: NaiveDate,
     pub currency: String,
     #[serde(default)]
     pub from_envelope: Option<EntityId>,
     #[serde(default)]
     pub to_envelope: Option<EntityId>,
-    #[cfg_attr(feature = "specta", specta(type = WireDecimal))]
     pub amount: ExactDecimal,
     #[serde(default)]
     pub memo: Option<String>,

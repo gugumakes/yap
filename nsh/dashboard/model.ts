@@ -1,6 +1,6 @@
 import type * as api from '../api/types';
 import { plotValue } from '../reports/model';
-import { niceCeiling } from '../../src/lib/chart';
+import { niceCeiling } from '../lib/charts/format';
 
 export type ChartMode = 'cashflow' | 'networth';
 export type BreakdownMode = 'expenses' | 'assets';

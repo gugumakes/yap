@@ -13,8 +13,8 @@ import {
 } from 'nsh';
 import { Row, ConditionalText, FinePrint } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
-import * as layout from '../../src/features/register/registerLayout';
-import { formatIsoWeekday } from '../../src/lib/date';
+import * as layout from './registerLayout';
+import { formatIsoWeekday } from '../lib/date';
 import { ledger, t } from '../store';
 import { ToolButton } from '../ui';
 import { afterLast, ensureRows, selectedIndex, type Day } from './shelfLayout';

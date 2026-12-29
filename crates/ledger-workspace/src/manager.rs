@@ -74,7 +74,6 @@ impl Default for OpenOptions {
 
 /// Unified snapshot of workspace validity, diagnostics (errors + warnings), and sync-conflict state.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceStatus {
     pub is_valid: bool,

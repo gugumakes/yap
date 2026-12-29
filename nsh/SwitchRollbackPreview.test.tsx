@@ -1,7 +1,7 @@
 import { checkCancelledSwitch, checkLateSwitch } from './testing/stores';
 import { counted, transaction, gate, until as waitUntil } from './testing/fixture';
 import { expect, test } from 'nsh/test';
-import type { LedgerStoreApi } from './api/types';
+import type { LedgerApi } from './api/nativeClient';
 import type { LedgerStore } from './ledgerStore';
 import { testStore, createMockLedgerApi, createMockTypedModules } from './testing/mockBridge';
 
@@ -19,7 +19,7 @@ const until = (done: () => boolean) => waitUntil(done, 2000, 10);
 
 function setup() {
   const bridge = createMockTypedModules();
-  const api: LedgerStoreApi = createMockLedgerApi(bridge, {
+  const api: LedgerApi = createMockLedgerApi(bridge, {
     pickFolder: async () => '/tmp/second',
   });
   const store = testStore(api);
@@ -29,7 +29,7 @@ function setup() {
   return { api, bridge, store };
 }
 
-test('switch rollback mock bridge distinguishes all outcomes and keeps the legacy boolean', async () => {
+test('switch rollback mock bridge distinguishes cancellation, same root and a new session', async () => {
   const { api, bridge } = setup();
   const original = await api.getWorkspaceSummary();
   expect(await bridge.Workspace.switchOutcome()).toBe('cancelled');
@@ -38,9 +38,9 @@ test('switch rollback mock bridge distinguishes all outcomes and keeps the legac
   await expect(bridge.Workspace.switchOutcome('  ')).rejects.toThrow('cannot be empty');
   expect(await api.getWorkspaceSummary()).toEqual(original);
   expect(await bridge.Workspace.switchOutcome('/tmp/second')).toBe('switched');
-  expect(await api.switchWorkspace()).toBe(false);
+  expect(await api.switchWorkspaceOutcome()).toBe('same_root');
   await bridge.Workspace.switchOutcome(original.workspacePath);
-  expect(await api.switchWorkspace()).toBe(true);
+  expect(await api.switchWorkspaceOutcome()).toBe('switched');
 });
 
 test('switch rollback cancellation leaves navigation and reads untouched', async () => {
@@ -49,7 +49,7 @@ test('switch rollback cancellation leaves navigation and reads untouched', async
   await checkCancelledSwitch(store, 3);
 });
 
-for (const outcome of ['same_root', 'failure', 'legacy'] as const) {
+for (const outcome of ['same_root', 'failure'] as const) {
   test('switch rollback rereads muted ledger, health and Git after ' + outcome, async () => {
     const { api, bridge, store } = setup();
     // All changes take place inside the switch while A's events are muted.
@@ -78,10 +78,7 @@ for (const outcome of ['same_root', 'failure', 'legacy'] as const) {
       mutedChange = true;
       return bridge.Workspace.switchOutcome(outcome === 'failure' ? ' ' : path);
     }
-    if (outcome === 'legacy') {
-      api.switchWorkspaceOutcome = undefined;
-      api.switchWorkspace = async () => (await switchDuringChange()) === 'switched';
-    } else api.switchWorkspaceOutcome = switchDuringChange;
+    api.switchWorkspaceOutcome = switchDuringChange;
     await store.switchWorkspace();
     expect(store.workspaceEpoch).toBe(0);
     expect(store.activePage).toBe('transactions');
@@ -97,7 +94,7 @@ for (const outcome of ['same_root', 'failure', 'legacy'] as const) {
 
 test('switch rollback new workspace rejects delayed A reads and queued A callbacks', async () => {
   const { api, bridge, store } = setup();
-  let callbacks!: Parameters<LedgerStoreApi['subscribeEvents']>[0];
+  let callbacks!: Parameters<LedgerApi['subscribeEvents']>[0];
   const subscribe = api.subscribeEvents.bind(api);
   api.subscribeEvents = (handlers) => {
     callbacks = handlers;

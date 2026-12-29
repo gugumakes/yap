@@ -1,7 +1,6 @@
 {
   "extends": "./.nsh/tsconfig.json",
   "compilerOptions": {
-    "customConditions": ["nsh"],
     "lib": ["ES2023", "ESNext.Disposable"],
     "resolveJsonModule": true,
     "noUnusedLocals": true,

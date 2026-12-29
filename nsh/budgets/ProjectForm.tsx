@@ -1,9 +1,9 @@
 import { computed, resource, signal, Text, View } from 'nsh';
 import { Caption, Problem, Warning } from '../primitives';
 import { EMPTY_REGISTER_FILTER } from '../api/types';
-import { sumWireDecimals } from '../../src/lib/decimal';
-import { addDaysIso, isValidPersistedIsoDate } from '../../src/lib/ledger/budget';
-import { positiveAmount } from '../../src/features/budgets/payment';
+import { sumWireDecimals } from '../lib/decimal';
+import { addDaysIso, isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { positiveAmount } from './payment';
 import { formFields, DayInput, Suggest } from '../controls';
 import { selectItems, ledger, t } from '../store';
 import { Button, ToolButton, Field, Section } from '../ui';

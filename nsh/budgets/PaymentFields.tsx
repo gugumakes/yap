@@ -12,11 +12,11 @@ import {
   positiveAmount,
   remainder,
   setShare,
-} from '../../src/features/budgets/payment';
-import { isZeroWire } from '../../src/lib/decimal';
-import { excludedPart, pricePart } from '../../src/lib/ledger/budgetSettlement';
+} from './payment';
+import { isZeroWire } from '../lib/decimal';
+import { excludedPart, pricePart } from '../lib/ledger/budgetSettlement';
 import { ledger, t } from '../store';
-import { todayIso } from '../../src/lib/date';
+import { todayIso } from '../lib/date';
 import { Field, ToolButton } from '../ui';
 import { Choice, money } from './controls';
 import { linkRefund } from './paymentModel';

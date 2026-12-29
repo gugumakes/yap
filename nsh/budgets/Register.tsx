@@ -1,9 +1,9 @@
 import { token, Canvas, cleanup, computed, reduceMotion, signal, Text, View } from 'nsh';
 import { Block, Row, Caption, Note, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
-import { autoAllocationNotice, fmt } from '../../src/features/budgets/budgetSeries';
-import { isNegativeWire, isZeroWire, subWireDecimals } from '../../src/lib/decimal';
-import { formatCadenceLabel } from '../../src/lib/ledger/budget';
+import { autoAllocationNotice, fmt } from './budgetSeries';
+import { isNegativeWire, isZeroWire, subWireDecimals } from '../lib/decimal';
+import { formatCadenceLabel } from '../lib/ledger/budget';
 import { bindKeys } from '../controls';
 import { ledger, t } from '../store';
 import { ToolButton, Empty, Field, Hint, Icon } from '../ui';

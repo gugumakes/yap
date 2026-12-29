@@ -3,7 +3,7 @@ import { openDemo } from '../testing/app';
 import { expect, test } from 'nsh/test';
 import { colorScheme, setColorScheme } from 'nsh';
 import { mockLedgerModule } from '../testing/mockBridge';
-import { formatAmountDisplay, isNegativeWire } from '../../src/lib/decimal';
+import { formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import { valued } from '../testing/fixture';
 import type { NetWorthAnalyticsDto } from '../api/types';
 import { buildRunwaySeries, heatmapPalette } from './Activity';

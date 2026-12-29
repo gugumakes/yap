@@ -1,7 +1,7 @@
 import { cleanup, computed, effect, linkedSignal, View, type InputRef } from 'nsh';
 import { Row, Caption } from '../primitives';
 import { Input } from 'nsh/base';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import type { Message } from '../i18n';
 import { ledger, t } from '../store';
 import { ToolButton, compact, contentWidth, Icon } from '../ui';

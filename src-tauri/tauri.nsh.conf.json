@@ -1,7 +1,0 @@
-{
-  "build": {
-    "beforeDevCommand": "bun run dev:nsh",
-    "beforeBuildCommand": "bun run build:nsh",
-    "frontendDist": "../dist/YAP"
-  }
-}

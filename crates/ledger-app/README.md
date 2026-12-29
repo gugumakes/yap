@@ -1,7 +1,7 @@
 # ledger-app
 
-Use a shared `Arc<WorkspaceHost>` for the life of the client. Default features are empty.
-Enable `specta` when exporting desktop type information. Run
+Use a shared `Arc<WorkspaceHost>` for the life of the client.
+Run
 `cargo doc -p ledger-app --no-deps --open` to browse the public methods and
 [DTOs](src/dto.rs). The [NSH modules](../../ext/yap-native/src) call the typed
 methods directly, including snapshot-consistent dashboard and register reads.
@@ -58,8 +58,8 @@ a runtime. Both dispatchers accept `switch_workspace` with a selected directory 
 An unchanged path returns `false`. Retry a switch after any active Git or FX request
 finishes. The desktop host handles the folder picker and localization itself.
 
-The [command declarations](src/dispatch.rs) define the JSON and Tauri signatures
-together. Use the Rust method name as the command and convert its argument names
+The [command declarations](src/service.rs) define the typed methods and their
+[JSON adapter](src/dispatch.rs). Use the Rust method name as the command and convert its argument names
 to camelCase. For example, `delete_transaction` takes
 `{"expectedVersion":42,"id":7}`. An `Option` argument accepts null or omission.
 The JSON adapter also accepts an optional `locale` on `get_workspace_summary`

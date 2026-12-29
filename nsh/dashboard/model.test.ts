@@ -1,12 +1,7 @@
 import { expect, test } from 'nsh/test';
 import { valued as total } from '../testing/fixture';
 import type { DashboardMonthPointDto } from '../api/types';
-import {
-  divRoundHalfToEven,
-  parseExactDecimal,
-  formatExactDecimal,
-  pow10,
-} from '../../src/lib/decimal';
+import { divRoundHalfToEven, parseExactDecimal, formatExactDecimal, pow10 } from '../lib/decimal';
 import { breakdownRows, chartLayout, savingsRate } from './model';
 
 function mockSavingsRate(net: string | null, income: string | null) {

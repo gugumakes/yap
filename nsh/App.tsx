@@ -9,9 +9,9 @@ import {
   untracked,
   View,
 } from 'nsh';
-import '../public/fonts/courier-prime-latin-400.woff2';
-import '../public/fonts/courier-prime-latin-700.woff2';
-import '../public/fonts/special-elite-latin-400.woff2';
+import '../assets/fonts/courier-prime-latin-400.woff2';
+import '../assets/fonts/courier-prime-latin-700.woff2';
+import '../assets/fonts/special-elite-latin-400.woff2';
 import { Window } from 'nsh/desktop';
 import { PageScope } from './runtime';
 import type { AppPage } from './ledgerStore';

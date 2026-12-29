@@ -1,15 +1,15 @@
+import type { LedgerApi } from '../api/nativeClient';
 import { gate, transaction, counted } from '../testing/fixture';
 import { expect, test } from 'nsh/test';
 import {
   EMPTY_REGISTER_FILTER,
-  type LedgerStoreApi,
   type RegisterWindowRequest,
   type RegisterRowDto,
 } from '../api/types';
 import { testStore, createMockTypedModules, createMockLedgerApi } from '../testing/mockBridge';
 
 function fixture(count: number) {
-  const api: LedgerStoreApi = createMockLedgerApi();
+  const api: LedgerApi = createMockLedgerApi();
   const state = { count, version: 1 };
   const windows: RegisterWindowRequest[] = [];
   function page(request: RegisterWindowRequest) {

@@ -5,14 +5,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-[features]
-default = []
-specta = ["dep:specta", "ledger-core/specta"]
-
 [dependencies]
 ledger-core = { workspace = true }
 serde = { workspace = true }
-specta = { workspace = true, optional = true }
 toml = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }

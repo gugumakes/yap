@@ -34,8 +34,6 @@ pub enum IdError {
 ///
 /// Treated strictly as an opaque unique `u64` on load — never parsed back into a business date.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[cfg_attr(feature = "specta", specta(transparent))]
 #[repr(transparent)]
 pub struct EntityId(u64);
 

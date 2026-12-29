@@ -1,0 +1,39 @@
+schema_version = 1
+balance = []
+
+[[tx]]
+id = 2026101239600201
+date = 2026-10-12
+kind = "standard"
+status = "cleared"
+project = "Tokyo Autumn Trip"
+tags = ["shared/family"]
+memo = "Shinjuku boutique hotel 4 nights"
+postings = [
+  { account = "Assets:Cash:JPY", amount = "-52000", currency = "JPY", payee = "Hotel Gracery" },
+  { account = "Expenses:Travel:Lodging", amount = "52000", currency = "JPY", payee = "Hotel Gracery", memo = "Room + breakfast" },
+]
+
+[[tx]]
+id = 2026101564800202
+date = 2026-10-15
+kind = "standard"
+status = "cleared"
+project = "Tokyo Autumn Trip"
+memo = "Tsukiji sushi & Suica top-up"
+postings = [
+  { account = "Assets:Cash:JPY", amount = "-14800", currency = "JPY", payee = "Sushi Dai" },
+  { account = "Expenses:Food:Dining", amount = "11800", currency = "JPY", payee = "Sushi Dai", tags = ["daily"], memo = "Omakase lunch" },
+  { account = "Expenses:Transport:Transit", amount = "3000", currency = "JPY", payee = "JR East", memo = "Suica reload" },
+]
+
+[[tx]]
+id = 2026102536000203
+date = 2026-10-25
+kind = "standard"
+status = "cleared"
+memo = "October payroll deposit"
+postings = [
+  { account = "Assets:Bank:CMB", amount = "38500.00", currency = "CNY", payee = "Acme Tech Ltd", memo = "Net salary" },
+  { account = "Income:Salary", amount = "-38500.00", currency = "CNY", payee = "Acme Tech Ltd" },
+]

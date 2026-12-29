@@ -3,10 +3,10 @@ import { counted, gate, transaction } from '../testing/fixture';
 import { expect, test } from 'nsh/test';
 import { testStore, createMockTypedModules } from '../testing/mockBridge';
 import type { GitBackupStatus, WorkspaceAppEvent } from 'yap-native';
-import { createNativeLedgerClient, NativeLedgerClient } from './nativeClient';
-import { EMPTY_REGISTER_FILTER as filter, type LedgerApi } from './types';
+import { createNativeLedgerClient, NativeLedgerClient, type LedgerApi } from './nativeClient';
+import { EMPTY_REGISTER_FILTER as filter } from './types';
 
-test('each of the 51 client operations calls its typed method once and propagates failure', async () => {
+test('each client operation calls its typed method once and propagates failure', async () => {
   const modules = createMockTypedModules();
   const api = createNativeLedgerClient({ modules, pickFolder: async () => '/tmp/ledger' });
   // Fail at the boundary before any side effect. A retry or a second route is observable.
@@ -52,17 +52,18 @@ test('each of the 51 client operations calls its typed method once and propagate
   type Routes = { [K in Operation]: [Method, ...Parameters<LedgerApi[K]>] };
   const routes: Routes = {
     getWorkspaceSummary: [Workspace.getSummary],
-    getOverview: [Dashboard.read],
-    getAccountTree: [Dashboard.read],
-    getCashflowAnalytics: [Analytics.readCashflow],
-    getHierarchyBreakdown: [Analytics.readHierarchy, { rootType: 'assets' }],
-    getNetWorthAnalytics: [Analytics.readNetWorth, { groupBy: 'owner' }],
-    getActivityAnalytics: [Analytics.readActivity, { dimension: 'tag' }],
-    getFxHistory: [Analytics.readFxHistory, { currency: 'USD' }],
+    getWorkspaceHealth: [Workspace.getHealth],
+    getWorkspaceSnapshotVersion: [Workspace.getSnapshotVersion],
+    getWorkspaceWritable: [Workspace.getWritable],
+    readDashboard: [Dashboard.read],
+    readCatalog: [Catalog.read],
+    readCashflow: [Analytics.readCashflow],
+    readHierarchy: [Analytics.readHierarchy, { rootType: 'assets' }],
+    readNetWorth: [Analytics.readNetWorth, { groupBy: 'owner' }],
+    readActivity: [Analytics.readActivity, { dimension: 'tag' }],
+    readFxHistory: [Analytics.readFxHistory, { currency: 'USD' }],
     queryRegister: [Register.queryRegister, { filter, sortDirection: 'asc', limit: 20, offset: 0 }],
-    getRegisterArchiveIndex: [Register.readWindow, { filter, sortDirection: 'asc' }],
-    getRegisterFilterOptions: [Catalog.read, filter, date],
-    getAutocompleteCatalog: [Catalog.read],
+    readRegisterWindow: [Register.readWindow, { filter, sortDirection: 'asc', limit: 1 }],
     upsertTransaction: [Transactions.upsert, { ...transaction(date, ''), status: 'pending' }, 2],
     createTransactionsBatch: [Transactions.createBatch, { transactions: [] }, 2],
     deleteTransaction: [Transactions.delete, 1, 2],
@@ -74,7 +75,7 @@ test('each of the 51 client operations calls its typed method once and propagate
     undoLastAction: [History.undo],
     redoLastAction: [History.redo],
     reloadWorkspace: [Workspace.reload],
-    switchWorkspace: [Workspace.switchOutcome],
+    switchWorkspaceOutcome: [Workspace.switchOutcome],
     autoBalancePostings: [
       Transactions.autoBalancePostings,
       { postings: [], targetIndex: 0, kind: 'standard' },
@@ -110,7 +111,7 @@ test('each of the 51 client operations calls its typed method once and propagate
     getBudgetAllocations: [Budgets.getAllocations],
     upsertProject: [Projects.upsert, project],
     upsertProjectWithCaps: [Projects.upsertWithCaps, { project, caps: [] }],
-    previewCloseProject: [Projects.previewClose, { name: 'Trip', closeDate: date }],
+    readPreviewCloseProject: [Projects.readPreviewClose, { name: 'Trip', closeDate: date }],
     closeProject: [Projects.close, { name: 'Trip', closeDate: date, status: 'completed' }, 2],
     setAccountsOnBudget: [Budgets.setAccountsOnBudget, [], undefined, 2],
     setBudgetStartDate: [Budgets.setStartDate, null, 2],
@@ -143,7 +144,6 @@ test('each of the 51 client operations calls its typed method once and propagate
     ],
   };
   const operations = Object.keys(routes) as Operation[];
-  expect(operations).toHaveLength(51);
   for (const name of operations) {
     const [method, ...args] = routes[name];
     await expect(Reflect.apply(api[name], api, args)).rejects.toThrow('native failure');
@@ -165,21 +165,19 @@ test('native picker forwards null, preserves switch outcomes and rejects failure
   const first = (await api.getWorkspaceSummary()).workspacePath;
   expect(await api.switchWorkspaceOutcome()).toBe('cancelled');
   choice = undefined;
-  expect(await api.switchWorkspace()).toBe(false);
+  expect(await api.switchWorkspaceOutcome()).toBe('cancelled');
   choice = first;
   expect(await api.switchWorkspaceOutcome()).toBe('same_root');
-  expect(await api.switchWorkspace()).toBe(false);
   choice = '/tmp/second';
   expect(await api.switchWorkspaceOutcome()).toBe('switched');
   choice = first;
-  expect(await api.switchWorkspace()).toBe(true);
+  expect(await api.switchWorkspaceOutcome()).toBe('switched');
   choice = ' ';
   await expect(api.switchWorkspaceOutcome()).rejects.toThrow('workspace path cannot be empty');
-  await expect(api.switchWorkspace()).rejects.toThrow('workspace path cannot be empty');
-  expect(paths).toEqual([null, null, first, first, '/tmp/second', first, ' ', ' ']);
+  expect(paths).toEqual([null, null, first, '/tmp/second', first, ' ']);
 });
 
-test('both factory signatures initialize the supplied session and keep it isolated', async () => {
+test('the client factory initializes each supplied session once and keeps it isolated', async () => {
   const modules = createMockTypedModules();
   const init = counted(modules.Workspace.init);
   modules.Workspace.init = init;
@@ -189,7 +187,7 @@ test('both factory signatures initialize the supplied session and keep it isolat
   expect(init.calls).toBe(1);
   const first = createNativeLedgerClient({ modules });
   expect(init.calls).toBe(2);
-  const second = createNativeLedgerClient(undefined, { modules: createMockTypedModules() });
+  const second = createNativeLedgerClient({ modules: createMockTypedModules() });
   const original = await second.getWorkspaceSummary();
   first.openAt('/tmp/another');
   expect((await first.getWorkspaceSummary()).workspacePath).toBe('/tmp/another');
@@ -230,7 +228,7 @@ test('startup consumes the restore warning once and rejects native failures', as
   await api.getWorkspaceSummary();
   await api.getWorkspaceSummary();
   expect(alerts).toEqual([message]);
-  await expect(api.getOverview()).rejects.toThrow('read failed');
+  await expect(api.readDashboard()).rejects.toThrow('read failed');
   await expect(api.syncLatestFxRates()).rejects.toThrow('sync failed');
 });
 
@@ -355,9 +353,9 @@ test('page and window agree and the archive query loads only the index', async (
   const window = await readRegisterWindow({ ...req, includeArchiveIndex: true });
   expect(page.rows.length).toBeGreaterThan(0);
   expect(window.rows).toEqual(page.rows);
-  expect(await api.getRegisterArchiveIndex({ filter, sortDirection: 'asc' })).toEqual(
-    window.archiveIndex,
-  );
+  const index = await readRegisterWindow({ ...req, limit: 0, includeArchiveIndex: true });
+  expect(index.rows).toEqual([]);
+  expect(index.archiveIndex).toEqual(window.archiveIndex);
   expect(limits).toEqual([10, 0]);
   await expect(api.readRegisterWindow({ ...req, limit: 601 })).rejects.toThrow();
 });
@@ -391,7 +389,7 @@ test('typed callbacks deliver same-version health changes and discard queued eve
 
 test('typed assertion and project writes use the supplied version, including the close preview', async () => {
   const modules = createMockTypedModules();
-  const api = createNativeLedgerClient(undefined, { modules });
+  const api = createNativeLedgerClient({ modules });
   const name = 'Test version';
   const project = { name, status: 'active' as const };
   const cap = { project: name, currency: 'CNY', target: '120' };
@@ -399,7 +397,7 @@ test('typed assertion and project writes use the supplied version, including the
   const old = await api.getWorkspaceSnapshotVersion();
   await api.upsertProject(project, old);
   const preview = await api.readPreviewCloseProject(close);
-  expect(preview.data).toEqual(await api.previewCloseProject(close));
+  expect(preview.data).toEqual(modules.Projects.previewClose({ name, closeDate: close.closeDate }));
   expect(preview.snapshotVersion).toBe(await api.getWorkspaceSnapshotVersion());
   await api.upsertProjectBudgetCap(cap, preview.snapshotVersion);
   const assertion = { account: 'Assets:Cash', date: '2026-05-20', currency: 'CNY', amount: '0' };
@@ -424,14 +422,20 @@ test('composite reads select only the requested data and preserve its version', 
     includeFilterOptions: true,
     includeAutocompleteCatalog: true,
   });
-  expect(await api.getOverview({ asOfDate, filter })).toEqual(dashboard.overview);
-  expect(await api.getAccountTree({ asOfDate, filter })).toEqual(dashboard.accountTree);
-  expect(await api.getAutocompleteCatalog()).toEqual(catalog.autocompleteCatalog);
-  expect(await api.getRegisterFilterOptions(filter, asOfDate)).toEqual(catalog.filterOptions);
+  expect(modules.Dashboard.read({ asOfDate, filter }).overview).toEqual(dashboard.overview);
+  expect(
+    modules.Dashboard.read({ asOfDate, filter, includeAccountTree: true }).accountTree,
+  ).toEqual(dashboard.accountTree);
+  expect(modules.Catalog.read({ includeAutocompleteCatalog: true }).autocompleteCatalog).toEqual(
+    catalog.autocompleteCatalog,
+  );
+  expect(
+    modules.Catalog.read({ filter, asOfDate, includeFilterOptions: true }).filterOptions,
+  ).toEqual(catalog.filterOptions);
   expect((await api.readDashboard({ asOfDate })).accountTree).toBe(undefined);
   const params = { asOfDate, currency: 'USD' };
-  const rates = await api.readFxHistoryVersioned(params);
-  expect(rates.data).toEqual(await api.getFxHistory(params));
+  const rates = await api.readFxHistory(params);
+  expect(rates.data).toEqual(modules.Analytics.readFxHistory(params).data);
   await api.reloadWorkspace();
   expect(await api.getWorkspaceSnapshotVersion()).toBeGreaterThan(version);
   for (const result of [dashboard, catalog, rates]) expect(result.snapshotVersion).toBe(version);

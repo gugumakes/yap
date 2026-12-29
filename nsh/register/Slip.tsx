@@ -2,9 +2,9 @@ import { token, computed, inputModality, signal, Text, View } from 'nsh';
 import { Block, Row, ConditionalText, FinePrint, Meta, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type * as api from '../api/types';
-import { defaultDisplayDecimals, formatAmountDisplay } from '../../src/lib/decimal';
-import { formatHeroAmount } from '../../src/lib/ledger/currency';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+import { defaultDisplayDecimals, formatAmountDisplay } from '../lib/decimal';
+import { formatHeroAmount } from '../lib/ledger/currency';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { Swatch, rootColor, Icon, Hint } from '../ui';
 import {

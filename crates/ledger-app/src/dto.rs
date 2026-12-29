@@ -33,7 +33,6 @@ pub use ledger_workspace::WorkspaceStatus;
 
 /// Both shapes travel over the existing auto_balance_postings command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(untagged)]
 pub enum AutoBalanceRequestDto {
     Exchange {
@@ -57,7 +56,6 @@ pub type EntityIdDto = u64;
 pub type IsoDate = String;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum ValuationStatusDto {
     Complete,
@@ -67,7 +65,6 @@ pub enum ValuationStatusDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum SortDirectionDto {
     Desc,
@@ -75,7 +72,6 @@ pub enum SortDirectionDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum RegisterRowKindDto {
     Transaction,
@@ -83,7 +79,6 @@ pub enum RegisterRowKindDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterFilterOptionsDto {
     pub projects: Vec<String>,
@@ -93,7 +88,6 @@ pub struct RegisterFilterOptionsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterPageRequestDto {
     pub filter: RegisterFilter,
@@ -103,7 +97,6 @@ pub struct RegisterPageRequestDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterRowDto {
     pub kind: RegisterRowKindDto,
@@ -119,7 +112,6 @@ pub struct RegisterRowDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterPageResponseDto {
     pub snapshot_version: u64,
@@ -134,7 +126,6 @@ pub struct RegisterPageResponseDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegisterWindowRequest {
     pub filter: RegisterFilter,
@@ -154,7 +145,6 @@ pub struct RegisterWindowRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegisterMonthRange {
     pub year_month: String,
@@ -164,7 +154,6 @@ pub struct RegisterMonthRange {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterWindowResponse {
     pub snapshot_version: u64,
@@ -183,7 +172,6 @@ pub struct RegisterWindowResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterWindowSelection {
     /// Zero-based position in the full filtered display order, even outside the window.
@@ -192,7 +180,6 @@ pub struct RegisterWindowSelection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterMonthWindow {
     pub year_month: String,
@@ -201,7 +188,6 @@ pub struct RegisterMonthWindow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterAccountStatsDto {
     pub tx_count: u32,
@@ -211,7 +197,6 @@ pub struct RegisterAccountStatsDto {
 
 /// Values retain ledger signs. Flow classification uses the natural account sign.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterCurrencyStatsDto {
     pub currency: String,
@@ -227,7 +212,6 @@ pub struct RegisterCurrencyStatsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterMonthNetDto {
     pub month: String,
@@ -235,7 +219,6 @@ pub struct RegisterMonthNetDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterDayDto {
     pub date: IsoDate,
@@ -248,7 +231,6 @@ pub struct RegisterDayDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterPayeeDto {
     pub payee: String,
@@ -257,7 +239,6 @@ pub struct RegisterPayeeDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterArchiveIndexRequestDto {
     pub filter: RegisterFilter,
@@ -265,7 +246,6 @@ pub struct RegisterArchiveIndexRequestDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterMonthBucketDto {
     pub year: i32,
@@ -279,7 +259,6 @@ pub struct RegisterMonthBucketDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterArchiveIndexDto {
     pub snapshot_version: u64,
@@ -289,7 +268,6 @@ pub struct RegisterArchiveIndexDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ValuedTotalDto {
     pub display_currency: String,
@@ -302,7 +280,6 @@ pub struct ValuedTotalDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct FxQuoteDisplayDto {
     pub currency: String,
@@ -312,7 +289,6 @@ pub struct FxQuoteDisplayDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardMonthPointDto {
     /// One decimal place, without the percent suffix. Null for unavailable rates.
@@ -326,7 +302,6 @@ pub struct DashboardMonthPointDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardCategoryItemDto {
     pub account: String,
@@ -335,7 +310,6 @@ pub struct DashboardCategoryItemDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum UpcomingExpenseKindDto {
     Installment,
@@ -344,7 +318,6 @@ pub enum UpcomingExpenseKindDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingExpenseItemDto {
     pub id: EntityIdDto,
@@ -356,7 +329,6 @@ pub struct UpcomingExpenseItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverviewDto {
     /// One decimal place, without the percent suffix. Null for unavailable rates.
@@ -391,7 +363,6 @@ pub struct OverviewDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum SankeyColumnDto {
     Income,
@@ -401,7 +372,6 @@ pub enum SankeyColumnDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CashflowMonthPointDto {
     /// One decimal place, without the percent suffix. Null for unavailable rates.
@@ -415,7 +385,6 @@ pub struct CashflowMonthPointDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SankeyNodeDto {
     pub id: String,
@@ -427,7 +396,6 @@ pub struct SankeyNodeDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SankeyLinkDto {
     pub source: String,
@@ -437,7 +405,6 @@ pub struct SankeyLinkDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CashflowAnalyticsDto {
     /// One decimal place, without the percent suffix. Null for unavailable rates.
@@ -459,7 +426,6 @@ pub struct CashflowAnalyticsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct HierarchyBreakdownNodeDto {
     pub account: String,
@@ -473,7 +439,6 @@ pub struct HierarchyBreakdownNodeDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CurrencyExposureItemDto {
     pub currency: String,
@@ -483,7 +448,6 @@ pub struct CurrencyExposureItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct HierarchyBreakdownDto {
     pub as_of_date: IsoDate,
@@ -497,7 +461,6 @@ pub struct HierarchyBreakdownDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum NetWorthGroupByDto {
     Category,
@@ -506,7 +469,6 @@ pub enum NetWorthGroupByDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SeriesKeyDto {
     pub key: String,
@@ -515,7 +477,6 @@ pub struct SeriesKeyDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SeriesSliceDto {
     pub key: String,
@@ -523,7 +484,6 @@ pub struct SeriesSliceDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct NetWorthSeriesPointDto {
     pub month: String,
@@ -536,7 +496,6 @@ pub struct NetWorthSeriesPointDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct NetWorthAnalyticsDto {
     pub as_of_date: IsoDate,
@@ -550,7 +509,6 @@ pub struct NetWorthAnalyticsDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum ActivityDimensionDto {
     Project,
@@ -559,7 +517,6 @@ pub enum ActivityDimensionDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DailyActivityCellDto {
     pub date: IsoDate,
@@ -570,7 +527,6 @@ pub struct DailyActivityCellDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DimensionBreakdownItemDto {
     pub key: String,
@@ -585,7 +541,6 @@ pub struct DimensionBreakdownItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDayPointDto {
     pub date: IsoDate,
@@ -594,7 +549,6 @@ pub struct ProjectDayPointDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDetailSeriesDto {
     pub project: String,
@@ -609,7 +563,6 @@ pub struct ProjectDetailSeriesDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct UpcomingCommitmentMonthDto {
     pub month: String,
@@ -621,7 +574,6 @@ pub struct UpcomingCommitmentMonthDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityAnalyticsDto {
     pub as_of_date: IsoDate,
@@ -636,7 +588,6 @@ pub struct ActivityAnalyticsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct FxHistoryPointDto {
     pub date: IsoDate,
@@ -645,7 +596,6 @@ pub struct FxHistoryPointDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct FxHistoryDto {
     pub base_currency: String,
@@ -660,7 +610,6 @@ pub struct FxHistoryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutocompleteAccountItemDto {
     pub name: String,
@@ -674,7 +623,6 @@ pub struct AutocompleteAccountItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutocompletePayeeItemDto {
     pub name: String,
@@ -683,7 +631,6 @@ pub struct AutocompletePayeeItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutocompleteTagItemDto {
     pub name: String,
@@ -693,7 +640,6 @@ pub struct AutocompleteTagItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutocompleteProjectItemDto {
     pub name: String,
@@ -703,7 +649,6 @@ pub struct AutocompleteProjectItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AutocompleteCatalogDto {
     pub accounts: Vec<AutocompleteAccountItemDto>,
@@ -714,7 +659,6 @@ pub struct AutocompleteCatalogDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSummaryDto {
     pub has_budget_resolutions: bool,
@@ -736,7 +680,6 @@ pub struct WorkspaceSummaryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MutationResultDto {
     pub snapshot_version: u64,
@@ -746,7 +689,6 @@ pub struct MutationResultDto {
 
 /// Indices refer to business postings, excluding generated trading legs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefundRequest {
     pub source_id: EntityIdDto,
@@ -755,7 +697,6 @@ pub struct RefundRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CreateTransactionsBatchInputDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -768,7 +709,6 @@ pub struct CreateTransactionsBatchInputDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BatchMutationResultDto {
     pub snapshot_version: u64,
@@ -778,7 +718,6 @@ pub struct BatchMutationResultDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct UndoRedoResultDto {
     pub applied: bool,
@@ -787,7 +726,6 @@ pub struct UndoRedoResultDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SyncedFxRateDto {
     pub currency: String,
@@ -796,7 +734,6 @@ pub struct SyncedFxRateDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SyncFxRatesResultDto {
     pub date: IsoDate,
@@ -811,14 +748,12 @@ pub struct SyncFxRatesResultDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotPublishedEvent {
     pub snapshot_version: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum GitBackupPhaseDto {
     Disabled,
@@ -836,7 +771,6 @@ pub enum GitBackupPhaseDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum GitConflictKindDto {
     GitConflict,
@@ -846,7 +780,6 @@ pub enum GitConflictKindDto {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum GitResolutionActionDto {
     Merge,
@@ -855,7 +788,6 @@ pub enum GitResolutionActionDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GitBackupSettingsDto {
     pub enabled: bool,
@@ -874,7 +806,6 @@ impl Default for GitBackupSettingsDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GitDivergenceInfoDto {
     pub local_ahead: u32,
@@ -888,7 +819,6 @@ pub struct GitDivergenceInfoDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct GitBackupStatusDto {
     pub status_version: u64,
@@ -922,7 +852,6 @@ pub struct GitBackupStatusDto {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccountOnBudgetUpdateDto {
     pub name: String,
@@ -930,7 +859,6 @@ pub struct AccountOnBudgetUpdateDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpsertProjectWithCapsInputDto {
     pub project: RawProject,
@@ -939,7 +867,6 @@ pub struct UpsertProjectWithCapsInputDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloseProjectInputDto {
     pub name: String,
@@ -952,7 +879,6 @@ pub struct CloseProjectInputDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewCloseProjectInputDto {
     pub name: String,
@@ -962,7 +888,6 @@ pub struct PreviewCloseProjectInputDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct UnbudgetedOutflowItemDto {
     pub project: Option<String>,
@@ -973,7 +898,6 @@ pub struct UnbudgetedOutflowItemDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CurrencyBudgetPoolDto {
     pub currency: String,
@@ -986,7 +910,6 @@ pub struct CurrencyBudgetPoolDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetEnvelopeEvaluationDto {
     pub auto_allocate_rules: Vec<ledger_core::AutoAllocateRule>,
@@ -1024,7 +947,6 @@ pub struct BudgetEnvelopeEvaluationDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectBudgetCurrencySummaryDto {
     pub reserved_total: WireDecimal,
@@ -1040,7 +962,6 @@ pub struct ProjectBudgetCurrencySummaryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectBudgetSummaryDto {
     pub name: String,
@@ -1052,7 +973,6 @@ pub struct ProjectBudgetSummaryDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetOverviewDto {
     pub pending_counts: BTreeMap<String, u32>,
@@ -1068,7 +988,6 @@ pub struct BudgetOverviewDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetCashFlowRequest {
     pub as_of_date: IsoDate,
@@ -1077,7 +996,6 @@ pub struct BudgetCashFlowRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetCashPointDto {
     pub date: IsoDate,
@@ -1085,7 +1003,6 @@ pub struct BudgetCashPointDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetCashSeriesDto {
     pub currency: String,
@@ -1094,7 +1011,6 @@ pub struct BudgetCashSeriesDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetCashFlowResponse {
     pub snapshot_version: u64,
@@ -1103,7 +1019,6 @@ pub struct BudgetCashFlowResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetCashActivityRequest {
     pub as_of_date: IsoDate,
@@ -1115,7 +1030,6 @@ pub struct BudgetCashActivityRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetCashMovementDto {
     pub date: IsoDate,
@@ -1126,7 +1040,6 @@ pub struct BudgetCashMovementDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetCashActivityResponse {
     pub snapshot_version: u64,
@@ -1136,7 +1049,6 @@ pub struct BudgetCashActivityResponse {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetAllocationFilterDto {
     #[serde(default)]
@@ -1154,7 +1066,6 @@ pub struct BudgetAllocationFilterDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetAllocationDto {
     pub id: EntityIdDto,
@@ -1219,7 +1130,6 @@ mod tests {
 }
 
 #[derive(Debug, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionFilter {
     pub pending: Option<bool>,
@@ -1233,7 +1143,6 @@ pub struct ResolutionFilter {
     pub limit: Option<usize>,
 }
 #[derive(Debug, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ResolutionPage {
     pub memos: BTreeMap<EntityIdDto, String>,
@@ -1245,7 +1154,6 @@ pub struct ResolutionPage {
     pub items: Vec<ledger_core::budget::ResolutionItem>,
 }
 #[derive(Debug, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetPreview {
     pub snapshot_version: u64,
@@ -1255,7 +1163,6 @@ pub struct BudgetPreview {
     pub affected: Vec<EntityIdDto>,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetImpact {
     pub expected_version: u64,
@@ -1264,7 +1171,6 @@ pub struct BudgetImpact {
     pub payload: ImpactPayload,
 }
 #[derive(Debug, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImpactPayload {
     pub delete_id: Option<EntityIdDto>,
@@ -1277,7 +1183,6 @@ pub struct ImpactPayload {
 
 /// The version is captured by the same read that supplied the payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct VersionedRead<T> {
     pub snapshot_version: u64,
@@ -1285,7 +1190,6 @@ pub struct VersionedRead<T> {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DashboardReadRequest {
     pub as_of_date: Option<IsoDate>,
@@ -1297,7 +1201,6 @@ pub struct DashboardReadRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardReadResponse {
     pub snapshot_version: u64,
@@ -1307,7 +1210,6 @@ pub struct DashboardReadResponse {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CatalogReadRequest {
     pub as_of_date: Option<IsoDate>,
@@ -1320,7 +1222,6 @@ pub struct CatalogReadRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogReadResponse {
     pub snapshot_version: u64,

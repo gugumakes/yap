@@ -25,7 +25,6 @@ use crate::model::{is_valid_currency_code, AccountBalance, AccountType, FxRate, 
 
 /// Currency-tagged wire decimal amount for display/API output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CurrencyAmount {
     pub currency: String,
@@ -34,7 +33,6 @@ pub struct CurrencyAmount {
 
 /// Hierarchical account tree node with direct, rollup, and display-sign balances as of a date.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AccountTreeViewNode {
     pub name: String,
@@ -42,9 +40,7 @@ pub struct AccountTreeViewNode {
     pub root_type: AccountType,
     pub is_virtual: bool,
     pub is_closed: bool,
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub open_date: Option<NaiveDate>,
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub close_date: Option<NaiveDate>,
     pub allowed_currencies: Vec<String>,
     #[serde(default)]

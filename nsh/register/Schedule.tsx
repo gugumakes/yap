@@ -2,10 +2,10 @@ import { computed, signal, View, type Signal } from 'nsh';
 import { Block, Row, Body, Caption, Figure, Problem, Warning } from '../primitives';
 import type { TxStatus } from '../api/types';
 import type { ActiveModal } from '../ledgerStore';
-import { buildCatalogFuzzyItems } from '../../src/features/entry-form/catalogItems';
-import * as schedule from '../../src/features/entry-form/postingActions';
-import { parseCsvTags } from '../../src/features/entry-form/txFormModel';
-import { isValidIsoDate } from '../../src/lib/date';
+import { buildCatalogFuzzyItems } from './catalogItems';
+import * as schedule from './postingActions';
+import { parseCsvTags } from './txFormModel';
+import { isValidIsoDate } from '../lib/date';
 import {
   absExact,
   addExact,
@@ -17,8 +17,8 @@ import {
   parsePostingAmount,
   ZERO_DECIMAL,
   type ExactDecimal,
-} from '../../src/lib/decimal';
-import { formatPostingLinkLabel } from '../../src/lib/ledger/links';
+} from '../lib/decimal';
+import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { selectItems, ledger, t } from '../store';
 import { compact as narrow, ToolButton, Field, Modal, Section } from '../ui';
 import { Amount } from './Entry';

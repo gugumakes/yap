@@ -1,11 +1,11 @@
 import { expect } from 'nsh/test';
 import { counted, gate } from './fixture';
-import type { LedgerStoreApi } from '../api/types';
+import type { LedgerApi } from '../api/nativeClient';
 import { LedgerStore } from '../ledgerStore';
 
 // Tear down even when an assertion fails, before releasing the native session.
 const stores: LedgerStore[] = [];
-export function testStore(api: LedgerStoreApi) {
+export function testStore(api: LedgerApi) {
   const store = new LedgerStore(api);
   stores.push(store);
   return store;
@@ -14,7 +14,7 @@ export function destroyStores() {
   for (const store of stores.splice(0)) store.destroy();
 }
 
-export function countSummaryReads(api: LedgerStoreApi) {
+export function countSummaryReads(api: LedgerApi) {
   const read = counted(api.getWorkspaceSummary.bind(api));
   api.getWorkspaceSummary = read;
   return () => read.calls;

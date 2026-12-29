@@ -23,13 +23,10 @@ import {
   isDisplaySignFlipped,
   isFlowAccount,
   type AccountPeriodMetrics,
-} from '../../src/features/accounts/accountAnalysis';
-import { nudgeIsoDate } from '../../src/lib/date';
-import {
-  formatCompactCurrencyList as amounts,
-  formatCurrencyMap,
-} from '../../src/lib/ledger/currency';
-import { parsePostingAccountDisplay, rootLabel } from '../../src/lib/ledger/account';
+} from './accountAnalysis';
+import { nudgeIsoDate } from '../lib/date';
+import { formatCompactCurrencyList as amounts, formatCurrencyMap } from '../lib/ledger/currency';
+import { parsePostingAccountDisplay, rootLabel } from '../lib/ledger/account';
 import { Register, type StatementAccount } from '../register';
 import { choices, ledger, resetOn, t } from '../store';
 import { Swatch, rootColor, ToolButton, compact, contentWidth, Icon, Modal, Section } from '../ui';

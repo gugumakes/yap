@@ -2,8 +2,8 @@
 
 Keep the paper, slip and ink theme tokens, compact controls, tabular figures and
 keyboard order of the desktop app. Narrow windows keep the same actions behind
-the filter drawer and use stacked details. The native receipt and the browser
-printer have different presentation code.
+the filter drawer and use stacked details. Keep receipt entry and keyboard focus
+inside the native window.
 
 ## Motion inventory
 

@@ -1,8 +1,8 @@
 import { token, Text, View, type Accessor, type JSX, type Resource, type Signal } from 'nsh';
 import { Row, Body, Caption, Note, Problem } from '../primitives';
 import { Checkbox } from 'nsh/base';
-import { fmt } from '../../src/features/budgets/budgetSeries';
-import { isNegativeWire, isZeroWire } from '../../src/lib/decimal';
+import { fmt } from './budgetSeries';
+import { isNegativeWire, isZeroWire } from '../lib/decimal';
 import { bindSubmit, submission } from '../controls';
 import { ledger, t } from '../store';
 import { Button, ToolButton, Icon, Modal } from '../ui';

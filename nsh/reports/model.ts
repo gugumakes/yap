@@ -1,6 +1,6 @@
 import type * as api from '../api/types';
-import { daysInMonth } from '../../src/lib/date';
-import { subWireDecimals } from '../../src/lib/decimal';
+import { daysInMonth } from '../lib/date';
+import { subWireDecimals } from '../lib/decimal';
 
 // Only chart positions and ratios use floating point. Labels and balances retain wire precision.
 export function plotValue(total: Pick<api.ValuedTotalDto, 'amount' | 'status'>): number | null {

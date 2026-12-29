@@ -10,9 +10,9 @@ import {
   OWNER_TAB_ALL,
   RIGHT_COLUMN_ROOTS,
   sliceAccountTreeForOwner,
-} from '../../src/features/accounts/ownerTabs';
-import { rootLabel } from '../../src/lib/ledger/account';
-import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../../src/lib/decimal';
+} from './ownerTabs';
+import { rootLabel } from '../lib/ledger/account';
+import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import { ledger, t } from '../store';
 import { Swatch, rootColor, compact, contentWidth, Empty, Icon } from '../ui';
 import { Choices, rootTitleColor } from './parts';

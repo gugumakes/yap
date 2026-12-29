@@ -15,8 +15,8 @@ import {
 } from 'nsh';
 import { Block, Row, Caption, FinePrint, Meta, Note, Secondary } from '../primitives';
 import type { RegisterRowDto } from '../api/types';
-import { formatIsoWeekday } from '../../src/lib/date';
-import { getRowDate } from '../../src/lib/ledger/account';
+import { formatIsoWeekday } from '../lib/date';
+import { getRowDate } from '../lib/ledger/account';
 import { choices, ledger, t } from '../store';
 import { Button, ToolButton, compact, contentWidth, Empty, Icon } from '../ui';
 import { bindKeys } from '../controls';
@@ -24,7 +24,7 @@ import { EntryDetail, EntryRow, type StatementAccount } from './Entry';
 
 import { Button as Pressable } from 'nsh/base';
 import { readPreference, writePreference, DENSITY_KEY } from '../lib/preferences';
-import type { DayColumnDensity } from '../../src/features/register/registerLayout';
+import type { DayColumnDensity } from './registerLayout';
 import { Shelf } from './Shelf';
 import { afterLast, ensureRows, first, selectedIndex } from './shelfLayout';
 

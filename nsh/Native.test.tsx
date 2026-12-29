@@ -3,7 +3,7 @@ import { expectStale, pressAll } from './testing/actions';
 import { counted, copyFixture, gate, until, transaction } from './testing/fixture';
 import { mkdir, readFile, rmdir, writeFile } from 'fs/promises';
 import { expect, open } from 'nsh/test';
-import { Register, Workspace, Transactions } from 'yap-native';
+import { Catalog, Dashboard, Projects, Register, Workspace, Transactions } from 'yap-native';
 import { api, openedClient, workspaceTest, baselineTest, baselineStore } from './testing/workspace';
 import { EMPTY_REGISTER_FILTER } from './api/types';
 
@@ -56,7 +56,7 @@ workspaceTest('QuickJS reads the native workspace and mounts it in App', async (
   const summary = await api.getWorkspaceSummary();
   expect(summary).toMatchObject({ workspacePath: root, displayCurrency: 'CNY', txCount: 0 });
   expect(summary.health.isValid).toBe(true);
-  expect((await api.getOverview()).displayCurrency).toBe('CNY');
+  expect((await api.readDashboard()).overview.displayCurrency).toBe('CNY');
   expect(await api.queryRegister(page)).toMatchObject({
     snapshotVersion: summary.snapshotVersion,
     rows: [],
@@ -157,7 +157,7 @@ workspaceTest('switch replaces data in the same client', async (root, data) => {
   api.openAt(root, 'CNY', pref);
   const client = openedClient({ pickFolder: async () => second });
   expect((await client.queryRegister(page)).rows[0]?.transaction?.memo).toBe('Coffee');
-  expect(await client.switchWorkspace()).toBe(true);
+  expect(await client.switchWorkspaceOutcome()).toBe('switched');
   expect(await client.getWorkspaceSummary()).toMatchObject({
     workspacePath: second,
     displayCurrency: 'USD',
@@ -189,7 +189,7 @@ baselineTest('baseline TSX month and lower-version switch', async (root, data) =
   await mkdir(second);
   const client = openedClient({ pickFolder: async () => second });
   const before = await client.reloadWorkspace();
-  expect(await client.switchWorkspace()).toBe(true);
+  expect(await client.switchWorkspaceOutcome()).toBe('switched');
   const b = await client.getWorkspaceSummary();
   expect(b.workspacePath).toBe(second);
   expect(b.snapshotVersion).toBeLessThan(before.snapshotVersion);
@@ -371,8 +371,8 @@ workspaceTest('native dashboard and cashflow share a half-even savings rate', as
     await currentVersion(),
   );
   const period = { asOfDate: '2026-05-31', rangeMonths: 1 };
-  const overview = await api.getOverview({ ...period, month: '2026-05' });
-  const cashflow = await api.getCashflowAnalytics(period);
+  const { overview } = await api.readDashboard({ ...period, month: '2026-05' });
+  const { data: cashflow } = await api.readCashflow(period);
   for (const result of [overview, cashflow]) {
     expect(result).toMatchObject({ savingsRatePctExact: '6.2' });
     expect(result.monthlySeries.at(-1)).toMatchObject({ savingsRatePctExact: '6.2' });
@@ -500,7 +500,9 @@ baselineTest('window shares a snapshot across selection, archive and totals', as
     snapshotVersion: result.snapshotVersion,
     totalCount: 5,
   });
-  expect(await api.getRegisterArchiveIndex(request)).toEqual(result.archiveIndex);
+  expect(
+    Register.readWindow({ ...request, limit: 0, includeArchiveIndex: true }).archiveIndex,
+  ).toEqual(result.archiveIndex);
   for (const month of result.months)
     expect(month.page.snapshotVersion).toBe(result.snapshotVersion);
   expect(result.months.map((m) => m.page.rows.length)).toEqual([1, 4]);
@@ -550,23 +552,29 @@ baselineTest('versioned reads follow invalidation and LKG recovery', async (root
   const version = await currentVersion();
   expect(api.takeRestoreWarning()).toBe(null);
   const dashboard = await api.readDashboard({ asOfDate, includeAccountTree: true });
-  expect(dashboard.accountTree).toEqual(await api.getAccountTree({ asOfDate }));
-  expect(dashboard.overview).toEqual(await api.getOverview({ asOfDate }));
+  expect(dashboard.accountTree).toEqual(
+    Dashboard.read({ asOfDate, includeAccountTree: true }).accountTree,
+  );
+  expect(dashboard.overview).toEqual(Dashboard.read({ asOfDate }).overview);
   const catalog = await api.readCatalog({
     asOfDate,
     includeFilterOptions: true,
     includeAutocompleteCatalog: true,
   });
-  expect(catalog.filterOptions).toEqual(await api.getRegisterFilterOptions(page.filter, asOfDate));
-  expect(catalog.autocompleteCatalog).toEqual(await api.getAutocompleteCatalog());
+  expect(catalog.filterOptions).toEqual(
+    Catalog.read({ filter: page.filter, asOfDate, includeFilterOptions: true }).filterOptions,
+  );
+  expect(catalog.autocompleteCatalog).toEqual(
+    Catalog.read({ includeAutocompleteCatalog: true }).autocompleteCatalog,
+  );
   const reads = [
     dashboard,
     catalog,
-    await api.readCashflowAnalyticsVersioned({ asOfDate }),
-    await api.readHierarchyBreakdownVersioned({ asOfDate, rootType: 'expenses' }),
-    await api.readNetWorthAnalyticsVersioned({ asOfDate, groupBy: 'currency' }),
-    await api.readActivityAnalyticsVersioned({ asOfDate, dimension: 'project', year: 2026 }),
-    await api.readFxHistoryVersioned({ asOfDate, currency: 'USD' }),
+    await api.readCashflow({ asOfDate }),
+    await api.readHierarchy({ asOfDate, rootType: 'expenses' }),
+    await api.readNetWorth({ asOfDate, groupBy: 'currency' }),
+    await api.readActivity({ asOfDate, dimension: 'project', year: 2026 }),
+    await api.readFxHistory({ asOfDate, currency: 'USD' }),
     await api.getBudgetOverview({ asOfDate }),
   ];
   for (const result of reads) expect(result.snapshotVersion).toBe(version);
@@ -612,9 +620,7 @@ baselineTest('versioned reads follow invalidation and LKG recovery', async (root
       expect(recoveredAt).toBe(fresh.snapshotVersion);
       expect(fresh.snapshotVersion).toBeGreaterThan(invalid.snapshotVersion);
       expect(await api.getWorkspaceWritable()).toBe(true);
-      expect((await api.readCashflowAnalyticsVersioned({ asOfDate })).snapshotVersion).toBe(
-        fresh.snapshotVersion,
-      );
+      expect((await api.readCashflow({ asOfDate })).snapshotVersion).toBe(fresh.snapshotVersion);
       expect(dashboard.snapshotVersion).toBe(version);
       expect(events).toHaveLength(count);
     } finally {
@@ -896,7 +902,9 @@ baselineTest('closing a project requires a fresh preview after external edits', 
   };
   const preview = await api.readPreviewCloseProject(input);
   expect(preview.snapshotVersion).toBe(await currentVersion());
-  expect(preview.data).toEqual(await api.previewCloseProject(input));
+  expect(preview.data).toEqual(
+    Projects.previewClose({ name: input.name, closeDate: input.closeDate }),
+  );
   expect(preview.data.length).toBeGreaterThan(0);
   const path = root + '/metadata/projects.toml';
   const changed = (await readText(path)) + '\ndescription = "External edit"\n';

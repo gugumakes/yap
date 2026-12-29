@@ -1,0 +1,14 @@
+schema_version = 1
+
+[[project]]
+name = "Home Renovation 2026"
+status = "active"
+start_date = 2026-09-01
+description = "Kitchen & study upgrades"
+
+[[project]]
+name = "Tokyo Autumn Trip"
+status = "completed"
+start_date = 2026-10-10
+end_date = 2026-10-20
+description = "Autumn travel across Tokyo & Kyoto"

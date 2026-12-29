@@ -1,4 +1,4 @@
-import * as layout from '../../src/features/register/registerLayout';
+import * as layout from './registerLayout';
 import { ledger } from '../store';
 
 export const selectedIndex = () =>
@@ -24,7 +24,7 @@ export type Spine = Extract<
 export type Day = Extract<layout.BookshelfLedgerItem, { kind: 'day' | 'draft-day' }>;
 export const sidePad = 12;
 
-/** Share the classic register's day grouping, unloaded ranges and draft placement rules. */
+/** Use the register's day grouping, unloaded ranges and draft placement rules. */
 export function registerItems(): layout.BookshelfLedgerItem[] {
   const date = ledger.activeDraftDate;
   const draft = date && !ledger.isDraftDateOutOfRegisterSpan(date) ? date : null;

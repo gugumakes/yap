@@ -1,10 +1,6 @@
 import { computed, locale, signal } from 'nsh';
 import { LANGUAGE_KEY, readPreference, writePreference } from './lib/preferences';
-import base from '../src/lib/i18n/zh-CN.json';
-import native from './zh-CN.json';
-
-// Keep the native-only messages separate while shipping both catalogs with NSH.
-const zhCN = { ...base, ...native };
+import zhCN from './zh-CN.json';
 
 // English source messages are also the fallback. Only pass application copy to t,
 // never workspace data. Numbered arguments can be reordered by translators.
