@@ -39,7 +39,47 @@ export function flows(nodes: api.SankeyNodeDto[], edges: api.SankeyLinkDto[]) {
     related[target]!.push({ direction: 'in', peer: nodes[source]!, value, total });
   }
   const topRelated = related.map((list) => list.sort((a, b) => b.value - a.value).slice(0, 3));
-  return { links, topRelated };
+  function connected(start: number) {
+    const active = new Set([start]);
+    // Stay in one direction per walk so reaching the hub doesn't light up sibling accounts.
+    function visit(index: number, direction: RelatedFlow['direction']) {
+      for (const edge of related[index]!) {
+        if (edge.direction !== direction) continue;
+        const next = indices.get(edge.peer.id)!;
+        if (active.has(next)) continue;
+        active.add(next);
+        visit(next, direction);
+      }
+    }
+    visit(start, 'in');
+    visit(start, 'out');
+    return active;
+  }
+  function branch(item: api.SankeyNodeDto) {
+    const prefix = item.accountPrefix;
+    const matches = new Set<number>();
+    if (!prefix) return matches;
+    // Income is a flat column. A rolled-up account can split into several nodes.
+    if (item.column === 'income') {
+      nodes.forEach(({ accountPrefix }, i) => {
+        if (accountPrefix === prefix || accountPrefix?.startsWith(prefix + ':')) {
+          for (const index of connected(i)) matches.add(index);
+        }
+      });
+      if (matches.size) return matches;
+    }
+    // Prefer the exact node (including direct expenses), then the closest visible parent.
+    const exact = indices.get(item.id);
+    if (exact !== undefined) return connected(exact);
+    let path = prefix;
+    while (path.includes(':')) {
+      const parent = nodes.findIndex((node) => node.accountPrefix === path);
+      if (parent >= 0) return connected(parent);
+      path = path.slice(0, path.lastIndexOf(':'));
+    }
+    return matches;
+  }
+  return { nodes, links, topRelated, connected, branch };
 }
 
 export function branchPath(root: api.HierarchyBreakdownNodeDto, target: string | null) {

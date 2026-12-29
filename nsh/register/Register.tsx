@@ -35,23 +35,36 @@ interface IndexedRow {
   firstOfDay: boolean;
 }
 
-function Pager() {
+function Pager(props: { years?: number[] }) {
+  const years = computed(() => props.years?.slice().sort((a, b) => a - b));
+  const index = () => years()?.indexOf(ledger.activeArchiveYear!) ?? ledger.registerPage;
+  const total = () => years()?.length ?? ledger.registerTotalPages;
+  function move(offset: number) {
+    const next = index() + offset;
+    const list = years();
+    if (!list) void ledger.setRegisterPage(next);
+    else if (list[next] !== undefined) ledger.setArchiveYear(list[next]);
+  }
   return (
-    <Row class="justify-end gap-2" accessibilityLabel={t('Register pages')}>
+    <Row
+      testID={years() ? 'archive-year' : 'register-pages'}
+      class={compact() ? 'gap-1' : 'gap-2'}
+      accessibilityLabel={years() ? t('Archive year') : t('Register pages')}
+    >
       <ToolButton
         icon="chevron-left"
-        accessibilityLabel={t('Previous page')}
-        disabled={ledger.registerPage <= 0}
-        onPress={() => void ledger.setRegisterPage(ledger.registerPage - 1)}
+        accessibilityLabel={years() ? t('Previous year') : t('Previous page')}
+        disabled={index() <= 0}
+        onPress={() => move(-1)}
       />
       <Caption class="tabular-nums">
-        {t('Page {0} / {1}', ledger.registerPage + 1, ledger.registerTotalPages)}
+        {years() ? ledger.activeArchiveYear : t('Page {0} / {1}', index() + 1, total())}
       </Caption>
       <ToolButton
         icon="chevron-right"
-        accessibilityLabel={t('Next page')}
-        disabled={ledger.registerPage + 1 >= ledger.registerTotalPages}
-        onPress={() => void ledger.setRegisterPage(ledger.registerPage + 1)}
+        accessibilityLabel={years() ? t('Next year') : t('Next page')}
+        disabled={index() < 0 || index() + 1 >= total()}
+        onPress={() => move(1)}
       />
     </Row>
   );
@@ -223,9 +236,10 @@ function savedDensity(value: string | null): DayColumnDensity {
   return value === 'compact' || value === 'wide' ? value : 'standard';
 }
 
-function Switches<K extends string | number>(props: {
+function Switches<K extends string>(props: {
   id: string;
   options: [K, string][];
+  shortLabels?: Record<K, string>;
   value: K | null;
   onChange: (choice: K) => void;
 }) {
@@ -239,6 +253,7 @@ function Switches<K extends string | number>(props: {
             style={{ paddingHorizontal: compact() ? 4 : 6 }}
             classList={{ 'bg-ink': selected(), 'bg-slip hover:bg-hover': !selected() }}
             testID={props.id + '-' + item()[0]}
+            accessibilityLabel={item()[1]}
             accessibilityState={{ selected: selected() }}
             onPress={() => props.onChange(item()[0])}
           >
@@ -246,7 +261,7 @@ function Switches<K extends string | number>(props: {
               style={{ fontSize: compact() ? 12 : 13 }}
               classList={{ 'font-bold text-slip': selected(), 'text-secondary': !selected() }}
             >
-              {item()[1]}
+              {props.shortLabels?.[item()[0]] ?? item()[1]}
             </Text>
           </Pressable>
         );
@@ -257,8 +272,15 @@ function Switches<K extends string | number>(props: {
 
 type TradingOptions = { account: boolean; showAuto: Signal<boolean> };
 
+const narrowFooter = () => contentWidth() < 520;
+
 function TradingToggle(props: TradingOptions) {
   const trading = () => [t('Show auto'), 'Equity:Trading:*', t('legs')].join(' ');
+  function label() {
+    if (!props.account && narrowFooter()) return t('FX');
+    if (props.account || contentWidth() < 1000) return t('Auto trading');
+    return trading();
+  }
   return (
     <Pressable
       testID="show-trading"
@@ -276,7 +298,7 @@ function TradingToggle(props: TradingOptions) {
           <Icon name="check" size={10} tone="slip" />
         </If>
       </View>
-      <Meta>{compact() || props.account ? t('Auto trading') : trading()}</Meta>
+      <Meta>{label()}</Meta>
     </Pressable>
   );
 }
@@ -290,17 +312,17 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
   const count = () =>
     books() ? (ledger.archiveIndex?.totalCount ?? 0) : ledger.registerTotalCount;
   const months = () => ledger.activeArchiveYearMonths.length;
+  const group = () =>
+    (props.account ? 'max-w-full flex-wrap gap-y-1 ' : '') +
+    (compact() ? 'gap-x-[5px]' : 'gap-x-2');
 
   return (
-    <Row
-      class="flex-wrap justify-between gap-x-2 gap-y-1"
-      classList={{ 'px-3 py-[5px] bg-paper border-b border-line': !props.account }}
-    >
-      <Row class="max-w-full flex-wrap gap-x-2 gap-y-1">
+    <Row class={'justify-between ' + group()}>
+      <Row class={group()}>
         <Text class="text-[13px] font-bold text-ink">
           {count() === 1 ? t('1 entry') : t('{0} entries', count())}
         </Text>
-        <FinePrint when={books() && months() > 0 && contentWidth() >= 420} class="uppercase">
+        <FinePrint when={books() && months() > 0 && !compact()} class="uppercase">
           {'· ' + months() + ' ' + t(months() === 1 ? 'book' : 'books')}
         </FinePrint>
         <ToolButton
@@ -308,20 +330,9 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
           label={t('Statement view')}
           onPress={() => void ledger.openAccountView(ledger.filter.accountPrefix!)}
         />
-        <Row
-          when={books() && ledger.archiveYearsForPager.length}
-          testID="archive-year"
-          class="max-w-full flex-wrap rounded-[1.5px] border border-line bg-subtle"
-          accessibilityLabel={t('Archive year')}
-        >
-          <FinePrint class="px-[5px] uppercase font-bold">{t('Year')}</FinePrint>
-          <Switches
-            id="archive-year"
-            options={ledger.archiveYearsForPager.map((year) => [year, String(year)])}
-            value={ledger.activeArchiveYear}
-            onChange={(year) => ledger.setArchiveYear(year)}
-          />
-        </Row>
+        <If when={books() && ledger.archiveYearsForPager.length}>
+          <Pager years={ledger.archiveYearsForPager} />
+        </If>
         <If when={!books() && ledger.registerTotalPages > 1}>
           <Pager />
         </If>
@@ -336,16 +347,13 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
             </Text>
           </Pressable>
         </If>
-        <If when={compact() && !props.account}>
-          <TradingToggle {...props} />
-        </If>
         <If when={!props.account && contentWidth() > 1200}>
           <Each of={Object.entries(ledger.ownerEmojis)} key={(owner) => owner[0]}>
             {(owner) => <Secondary>{owner()[1] + ' ' + owner()[0]}</Secondary>}
           </Each>
         </If>
       </Row>
-      <Row class="max-w-full flex-wrap gap-y-1" style={{ columnGap: compact() ? 5 : 8 }}>
+      <Row class={group()}>
         <Row
           when={!props.account}
           class="rounded-[1.5px] border border-line"
@@ -369,7 +377,7 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
             size={12}
             tone="secondary"
           />
-          <Secondary class="font-bold">
+          <Secondary when={props.account || !narrowFooter()} class="font-bold">
             {t(ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest')}
           </Secondary>
         </Pressable>
@@ -384,13 +392,12 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
           <Switches
             id="folio"
             options={choices({ compact: 'Compact', standard: 'Standard', wide: 'Wide' })}
+            shortLabels={narrowFooter() ? { compact: 'S', standard: 'M', wide: 'L' } : undefined}
             value={props.density()}
             onChange={setDensity}
           />
         </Row>
-        <If when={!compact() || props.account}>
-          <TradingToggle {...props} />
-        </If>
+        <TradingToggle {...props} />
       </Row>
     </Row>
   );
@@ -414,10 +421,26 @@ export function Register(props: { account?: StatementAccount }) {
       classList={{ 'gap-2': !!props.account, 'bg-canvas': !props.account }}
       testID="transaction-register"
     >
-      <RegisterInfo account={!!props.account} showAuto={showAuto} density={density} />
-      <If when={props.account} else={<Shelf density={density()} showAuto={showAuto()} />}>
+      <If
+        when={props.account}
+        else={
+          <>
+            <Shelf density={density()} showAuto={showAuto()} />
+            <Scroll
+              horizontal
+              scrollbar={false}
+              testID="register-footer"
+              class="h-[35px] shrink-0 border-t border-line bg-paper"
+              contentClass={compact() ? 'grow px-1.5 justify-center' : 'grow px-3 justify-center'}
+            >
+              <RegisterInfo account={false} showAuto={showAuto} density={density} />
+            </Scroll>
+          </>
+        }
+      >
         {(account) => (
           <>
+            <RegisterInfo account showAuto={showAuto} density={density} />
             <Empty when={ledger.loading} text={t('Loading...')} />
             <Block when={!ledger.loading && ledger.registerTotalCount === 0} class="items-center">
               <Empty text={t('No matching register entries')} />

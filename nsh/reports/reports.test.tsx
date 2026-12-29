@@ -355,7 +355,7 @@ test('activity heatmap uses warm ochre-to-ink spending ramp, emerald income, and
   await app.waitFor('id:transaction-register');
 });
 
-test('pressing a cashflow band narrows the window and tapping an income node opens its entries', async () => {
+test('pressing a cashflow band narrows the window and tapping a node filters the Sankey in place', async () => {
   const app = await report('analytics');
   const bars = app.layout('id:cashflow-plot')!;
   await app.press('id:cashflow-plot', {
@@ -365,9 +365,27 @@ test('pressing a cashflow band narrows the window and tapping an income node ope
   await pressAndWait(app, 'id:cashflow-open', 'id:cashflow-range-12');
   const flows = app.layout('id:sankey-plot')!;
   await app.press('id:sankey-plot', { position: { x: 152, y: flows.height * 0.4 } });
-  await app.waitFor('id:transaction-register');
-  await app.waitFor('2 entries');
-  expect(app.shows('November payroll deposit')).toBe(true);
+  await app.waitFor('id:sankey-reset');
+  const labels = () => app.texts('id:sankey-plot').join(' ');
+  expect(labels()).toContain('Salary');
+  expect(labels()).toContain('Dining');
+  expect(labels()).not.toContain('Interest');
+  await app.press('id:sankey-reset');
+  expect(labels()).toContain('Interest');
+  await pressAndWait(app, 'id:sankey-details', 'Expenses:Food:Dining');
+  await app.press('id:sankey-expense:1:Expenses:Food');
+  expect(labels()).toContain('Dining');
+  expect(labels()).not.toContain('Rent');
+  expect(app.shows('Expenses:Housing:Rent')).toBe(false);
+  await app.press('id:sankey-expense:2:Expenses:Food:Dining');
+  expect(labels()).toContain('Food');
+  expect(labels()).not.toContain('Groceries');
+  await pressAndWait(app, 'id:sankey-depth-1', { gone: 'Expenses:Food:Dining' });
+  expect(labels()).toContain('Food');
+  expect(labels()).not.toContain('Housing');
+  await pressAndWait(app, 'id:sankey-depth-3', 'Expenses:Food:Dining');
+  expect(labels()).not.toContain('Groceries');
+  await pressAndWait(app, 'id:sankey-reset', 'Expenses:Housing:Rent');
 });
 
 test('leap-day positions use Monday-first weeks and a cutoff never marks tomorrow active', () => {

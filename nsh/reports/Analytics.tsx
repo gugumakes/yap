@@ -2,7 +2,7 @@ import { savingsRate } from '../dashboard/model';
 import { trackScroll } from '../runtime';
 import { token, computed, Scroll, signal, Text, View } from 'nsh';
 import { Block, Row, Body, ConditionalText, Figure, FinePrint, Meta, Problem } from '../primitives';
-import { Plot, Sankey } from 'nsh/base/plot';
+import { Dot, Plot, Sankey, type SankeyLink } from 'nsh/base/plot';
 import type * as api from '../api/types';
 import {
   formatNativeBreakdownLines,
@@ -16,7 +16,7 @@ import { choices, ledger, systemLabel, resetOn, t } from '../store';
 import { Swatch, ToolButton, compact, Icon } from '../ui';
 import { Activity } from './Activity';
 import { Breakdown } from './Breakdown';
-import { nodeIndex, nodeSpacing } from './hit';
+import { nodeHitRadius, nodeIndex, nodeSpacing, nodeTargets } from './hit';
 import { change, flows, netWorthRows, plotValue, type RelatedFlow } from './model';
 import {
   ReportLabel,
@@ -337,7 +337,7 @@ function SankeyTooltip(props: {
             </Block>
             <Valuation total={item().total} />
             <ConditionalText when={item().accountPrefix} class="text-[11px] text-muted">
-              {t('Click node to drill into journal')}
+              {t('Click to show related flows')}
             </ConditionalText>
           </View>
         );
@@ -348,50 +348,83 @@ function SankeyTooltip(props: {
 
 function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
   const expanded = signal(false);
-  const nodes = computed(() =>
-    props.data.sankeyNodes.map((node) => ({
+  const full = computed(() => {
+    const nodes = props.data.sankeyNodes.map((node) => ({
       ...node,
       label: !node.accountPrefix
         ? systemLabel(node.label)
         : node.id.startsWith('expense-direct:')
           ? t('{0} (Direct)', node.label.replace(/ \(Direct\)$/, ''))
           : node.label,
-    })),
+    }));
+    return flows(nodes, props.data.sankeyLinks);
+  });
+  const selected = resetOn<api.SankeyNodeDto | null>(
+    () => [
+      ledger.filter,
+      ledger.effectiveAsOfDate,
+      ledger.analyticsCashflowMonths,
+      ledger.snapshotVersion,
+    ],
+    null,
   );
-  // Mount nodes, index-based links, adjacency, and stable class accessors together
-  // so no render mixes graphs across depth changes and hover never rebuilds closures.
+  const visible = computed(() => {
+    const all = full();
+    const item = selected();
+    if (!item) return all;
+    const related = all.branch(item);
+    return flows(
+      all.nodes.filter((_, i) => related.has(i)),
+      props.data.sankeyLinks,
+    );
+  });
+  const nodes = () => visible().nodes;
+  // Keep the graph and its layout stable while hover changes the paint.
   const graph = computed(() => {
     const list = nodes();
-    const { links, topRelated } = flows(list, props.data.sankeyLinks);
     const hub = list.find((item) => item.column === 'hub');
     const hubValue = Math.abs(hub ? (plotValue(hub.total) ?? 0) : 0);
     const isCompact = compact();
-    const nodeClass = (_: unknown, index: number) => 'fill-' + flowColors[list[index]!.column];
-    const linkClass = (link: { source: number }) =>
-      'fill-' + flowColors[list[link.source]!.column] + '/48';
-    const nodeLabel = (item: api.SankeyNodeDto) => formatSankeyNodeLabel(item, isCompact);
-    return { nodes: list, links, topRelated, hubValue, nodeClass, linkClass, nodeLabel };
+    const labels = list.map((item) => formatSankeyNodeLabel(item, isCompact));
+    const fills = list.map((item) => 'fill-' + flowColors[item.column]);
+    return { ...visible(), hubValue, labels, fills };
   });
   const hovered = resetOn<number | null>(nodes, null);
   const node = () => nodes()[hovered() ?? -1];
+  const status = () => node() ?? selected();
   const width = signal(0);
   const margin = () => (compact() ? 88 : 146);
   const nodeWidth = () => (compact() ? 8 : 13);
   const height = () =>
     Math.max(204, Math.min(540, nodes().filter((n) => n.column === 'expense').length * 29));
-  const drill = (accountPrefix: string | null | undefined) => {
-    if (accountPrefix) void ledger.drillToTransactions({ accountPrefix });
+  const plotWidth = () => Math.max(nodeWidth() + 1, width() - 2 * margin());
+  const targets = computed(() =>
+    nodeTargets(nodes().length, graph().links, plotWidth(), height(), nodeWidth()),
+  );
+  const select = (item?: api.SankeyNodeDto) => {
+    if (!item?.accountPrefix) return;
+    selected.set(item);
   };
   return (
     <ChartFrame
       empty={
-        !graph().links.length && t('No positive valued income or expense flows in this period.')
+        !graph().links.length &&
+        (selected()
+          ? t('No matching flows at this depth.')
+          : t('No positive valued income or expense flows in this period.'))
       }
       title={t('Cashflow Flow Sankey')}
       subtitle={`${props.data.periodFrom ?? t('Inception')} → ${props.data.periodTo} · ${t('{0} entries', props.data.matchedTxCount)}`}
       bordered={false}
       controls={
-        <Row class="gap-2">
+        <Row class="gap-2 flex-wrap">
+          <ToolButton
+            when={selected() !== null}
+            icon="x"
+            label={t('Clear filter')}
+            testID="sankey-reset"
+            onPress={() => selected.set(null)}
+          />
           <ReportLabel>{t('Depth')}</ReportLabel>
           <Choices
             id="sankey-depth"
@@ -413,16 +446,9 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
           const index =
             hovered() ??
             (clickCount
-              ? nodeIndex(
-                  nodes().length,
-                  graph().links,
-                  width() - 2 * margin(),
-                  height(),
-                  nodeWidth(),
-                  { x: position.x - margin(), y: position.y },
-                )
+              ? nodeIndex(targets(), nodeWidth(), { x: position.x - margin(), y: position.y })
               : -1);
-          drill(nodes()[index]?.accountPrefix);
+          select(nodes()[index]);
         }}
         class="mt-6"
         testID="sankey-plot"
@@ -430,9 +456,27 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
         <Each of={[graph()]}>
           {(g) => {
             const snap = g();
+            const paint = computed(() => {
+              const index = hovered();
+              const active = index === null ? null : snap.connected(index);
+              const dim = (i: number) => active !== null && !active.has(i);
+              return {
+                nodeClass: (_: unknown, i: number) => snap.fills[i] + (dim(i) ? '/35' : ''),
+                linkClass: ({ source, target }: SankeyLink) =>
+                  snap.fills[source] +
+                  (!active ? '/48' : dim(source) || dim(target) ? '/7' : '/72'),
+                // NSH gives each label slot a single color. Keep both on one baseline.
+                nodeLabel: (_: unknown, i: number) => (dim(i) ? '' : snap.labels[i]!),
+                valueLabel: (_: unknown, _value: number, i: number) =>
+                  dim(i) ? snap.labels[i]! : '',
+              };
+            });
             return (
               <Plot
-                data={snap.nodes}
+                data={targets()}
+                x="x"
+                xScale={{ type: 'linear', domain: [0, plotWidth()] }}
+                yScale={{ type: 'linear', domain: [0, height()], reverse: true }}
                 accessibilityLabel={t('Cashflow Sankey diagram')}
                 accessibilityValue={{
                   text: node() && node()!.label + ' · ' + money(node()!.total),
@@ -450,19 +494,23 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
                 }
                 style={{ height: height(), marginHorizontal: margin() }}
               >
+                {/* Marks are hit-tested front to back. Only extend hits outside the actual bars. */}
+                <Dot value="y" r={0} hitRadius={nodeHitRadius} />
                 <Sankey
                   links={snap.links}
                   nodeWidth={nodeWidth()}
                   nodePadding={nodeSpacing}
                   nodeCornerRadius={0}
-                  hoverDim={0.82}
-                  nodeClass={snap.nodeClass}
-                  linkClass={snap.linkClass}
-                  nodeLabel={snap.nodeLabel}
+                  minLinkWidth={1.5}
+                  nodeClass={paint().nodeClass}
+                  linkClass={paint().linkClass}
+                  nodeLabel={paint().nodeLabel}
+                  valueLabel={paint().valueLabel}
+                  valueLabelClass="text-ink/35"
                   nodeLabelClass={
                     compact()
-                      ? 'px-1 text-[10.5px] text-ink tabular-nums'
-                      : 'px-1.5 text-[11.5px] text-ink tabular-nums'
+                      ? 'flex-row items-center px-1 text-[10.5px] leading-[13px] text-ink tabular-nums'
+                      : 'flex-row items-center px-1.5 text-[11.5px] leading-[14px] text-ink tabular-nums'
                   }
                   nodeLabelStyle={{ maxWidth: compact() ? 86 : 140 }}
                 />
@@ -473,8 +521,8 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
       </View>
       <Row class="gap-2 justify-between pt-2 border-t border-dashed border-line">
         <Meta class="flex-1 tabular-nums" testID="sankey-status">
-          {node()
-            ? (node()!.accountPrefix ?? node()!.label) + ' · ' + money(node()!.total)
+          {status()
+            ? (status()!.accountPrefix ?? status()!.label) + ' · ' + money(status()!.total)
             : t('Total Cashflow') +
               ' · ' +
               money(nodes().find((item) => item.column === 'hub')?.total)}
@@ -490,13 +538,13 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
           {(item) => (
             <Row
               role="button"
-              onPress={() => drill(item().accountPrefix)}
+              onPress={() => select(item())}
               testID={'sankey-' + item().id}
               class="gap-2 rounded-[2px] px-2 py-1.5 hover:bg-hover"
             >
               <Body class="flex-1">{item().accountPrefix}</Body>
               <Figure class="font-medium">{money(item().total)}</Figure>
-              <Icon name="arrow-up-right" size={14} tone="accent" />
+              <Icon name="filter" size={14} tone="accent" />
             </Row>
           )}
         </Each>

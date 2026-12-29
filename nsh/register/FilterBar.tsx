@@ -108,7 +108,7 @@ const filterInput = (active?: string | null) =>
   'flex-1 min-w-0 text-[13px] placeholder:text-secondary truncate ' +
   (active ? 'text-accent font-bold' : 'text-secondary');
 const dateInput = (active?: string | null) =>
-  'min-w-0 flex-1 text-[13px] tabular-nums placeholder:text-muted ' +
+  'min-w-0 flex-1 max-w-[84px] text-[13px] tabular-nums placeholder:text-muted ' +
   (active ? 'font-bold text-accent' : 'text-ink');
 
 function filterSpec(
@@ -199,7 +199,7 @@ function DateFilter(props: { field: 'dateFrom' | 'dateTo' }) {
   return (
     <DayInput
       filter
-      boxClass="flex-row items-center"
+      boxClass="flex-row items-center justify-center"
       inputClass={dateInput(value())}
       accessibilityLabel={from() ? t('Date from') : t('Date to')}
       testID={from() ? 'filter-from' : 'filter-to'}
@@ -227,10 +227,7 @@ export function FilterBar(props: { visible: boolean }) {
     >
       <Row class="flex-wrap" style={{ gap }}>
         <RegisterSearch visible={props.visible} />
-        <View
-          class={filterBox(ledger.filter.dateFrom || ledger.filter.dateTo)}
-          style={{ width: compact() ? barWidth() : dateWidth }}
-        >
+        <View class={filterBox()} style={{ width: compact() ? barWidth() : dateWidth }}>
           <DateFilter field="dateFrom" />
           <Caption class="mx-1">→</Caption>
           <DateFilter field="dateTo" />
