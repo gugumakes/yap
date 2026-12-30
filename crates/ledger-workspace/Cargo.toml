@@ -17,8 +17,6 @@ fs2 = { workspace = true }
 rayon = { workspace = true }
 libc = { workspace = true }
 rand = { workspace = true }
-
-[dev-dependencies]
 tempfile = { workspace = true }
 
 [[test]]

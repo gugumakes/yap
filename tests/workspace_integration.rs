@@ -5800,3 +5800,133 @@ fn auto_allocate_replays_backdated_cash_changes_without_invalidating_existing_re
     .unwrap();
     assert_eq!(fs::read(&path).unwrap(), original);
 }
+
+#[test]
+fn journal_cache_updates_only_changed_months_at_next_locked_open() {
+    let (dir, mgr) = setup_basic_workspace();
+    let root = dir.path();
+    let cache = root.join(".ledger-state/cache");
+    for month in [5, 6] {
+        mgr.upsert_transaction(
+            mgr.version(),
+            sample_tx(month.into(), d(2026, month, 1), "5"),
+        )
+        .unwrap();
+    }
+    mgr.undo().unwrap();
+    mgr.redo().unwrap();
+    mgr.reload_from_disk();
+    drop(mgr);
+    let ro = WorkspaceManager::open_with_options(
+        root,
+        OpenOptions {
+            acquire_lock: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(ro.is_valid());
+    drop(ro);
+    assert!(!cache.exists());
+
+    let open = || WorkspaceManager::open(root).unwrap();
+    let mgr = open();
+    let entry = |month| {
+        let journal = root.join(format!("journals/2026-{month:02}.toml"));
+        let key = sha256_file(&journal).unwrap().unwrap();
+        cache.join(format!("journal-v1-{key}.bin"))
+    };
+    let may = entry(5);
+    let june = entry(6);
+    let june_bytes = fs::read(&june).unwrap();
+    fs::write(cache.join("unrelated.bin"), "keep").unwrap();
+    mgr.update_transaction(mgr.version(), sample_tx(5, d(2026, 5, 1), "7"))
+        .unwrap();
+    let changed = entry(5);
+    assert_ne!(may, changed);
+    assert!(may.is_file() && !changed.exists());
+    drop(mgr);
+
+    drop(open());
+    assert!(!may.exists() && changed.is_file());
+    assert_eq!(fs::read(&june).unwrap(), june_bytes);
+
+    let journal = root.join("journals/2026-05.toml");
+    let edited = fs::read_to_string(&journal)
+        .unwrap()
+        .replace("Coffee", "Toffee");
+    fs::write(&journal, &edited).unwrap();
+    fs::write(&june, b"corrupt").unwrap();
+    let mgr = open();
+    assert!(mgr
+        .with_ledger(|l| l.live_transactions().any(|tx| tx.memo == "Toffee"))
+        .unwrap());
+    assert_eq!(fs::read(&june).unwrap(), june_bytes);
+    assert!(!changed.exists() && entry(5).is_file());
+    assert_eq!(fs::read_to_string(journal).unwrap(), edited);
+    let current = entry(5);
+    drop(mgr);
+    fs::remove_file(root.join("journals/2026-05.toml")).unwrap();
+    assert_eq!(open().with_ledger(|l| l.live_tx_count()).unwrap(), 1);
+    assert!(!current.exists() && june.is_file());
+    assert_eq!(
+        fs::read_to_string(cache.join("unrelated.bin")).unwrap(),
+        "keep"
+    );
+}
+
+#[test]
+fn journal_cache_never_masks_invalid_toml_or_publishes_a_failed_open() {
+    let (dir, mgr) = setup_basic_workspace();
+    let root = dir.path();
+    mgr.upsert_transaction(mgr.version(), sample_tx(1, d(2026, 5, 1), "5"))
+        .unwrap();
+    drop(mgr);
+    drop(WorkspaceManager::open(root).unwrap());
+    let cache = root.join(".ledger-state/cache");
+    let original = fs::read_dir(&cache)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let may = root.join("journals/2026-05.toml");
+    let june = root.join("journals/2026-06.toml");
+    let valid = fs::read_to_string(&may).unwrap();
+    fs::write(&june, valid.replace("2026-05", "2026-06")).unwrap();
+    fs::write(&may, "[[broken").unwrap();
+    assert!(!WorkspaceManager::open(root).unwrap().is_valid());
+    // Both months parse, but their duplicate transaction ID fails ledger validation.
+    fs::write(&may, valid).unwrap();
+    assert!(!WorkspaceManager::open(root).unwrap().is_valid());
+    assert!(original.is_file());
+    assert_eq!(fs::read_dir(cache).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn journal_cache_ignores_symlinks_and_unavailable_cache_directory() {
+    use std::os::unix::fs::symlink;
+    let (dir, mgr) = setup_basic_workspace();
+    let root = dir.path();
+    mgr.upsert_transaction(mgr.version(), sample_tx(1, d(2026, 5, 1), "5"))
+        .unwrap();
+    drop(mgr);
+    let outside = TempDir::new().unwrap();
+    let cache = root.join(".ledger-state/cache");
+    symlink(outside.path(), &cache).unwrap();
+    assert!(WorkspaceManager::open(root).unwrap().is_valid());
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    fs::remove_file(&cache).unwrap();
+    fs::write(&cache, "unavailable").unwrap();
+    assert!(WorkspaceManager::open(root).unwrap().is_valid());
+    assert_eq!(fs::read_to_string(&cache).unwrap(), "unavailable");
+    fs::remove_file(&cache).unwrap();
+    drop(WorkspaceManager::open(root).unwrap());
+    let entry = fs::read_dir(cache).unwrap().next().unwrap().unwrap().path();
+    fs::remove_file(&entry).unwrap();
+    symlink(outside.path().join("missing"), &entry).unwrap();
+    assert!(WorkspaceManager::open(root).unwrap().is_valid());
+    assert!(entry.is_symlink());
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
