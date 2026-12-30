@@ -1141,10 +1141,14 @@ pub fn parse_tags_file(content: &str) -> WorkspaceResult<TagsFile> {
 }
 
 pub fn parse_journal_file(content: &str, rel_path: &str) -> WorkspaceResult<JournalFile> {
-    let root = match journal::parse(content) {
-        Some(table) => table,
-        None => parse_root_table(content, rel_path)?,
-    };
+    if let Some(journal) = journal::parse(content, rel_path) {
+        return Ok(journal);
+    }
+    parse_journal_toml(content, rel_path)
+}
+
+fn parse_journal_toml(content: &str, rel_path: &str) -> WorkspaceResult<JournalFile> {
+    let root = parse_root_table(content, rel_path)?;
     reject_unknown_keys(&root, &["schema_version", "tx", "balance"], rel_path, rel_path)?;
     let schema_version = req_u32(&root, "schema_version", rel_path, rel_path)?;
     validate_schema_version(schema_version, rel_path)?;

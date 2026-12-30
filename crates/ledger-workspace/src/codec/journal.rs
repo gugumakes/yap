@@ -1,118 +1,198 @@
-//! Decode the simple layout emitted by `format_journal_records` without
-//! constructing a second document tree for TOML comments and formatting.
-//! Only recognize complete records. Any other spelling, including escapes,
-//! comments and duplicate keys, falls back to the regular TOML parser.
-//! Both paths feed the same schema checks and record validation.
+//! Decode the layout emitted by `format_journal_records` directly into ledger
+//! records. Only return a complete, validated journal. On *any* mismatch,
+//! including a validation error, the full TOML path supplies the diagnostics.
 
-use toml::{Table, Value};
+use std::str::Lines;
 
-pub(super) fn parse(content: &str) -> Option<Table> {
+use super::{
+    parse_tx_kind, parse_tx_status, validate_balance_record_for_codec, validate_exact_decimal_str,
+    validate_persisted_date_for_codec, validate_posting_amount_str, validate_schema_version,
+    validate_tx_record_for_codec, EntityId, ExactDecimal, JournalFile, NaiveDate,
+    RawBalanceAssertion, RawPosting, RawTransaction, TransactionKind,
+};
+
+pub(super) fn parse(content: &str, file: &str) -> Option<JournalFile> {
     let mut lines = content.lines();
-    let mut root = Table::new();
     if lines.next()? != "schema_version = 1" {
         return None;
     }
-    root.insert("schema_version".into(), Value::Integer(1));
-    let mut record = None;
-    while let Some(line) = lines.next() {
-        match line {
+    validate_schema_version(1, file).ok()?;
+    let mut journal = JournalFile::default();
+    while let Some(header) = lines.next() {
+        match header {
             "" => continue,
-            "[[tx]]" | "[[balance]]" => {
-                let key = &line[2..line.len() - 2];
-                let rows = root
-                    .entry(key)
-                    .or_insert_with(|| Value::Array(Vec::new()))
-                    .as_array_mut()?;
-                rows.push(Value::Table(Table::new()));
-                record = rows.last_mut()?.as_table_mut();
+            "[[tx]]" => {
+                let tx = transaction(&mut lines, file)?;
+                validate_tx_record_for_codec(&tx, file).ok()?;
+                journal.transactions.push(tx);
             }
-            "postings = [" => {
-                if record
-                    .as_deref_mut()?
-                    .insert("postings".into(), postings(&mut lines)?)
-                    .is_some()
-                {
-                    return None;
-                }
+            "[[balance]]" => {
+                let balance = balance(&mut lines, file)?;
+                validate_balance_record_for_codec(&balance, file).ok()?;
+                journal.balances.push(balance);
             }
-            _ => {
-                if !field(record.as_deref_mut()?, line)?.is_empty() {
-                    return None;
-                }
-            }
+            _ => return None,
         }
     }
-    Some(root)
+    Some(journal)
 }
 
-fn postings(lines: &mut std::str::Lines<'_>) -> Option<Value> {
-    let mut postings = Vec::new();
+fn integer(text: &str) -> Option<i64> {
+    if text.starts_with('+') || text.starts_with("-0") || (text.starts_with('0') && text != "0") {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn id_and_date(lines: &mut Lines<'_>, file: &str) -> Option<(EntityId, NaiveDate)> {
+    let raw = integer(lines.next()?.strip_prefix("id = ")?)?;
+    let id = EntityId::new(raw.try_into().ok()?).ok()?;
+    let text = lines.next()?.strip_prefix("date = ")?;
+    if text.len() != 10 {
+        return None;
+    }
+    let d = text.parse::<toml::value::Datetime>().ok()?.date?;
+    let date = NaiveDate::from_ymd_opt(d.year.into(), d.month.into(), d.day.into())?;
+    validate_persisted_date_for_codec(date, file, "date").ok()?;
+    Some((id, date))
+}
+
+fn transaction(lines: &mut Lines<'_>, file: &str) -> Option<RawTransaction> {
+    let (id, date) = id_and_date(lines, file)?;
+    let mut status = None;
+    let mut kind = None;
+    let mut seq = None;
+    let mut project = None;
+    let mut tags = None;
+    let mut memo = None;
+    loop {
+        let (key, mut value) = lines.next()?.split_once(" = ")?;
+        match key {
+            "status" if status.is_none() => {
+                status = Some(parse_tx_status(string(value)?, file).ok()?)
+            }
+            "kind" if kind.is_none() => kind = Some(parse_tx_kind(string(value)?, file).ok()?),
+            "seq" if seq.is_none() => seq = Some(integer(value)?),
+            "project" if project.is_none() => project = Some(string(value)?.to_owned()),
+            "tags" if tags.is_none() => {
+                tags = Some(strings(&mut value)?);
+                if !value.is_empty() {
+                    return None;
+                }
+            }
+            "memo" if memo.is_none() => memo = Some(string(value)?.to_owned()),
+            "postings" if value == "[" => break,
+            _ => return None,
+        }
+    }
+    let mut postings = Vec::with_capacity(2);
     loop {
         let line = lines.next()?;
         if line == "]" {
-            return Some(Value::Array(postings));
+            break;
         }
-        let mut fields = line.strip_prefix("  { ")?.strip_suffix(" },")?;
-        let mut posting = Table::new();
-        loop {
-            let tail = field(&mut posting, fields)?;
-            if tail.is_empty() {
-                break;
-            }
-            fields = tail.strip_prefix(", ")?;
-        }
-        postings.push(Value::Table(posting));
+        postings.push(posting(line, file)?);
     }
+    Some(RawTransaction {
+        id,
+        date,
+        status: status?,
+        kind: kind.unwrap_or(TransactionKind::Standard),
+        seq,
+        project,
+        tags: tags.unwrap_or_default(),
+        memo: memo.unwrap_or_default(),
+        postings,
+    })
 }
 
-fn quoted(input: &str) -> Option<(String, &str)> {
+fn posting(line: &str, file: &str) -> Option<RawPosting> {
+    let mut rest = line.strip_prefix("  { account = ")?.strip_suffix(" },")?;
+    let account = quoted(&mut rest)?.to_owned();
+    rest = rest.strip_prefix(", amount = ")?;
+    let amount = validate_posting_amount_str(quoted(&mut rest)?, file, "amount").ok()?;
+    rest = rest.strip_prefix(", currency = ")?;
+    let currency = quoted(&mut rest)?.to_owned();
+
+    let mut payee = None;
+    let mut tags = None;
+    let mut links = None;
+    let mut memo = None;
+    let mut auto_trading = false;
+    while !rest.is_empty() {
+        let (key, value) = rest.strip_prefix(", ")?.split_once(" = ")?;
+        rest = value;
+        match key {
+            "payee" if payee.is_none() => payee = Some(quoted(&mut rest)?.to_owned()),
+            "tags" if tags.is_none() => tags = Some(strings(&mut rest)?),
+            "links" if links.is_none() => links = Some(strings(&mut rest)?),
+            "memo" if memo.is_none() => memo = Some(quoted(&mut rest)?.to_owned()),
+            "auto" if !auto_trading => {
+                rest = rest.strip_prefix("true")?;
+                auto_trading = true;
+            }
+            _ => return None,
+        }
+    }
+    Some(RawPosting {
+        account,
+        amount,
+        currency,
+        payee,
+        tags: tags.unwrap_or_default(),
+        links: links.unwrap_or_default(),
+        memo,
+        auto_trading,
+    })
+}
+
+fn balance(lines: &mut Lines<'_>, file: &str) -> Option<RawBalanceAssertion> {
+    let (id, date) = id_and_date(lines, file)?;
+    let account = string(lines.next()?.strip_prefix("account = ")?)?;
+    let amount = string(lines.next()?.strip_prefix("amount = ")?)?;
+    validate_exact_decimal_str(amount, file, "amount").ok()?;
+    let currency = string(lines.next()?.strip_prefix("currency = ")?)?;
+    Some(RawBalanceAssertion {
+        id,
+        date,
+        account: account.to_owned(),
+        amount: ExactDecimal::parse(amount).ok()?,
+        currency: currency.to_owned(),
+    })
+}
+
+fn string(mut text: &str) -> Option<&str> {
+    let value = quoted(&mut text)?;
+    text.is_empty().then_some(value)
+}
+
+// Consume one unescaped string. Delimiters inside it are ordinary data.
+fn quoted<'a>(input: &mut &'a str) -> Option<&'a str> {
     let (value, rest) = input.strip_prefix('"')?.split_once('"')?;
     if value.bytes().any(|b| b == b'\\' || b.is_ascii_control()) {
         return None;
     }
-    Some((value.to_owned(), rest))
+    *input = rest;
+    Some(value)
 }
 
-// Consume exactly one field, leaving separators inside quoted strings alone.
-fn field<'a>(table: &mut Table, input: &'a str) -> Option<&'a str> {
-    let (key, text) = input.split_once(" = ")?;
-    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
-        return None;
+fn strings(input: &mut &str) -> Option<Vec<String>> {
+    *input = input.strip_prefix('[')?;
+    let mut items = Vec::new();
+    loop {
+        items.push(quoted(input)?.to_owned());
+        if let Some(rest) = input.strip_prefix(']') {
+            *input = rest;
+            return Some(items);
+        }
+        *input = input.strip_prefix(", ")?;
     }
-    let (value, rest) = if text.starts_with('"') {
-        let (value, rest) = quoted(text)?;
-        (Value::String(value), rest)
-    } else if let Some(mut items) = text.strip_prefix('[') {
-        let mut values = Vec::new();
-        loop {
-            let (item, tail) = quoted(items)?;
-            values.push(Value::String(item));
-            if let Some(rest) = tail.strip_prefix(']') {
-                break (Value::Array(values), rest);
-            }
-            items = tail.strip_prefix(", ")?;
-        }
-    } else if let Some(rest) = text.strip_prefix("true") {
-        (Value::Boolean(true), rest)
-    } else if key == "date" && text.len() == 10 {
-        (Value::Datetime(text.parse().ok()?), "")
-    } else {
-        let number: i64 = text.parse().ok()?;
-        if number.to_string() != text {
-            return None;
-        }
-        (Value::Integer(number), "")
-    };
-    table
-        .insert(key.to_owned(), value)
-        .is_none()
-        .then_some(rest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{format_journal_file, parse_journal_file};
+    use crate::codec::{format_journal_file, parse_journal_file, parse_journal_toml};
 
     const PATH: &str = "journals/2024-02.toml";
     const JOURNAL: &str = r#"schema_version = 1
@@ -148,33 +228,73 @@ currency = "CNY"
 
     #[test]
     fn writer_output_matches_general_toml_parser() {
-        let journal = parse_journal_file(JOURNAL, PATH).unwrap();
+        let journal = parse_journal_toml(JOURNAL, PATH).unwrap();
         let written = format_journal_file(&journal);
         for text in [written.clone(), written.replace('\n', "\r\n")] {
             assert_eq!(
-                parse(&text).unwrap(),
-                toml::from_str::<Table>(&text).unwrap()
+                parse(&text, PATH).unwrap(),
+                parse_journal_toml(&text, PATH).unwrap()
             );
             assert_eq!(parse_journal_file(&text, PATH).unwrap(), journal);
         }
     }
 
     #[test]
-    fn hand_edited_toml_keeps_its_escaping_and_comments() {
-        let edited = JOURNAL
-            .replace("旅行", r#"\u65C5\u884C"#)
-            .replace("id = 7", "id = 7 # note");
-        assert!(parse(&edited).is_none());
+    fn kind_before_status_and_boundary_integers_match_toml() {
+        let text = JOURNAL
+            .replace(
+                "status = \"cleared\"",
+                "kind = \"standard\"\nstatus = \"cleared\"",
+            )
+            .replace("id = 8", "id = 9007199254740991")
+            .replace("seq = -2", "seq = -9223372036854775808");
         assert_eq!(
-            parse_journal_file(&edited, PATH).unwrap(),
-            parse_journal_file(JOURNAL, PATH).unwrap()
+            parse(&text, PATH).unwrap(),
+            parse_journal_toml(&text, PATH).unwrap()
         );
+    }
+
+    #[test]
+    fn hand_edited_toml_falls_back_without_changing_records() {
+        let expected = parse_journal_toml(JOURNAL, PATH).unwrap();
+        for edited in [
+            JOURNAL.replace("旅行", r#"\u65C5\u884C"#),
+            JOURNAL.replace("id = 7", "id = 7 # note"),
+            JOURNAL.replace("id = 7\ndate = 2024-02-29", "date = 2024-02-29\nid = 7"),
+        ] {
+            assert!(parse(&edited, PATH).is_none());
+            assert_eq!(parse_journal_file(&edited, PATH).unwrap(), expected);
+        }
     }
 
     #[test]
     fn malformed_records_fall_back_to_original_diagnostics() {
         for (from, to) in [
             ("id = 7", "id = 07"),
+            ("id = 7", "id = 0"),
+            ("id = 7", "id = 9007199254740992"),
+            ("2024-02-29", "0000-02-29"),
+            ("2024-02-29", "2023-02-29"),
+            ("pending", "unknown"),
+            ("status = \"pending\"\n", ""),
+            (
+                "status = \"pending\"",
+                "status = \"pending\"\nstatus = \"pending\"",
+            ),
+            (
+                "kind = \"exchange\"",
+                "kind = \"standard\"\nkind = \"exchange\"",
+            ),
+            ("seq = -2", "seq = -02"),
+            ("seq = -2", "seq = -2\nseq = 2"),
+            ("seq = -2", "other = 2"),
+            ("one", " one"),
+            ("1.20 + 3", "+1.20"),
+            ("rf-1", "bad link"),
+            ("CNY", "cny"),
+            ("payee = \"A, B\"", "payee = \"\", payee = \"B\""),
+            ("amount = \"4.20\"", "amount = \"4 + 0.20\""),
+            ("id = 9", "id = 9\nother = 9"),
             ("id = 7", "id = 7\nid = 8"),
             ("旅行", "ab\x7f"),
             ("旅行", r#"\q"#),
@@ -186,8 +306,8 @@ currency = "CNY"
             ("]\n\n[[tx]]", "\n[[tx]]"),
         ] {
             let broken = JOURNAL.replacen(from, to, 1);
-            assert!(parse(&broken).is_none(), "{to}");
-            let expected = super::super::parse_root_table(&broken, PATH).unwrap_err();
+            assert!(parse(&broken, PATH).is_none(), "{to}");
+            let expected = parse_journal_toml(&broken, PATH).unwrap_err();
             let actual = parse_journal_file(&broken, PATH).unwrap_err();
             assert_eq!(actual.to_string(), expected.to_string());
         }
