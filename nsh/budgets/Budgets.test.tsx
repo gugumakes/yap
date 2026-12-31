@@ -150,6 +150,7 @@ test('compact budgets filter currency and search without losing the query on bac
   await app.press('id:pool-USD');
   expect(app.shows('Food & Dining')).toBe(false);
   await app.type('id:budget-search', 'cloud');
+  await app.submit('id:budget-search');
   expect(app.shows('US Dining & Travel')).toBe(false);
   await pressAndWait(app, 'Cloud & Infrastructure', 'id:budget-timeline');
   await app.keyboard.press('right');
@@ -157,6 +158,7 @@ test('compact budgets filter currency and search without losing the query on bac
   await app.press('id:envelope-back');
   expect(app.value('id:budget-search')).toBe('cloud');
   await app.clear('id:budget-search');
+  await app.submit('id:budget-search');
   await pressAll(app, 'id:pool-USD', 'Collapse all');
   expect(app.shows('Food & Dining')).toBe(false);
   await app.press('id:scope-general');
@@ -264,6 +266,9 @@ test('the detail keyboard respects dialogs and the selected period drills into i
   await keyAndWait(app, 'ctrl+left', 'id:envelope-detail');
   expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
   expect(app.shows('2026-11-01 – 2026-11-30')).toBe(true);
+  await app.back();
+  await app.waitFor('2026-12-01 – 2026-12-31');
+  await keyAndWait(app, 'ctrl+left', 'id:budget-search');
 });
 
 test('expected expenses affect the forecast only and are local to an envelope', async () => {
@@ -331,6 +336,7 @@ test('a project can be created with a cap, closed after preview and reopened', a
   await app.type('id:cap-target-0', '2000');
   await pressAndWait(app, 'id:budget-submit', 'Assigned 0.00 CNY / 2,000.00 CNY');
   await app.type('id:budget-search', 'Garden');
+  await app.submit('id:budget-search');
   await app.press('id:close-project-Garden');
   await app.waitUntil(() => app.enabled('id:budget-submit'));
   await pressAndWait(app, 'id:budget-submit', { gone: 'id:budget-submit' });
@@ -385,6 +391,7 @@ test('the account boundary uses unfiltered balances and saves only a changed acc
   const app = await budgets();
   await pressAndWait(app, ['id:budget-settings', 'id:open-budget-accounts'], '-333.90 USD');
   await app.type('id:budget-account-search', 'Chase');
+  await app.submit('id:budget-account-search');
   expect(app.shows('Assets:Bank:USD')).toBe(false);
   await app.press('id:budget-account-Liabilities:Card:Chase');
   expect(app.texts()).toContain('On-Budget Accounts (4)');
@@ -415,6 +422,8 @@ test('a pending multicurrency split requires a price and effective date before c
   await app.type('id:payment-effective', '2026-12-26');
   await app.waitFor('id:budget-preview');
   await pressAndWait(app, 'id:settlement-confirm', 'No matching payments.');
+  await pressAndWait(app, 'id:payments-all', 'id:payment-2026110343200302');
+  await keyAndWait(app, 'ctrl+left', 'No matching payments.');
   await pressAndWait(app, 'id:payments-all', 'id:payment-2026110343200302');
   await pressAndWait(app, 'id:payment-2026110343200302', 'Confirmed 2026-12-26');
 });
@@ -621,6 +630,7 @@ test('search and collapse persist across panes and tabs, and creating an envelop
   await app.press('id:scope-general');
   expect(app.shows('Food & Dining')).toBe(false);
   await app.type('id:budget-search', 'commute');
+  await app.submit('id:budget-search');
   await app.waitFor('Commute & Transit');
   await pressAndWait(app, 'id:budget-cash', 'id:budget-timeline');
   await pressAndWait(app, 'id:nav-dashboard', 'id:dashboard-total');

@@ -3,7 +3,6 @@ import { Block, Row, ConditionalText, FinePrint, MemoTitle, Meta, Secondary } fr
 import { Button as Pressable } from 'nsh/base';
 import type { OverviewDto, UpcomingExpenseItemDto, ValuedTotalDto } from '../api/types';
 import { autoAllocationNotice, fmt } from '../budgets/budgetSeries';
-import { openBudgetEnvelope } from '../budgets';
 import { valuation } from '../reports/parts';
 import { formatValuedFull } from '../lib/charts/format';
 import * as dates from '../lib/date';
@@ -312,7 +311,9 @@ function Audit(props: Data) {
             testID={'dashboard-auto-allocate-' + notice().env.id}
             class="gap-[2px] px-[3px] py-[6px] hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
             classList={{ 'border-t border-line border-dashed': index() > 0 || pending() > 0 }}
-            onPress={() => openBudgetEnvelope(notice().env, props.data.asOfDate)}
+            onPress={() =>
+              ledger.navigate('budgets', { envelope: notice().env, asOfDate: props.data.asOfDate })
+            }
           >
             <View class="flex-row flex-wrap justify-between gap-x-[6px]">
               <Text class="font-bold text-ink text-[13px]">{notice().label}</Text>

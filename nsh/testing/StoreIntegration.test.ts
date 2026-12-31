@@ -3,11 +3,7 @@ import { counted, gate } from './fixture';
 import { signal } from 'nsh';
 import { expect, test } from 'nsh/test';
 import type { LedgerApi } from '../api/nativeClient';
-import {
-  createSession as createBudgetSession,
-  openNewProject,
-  type BudgetHost,
-} from '../budgets/session';
+import { createSession as createBudgetSession, type BudgetHost } from '../budgets/session';
 import { testStore, createMockLedgerApi, createMockTypedModules } from './mockBridge';
 
 test('dashboard, catalog, analytics and budget reject a different response snapshot', async () => {
@@ -416,7 +412,7 @@ test('budget session runs on a narrowed BudgetHost with live reactive deps and n
     overview: null,
     errMsg: (err) => (err instanceof Error ? err.message : String(err)),
     readAccountTree: async () => [],
-    rememberView() {},
+    pushRoute() {},
     goBack: async () => {},
     bindBudgetPage(bridge) {
       boundBridge = bridge;
@@ -531,7 +527,7 @@ budgetTest(
   },
 );
 
-test('pageModalOwners keeps a new session modal open when an old session unmounts, and openNewProject works when active', async () => {
+test('pageModalOwners keeps a new session modal open when an old session unmounts, and New Project works when active', async () => {
   const { store, budgets: session1, stop: stop1, readOverview } = await mountedBudget();
   await store.navigate('budgets');
   session1.open({ kind: 'project' });
@@ -550,8 +546,7 @@ test('pageModalOwners keeps a new session modal open when an old session unmount
   // Command palette New Project while already on Budgets opens without double-loading
   // and without overwriting Back history to dashboard.
   const readsBefore = readOverview.calls;
-  openNewProject(store);
-  await Promise.resolve();
+  await store.navigate('budgets', 'project');
   expect(store.activePage).toBe('budgets');
   expect(readOverview.calls).toBe(readsBefore);
   expect(session2.dialog()?.kind).toBe('project');
@@ -560,4 +555,30 @@ test('pageModalOwners keeps a new session modal open when an old session unmount
   expect(store.activePage).toBe('dashboard');
   stop2();
   expect(store.hasPageModal).toBe(false);
+});
+
+test('the native stack caps visits and restores cold filters across multiple pops', async () => {
+  const store = testStore(createMockLedgerApi());
+  await store.init();
+  for (let i = 0; i < 55; i++) {
+    store.pushRoute();
+    store.filter = { ...store.filter, search: String(i) };
+  }
+  expect(store.pages.routes()).toHaveLength(50);
+  expect(store.mounted().size).toBe(1);
+  for (const page of ['transactions', 'accounts', 'analytics', 'budgets'] as const)
+    store.pushRoute(page);
+  expect([...store.mounted()].map(({ page }) => page)).toEqual([
+    'accounts',
+    'analytics',
+    'budgets',
+  ]);
+  await store.goBack(4);
+  expect(store.activePage).toBe('dashboard');
+  expect(store.filter.search).toBe('54');
+  await store.goBack(99);
+  expect(store.filter.search).toBe('9');
+  expect(store.pages.routes()).toHaveLength(1);
+  await store.goBack();
+  expect(store.filter.search).toBe('9');
 });

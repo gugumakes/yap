@@ -1,4 +1,4 @@
-import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
+import { computed, resource, signal, Text, View } from 'nsh';
 import { Block, Row, Body, Caption, Figure, Warning } from '../primitives';
 import { loadCashActivity, loadCashFlow, type CashFlow } from './budgetSeries';
 import { subWireDecimals as sub } from '../lib/decimal';
@@ -85,8 +85,7 @@ function Flow(props: {
             <ToolButton
               label={t('Show {0} envelopes', code())}
               onPress={() => {
-                session.selectedCurrency.set(code());
-                session.show('envelopes');
+                session.show('envelopes', { currency: code(), cashCurrency: null });
               }}
             />
             <EditTool label={t('Allocate')} onPress={() => session.allocate(undefined, code())} />
@@ -191,10 +190,13 @@ function Flow(props: {
 
 export function Cash(props: { snapshot: Snapshot; condensed: boolean }) {
   const session = budget();
-  const horizon = signal(90);
-  const currency = linkedSignal(() => session.selectedCurrency());
+  const { value: horizon, onChange: setHorizon } = session.option('horizon');
+  const { value: currency, onChange: setCurrency } = session.option('cashCurrency');
   const pool = computed(
-    () => props.snapshot.pools.find((p) => p.currency === currency()) ?? props.snapshot.pools[0],
+    () =>
+      props.snapshot.pools.find(
+        (p) => p.currency === (currency() ?? session.selectedCurrency.value()),
+      ) ?? props.snapshot.pools[0],
   );
   const data = resource(
     () => ({ snapshot: props.snapshot, horizon: horizon() }),
@@ -208,12 +210,12 @@ export function Cash(props: { snapshot: Snapshot; condensed: boolean }) {
           id="cash"
           outlined
           value={pool()?.currency}
-          onChange={currency.set}
+          onChange={setCurrency}
           options={props.snapshot.pools.map(({ currency }) => [currency, currency] as const)}
         />
         <Filters
           value={horizon()}
-          onChange={horizon.set}
+          onChange={setHorizon}
           options={[30, 90, 180].map(
             (days) => [days, props.condensed ? '±' + days : t('± {0} days', days)] as const,
           )}

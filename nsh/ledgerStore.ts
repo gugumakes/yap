@@ -1,4 +1,5 @@
-import type { BudgetLocation } from './budgets/session';
+import type { ChartMode, BreakdownMode } from './dashboard/model';
+import type { BudgetIntent, BudgetLocation } from './budgets/session';
 import { clearAmountCache } from './lib/ledger/currency';
 import { batch, computed, signal, setColorScheme } from 'nsh';
 import { createNavStack } from 'nsh/base';
@@ -35,6 +36,7 @@ import {
   type RegisterPageResponse,
   type RegisterRowDto,
   type RegisterWindowResponse,
+  type SankeyNodeDto,
   type SyncFxRatesResultDto,
   type TransactionDto,
   type UpsertTransactionInput,
@@ -43,7 +45,12 @@ import {
 } from './api/types';
 import { clampFilterToMonth } from './register/registerLayout';
 import { currentMonthIso, isValidIsoDate, monthDateRange, todayIso } from './lib/date';
-import { detectKnownOwners, getRowDate, OWNER_TAB_ALL } from './lib/ledger/account';
+import {
+  detectKnownOwners,
+  getRowDate,
+  hasTransactionFilter,
+  OWNER_TAB_ALL,
+} from './lib/ledger/account';
 import { draftRefund, buildTransactionInput } from './lib/ledger/links';
 
 export { REGISTER_VIEW_STORAGE_KEY };
@@ -82,9 +89,10 @@ export type AnalyticsTab = 'cashflow' | 'breakdown' | 'networth' | 'activity';
 
 export interface BudgetPageBridge {
   refresh(): Promise<void>;
-  activate(): Promise<void>;
+  activate(intent?: BudgetIntent): Promise<void>;
   captureNavigation(): BudgetLocation;
   restoreNavigation(target: BudgetLocation): void;
+  closeDetail(previous?: BudgetLocation): boolean;
 }
 
 export interface ToastNotice {
@@ -148,7 +156,21 @@ const EMPTY_OWNERS: ReadonlySet<string> = new Set();
 export const REGISTER_VIEW_PAGE_SIZE = 1000;
 export const ARCHIVE_AUTO_FLATTEN_MAX_ROWS = 30;
 
+export const ROUTE_LIMIT = 50;
+export const MOUNT_LIMIT = 3;
+type Route = { page: AppPage; params?: ReturnType<LedgerStore['routeParams']> };
+
+class DashboardOptions {
+  chart: ChartMode = 'cashflow';
+  breakdown: BreakdownMode = 'expenses';
+  rate = false;
+  rangeMonths: 6 | 12 | 60 = 6;
+}
+
 class AnalyticsOptions {
+  showRate = true;
+  branch: string | null = null;
+  flow: { node: SankeyNodeDto; version: number } | null = null;
   cashflowMonths: 6 | 12 | 36 | 60 = 12;
   sankeyDepth: 1 | 2 | 3 = 2;
   breakdownRoot: 'expenses' | 'assets' | 'liabilities' | 'income' = 'expenses';
@@ -174,13 +196,11 @@ class LedgerState {
     currencies: ['CNY', 'USD'],
   };
 
-  // One native page per visited tab. setRoutes preserves a page when it moves
-  // to the top. Separate visit snapshots cover repeated visits and in-tab changes.
-  readonly pages = createNavStack<AppPage>(['dashboard']);
+  readonly pages = createNavStack<Route>([{ page: 'dashboard' }]);
   accountTreeExpanded: Record<string, boolean> = {};
   accountsOwnerTab: string = OWNER_TAB_ALL;
   analyticsTab: AnalyticsTab = 'cashflow';
-  dashboardRangeMonths: 6 | 12 | 60 = 6;
+  dashboard = new DashboardOptions();
   analyticsLoading: boolean = false;
   analyticsError: string | null = null;
   cashflowAnalytics: CashflowAnalyticsDto | null = null;
@@ -195,7 +215,7 @@ class LedgerState {
   filter: Readonly<RegisterFilter> = { ...EMPTY_REGISTER_FILTER, dateTo: todayIso() };
   protected options: RegisterFilterOptions | null = null;
 
-  /** Monotonic counter incremented on filter resets so FilterBar cancels pending search debounce even when committed search was null */
+  // Discard unsubmitted input even when the committed filter is already empty.
   filterResetSeq: number = 0;
   accountTreeSearch = '';
   dayRowLimits: Record<string, number> = {};
@@ -287,17 +307,21 @@ export class LedgerStore extends LedgerState {
     this.client = override;
   }
 
-  get activePage(): AppPage {
-    return this.pages.routes().at(-1)!;
+  private readonly currentPage = computed(() => this.pages.routes().at(-1)!.page);
+  get activePage() {
+    return this.currentPage();
   }
 
-  set activePage(page: AppPage) {
-    const routes = this.pages.routes();
-    if (routes.at(-1) === page) return;
-    if (routes.at(-1) === 'analytics') this.cancelAnalytics();
-    if (routes.includes(page)) this.pages.setRoutes([...routes.filter((id) => id !== page), page]);
-    else this.pages.push(page);
-  }
+  // Only the newest entry for a screen can own its content. Older visits
+  // need just their parameters until Back makes them current again.
+  readonly mounted = computed(() => {
+    const recent = new Map<AppPage, Route>();
+    for (const route of this.pages.routes()) {
+      recent.delete(route.page);
+      recent.set(route.page, route);
+    }
+    return new Set([...recent.values()].slice(-MOUNT_LIMIT));
+  });
 
   private readonly workspaceGeneration = signal(0);
 
@@ -524,17 +548,7 @@ export class LedgerStore extends LedgerState {
   }
 
   get hasSliceFilter() {
-    return Boolean(
-      this.filter.accountPrefix ||
-      this.filter.project ||
-      this.filter.tag ||
-      this.filter.payee ||
-      this.filter.link ||
-      this.filter.status ||
-      this.filter.kind ||
-      (this.filter.txIds !== undefined && this.filter.txIds !== null) ||
-      (this.filter.search && this.filter.search.trim()),
-    );
+    return !!this.filter.accountPrefix || hasTransactionFilter(this.filter);
   }
 
   get hasActiveFilter() {
@@ -726,7 +740,6 @@ export class LedgerStore extends LedgerState {
     this.toastTimers.clear();
     this.toasts = [];
 
-    this.history.length = 0;
     this.returning.set(null);
     this.accountTreeSearch = '';
 
@@ -1274,7 +1287,7 @@ export class LedgerStore extends LedgerState {
   }
 
   private overviewRequest(scope = this.reportScope()) {
-    const rangeMonths = this.dashboardRangeMonths;
+    const rangeMonths = this.dashboard.rangeMonths;
     return {
       ...scope,
       month: currentMonthIso(scope.asOfDate),
@@ -1384,8 +1397,10 @@ export class LedgerStore extends LedgerState {
   }
 
   async setAsOfDate(date: IsoDate): Promise<void> {
-    if (date !== this.asOfDate) this.rememberView();
+    if (date === this.asOfDate) return;
+    this.pushRoute();
     const wasDefaultDateTo = this.filter.dateTo === this.defaultDateTo;
+    this.clearReportBranches();
     this.asOfDate = date;
     this.filter = this.boundedFilter(
       wasDefaultDateTo ? { ...this.filter, dateTo: this.defaultDateTo } : this.filter,
@@ -1419,18 +1434,22 @@ export class LedgerStore extends LedgerState {
 
   async setFilter(patch: Partial<RegisterFilter>): Promise<void> {
     const next = this.boundedFilter({ ...this.filter, ...patch });
-    if (
-      (Object.keys(patch) as (keyof RegisterFilter)[]).some((key) => next[key] !== this.filter[key])
-    ) {
-      this.rememberView();
-    }
+    const keys = Object.keys(next) as (keyof RegisterFilter)[];
+    if (keys.every((key) => next[key] === this.filter[key])) return;
+    this.pushRoute();
     await this.applyFilter(next);
   }
 
-  async applyFilter(next: RegisterFilter): Promise<void> {
+  private async applyFilter(next: RegisterFilter): Promise<void> {
+    this.clearReportBranches();
     this.filter = next;
     this.clampAnalyticsActivityYear();
     await this.refreshFilteredViews(t('Failed to apply global filter'));
+  }
+
+  private clearReportBranches() {
+    if (this.analytics.flow || this.analytics.branch)
+      this.analytics = { ...this.analytics, flow: null, branch: null };
   }
 
   cancelAnalytics(): void {
@@ -1562,24 +1581,33 @@ export class LedgerStore extends LedgerState {
     this.accountTreeStale = this.overviewStale = true;
   }
 
-  async setDashboardRangeMonths(months: 6 | 12 | 60): Promise<void> {
-    if (this.dashboardRangeMonths === months) return;
-    this.dashboardRangeMonths = months;
-    await this.refreshDashboardOverview();
+  async setDashboardOption<K extends keyof DashboardOptions>(key: K, value: DashboardOptions[K]) {
+    if (this.dashboard[key] === value) return;
+    this.pushRoute();
+    this.dashboard = { ...this.dashboard, [key]: value };
+    if (key === 'rangeMonths') await this.refreshDashboardOverview();
   }
 
   openAnalytics(tab = this.analyticsTab) {
-    if (this.activePage !== 'analytics' || tab !== this.analyticsTab) this.rememberView();
     return batch(() => {
+      if (this.activePage !== 'analytics' || tab !== this.analyticsTab) this.pushRoute('analytics');
       this.analyticsTab = tab;
-      return this.showPage('analytics');
+      return this.refreshActiveAnalytics();
     });
   }
 
   async setAnalyticsOption<K extends keyof AnalyticsOptions>(key: K, value: AnalyticsOptions[K]) {
-    if (this.analytics[key] === value) return;
-    this.analytics = { ...this.analytics, [key]: value };
-    if (this.activePage === 'analytics') await this.refreshActiveAnalytics();
+    if (this.analytics[key] === value && !(key === 'breakdownRoot' && this.analytics.branch))
+      return;
+    if (this.activePage === 'analytics') this.pushRoute();
+    this.analytics = {
+      ...this.analytics,
+      ...(key === 'breakdownRoot' && { branch: null }),
+      ...(key === 'cashflowMonths' && { flow: null }),
+      [key]: value,
+    };
+    if (this.activePage === 'analytics' && key !== 'branch' && key !== 'flow' && key !== 'showRate')
+      await this.refreshActiveAnalytics();
   }
 
   private releaseCutoffForFutureDate(targetDate: IsoDate): void {
@@ -1588,10 +1616,7 @@ export class LedgerStore extends LedgerState {
     }
   }
 
-  // Navigation shares immutable filter and register values, never rows or component instances.
-  private readonly history: ReturnType<LedgerStore['navigationState']>[] = [];
-
-  private readonly returning = signal<ReturnType<LedgerStore['navigationState']> | null>(null);
+  private readonly returning = signal<Route | null>(null);
 
   get restoring() {
     return this.returning() !== null;
@@ -1636,63 +1661,90 @@ export class LedgerStore extends LedgerState {
     }
   }
 
-  private navigationState() {
+  private routeParams() {
     const page = this.activePage;
     return {
-      page,
       filter: this.filter,
       asOfDate: this.asOfDate,
       version: this.summary?.snapshotVersion,
-      accounts:
+      view:
         page === 'accounts'
           ? { accountTreeSearch: this.accountTreeSearch, accountsOwnerTab: this.accountsOwnerTab }
-          : null,
-      report:
-        page === 'analytics'
-          ? { analyticsTab: this.analyticsTab, analytics: this.analytics }
-          : null,
-      range: page === 'dashboard' ? this.dashboardRangeMonths : null,
+          : page === 'analytics'
+            ? { analyticsTab: this.analyticsTab, analytics: this.analytics }
+            : page === 'dashboard'
+              ? { dashboard: this.dashboard }
+              : null,
       budget: page === 'budgets' ? this.budgetPage?.captureNavigation() : undefined,
       scroll: readScroll(page),
       register: this.captureRegister(),
     };
   }
 
-  rememberView() {
+  pushRoute(page = this.activePage) {
+    const routes = this.pages.routes();
+    const current = routes.at(-1)!;
     this.returning.set(null);
-    this.history.push(this.navigationState());
+    current.params = this.routeParams();
+    if (current.page === 'analytics' && page !== current.page) this.cancelAnalytics();
+
+    // setRoutes keeps native page identity. Move a warm screen to the new
+    // visit and leave its parameters behind, never its rows or native refs.
+    const warm = routes.findLast((route) => route.page === page);
+    if (!warm && routes.length < ROUTE_LIMIT) return this.pages.push({ page });
+    const next = routes.slice(1 - ROUTE_LIMIT);
+    if (warm) {
+      const index = next.indexOf(warm);
+      if (index >= 0) next[index] = { ...warm };
+      delete warm.params;
+    }
+    next.push(warm ?? { page });
+    this.pages.setRoutes(next);
   }
 
-  async goBack(): Promise<void> {
-    const target = this.history.pop();
-    if (!target) return;
+  async goBack(count = 1): Promise<void> {
+    const routes = this.pages.routes();
+    // The nested budget stack owns the detail page. Undo its filters before closing it.
+    if (
+      count === 1 &&
+      this.activePage === 'budgets' &&
+      this.budgetPage?.closeDetail(routes.at(-2)?.params?.budget)
+    )
+      return;
+    const steps = Math.min(count, routes.length - 1);
+    if (!Number.isInteger(steps) || steps < 1) return;
+    const route = routes[routes.length - steps - 1]!;
+    const target = route.params!;
     const sameQuery =
       this.filter === target.filter &&
       this.asOfDate === target.asOfDate &&
       this.summary?.snapshotVersion === target.version;
     try {
       await batch(() => {
-        this.returning.set(target);
+        this.returning.set(route);
+        if (this.activePage === 'analytics') this.cancelAnalytics();
+        this.pages.pop(steps);
+        delete route.params;
         this.restoreRegister(target.register, sameQuery);
         this.filterResetSeq++;
         this.asOfDate = target.asOfDate;
         this.filter = target.filter;
-        Object.assign(this, target.accounts, target.report);
-        if (target.range && this.dashboardRangeMonths !== target.range) {
-          this.dashboardRangeMonths = target.range;
+        if (
+          target.view?.dashboard &&
+          target.view.dashboard.rangeMonths !== this.dashboard.rangeMonths
+        )
           this.overviewStale = true;
-        }
+        Object.assign(this, target.view);
         if (target.budget) this.budgetPage?.restoreNavigation(target.budget);
-        if (sameQuery) return this.showPage(target.page);
-        this.activePage = target.page;
+        if (sameQuery) return this.showPage(true);
         return Promise.all([
           this.refreshFilteredViews(t('Failed to refresh view'), true),
-          target.page === 'budgets' ? this.budgetPage?.activate() : undefined,
+          route.page === 'budgets' ? this.budgetPage?.activate() : undefined,
         ]);
       });
-      if (this.returning() === target) restoreScroll(target.page, target.scroll);
+      if (this.returning() === route) restoreScroll(route.page, target.scroll);
     } finally {
-      if (this.returning() === target) this.returning.set(null);
+      if (this.returning() === route) this.returning.set(null);
     }
   }
 
@@ -1709,51 +1761,48 @@ export class LedgerStore extends LedgerState {
     await this.drillToTransactions({ dateFrom: date, dateTo: date });
   }
 
-  async navigate(page: AppPage): Promise<void> {
-    if (this.activePage !== page) this.rememberView();
-    await this.showPage(page);
-  }
-
-  showPage(page: AppPage): Promise<void> {
+  navigate(page: AppPage, intent?: BudgetIntent): Promise<void> {
     return batch(() => {
       const changed = this.activePage !== page;
-      this.activePage = page;
-      if (page === 'budgets' && this.budgetPage) return this.budgetPage.activate();
-      if (page === 'analytics') return this.refreshActiveAnalytics();
-      if (page === 'dashboard' && this.overviewStale) return this.refreshDashboardOverview();
-      if (page === 'accounts' && this.accountTreeStale)
-        return Promise.all([
-          this.refreshDashboardOverview(),
-          this.syncRegisterForActiveView(),
-        ]).then(() => {});
-      // Keep a mounted register's rows and open month on pure tab switches.
-      // Query changes and snapshot refreshes still invalidate both representations.
-      if (
-        this.isRegisterActive &&
-        (changed || this.restoring || (this.needsArchiveIndex && this.archiveIndexStale))
-      )
-        return this.syncRegisterForActiveView();
-      return Promise.resolve();
+      if (changed || (intent && intent !== 'project')) this.pushRoute(page);
+      return this.showPage(changed, intent);
     });
+  }
+
+  private showPage(changed: boolean, intent?: BudgetIntent): Promise<void> {
+    const page = this.activePage;
+    if (page === 'budgets' && this.budgetPage) return this.budgetPage.activate(intent);
+    if (page === 'analytics') return this.refreshActiveAnalytics();
+    if (page === 'dashboard' && this.overviewStale) return this.refreshDashboardOverview();
+    if (page === 'accounts' && this.accountTreeStale)
+      return Promise.all([this.refreshDashboardOverview(), this.syncRegisterForActiveView()]).then(
+        () => {},
+      );
+    // Keep a mounted register's rows and open month on pure tab switches.
+    // Query changes and snapshot refreshes still invalidate both representations.
+    if (
+      this.isRegisterActive &&
+      (changed || this.restoring || (this.needsArchiveIndex && this.archiveIndexStale))
+    )
+      return this.syncRegisterForActiveView();
+    return Promise.resolve();
   }
 
   async drillToTransactions(
     patch: Partial<RegisterFilter>,
     releaseThrough?: IsoDate,
   ): Promise<void> {
-    this.rememberView();
+    this.pushRoute('transactions');
     if (releaseThrough) {
       this.releaseCutoffForFutureDate(releaseThrough);
       this.filterResetSeq++;
     }
-    this.activePage = 'transactions';
     await this.applyFilter(this.boundedFilter({ ...this.filter, ...patch }));
   }
 
   async openAccountView(accountName: string): Promise<void> {
     if (this.filter.accountPrefix === accountName) return this.navigate('accounts');
-    this.rememberView();
-    this.activePage = 'accounts';
+    this.pushRoute('accounts');
     await this.applyFilter({ ...this.filter, accountPrefix: accountName });
   }
 
@@ -1764,8 +1813,10 @@ export class LedgerStore extends LedgerState {
   }
 
   async resetAccountTreeFilter(): Promise<void> {
+    if (!this.accountTreeSearch && !this.filter.accountPrefix) return;
+    this.pushRoute();
     this.accountTreeSearch = '';
-    if (this.filter.accountPrefix) await this.setFilter({ accountPrefix: null });
+    if (this.filter.accountPrefix) await this.applyFilter({ ...this.filter, accountPrefix: null });
   }
 
   async toggleSortDirection(): Promise<void> {

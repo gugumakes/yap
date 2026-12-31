@@ -3,7 +3,7 @@ import { Body, Caption, Note } from '../primitives';
 import type { AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import { todayIso } from '../lib/date';
 import { isValidPersistedIsoDate } from '../lib/ledger/budget';
-import { DayInput } from '../controls';
+import { DayInput, searchInput } from '../controls';
 import { t } from '../store';
 import { Button, ToolButton, Field } from '../ui';
 import { Editor, Tick, money } from './controls';
@@ -54,6 +54,7 @@ export function AccountsForm() {
   const firstTime = !initial.onBudgetAccounts.length && !initial.budgetStartDate;
   const start = signal(firstTime ? todayIso() : '');
   const search = signal('');
+  const input = searchInput(search, search.set);
   const toggled = signal(new Map<string, boolean>());
   const data = resource(
     () => initial,
@@ -115,7 +116,12 @@ export function AccountsForm() {
         label={t('Budget start date')}
         model={start}
       />
-      <Field testID="budget-account-search" model={search} placeholder={t('Search accounts')} />
+      <Field
+        testID="budget-account-search"
+        model={input.model}
+        onSubmit={input.onSubmit}
+        placeholder={t('Search accounts')}
+      />
       <Body class="font-semibold">
         {t('On-Budget Accounts ({0})', accounts().filter(checked).length)}
       </Body>

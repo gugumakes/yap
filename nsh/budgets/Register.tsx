@@ -18,7 +18,7 @@ import { Button as Pressable } from 'nsh/base';
 import { autoAllocationNotice, fmt } from './budgetSeries';
 import { isNegativeWire, isZeroWire, subWireDecimals } from '../lib/decimal';
 import { formatCadenceLabel } from '../lib/ledger/budget';
-import { bindKeys } from '../controls';
+import { bindKeys, searchInput } from '../controls';
 import { t } from '../store';
 import { ToolButton, Empty, Field, Hint, Icon } from '../ui';
 import { EditTool, balanceColor, money, Tick } from './controls';
@@ -437,10 +437,11 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
 
 export function Register(props: { snapshot: Snapshot }) {
   const s = budget();
-  const query = signal('');
-  const archived = signal(false);
+  const { value: query, onChange } = s.option('search');
+  const archived = s.option('archived');
+  const search = searchInput(query, onChange);
   const allGroups = computed(() =>
-    registerGroups(props.snapshot, s.selectedCurrency(), archived()),
+    registerGroups(props.snapshot, s.selectedCurrency.value(), archived.value()),
   );
   const keywords = new WeakMap<Envelope, string>();
   const groups = computed(() => {
@@ -499,7 +500,7 @@ export function Register(props: { snapshot: Snapshot }) {
   // Expand it once on the refreshed overview, then respect manual folding again.
   const pendingReveal = signal<string | null | undefined>();
   function reveal(project: string | null) {
-    query.set('');
+    search.model.set('');
     pendingReveal.set(project);
   }
   effect(() => {
@@ -532,15 +533,16 @@ export function Register(props: { snapshot: Snapshot }) {
         <Field
           class="flex-1 min-w-[180px]"
           testID="budget-search"
-          model={query}
+          model={search.model}
+          onSubmit={search.onSubmit}
           placeholder={t('Find project or envelope')}
         />
         <If when={props.snapshot.envelopes.some((e) => e.archived)}>
           <Tick
             testID="show-archived"
-            checked={archived()}
+            checked={archived.value()}
             label={t('Archived')}
-            onChange={archived.set}
+            onChange={archived.onChange}
           />
         </If>
         <ToolButton
@@ -583,7 +585,7 @@ export function Pools(props: { snapshot: Snapshot }) {
       <Each of={props.snapshot.pools} key={(p) => p.currency}>
         {(pool) => {
           const code = () => pool().currency;
-          const selected = () => session.selectedCurrency() === code();
+          const selected = () => session.selectedCurrency.value() === code();
           const label = () => t('Filter by {0}', code());
           return (
             <Pressable
@@ -597,7 +599,7 @@ export function Pools(props: { snapshot: Snapshot }) {
                 borderColor: token(selected() ? 'accent' : 'line'),
               }}
               onPress={() => {
-                session.selectedCurrency.set(selected() ? null : code());
+                session.selectedCurrency.onChange(selected() ? null : code());
               }}
             >
               <Row class="flex-wrap justify-between gap-1">

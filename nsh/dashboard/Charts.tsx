@@ -8,22 +8,9 @@ import { formatCompactCurrencyList } from '../lib/ledger/currency';
 import { Choices, Gauge, monthOptions, toggleMonth, Valuation } from '../reports/parts';
 import { choices, ledger, resetOn, t } from '../store';
 import { contentWidth } from '../ui';
-import {
-  breakdownRows,
-  chartLayout,
-  savingsRate,
-  type BreakdownMode,
-  type ChartMode,
-} from './model';
+import { breakdownRows, chartLayout, savingsRate } from './model';
 import { axisFont, ChartTooltip, Link } from './Paper';
 
-// Preserve chart choices across drill-downs but reset them with the workspace.
-function chartPreference<T>(initial: T) {
-  return resetOn(() => ledger.workspaceEpoch, initial);
-}
-const chartMode = chartPreference<ChartMode>('cashflow');
-const showRate = chartPreference(false);
-const breakdownMode = chartPreference<BreakdownMode>('expenses');
 type Geometry = ReturnType<typeof chartLayout>;
 type Context = CanvasRenderingContext2D;
 
@@ -192,12 +179,14 @@ function legendText(point: DashboardMonthPointDto, worth: boolean) {
 }
 
 export function Trends(props: { data: OverviewDto }) {
-  const mode = () => (props.data.isFiltered ? 'cashflow' : chartMode());
+  const mode = () => (props.data.isFiltered ? 'cashflow' : ledger.dashboard.chart);
   const cash = () => mode() === 'cashflow';
   const width = signal(0);
   const active = resetOn<number | null>(() => props.data.monthlySeries, null);
   const hovered = () => props.data.monthlySeries[active() ?? -1];
-  const graph = computed(() => chartLayout(props.data.monthlySeries, mode(), width(), showRate()));
+  const graph = computed(() =>
+    chartLayout(props.data.monthlySeries, mode(), width(), ledger.dashboard.rate),
+  );
   return (
     <View class="border-b border-dashed border-line py-[12.5px] gap-[8px]">
       <Row class="flex-wrap justify-between gap-[8px]">
@@ -207,7 +196,7 @@ export function Trends(props: { data: OverviewDto }) {
             id="dashboard-mode"
             label={t('Dashboard')}
             value={mode()}
-            onChange={chartMode.set}
+            onChange={(mode) => ledger.setDashboardOption('chart', mode)}
             options={choices({
               cashflow: 'Monthly Cashflow',
               networth: !props.data.isFiltered && 'Net Worth',
@@ -218,8 +207,8 @@ export function Trends(props: { data: OverviewDto }) {
               size="dense"
               id="dashboard-range"
               label={t('Dashboard chart range')}
-              value={ledger.dashboardRangeMonths}
-              onChange={(m) => void ledger.setDashboardRangeMonths(m)}
+              value={ledger.dashboard.rangeMonths}
+              onChange={(m) => void ledger.setDashboardOption('rangeMonths', m)}
               options={monthOptions(6, 12, 60)}
             />
           </If>
@@ -227,16 +216,18 @@ export function Trends(props: { data: OverviewDto }) {
             <Pressable
               class="border rounded-[1.5px] px-[6px] h-[22px] justify-center focus-visible:ring-1 focus-visible:ring-accent"
               classList={{
-                'border-accent bg-selected': showRate(),
-                'bg-slip border-line hover:bg-hover': !showRate(),
+                'border-accent bg-selected': ledger.dashboard.rate,
+                'bg-slip border-line hover:bg-hover': !ledger.dashboard.rate,
               }}
               testID="dashboard-rate-toggle"
-              accessibilityState={{ pressed: showRate() }}
-              onPress={() => showRate.update((v) => !v)}
+              accessibilityState={{ pressed: ledger.dashboard.rate }}
+              onPress={() => ledger.setDashboardOption('rate', !ledger.dashboard.rate)}
             >
               <Text
                 class={
-                  showRate() ? 'text-[12px] font-bold text-accent' : 'text-[12px] text-secondary'
+                  ledger.dashboard.rate
+                    ? 'text-[12px] font-bold text-accent'
+                    : 'text-[12px] text-secondary'
                 }
               >
                 {t('+ Rate')}
@@ -270,7 +261,7 @@ export function Trends(props: { data: OverviewDto }) {
               />
               <FinePrint>{t('Expenses (45° hatch)')}</FinePrint>
             </Row>
-            <Row when={showRate()} class="gap-1">
+            <Row when={ledger.dashboard.rate} class="gap-1">
               <View class="size-[5px] border border-accent" />
               <Text class="text-[12px] text-accent">{t('Save %')}</Text>
             </Row>
@@ -327,7 +318,7 @@ export function Trends(props: { data: OverviewDto }) {
 
 export function Breakdown(props: { data: OverviewDto; title: string }) {
   const assets = () => !props.data.isFiltered || !!props.data.assetAllocation.length;
-  const mode = () => (assets() ? breakdownMode() : 'expenses');
+  const mode = () => (assets() ? ledger.dashboard.breakdown : 'expenses');
   const expenses = () => mode() === 'expenses';
   const rows = computed(() =>
     breakdownRows(expenses() ? props.data.topExpenses : props.data.assetAllocation),
@@ -341,7 +332,7 @@ export function Breakdown(props: { data: OverviewDto; title: string }) {
           id="dashboard-breakdown"
           label={t('Breakdown')}
           value={mode()}
-          onChange={breakdownMode.set}
+          onChange={(mode) => ledger.setDashboardOption('breakdown', mode)}
           options={choices({ expenses: 'Top Expenses', assets: assets() && 'Assets' })}
         />
         <Row class="flex-wrap gap-[9px]">

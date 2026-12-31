@@ -22,6 +22,20 @@ import type { Label as FieldLabel } from './i18n';
 import { ledger, t } from './store';
 import { Button, ToolButton, Icon, type FieldOptions, textBinding } from './ui';
 
+// Editing a query does not change the route until the user submits it.
+export function searchInput(value: () => string, apply: (query: string) => void) {
+  const model = linkedSignal(() => {
+    void ledger.activePage;
+    void ledger.filterResetSeq;
+    return value();
+  });
+  function submit(query = model().trim()) {
+    model.set(query);
+    if (query !== value()) apply(query);
+  }
+  return { model, onSubmit: () => submit(), clear: () => submit('') };
+}
+
 // Keep the localized label and the form's lock live when forwarding input props.
 export function formFields(prefix: string, disabled?: () => boolean) {
   return (name: string, label: FieldLabel) => ({

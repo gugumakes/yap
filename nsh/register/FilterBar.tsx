@@ -1,11 +1,11 @@
-import { cleanup, computed, effect, linkedSignal, View, type InputRef } from 'nsh';
+import { cleanup, computed, View, type InputRef } from 'nsh';
 import { Row, Caption } from '../primitives';
 import { Input } from 'nsh/base';
 import { formatPostingLinkLabel } from '../lib/ledger/links';
 import type { Message } from '../i18n';
 import { ledger, t } from '../store';
 import { ToolButton, compact, contentWidth, Icon } from '../ui';
-import { Choice, DayInput, Suggest } from '../controls';
+import { Choice, DayInput, Suggest, searchInput } from '../controls';
 
 let focus: (() => void) | undefined;
 export function focusSearch() {
@@ -21,39 +21,17 @@ const barWidth = () => contentWidth() - 2 * barPadding;
 function RegisterSearch(props: { visible: boolean }) {
   let input: InputRef | undefined;
   const committed = computed(() => ledger.filter.search ?? '');
-  const text = linkedSignal(() => {
-    void props.visible;
-    void ledger.filterResetSeq;
-    return committed();
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  function cancel() {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-  }
-  function commit(value: string) {
-    cancel();
-    text.set(value);
-    const trimmed = value.trim();
-    if (trimmed !== committed()) {
-      void ledger.setFilter({ search: trimmed || null });
-    }
-  }
+  const search = searchInput(
+    () => (props.visible ? committed() : ''),
+    (search) => void ledger.setFilter({ search: search || null }),
+  );
   function activate() {
     input?.focus();
-    input?.setSelection(0, text().length);
+    input?.setSelection(0, search.model().length);
   }
   focus = activate;
   cleanup(() => {
     if (focus === activate) focus = undefined;
-    cancel();
-  });
-  effect(() => {
-    void committed();
-    void props.visible;
-    void ledger.filterResetSeq;
-    return cancel;
   });
 
   return (
@@ -77,25 +55,20 @@ function RegisterSearch(props: { visible: boolean }) {
         classList={{ 'font-bold text-accent': !!committed(), 'text-ink': !committed() }}
         accessibilityLabel={t('Search memo, account, payee, tag, amount...')}
         placeholder={compact() ? t('Search') : t('Search memo, account, payee, tag, amount...')}
-        value={text()}
+        value={search.model()}
         autoCorrect={false}
         autoCapitalize="none"
         returnKeyType="search"
-        onSubmit={() => commit(text())}
-        onChange={({ value }) => {
-          cancel();
-          text.set(value);
-          if (value) timer = setTimeout(() => commit(value), 140);
-          else commit('');
-        }}
+        onSubmit={search.onSubmit}
+        onChange={({ value }) => search.model.set(value)}
       />
       <ToolButton
-        when={text()}
+        when={search.model()}
         icon="x"
         tone="ghost"
         accessibilityLabel={t('Clear search')}
         testID="clear-search"
-        onPress={() => commit('')}
+        onPress={search.clear}
       />
     </Row>
   );

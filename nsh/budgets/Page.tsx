@@ -1,5 +1,5 @@
 import { trackScroll } from '../runtime';
-import { cleanup, computed, Scroll, linkedSignal, View, type JSX } from 'nsh';
+import { computed, Scroll, linkedSignal, View, type JSX } from 'nsh';
 import { NavPage, NavStack } from 'nsh/base';
 import { Block, Row, Body, Caption, Note, Problem } from '../primitives';
 import { todayIso } from '../lib/date';
@@ -7,7 +7,7 @@ import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput } from '../controls';
 import { t } from '../store';
 import { PaperTabs, Button, ToolButton, compact, contentWidth, Empty } from '../ui';
-import { budget, createSession, Session, type OpenBudgetDialog, type Snapshot } from './session';
+import { budget, type OpenBudgetDialog, type Snapshot } from './session';
 import { Payments, PaymentDialog } from './Payments';
 import { History } from './History';
 import { Cash } from './Cash';
@@ -285,22 +285,19 @@ function StaleBudget() {
 }
 
 export function Budgets() {
-  const session = createSession();
-  cleanup(session.connect());
+  const session = budget();
   return (
-    <Session.Provider value={session}>
-      <View class="flex-1 bg-paper" testID="budgets-page">
-        <If when={session.isStale() && !session.loading()}>
-          <StaleBudget />
-        </If>
-        <If
-          when={session.overview()}
-          else={<Empty text={session.loading() ? t('Loading…') : t('Budgets')} />}
-        >
-          {(snapshot) => <Screen snapshot={snapshot()} />}
-        </If>
-        <If when={session.dialog()}>{(dialog) => <Dialogs dialog={dialog()} />}</If>
-      </View>
-    </Session.Provider>
+    <View class="flex-1 bg-paper" testID="budgets-page">
+      <If when={session.isStale() && !session.loading()}>
+        <StaleBudget />
+      </If>
+      <If
+        when={session.overview()}
+        else={<Empty text={session.loading() ? t('Loading…') : t('Budgets')} />}
+      >
+        {(snapshot) => <Screen snapshot={snapshot()} />}
+      </If>
+      <If when={session.dialog()}>{(dialog) => <Dialogs dialog={dialog()} />}</If>
+    </View>
   );
 }

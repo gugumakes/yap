@@ -1,3 +1,4 @@
+import { searchInput } from '../controls';
 import { trackScroll } from '../runtime';
 import { token, computed, List, signal, Text, View } from 'nsh';
 import { Row, ConditionalText, Meta } from '../primitives';
@@ -63,6 +64,10 @@ function accountRows(
 export function Accounts() {
   const scroll = trackScroll('accounts');
   const query = () => ledger.accountTreeSearch;
+  const search = searchInput(query, (text) => {
+    ledger.pushRoute();
+    ledger.accountTreeSearch = text;
+  });
   const raw = signal(false);
   const owners = computed(() =>
     ledger.ownerMode
@@ -114,6 +119,7 @@ export function Accounts() {
                   )}
                   value={active()}
                   onChange={(id) => {
+                    if (active() !== id) ledger.pushRoute();
                     ledger.accountsOwnerTab = id;
                   }}
                 />
@@ -126,10 +132,11 @@ export function Accounts() {
                   class="h-[26px] rounded-[1.5px] border border-line bg-slip pl-7 pr-6 text-[13px] text-ink placeholder:text-muted focus:border-accent"
                   placeholder={t('Filter accounts...')}
                   accessibilityLabel={t('Filter accounts')}
-                  value={query()}
-                  onChange={({ value }) => {
-                    ledger.accountTreeSearch = value;
-                  }}
+                  value={search.model()}
+                  onChange={({ value }) => search.model.set(value)}
+                  returnKeyType="search"
+                  submitBehavior="submit"
+                  onSubmit={search.onSubmit}
                   autoCorrect={false}
                   autoCapitalize="none"
                 />
@@ -137,14 +144,12 @@ export function Accounts() {
                   <Icon name="search" size={12} tone="muted" />
                 </View>
                 <ToolButton
-                  when={query()}
+                  when={search.model()}
                   testID="accounts-clear"
                   icon="x"
                   tone="ghost"
                   accessibilityLabel={t('Clear account filter')}
-                  onPress={() => {
-                    ledger.accountTreeSearch = '';
-                  }}
+                  onPress={search.clear}
                   class="absolute right-1 top-0 w-5"
                 />
               </View>

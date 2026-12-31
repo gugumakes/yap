@@ -9,7 +9,7 @@ These shortcuts apply inside YAP. Use **⌘** on macOS or **Ctrl** on Windows an
 | `?` | Show keyboard help |
 | `Mod ←` | Go back through visited views, restoring filters and selection at each step |
 | `Mod K` | Open the command palette |
-| `/` | Focus search |
+| `/` | Focus search, then press Enter to apply |
 | `g d` / `g t` | Dashboard / Transactions |
 | `g b` / `g a` / `g r` | Budgets / Accounts / Analytics |
 

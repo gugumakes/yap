@@ -503,17 +503,17 @@ function ForecastPanel(props: Detail) {
   const session = budget();
   const asOf = () => props.snapshot.asOfDate;
   const code = () => props.env.currency;
-  const scope = signal<BudgetPeriodScope>('period');
-  const range = signal(0);
-  const date = signal(asOf());
+  const period = session.option('period');
+  const scope = () => period.value()?.scope ?? 'period';
+  const { value: range, onChange: setRange } = session.option('chartDays');
+  const date = () => period.value()?.date ?? asOf();
   const targetOffset = signal<number | undefined>(undefined);
   const estimates = signal<EstimateDraft[]>([]);
   const included = signal(true);
   const highlight = signal<string | null>(null);
-  function jump(next: string) {
+  function jump(next: string, mode: BudgetPeriodScope = 'period') {
     targetOffset.set(undefined);
-    date.set(next);
-    scope.set('period');
+    if (next !== date() || mode !== scope()) period.onChange({ date: next, scope: mode });
     highlight.set(null);
   }
   const detail = resource(
@@ -575,7 +575,7 @@ function ForecastPanel(props: Detail) {
                   <Filters
                     id="chart-days"
                     value={range()}
-                    onChange={range.set}
+                    onChange={setRange}
                     options={[0, 90, 30].map(
                       (span) => [span, span ? t('± {0} days', span) : t('Full period')] as const,
                     )}
@@ -590,10 +590,7 @@ function ForecastPanel(props: Detail) {
                     history: 'History',
                     all: 'All periods',
                   })}
-                  onChange={(next) => {
-                    jump(asOf());
-                    scope.set(next);
-                  }}
+                  onChange={(next) => jump(asOf(), next)}
                 />
               </If>
             </Row>

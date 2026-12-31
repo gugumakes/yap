@@ -1,4 +1,4 @@
-import { computed, resource, signal, View } from 'nsh';
+import { computed, resource, View } from 'nsh';
 import { Row, Body, Caption, Figure } from '../primitives';
 import type { BudgetAllocationDto, BudgetAllocationFilterDto } from '../api/types';
 import { resetOn, t } from '../store';
@@ -122,12 +122,11 @@ function ResolutionHistory(props: { snapshot: Snapshot; envelopes: Envelope[] })
 
 export function History(props: { snapshot: Snapshot }) {
   const session = budget();
-  const scope = signal(
-    session.selectedProject() ? 'project:' + session.selectedProject() : 'general',
-  );
-  const code = signal(session.selectedCurrency() ?? '');
+  const envelope = session.option('historyEnvelope');
+  const { value: scope, onChange: setScope } = session.option('historyScope');
+  const { value: code, onChange: setCode } = session.option('historyCurrency');
   const filter = computed<BudgetAllocationFilterDto>(() => {
-    if (session.historyEnvelope()) return { envelopeId: session.historyEnvelope() };
+    if (envelope.value()) return { envelopeId: envelope.value() };
     return {
       currency: code() || null,
       project: scope().startsWith('project:') ? scope().slice(8) : null,
@@ -170,12 +169,13 @@ export function History(props: { snapshot: Snapshot }) {
       <Panel>
         <Section title={t('Allocation history')} />
         <If
-          when={session.historyEnvelope()}
+          when={envelope.value()}
           else={
             <View class="flex-row flex-wrap gap-3">
               <Choice
                 label={t('Project')}
-                model={scope}
+                value={scope()}
+                onChange={setScope}
                 items={[
                   { value: 'all', title: t('All Projects') },
                   { value: 'general', title: t('General') },
@@ -187,7 +187,8 @@ export function History(props: { snapshot: Snapshot }) {
               />
               <Choice
                 label={t('Currency')}
-                model={code}
+                value={code()}
+                onChange={setCode}
                 items={[
                   { value: '', title: t('All currencies') },
                   ...props.snapshot.pools.map((p) => ({ value: p.currency, title: p.currency })),
@@ -201,7 +202,7 @@ export function History(props: { snapshot: Snapshot }) {
               tone="selected"
               icon="x"
               label={envelopes()[0]?.name ?? t('Clear filter')}
-              onPress={() => session.historyEnvelope.set(undefined)}
+              onPress={() => envelope.onChange(undefined)}
             />
           </View>
         </If>

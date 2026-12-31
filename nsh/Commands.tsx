@@ -6,7 +6,6 @@ import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
 import { escapeSequence, primary } from './lib/shortcuts';
 import { filters, navigate, pages } from './Navigation';
 import { actions, readOnly, overlay, showOverlay, command } from './actions';
-import { openNewProject } from './budgets';
 import { focusSearch } from './register';
 import { ledger, t } from './store';
 import { Swatch, rootColor, compact, Empty, Icon, Modal, Section } from './ui';
@@ -137,7 +136,7 @@ function commands(): Command[] {
     list.unshift(
       actions.create,
       actions.assertion,
-      command('New Project', 'folder', () => openNewProject()),
+      command('New Project', 'folder', () => ledger.navigate('budgets', 'project')),
     );
     if (ledger.summary?.canUndo) list.push(actions.undo);
     if (ledger.summary?.canRedo) list.push(actions.redo);

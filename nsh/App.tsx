@@ -10,7 +10,7 @@ import * as preferences from './lib/preferences';
 import { Dashboard } from './dashboard/Dashboard';
 import { Register, EntryDialogs } from './register';
 import { Analytics, Accounts } from './reports';
-import { Budgets, BudgetImpact } from './budgets';
+import { Budgets, BudgetImpact, createSession, Session } from './budgets';
 import { Header, filters } from './Navigation';
 import { overlay } from './actions';
 import { ledger } from './store';
@@ -43,17 +43,22 @@ function App() {
   return <Each of={[ledger.workspaceEpoch]}>{() => <Workspace />}</Each>;
 }
 
-const screens = {
-  dashboard: Dashboard,
-  transactions: Register,
-  budgets: Budgets,
-  accounts: Accounts,
-  analytics: Analytics,
-};
-
 function Workspace() {
   filters.set(false);
   bindCommands();
+  const budgets = createSession();
+  cleanup(budgets.connect());
+  const screens = {
+    dashboard: Dashboard,
+    transactions: Register,
+    budgets: () => (
+      <Session.Provider value={budgets}>
+        <Budgets />
+      </Session.Provider>
+    ),
+    accounts: Accounts,
+    analytics: Analytics,
+  };
   effect(() => {
     const visible = overlay() === 'rates';
     untracked(() => ledger.setRatesVisible(visible));
@@ -63,13 +68,15 @@ function Workspace() {
       <View class="flex-1 min-w-0">
         <Header />
         <NavStack state={ledger.pages} class="min-h-0 flex-1">
-          {(page) => {
-            const Screen = screens[page];
+          {(route) => {
+            const Screen = screens[route.page];
             return (
               <NavPage animation="none" headerVisible={false} popOnBack={false} onBackPress={back}>
-                <PageScope.Provider value={page}>
-                  <Screen />
-                </PageScope.Provider>
+                <If when={ledger.mounted().has(route)}>
+                  <PageScope.Provider value={route.page}>
+                    <Screen />
+                  </PageScope.Provider>
+                </If>
               </NavPage>
             );
           }}

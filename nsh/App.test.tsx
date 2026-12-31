@@ -77,9 +77,15 @@ test('back restores the account tree and its search before returning to the dash
   const app = await dashboard();
   await app.press('id:nav-accounts');
   await app.type('id:accounts-search', 'cmb');
+  expect(app.shows('id:account-open-Income:Salary')).toBe(true);
+  await app.submit('id:accounts-search');
+  expect(app.shows('id:account-open-Income:Salary')).toBe(false);
+  await app.submit('id:accounts-search');
   await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:account-statement');
   await keyAndWait(app, 'ctrl+left', 'id:accounts-search');
   expect(app.value('id:accounts-search')).toBe('cmb');
+  await app.keyboard.press('ctrl+left');
+  expect(app.value('id:accounts-search')).toBe('');
   await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
   await app.keyboard.press('ctrl+left');
   expect(app.shows('id:dashboard-total')).toBe(true);
@@ -242,6 +248,8 @@ test('shortcuts, new balance assertions and history use scoped key bindings', as
   for (const letter of 'interest') await app.keyboard.press(letter);
   expect(app.value('id:global-filter-search')).toBe('interest');
   await app.wait(220);
+  expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
+  await app.submit('id:global-filter-search');
   await app.waitFor('id:dashboard-filtered-impact');
   await keyAndWait(app, 'escape', 'id:dashboard-net-worth');
   expect(app.value('id:global-filter-search')).toBe('');
@@ -315,6 +323,7 @@ test('warm page switches keep local state and reuse only matching snapshots and 
   expect(app.shows('label:Global filter bar')).toBe(false);
   expect(app.layout('id:budgets-page')?.y).toBe(app.layout('id:top-nav')?.height);
   await app.type('id:budget-search', 'cloud');
+  await app.submit('id:budget-search');
   await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');
   expect(app.count('id:budget-search')).toBe(0);
   await app.press('id:nav-budgets');
@@ -408,4 +417,32 @@ test('back preserves the scroll position of the retained page', async () => {
   await app.scroll('id:accounts-page', 80);
   await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
   expect(top()).toBe(moved);
+});
+
+test('Back restores submitted budget queries and report options after eviction', async () => {
+  const app = await dashboard();
+  await pressAndWait(app, 'id:nav-budgets', 'Food & Dining');
+  await app.type('id:budget-search', 'cloud');
+  expect(app.shows('Food & Dining')).toBe(true);
+  await app.submit('id:budget-search');
+  expect(app.shows('Food & Dining')).toBe(false);
+  await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-range-6');
+  await pressAll(
+    app,
+    'id:cashflow-range-6',
+    'id:nav-dashboard',
+    'id:nav-accounts',
+    'id:nav-transactions',
+  );
+  await keyAndWait(app, 'ctrl+left', 'id:accounts-page');
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
+  await keyAndWait(app, 'ctrl+left', 'id:cashflow-plot');
+  expect(app.accessibility('id:cashflow-range-6')?.checked).toBe('true');
+  await app.keyboard.press('ctrl+left');
+  expect(app.accessibility('id:cashflow-range-12')?.checked).toBe('true');
+  await keyAndWait(app, 'ctrl+left', 'id:budget-search');
+  expect(app.value('id:budget-search')).toBe('cloud');
+  await keyAndWait(app, 'ctrl+left', 'Food & Dining');
+  expect(app.value('id:budget-search')).toBe('');
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
 });

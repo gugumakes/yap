@@ -5,6 +5,7 @@ import type {
   AutocompleteCatalogDto,
   BudgetEnvelopeEvaluationDto,
   BudgetOverviewDto,
+  BudgetPeriodScope,
   CurrencyBudgetPoolDto,
   EntityId,
   IsoDate,
@@ -31,7 +32,9 @@ export type Envelope = BudgetEnvelopeEvaluationDto;
 export type Snapshot = BudgetOverviewDto;
 export type Pool = CurrencyBudgetPoolDto;
 export type Project = ProjectBudgetSummaryDto;
-export type PaymentFilter = Pick<ResolutionFilter, 'envelopeId' | 'transactionId' | 'status'>;
+export type PaymentFilter = Pick<ResolutionFilter, 'envelopeId' | 'transactionId'> & {
+  status?: 'all' | 'pending' | 'settled' | 'needsValue' | 'needsReview' | 'needsSplit';
+};
 
 export type { BudgetDialog, OpenBudgetDialog, BudgetSource } from './types';
 
@@ -67,12 +70,10 @@ export interface BudgetHost extends BudgetOperationsHost {
   readonly errMsg: LedgerStore['errMsg'];
   readonly readAccountTree: LedgerStore['readAccountTree'];
   readonly bindBudgetPage: LedgerStore['bindBudgetPage'];
-  readonly rememberView: LedgerStore['rememberView'];
+  readonly pushRoute: LedgerStore['pushRoute'];
   readonly goBack: LedgerStore['goBack'];
   readonly setPageModal: LedgerStore['setPageModal'];
 }
-
-type BudgetNavigationHost = Pick<LedgerStore, 'workspaceEpoch' | 'navigate'>;
 
 interface BudgetRegisterBridge {
   focusRow(id: number): void;
@@ -80,43 +81,31 @@ interface BudgetRegisterBridge {
   visible(): Envelope[];
 }
 
-type BudgetIntent = { workspaceEpoch: number } & (
-  | { envelope?: never }
-  | { envelope: Pick<Envelope, 'id' | 'project' | 'currency'>; asOfDate: IsoDate }
-);
-
-// One-shot navigation handoff for lazy-mounted Budgets; scoped by workspaceEpoch
-// and cleared immediately when consumed or superseded.
-const pendingIntents = new WeakMap<Pick<BudgetHost, 'workspaceEpoch'>, BudgetIntent>();
-
-export function openNewProject(host: BudgetNavigationHost = ledger) {
-  pendingIntents.set(host, { workspaceEpoch: host.workspaceEpoch });
-  void host.navigate('budgets');
-}
-
-export function openBudgetEnvelope(
-  env: Pick<Envelope, 'id' | 'project' | 'currency'>,
-  asOfDate: IsoDate,
-  host: BudgetNavigationHost = ledger,
-) {
-  const { id, project, currency } = env;
-  pendingIntents.set(host, {
-    workspaceEpoch: host.workspaceEpoch,
-    envelope: { id, project, currency },
-    asOfDate,
-  });
-  void host.navigate('budgets');
-}
+export type BudgetIntent =
+  | 'project'
+  | { envelope: Pick<Envelope, 'id' | 'project' | 'currency'>; asOfDate: IsoDate };
 
 export type Pane = 'envelopes' | 'cash' | 'history' | 'payments';
 
-export interface BudgetLocation {
-  route: Pane | EntityId;
+class BudgetOptions {
+  project: string | null = null;
+  currency: string | null = null;
+  search = '';
+  archived = false;
+  payments: PaymentFilter = {};
   historyEnvelope?: EntityId;
-  payments: PaymentFilter;
+  cashCurrency: string | null = null;
+  horizon = 90;
+  chartDays = 0;
+  historyScope = 'general';
+  historyCurrency = '';
+  period: { date: IsoDate; scope: BudgetPeriodScope } | null = null;
+}
+
+export interface BudgetLocation {
+  options: BudgetOptions;
+  route: Pane | EntityId;
   date: IsoDate;
-  currency: string | null;
-  project: string | null;
 }
 
 export function createSession(host: BudgetHost = ledger) {
@@ -130,8 +119,23 @@ export function createSession(host: BudgetHost = ledger) {
   const loading = signal(false);
   const error = signal<string | null>(null);
   const asOfDate = signal<IsoDate>(todayIso());
-  const selectedProject = signal<string | null>(null);
-  const selectedCurrency = signal<string | null>(null);
+  const options = signal(new BudgetOptions());
+  function option<K extends keyof BudgetOptions>(key: K) {
+    const value = computed(() => options()[key]);
+    const set = (next: BudgetOptions[K]) =>
+      options.set({ ...options(), ...(key === 'currency' && { cashCurrency: null }), [key]: next });
+    return {
+      value,
+      set,
+      onChange(next: BudgetOptions[K]) {
+        if (value() === next) return;
+        host.pushRoute();
+        set(next);
+      },
+    };
+  }
+  const selectedProject = option('project');
+  const selectedCurrency = option('currency');
   const loadedRevision = signal(host.refreshSeq);
 
   const deps = {
@@ -150,7 +154,7 @@ export function createSession(host: BudgetHost = ledger) {
     readAccountTree: host.readAccountTree.bind(host),
   };
 
-  // Each Budgets page mount belongs to one workspace epoch and owns its nav stack.
+  // Keep the register under the detail pane so native Back can restore row focus.
   const stack = createNavStack<Pane | EntityId>(['envelopes']);
   const route = () => stack.routes().at(-1)!;
   const opened = () => {
@@ -252,25 +256,14 @@ export function createSession(host: BudgetHost = ledger) {
     loading.set(false);
   }
 
-  // First mount and later visits consume the same one-shot command. Apply the
-  // requested date before starting a read, even when a previous page is cached.
-  async function activate() {
-    const intent = pendingIntents.get(host);
-    pendingIntents.delete(host);
-    if (intent?.workspaceEpoch === workspaceEpoch && intent.envelope) {
+  async function activate(intent?: BudgetIntent) {
+    if (intent && intent !== 'project') {
       selectedCurrency.set(intent.envelope.currency);
       details(intent.envelope);
       selectDate(intent.asOfDate);
     }
     await ensureOverview();
-    if (
-      intent?.workspaceEpoch === workspaceEpoch &&
-      !intent.envelope &&
-      active() &&
-      !dialog() &&
-      !isStale()
-    )
-      open({ kind: 'project' });
+    if (intent === 'project' && active() && !dialog() && !isStale()) open({ kind: 'project' });
   }
 
   function ensureOverview() {
@@ -314,8 +307,9 @@ export function createSession(host: BudgetHost = ledger) {
           overview.set(snap);
           loadedRevision.set(revision);
           reconcileEnvelope(snap);
-          if (!snap.projects.some((p) => p.name === selectedProject())) selectedProject.set(null);
-          if (snap.pools.length && !snap.pools.some((p) => p.currency === selectedCurrency()))
+          if (!snap.projects.some((p) => p.name === selectedProject.value()))
+            selectedProject.set(null);
+          if (snap.pools.length && !snap.pools.some((p) => p.currency === selectedCurrency.value()))
             selectedCurrency.set(null);
         });
       })
@@ -333,16 +327,18 @@ export function createSession(host: BudgetHost = ledger) {
     return promise;
   }
 
-  function selectDate(date: IsoDate) {
+  function selectDate(date: IsoDate, remember = false) {
     const trimmed = date.trim();
     if (!isValidPersistedIsoDate(trimmed) || trimmed === asOfDate()) return;
+    if (remember && active()) host.pushRoute();
     cancelReads();
     asOfDate.set(trimmed);
+    options.set({ ...options(), period: null });
     if (overview()?.asOfDate === trimmed) error.set(null);
   }
 
   async function setAsOfDate(date: IsoDate) {
-    selectDate(date);
+    selectDate(date, true);
     if (host.activePage === 'budgets') await ensureOverview();
   }
 
@@ -350,20 +346,15 @@ export function createSession(host: BudgetHost = ledger) {
     const unregister = host.bindBudgetPage({
       refresh: refreshOverview,
       activate,
-      captureNavigation: () => ({
-        route: route(),
-        historyEnvelope: historyEnvelope(),
-        payments: payments(),
-        date: asOfDate(),
-        currency: selectedCurrency(),
-        project: selectedProject(),
-      }),
+      captureNavigation: () => ({ options: options(), route: route(), date: asOfDate() }),
+      closeDetail(previous) {
+        if (opened() === null || previous?.route === opened()) return false;
+        show('envelopes');
+        return true;
+      },
       restoreNavigation(target) {
         selectDate(target.date);
-        selectedCurrency.set(target.currency);
-        selectedProject.set(target.project);
-        payments.set(target.payments);
-        historyEnvelope.set(target.historyEnvelope);
+        options.set(target.options);
         setRoute(target.route);
       },
     });
@@ -379,10 +370,13 @@ export function createSession(host: BudgetHost = ledger) {
   }
 
   const canNavigate = computed(
-    () => !blocked() && !host.switchingWorkspace && !dialog() && host.activeModal.kind === 'none',
+    () =>
+      active() &&
+      !blocked() &&
+      !host.switchingWorkspace &&
+      !dialog() &&
+      host.activeModal.kind === 'none',
   );
-  const payments = signal<PaymentFilter>({});
-  const historyEnvelope = signal<number | undefined>();
   const registerView = signal<BudgetRegisterBridge | null>(null);
   function bindRegister(bridge: BudgetRegisterBridge) {
     registerView.set(bridge);
@@ -393,33 +387,44 @@ export function createSession(host: BudgetHost = ledger) {
   const visibleEnvelopes = () => registerView()?.visible() ?? [];
 
   const currency = () =>
-    selectedCurrency() ?? overview()?.pools[0]?.currency ?? host.summary?.displayCurrency ?? 'CNY';
+    selectedCurrency.value() ??
+    overview()?.pools[0]?.currency ??
+    host.summary?.displayCurrency ??
+    'CNY';
 
-  function show(view: Pane) {
+  function show(view: Pane, patch: Partial<BudgetOptions> = {}) {
     const previous = opened();
-    if (view !== pane()) host.rememberView();
+    if (view !== pane() && active()) host.pushRoute();
+    options.set({
+      ...options(),
+      historyEnvelope: undefined,
+      payments: {},
+      ...(view === 'history' && {
+        historyScope: selectedProject.value() ? 'project:' + selectedProject.value() : 'general',
+        historyCurrency: selectedCurrency.value() ?? '',
+      }),
+      ...patch,
+    });
     setRoute(view);
-    historyEnvelope.set(undefined);
-    payments.set({});
     if (view === 'envelopes' && previous != null && canNavigate())
       registerView()?.focusRow(previous);
   }
-  function review(filter: PaymentFilter = {}) {
-    show('payments');
-    payments.set(filter);
+  function review(payments: PaymentFilter = {}) {
+    show('payments', { payments });
   }
   function history(env?: Envelope) {
-    show('history');
-    historyEnvelope.set(env?.id);
+    show('history', { historyEnvelope: env?.id });
   }
   function details(env: Pick<Envelope, 'id' | 'project'>) {
-    selectedProject.set(env.project);
+    options.set({ ...options(), project: env.project, period: null, chartDays: 0 });
     setRoute(env.id);
   }
   function reveal(project: string | null, code?: string) {
-    show('envelopes');
-    selectedProject.set(project);
-    if (selectedCurrency() !== code) selectedCurrency.set(null);
+    show('envelopes', {
+      project,
+      currency: selectedCurrency.value() === code ? code : null,
+      search: '',
+    });
     registerView()?.reveal(project);
   }
   function newEnvelope(
@@ -448,11 +453,12 @@ export function createSession(host: BudgetHost = ledger) {
     isStale,
     locked: isLocked,
     refreshOverview,
+    option,
     selectedProject,
     selectedCurrency,
     stack,
     opened,
-    back: () => (opened() !== null ? show('envelopes') : void host.goBack()),
+    back: () => void host.goBack(),
     captureSource,
     sourceChanged,
     conflictMessage,
@@ -463,8 +469,6 @@ export function createSession(host: BudgetHost = ledger) {
     dialog: () => dialog(),
     open,
     canNavigate,
-    payments,
-    historyEnvelope,
     currency,
     show,
     review,

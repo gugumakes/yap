@@ -44,6 +44,7 @@ test('account owner tabs filter the account list from the keyboard', async () =>
   const app = await openDemo({ bridge });
   await pressAndWait(app, 'id:nav-accounts', 'id:account-open-Income:Salary');
   await app.type('id:accounts-search', 'Salary');
+  await app.submit('id:accounts-search');
   await app.keyboard.press('shift+tab');
   await app.keyboard.press('right');
   expect(app.accessibility('id:accounts-owner-Bank')?.selected).toBe(true);
@@ -111,6 +112,7 @@ test('large trees expand every level by default and recycle offscreen accounts',
   expect(app.shows(leaf)).toBe(false);
   expect(app.shows(first)).toBe(false);
   await app.type('id:accounts-search', 'cmb');
+  await app.submit('id:accounts-search');
   await app.waitFor(leaf);
   expect(app.enabled(toggle)).toBe(false);
   await app.press('id:accounts-clear');
@@ -165,6 +167,7 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
   await app.press('id:accounts-collapse');
   expect(app.shows('id:account-open-Assets:Bank:CMB')).toBe(false);
   await app.type('id:accounts-search', 'cmb');
+  await app.submit('id:accounts-search');
   await app.waitFor('id:account-open-Assets:Bank:CMB');
   expect(app.shows('id:account-open-Assets:Broker')).toBe(false);
   await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:transaction-register');
@@ -462,6 +465,11 @@ test('pressing a cashflow band narrows the window and tapping a node filters the
   await pressAndWait(app, 'id:sankey-depth-3', 'Expenses:Food:Dining');
   expect(labels()).not.toContain('Groceries');
   await pressAndWait(app, 'id:sankey-reset', 'Expenses:Housing:Rent');
+  await keyAndWait(app, 'ctrl+left', 'id:sankey-reset');
+  expect(labels()).not.toContain('Groceries');
+  await app.keyboard.press('ctrl+left');
+  await app.waitUntil(() => app.accessibility('id:sankey-depth-1')?.checked === 'true');
+  expect(labels()).not.toContain('Dining');
 });
 
 test('leap-day positions use Monday-first weeks and a cutoff never marks tomorrow active', () => {

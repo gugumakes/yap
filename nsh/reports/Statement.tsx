@@ -1,4 +1,4 @@
-import { computeAccountPeriodMetrics } from './period';
+import { computeAccountPeriodMetrics, type AccountPeriodMetrics } from './period';
 import { token, computed, resource, signal, Text, View, windowSize, type Signal } from 'nsh';
 import {
   Block,
@@ -22,11 +22,10 @@ import {
   inferRootTypeFromName,
   isDisplaySignFlipped,
   isFlowAccount,
-  type AccountPeriodMetrics,
 } from './accountAnalysis';
 import { nudgeIsoDate } from '../lib/date';
 import { formatCompactCurrencyList as amounts, formatCurrencyMap } from '../lib/ledger/currency';
-import { parsePostingAccountDisplay, rootLabel } from '../lib/ledger/account';
+import { hasTransactionFilter, parsePostingAccountDisplay, rootLabel } from '../lib/ledger/account';
 import { Register, type StatementAccount } from '../register';
 import { choices, ledger, resetOn, t } from '../store';
 import { Swatch, rootColor, ToolButton, compact, contentWidth, Icon, Modal, Section } from '../ui';
@@ -39,19 +38,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
   const height = signal(windowSize().height - 80);
   // The shared tree reflects every register filter. Under a date window its
   // rollups are movements, so they cannot be used to reconstruct the opening.
-  const sliced = () => {
-    const f = ledger.filter;
-    return !!(
-      f.dateFrom ||
-      f.project ||
-      f.payee ||
-      f.tag ||
-      f.status ||
-      f.kind ||
-      f.link ||
-      f.search?.trim()
-    );
-  };
+  const sliced = () => ledger.filter.dateFrom || hasTransactionFilter(ledger.filter);
   const snapshot = resource(
     () =>
       sliced()

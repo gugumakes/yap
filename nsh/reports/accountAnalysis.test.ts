@@ -14,57 +14,38 @@ import {
 
 describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
   test('classifies 1:1, multi-self 2:1, star 1:N, and pool M:N transactions honestly', () => {
-    const mnTx: TransactionDto = {
-      id: 2026050500000001,
-      date: '2026-05-05',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: '买菜合并记账',
-      postings: [
-        {
-          account: 'Assets:Family:Bank:3985',
-          amount: '-55',
-          currency: 'CNY',
-          payee: null,
+    function entry(
+      date: string,
+      memo: string,
+      currency: string,
+      ...rows: [string, string, string?][]
+    ): TransactionDto {
+      const tx = transaction(date, memo);
+      const id = Number(date.replaceAll('-', '') + '00000001');
+      return {
+        ...tx,
+        id,
+        postings: rows.map(([account, amount, payee = null]) => ({
+          account,
+          amount,
+          currency,
+          payee,
           tags: [],
           memo: null,
           autoTrading: false,
           links: [],
-        },
-        {
-          account: 'Assets:Gugucool:Bank:Wechat',
-          amount: '-23',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-        {
-          account: 'Expenses:Family:Food:Raw',
-          amount: '64',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-        {
-          account: 'Expenses:Family:Food:早中晚餐及夜宵',
-          amount: '14',
-          currency: 'CNY',
-          payee: null,
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-      ],
-    };
+        })),
+      };
+    }
+    const mnTx = entry(
+      '2026-05-05',
+      '买菜合并记账',
+      'CNY',
+      ['Assets:Family:Bank:3985', '-55'],
+      ['Assets:Gugucool:Bank:Wechat', '-23'],
+      ['Expenses:Family:Food:Raw', '64'],
+      ['Expenses:Family:Food:早中晚餐及夜宵', '14'],
+    );
 
     // Bank:3985 perspective: exact own leg -55.00, 1 co-payer (Wechat), 2 allocations
     const fromBank = analyzeTransactionForAccount(mnTx, 'Assets:Family:Bank:3985');
@@ -83,47 +64,14 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
     expect(fromFood.oppositeCount).toBe(2);
 
     // Same-account 2 postings funded by 1 bank (Coles 53.93 + Maita 32.50 = 86.43)
-    const multiSelfTx: TransactionDto = {
-      id: 2026111400000001,
-      date: '2026-11-14',
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo: '',
-      postings: [
-        {
-          account: 'Expenses:Family:Food:Raw',
-          amount: '53.93',
-          currency: 'AUD',
-          payee: 'Coles',
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-        {
-          account: 'Assets:Bohan:Bank:Commonwealth',
-          amount: '-86.43',
-          currency: 'AUD',
-          payee: null,
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-        {
-          account: 'Expenses:Family:Food:Raw',
-          amount: '32.5',
-          currency: 'AUD',
-          payee: 'Maita',
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-      ],
-    };
+    const multiSelfTx = entry(
+      '2026-11-14',
+      '',
+      'AUD',
+      ['Expenses:Family:Food:Raw', '53.93', 'Coles'],
+      ['Assets:Bohan:Bank:Commonwealth', '-86.43'],
+      ['Expenses:Family:Food:Raw', '32.5', 'Maita'],
+    );
 
     const foodMulti = analyzeTransactionForAccount(multiSelfTx, 'Expenses:Family:Food:Raw');
     expect(foodMulti.topology).toBe('multi-self-1-other');
@@ -176,21 +124,15 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
     // 14820.45 - 2626.78 = 12193.67; 12193.67 - 108.14 = 12085.53
     expect(running).toEqual([{ currency: 'AUD', amount: '12085.53' }]);
 
-    // Disallows exact opening when a payee/tag/link filter is active
-    expect(
-      canComputeExactOpeningBalance(
-        { ...EMPTY_REGISTER_FILTER, accountPrefix: node.name, payee: 'Coles' },
-        '2026-12-07',
-        node,
-      ),
-    ).toBe(false);
-    expect(
-      canComputeExactOpeningBalance(
-        { ...EMPTY_REGISTER_FILTER, accountPrefix: node.name, link: 'rf-2026111400000001' },
-        '2026-12-07',
-        node,
-      ),
-    ).toBe(false);
+    for (const patch of [{ payee: 'Coles' }, { link: 'rf-2026111400000001' }, { txIds: [123] }]) {
+      expect(
+        canComputeExactOpeningBalance(
+          { ...EMPTY_REGISTER_FILTER, accountPrefix: node.name, ...patch },
+          '2026-12-07',
+          node,
+        ),
+      ).toBe(false);
+    }
   });
 
   test('computes Flow account monthly bars, refunds, and top payees accurately', async () => {

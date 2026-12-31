@@ -22,7 +22,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
     envelopeDraft(
       props.dialog,
       session.currency(),
-      session.selectedProject(),
+      session.selectedProject.value(),
       source.snapshot.asOfDate,
     ),
   );

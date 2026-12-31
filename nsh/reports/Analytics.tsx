@@ -132,7 +132,7 @@ export function Analytics() {
 }
 
 function Cashflow(props: { data: api.CashflowAnalyticsDto }) {
-  const showRate = signal(true);
+  const showRate = () => ledger.analytics.showRate;
   const data = () => props.data;
   // A depth change returns a fresh report even when every plotted value is unchanged.
   const rows = computed(
@@ -198,7 +198,7 @@ function Cashflow(props: { data: api.CashflowAnalyticsDto }) {
             <ToolButton
               label={t('Savings Rate')}
               tone={showRate() ? 'selected' : 'default'}
-              onPress={() => showRate.update((value) => !value)}
+              onPress={() => ledger.setAnalyticsOption('showRate', !showRate())}
               testID="cashflow-rate"
             />
             <Range report="cashflow" />
@@ -366,11 +366,10 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
     return flows(nodes, props.data.sankeyLinks);
   });
   // Changing depth preserves the selected branch within the same reporting period.
-  const months = computed(() => ledger.analytics.cashflowMonths);
-  const selected = resetOn<api.SankeyNodeDto | null>(
-    () => [ledger.filter, ledger.effectiveAsOfDate, months(), ledger.snapshotVersion],
-    null,
-  );
+  const selected = computed(() => {
+    const flow = ledger.analytics.flow;
+    return flow?.version === ledger.snapshotVersion ? flow.node : null;
+  });
   const visible = computed(() => {
     const all = full();
     const item = selected();
@@ -413,7 +412,8 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
   const targets = computed(() => nodeTargets(nodes().length, visible().links, height()));
   const select = (item?: api.SankeyNodeDto) => {
     if (!item?.accountPrefix) return;
-    selected.set(item);
+    if (item.id !== selected()?.id)
+      void ledger.setAnalyticsOption('flow', { node: item, version: ledger.snapshotVersion });
   };
   return (
     <ChartFrame
@@ -433,7 +433,7 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
             icon="x"
             label={t('Clear filter')}
             testID="sankey-reset"
-            onPress={() => selected.set(null)}
+            onPress={() => ledger.setAnalyticsOption('flow', null)}
           />
           <ReportLabel>{t('Depth')}</ReportLabel>
           <Choices

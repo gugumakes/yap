@@ -1,5 +1,5 @@
 import { t, currentLocale } from '../../i18n';
-import type { AccountRootType, IsoDate, RegisterRowDto } from '../../api/types';
+import type { AccountRootType, IsoDate, RegisterFilter, RegisterRowDto } from '../../api/types';
 import { negExact, type ExactDecimal } from '../decimal';
 
 export const OWNER_TAB_ALL = '__all__';
@@ -204,4 +204,19 @@ export function parsePostingAccountDisplay(
     cache.set(account, result);
   }
   return result;
+}
+
+// An account and a date window still describe a complete statement.
+// Restricting its transactions makes the period movement a partial balance.
+export function hasTransactionFilter(f: RegisterFilter) {
+  return !!(
+    f.project ||
+    f.tag ||
+    f.payee ||
+    f.link ||
+    f.status ||
+    f.kind ||
+    f.txIds ||
+    f.search?.trim()
+  );
 }

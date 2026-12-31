@@ -26,7 +26,7 @@ export function computeAccountPeriodMetrics(
   showRawSign: boolean,
   openingMap: Map<string, ExactDecimal>,
   includeOpening: boolean,
-): accounts.AccountPeriodMetrics {
+) {
   const currencies = stats?.currencies ?? [];
   // Rust supplies currencies in code order, the first wins equal counts.
   const primary = currencies.reduce<(typeof currencies)[number] | undefined>(
@@ -74,7 +74,7 @@ export function computeAccountPeriodMetrics(
         day.assertionPassed != null ||
         i % stride === 0,
     )
-    .map((day): accounts.StepBalancePoint => {
+    .map((day) => {
       const opening =
         includeOpening && !day.assertionOnly && primary
           ? openingMap.get(primary.currency)
@@ -84,7 +84,12 @@ export function computeAccountPeriodMetrics(
         date: day.date,
         value: exactToChartNumber(value),
         formatted: display(value),
-        assertion: day.assertionPassed == null ? null : day.assertionPassed ? 'pass' : 'fail',
+        assertion:
+          day.assertionPassed == null
+            ? null
+            : day.assertionPassed
+              ? ('pass' as const)
+              : ('fail' as const),
       };
     });
   const monthlyBars =
@@ -117,3 +122,5 @@ export function computeAccountPeriodMetrics(
     monthlyAvgFormatted: primary ? display(isZeroExact(label) ? average : label) : '—',
   };
 }
+
+export type AccountPeriodMetrics = ReturnType<typeof computeAccountPeriodMetrics>;

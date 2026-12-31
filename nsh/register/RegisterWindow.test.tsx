@@ -46,7 +46,7 @@ function fixture(count: number) {
     return page(request);
   };
   const store = testStore(api);
-  store.activePage = 'transactions';
+  store.pushRoute('transactions');
   store.registerViewPref = 'days';
   store.sortDirection = 'desc';
   return { store, api, state, windows, pages };
@@ -133,7 +133,7 @@ test('T06 superseded query, filter and workspace replies cannot publish', async 
 function archive() {
   const api = createMockLedgerApi();
   const store = testStore(api);
-  store.activePage = 'transactions';
+  store.pushRoute('transactions');
   store.registerViewPref = 'books';
   store.manualBooksOverride = true;
   store.openArchiveMonth = '2026-11';
@@ -270,7 +270,7 @@ test('T06 archive version change replaces the month and rejects a mismatched res
 test('T06 account window requests and publishes full statistics with its rows', async () => {
   const api = createMockLedgerApi();
   const store = testStore(api);
-  store.activePage = 'accounts';
+  store.pushRoute('accounts');
   store.filter = { ...EMPTY_REGISTER_FILTER, accountPrefix: 'Assets' };
   const expected = await api.queryRegister({
     filter: store.filter,

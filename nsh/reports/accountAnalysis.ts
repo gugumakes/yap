@@ -19,7 +19,12 @@ import {
   ZERO_DECIMAL,
   type ExactDecimal,
 } from '../lib/decimal';
-import { accountRootType, applyAccountSign, isDisplaySignFlipped } from '../lib/ledger/account';
+import {
+  accountRootType,
+  applyAccountSign,
+  hasTransactionFilter,
+  isDisplaySignFlipped,
+} from '../lib/ledger/account';
 import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
 
 export { applyAccountSign, isDisplaySignFlipped };
@@ -35,57 +40,6 @@ export interface AnalyzedPosting {
   posting: PostingDto;
   isSelf: boolean;
   exactAmount: ExactDecimal;
-}
-
-export interface AnalyzedAccountTx {
-  topology: AccountTxTopology;
-  visiblePostings: PostingDto[];
-  selfPostings: AnalyzedPosting[];
-  otherPostings: AnalyzedPosting[];
-  sources: AnalyzedPosting[];
-  allocations: AnalyzedPosting[];
-  coSideCount: number;
-  oppositeCount: number;
-  selfNetByCurrency: CurrencyAmount[];
-  sourceTotalsByCurrency: CurrencyAmount[];
-  allocationTotalsByCurrency: CurrencyAmount[];
-  isBalancedSingleCurrency: boolean;
-}
-
-export interface TopPayeeShare {
-  payee: string;
-  currency: string;
-  amount: string;
-  sharePct: number;
-  count: number;
-}
-
-export interface StepBalancePoint {
-  date: string;
-  value: number;
-  formatted: string;
-  assertion: 'pass' | 'fail' | null;
-}
-
-export interface MonthlyFlowBar {
-  month: string;
-  value: number;
-  formatted: string;
-}
-
-export interface AccountPeriodMetrics {
-  primaryCurrency: string | null;
-  postingCount: number;
-  txCount: number;
-  inflowByCurrency: CurrencyAmount[];
-  outflowByCurrency: CurrencyAmount[];
-  netByCurrency: CurrencyAmount[];
-  refundByCurrency: CurrencyAmount[];
-  topPayees: TopPayeeShare[];
-  stepPoints: StepBalancePoint[];
-  monthlyBars: MonthlyFlowBar[];
-  monthlyAvg: number;
-  monthlyAvgFormatted: string;
 }
 
 export function isFlowAccount(rootType: AccountRootType): boolean {
@@ -114,19 +68,18 @@ export function inferRootTypeFromName(accountName: string): AccountRootType {
   return accountRootType(accountName, 'expenses');
 }
 
-function sumByCurrency(items: { currency: string; amount: ExactDecimal }[]): CurrencyAmount[] {
-  const map = new Map<string, ExactDecimal>();
-  for (const item of items) {
-    addBalanceMap(map, item.currency, item.amount);
-  }
-  return formatCurrencyMap(map);
+function sumByCurrency(items: AnalyzedPosting[]) {
+  const totals = new Map<string, ExactDecimal>();
+  for (const { posting, exactAmount } of items)
+    addBalanceMap(totals, posting.currency, exactAmount);
+  return formatCurrencyMap(totals);
 }
 
 export function analyzeTransactionForAccount(
   tx: TransactionDto,
   selection: string | ReadonlySet<number>,
   showAutoTrading = false,
-): AnalyzedAccountTx {
+) {
   // Match against original offsets before applying the visibility preference.
   const analyzed: AnalyzedPosting[] = tx.postings
     .map((posting, index) => ({
@@ -138,51 +91,25 @@ export function analyzeTransactionForAccount(
       exactAmount: parsePostingAmount(posting.amount)?.sum ?? ZERO_DECIMAL,
     }))
     .filter(({ posting }) => showAutoTrading || !posting.autoTrading);
-  const visiblePostings = analyzed.map(({ posting }) => posting);
-
   const selfPostings = analyzed.filter((a) => a.isSelf);
-  const otherPostings = analyzed.filter((a) => !a.isSelf);
+  const others = analyzed.length - selfPostings.length;
   const sources = analyzed.filter((a) => isNegativeExact(a.exactAmount));
   const allocations = analyzed.filter((a) => isPositiveExact(a.exactAmount));
-
-  const selfNetByCurrency = sumByCurrency(
-    selfPostings.map((a) => ({ currency: a.posting.currency, amount: a.exactAmount })),
-  );
-  const sourceTotalsByCurrency = sumByCurrency(
-    sources.map((a) => ({ currency: a.posting.currency, amount: a.exactAmount })),
-  );
-  const allocationTotalsByCurrency = sumByCurrency(
-    allocations.map((a) => ({ currency: a.posting.currency, amount: a.exactAmount })),
-  );
-
   const currencies = new Set(analyzed.map((a) => a.posting.currency));
-  const isBalancedSingleCurrency = currencies.size === 1 && tx.kind !== 'exchange';
 
-  const selfNegCount = selfPostings.filter((a) => isNegativeExact(a.exactAmount)).length;
-  const selfPosCount = selfPostings.filter((a) => isPositiveExact(a.exactAmount)).length;
-  const selfPrimarySign: -1 | 1 | 0 =
-    selfNegCount > 0 && selfPosCount === 0 ? -1 : selfPosCount > 0 && selfNegCount === 0 ? 1 : 0;
-
-  let coSideCount = 0;
-  let oppositeCount = 0;
-  for (const o of otherPostings) {
-    if (selfPrimarySign === -1) {
-      if (isNegativeExact(o.exactAmount)) coSideCount++;
-      else if (isPositiveExact(o.exactAmount)) oppositeCount++;
-    } else if (selfPrimarySign === 1) {
-      if (isPositiveExact(o.exactAmount)) coSideCount++;
-      else if (isNegativeExact(o.exactAmount)) oppositeCount++;
-    } else {
-      oppositeCount++;
-    }
-  }
+  // With mixed or zero self amounts there is no single side to compare against.
+  const pays = sources.some((a) => a.isSelf);
+  const receives = allocations.some((a) => a.isSelf);
+  const countOthers = (items: AnalyzedPosting[]) => items.filter((a) => !a.isSelf).length;
+  const coSideCount = pays === receives ? 0 : countOthers(pays ? sources : allocations);
+  const oppositeCount = pays === receives ? others : countOthers(pays ? allocations : sources);
 
   let topology: AccountTxTopology;
   if (tx.kind === 'exchange' || currencies.size > 1) {
     topology = 'fx-exchange';
-  } else if (selfPostings.length === 1 && otherPostings.length === 1) {
+  } else if (selfPostings.length === 1 && others === 1) {
     topology = 'simple-1-1';
-  } else if (selfPostings.length > 1 && otherPostings.length === 1 && coSideCount === 0) {
+  } else if (selfPostings.length > 1 && others === 1 && coSideCount === 0) {
     topology = 'multi-self-1-other';
   } else if (coSideCount === 0 && oppositeCount >= 2) {
     topology = 'star-1-n';
@@ -192,17 +119,13 @@ export function analyzeTransactionForAccount(
 
   return {
     topology,
-    visiblePostings,
+    visiblePostings: analyzed.map((a) => a.posting),
     selfPostings,
-    otherPostings,
-    sources,
-    allocations,
     coSideCount,
     oppositeCount,
-    selfNetByCurrency,
-    sourceTotalsByCurrency,
-    allocationTotalsByCurrency,
-    isBalancedSingleCurrency,
+    selfNetByCurrency: sumByCurrency(selfPostings),
+    sourceTotalsByCurrency: sumByCurrency(sources),
+    allocationTotalsByCurrency: sumByCurrency(allocations),
   };
 }
 
@@ -211,22 +134,7 @@ export function canComputeExactOpeningBalance(
   asOfDate: string,
   node: AccountTreeNodeDto | null,
 ): boolean {
-  if (!node) return false;
-  if (
-    filter.project ||
-    filter.tag ||
-    filter.payee ||
-    filter.link ||
-    filter.status ||
-    filter.kind ||
-    (filter.search && filter.search.trim().length > 0)
-  ) {
-    return false;
-  }
-  if (filter.dateTo && filter.dateTo !== asOfDate) {
-    return false;
-  }
-  return true;
+  return !!node && !hasTransactionFilter(filter) && (!filter.dateTo || filter.dateTo === asOfDate);
 }
 
 export function computeOpeningBalanceMap(

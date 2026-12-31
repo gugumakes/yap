@@ -89,6 +89,7 @@ async function statement(transactions: UpsertTransactionInput[], payee: string) 
 test('account stats statement displays filtered delta, full detail and only one matched leg', async () => {
   const app = await statement([split()], 'A');
   await app.type('id:accounts-search', 'Dining');
+  await app.submit('id:accounts-search');
   await pressAndWait(app, 'id:account-open-' + food, 'id:register-row-0');
   const row = app.texts('id:register-row-0').join(' ');
   expect(row).toContain('+10.00 USD');
@@ -116,6 +117,7 @@ test('account stats statement toggles raw income for a full period with only 200
   });
   const app = await statement(transactions, 'Employer');
   await app.type('id:accounts-search', 'Salary');
+  await app.submit('id:accounts-search');
   await pressAndWait(app, 'id:account-open-Income:Salary', 'id:register-row-0');
   const kpi = () => app.texts('id:statement-kpi').join(' ');
   const chart = () => app.texts('id:statement-chart').join(' ');

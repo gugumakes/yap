@@ -5,12 +5,20 @@ keyboard order of the desktop app. Narrow windows keep the same actions behind
 the filter drawer and use stacked details. Keep receipt entry and keyboard focus
 inside the native window.
 
+## Navigation
+
+The workspace NavStack holds up to 50 visits including the current one. A submitted
+search or changed filter adds one visit. Typing only edits the input. Earlier visits
+retain route parameters and scroll offsets. They share ledger data and never own
+register rows or native handles. Back can pop multiple visits in one operation.
+The budget detail stack keeps its register underneath for row focus.
+
 ## Motion inventory
 
 | Surface and change                         | Existing behavior to preserve                                                                                                                           | With reduced motion                                               |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Buttons, links, rows                       | Hover wash, pressed opacity and focus ring. Register rows transition between ink and selection colors.                                                  | State colors and focus remain visible.                            |
-| Header, segmented controls and notices     | Selecting a page or changing a count updates its ink and background in place. Keep previously visited pages mounted.                                    | Same immediate update.                                            |
+| Header, segmented controls and notices     | Selecting a page or changing a count updates its ink and background in place. Keep up to three distinct screens mounted.                                | Same immediate update.                                            |
 | Modal, picker and search                   | Native dialog fade. Select and combobox popup opacity transitions in 150 ms. Keep focus and dismissal on the native controls.                           | Native host applies the motion preference.                        |
 | Dashboard, accounts and analytics          | Plot series appear in 340 ms with ease-out. Pointer highlights enter in 90 ms and leave in 120 ms. Keep exact totals and keyboard drill-down available. | Render the selected state directly.                               |
 | Register                                   | Closed book spines lift 6 pt on hover over 150 ms. Paging, scroll restoration and revealing a selection are immediate to keep the cursor aligned.       | Retain selection without travel.                                  |

@@ -85,8 +85,8 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
     stock() && !data().periodFrom && !data().isFiltered
       ? t('Stock as of {0}', data().asOfDate)
       : (data().periodFrom ?? t('Inception')) + ' → ' + data().periodTo;
-  const zoom = signal<string | null>(null);
-  const path = computed(() => branchPath(data().root, zoom()));
+  const zoom = (name: string) => ledger.setAnalyticsOption('branch', name);
+  const path = computed(() => branchPath(data().root, ledger.analytics.branch));
   const branch = () => path().at(-1)!;
   const parentBranch = () => (path().length > 1 ? path()[path().length - 2]! : null);
   const tiles = computed(() =>
@@ -112,7 +112,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
   }
   function open(node?: HierarchyBreakdownNodeDto) {
     if (!node) return;
-    if (node.children.length) zoom.set(node.account);
+    if (node.children.length) zoom(node.account);
     else drill(node.account);
   }
 
@@ -130,10 +130,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
               income: 'Income',
             })}
             value={parentBranch() ? null : ledger.analytics.breakdownRoot}
-            onChange={(root) => {
-              zoom.set(null);
-              void ledger.setAnalyticsOption('breakdownRoot', root);
-            }}
+            onChange={(root) => ledger.setAnalyticsOption('breakdownRoot', root)}
           />
           <View class="flex-row flex-wrap items-baseline gap-2.5">
             <FinePrint class="uppercase tabular-nums tracking-[0.66px]">{period()}</FinePrint>
@@ -158,7 +155,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                     <Pressable
                       testID="breakdown-back"
                       accessibilityLabel={t('Open {0}', parent().account)}
-                      onPress={() => zoom.set(parent().account)}
+                      onPress={() => zoom(parent().account)}
                       class="flex-row items-center gap-1 rounded-[1.5px] border border-line bg-paper px-1.5 py-0.5 mr-1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       <Icon name="arrow-left" size={12} tone="accent" />
@@ -175,7 +172,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
                       <View
                         role="button"
                         testID={'breakdown-path-' + node().account}
-                        onPress={() => zoom.set(node().account)}
+                        onPress={() => zoom(node().account)}
                         class="px-1 py-0.5 hover:bg-hover rounded-[1.5px]"
                       >
                         <Text

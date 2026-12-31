@@ -13,22 +13,23 @@ import { Data, Filters, Pager, money } from './controls';
 import { automatic, balanced, editParts, label, paymentName, settlement } from './paymentModel';
 import { PaymentFields } from './PaymentFields';
 import { Changes } from './Preview';
-import { budget, type Envelope, type Snapshot } from './session';
+import { budget, type Envelope, type PaymentFilter, type Snapshot } from './session';
 
 const size = 25;
-type Filter = 'all' | 'pending' | 'settled' | 'needsValue' | 'needsReview' | 'needsSplit';
+type Filter = NonNullable<PaymentFilter['status']>;
 
 export function Payments(props: { snapshot: Snapshot }) {
   const session = budget();
-  const status = signal<Filter>((session.payments().status as Filter) ?? 'all');
+  const { value: payments, onChange } = session.option('payments');
+  const status = () => payments().status ?? 'all';
   const envelope = computed(() =>
-    props.snapshot.envelopes.find((e) => e.id === session.payments().envelopeId),
+    props.snapshot.envelopes.find((e) => e.id === payments().envelopeId),
   );
-  const offset = resetOn(() => [status(), session.payments(), props.snapshot.snapshotVersion], 0);
+  const offset = resetOn(() => [status(), payments(), props.snapshot.snapshotVersion], 0);
   const page = computed(async () =>
     session.paymentPage(props.snapshot, {
-      envelopeId: session.payments().envelopeId,
-      transactionId: session.payments().transactionId,
+      envelopeId: payments().envelopeId,
+      transactionId: payments().transactionId,
       status: status().startsWith('needs') ? (status() as ResolutionStatus) : undefined,
       pending: status() === 'pending' ? true : status() === 'settled' ? false : undefined,
       offset: offset(),
@@ -47,13 +48,15 @@ export function Payments(props: { snapshot: Snapshot }) {
           tone="selected"
           icon="x"
           label={envelope()?.name ?? ''}
-          onPress={() => session.payments.set({})}
+          onPress={() => onChange({ status: status() })}
         />
       </Section>
       <Filters
         id="payments"
         value={status()}
-        onChange={status.set}
+        onChange={(key) => {
+          if (key !== status()) onChange({ ...payments(), status: key });
+        }}
         options={[
           filter('all', t('All')),
           filter('pending', t('Pending')),

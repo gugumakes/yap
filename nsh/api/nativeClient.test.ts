@@ -317,7 +317,7 @@ test('workspace changes discard stale Git results, drafts and previous subscript
   expect(store.isDraftDirty).toBe(false);
   expect(store.overlay).toBe(null);
   await store.goBack();
-  expect(store.pages.routes()).toEqual(['dashboard']);
+  expect(store.pages.routes().map((route) => route.page)).toEqual(['dashboard']);
   expect(store.accountTreeSearch).toBe('');
   expect(store.registerViewPref).toBe('days');
   expect(store.theme).toBe('dark');

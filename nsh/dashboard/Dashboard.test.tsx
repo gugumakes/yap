@@ -26,6 +26,9 @@ test('selecting a chart month scopes the flow and expense rows, and reselecting 
   expect(app.shows('id:dashboard-rate-toggle')).toBe(false);
   await pressAndWait(app, 'id:dashboard-analytics-link', 'id:analytics-tab-networth');
   expect(app.accessibility('id:analytics-tab-networth')?.selected).toBe(true);
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-analytics-link');
+  expect(app.shows('id:dashboard-rate-toggle')).toBe(false);
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-rate-toggle');
 });
 
 test('hovering a cashflow month shows separate amounts without filtering', async () => {

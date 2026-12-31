@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'nsh/test';
+import { accountRootType, isDisplaySignFlipped } from '../lib/ledger/account';
 import type { AccountTreeNodeDto } from '../api/types';
 import {
   buildOwnerTabs,
@@ -10,139 +11,51 @@ import {
 
 function makeNode(
   name: string,
-  rootType: AccountTreeNodeDto['rootType'],
-  rollup: [string, string][] = [],
-  children: AccountTreeNodeDto[] = [],
-  direct: [string, string][] = [],
+  amount: string,
+  ...children: AccountTreeNodeDto[]
 ): AccountTreeNodeDto {
-  const segments = name.split(':');
-  const negate = rootType === 'liabilities' || rootType === 'equity' || rootType === 'income';
-  const toAmounts = (pairs: [string, string][], flip = false) =>
-    pairs.map(([currency, amount]) => ({
-      currency,
-      amount:
-        flip && amount !== '0' ? (amount.startsWith('-') ? amount.slice(1) : `-${amount}`) : amount,
-    }));
+  const rootType = accountRootType(name);
+  const balances = [{ currency: 'CNY', amount }];
+  const display = isDisplaySignFlipped(rootType)
+    ? [{ currency: 'CNY', amount: amount.slice(1) }]
+    : balances;
   return {
     name,
-    segment: segments[segments.length - 1]!,
+    segment: name.split(':').at(-1)!,
     rootType,
-    isVirtual: children.length > 0 && direct.length === 0,
+    isVirtual: children.length > 0,
     isClosed: false,
     openDate: null,
     closeDate: null,
     allowedCurrencies: [],
     onBudget: false,
-    directBalances: toAmounts(direct),
-    rollupBalances: toAmounts(rollup),
-    displayRollupBalances: toAmounts(rollup, negate),
+    directBalances: children.length ? [] : balances,
+    rollupBalances: balances,
+    displayRollupBalances: display,
     latestAssertion: null,
     children,
   };
 }
 
 describe('ownerTabs — owner subtabs & two-column account slicing', () => {
-  const tree: AccountTreeNodeDto[] = [
+  function branch(owner: string, leaf: string, amount: string) {
+    return makeNode(owner, amount, makeNode(owner + ':' + leaf, amount));
+  }
+  const tree = [
     makeNode(
       'Assets',
-      'assets',
-      [['CNY', '1500.00']],
-      [
-        makeNode(
-          'Assets:Bohan',
-          'assets',
-          [['CNY', '1000.00']],
-          [makeNode('Assets:Bohan:Bank', 'assets', [['CNY', '1000.00']], [], [['CNY', '1000.00']])],
-        ),
-        makeNode(
-          'Assets:Family',
-          'assets',
-          [['CNY', '500.00']],
-          [makeNode('Assets:Family:Joint', 'assets', [['CNY', '500.00']], [], [['CNY', '500.00']])],
-        ),
-      ],
+      '1500.00',
+      branch('Assets:Bohan', 'Bank', '1000.00'),
+      branch('Assets:Family', 'Joint', '500.00'),
     ),
-    makeNode(
-      'Liabilities',
-      'liabilities',
-      [['CNY', '-200.00']],
-      [
-        makeNode(
-          'Liabilities:Bohan',
-          'liabilities',
-          [['CNY', '-200.00']],
-          [
-            makeNode(
-              'Liabilities:Bohan:Card',
-              'liabilities',
-              [['CNY', '-200.00']],
-              [],
-              [['CNY', '-200.00']],
-            ),
-          ],
-        ),
-      ],
-    ),
-    makeNode(
-      'Equity',
-      'equity',
-      [['CNY', '-1300.00']],
-      [
-        makeNode(
-          'Equity:OpeningBalances',
-          'equity',
-          [['CNY', '-1300.00']],
-          [],
-          [['CNY', '-1300.00']],
-        ),
-      ],
-    ),
-    makeNode(
-      'Income',
-      'income',
-      [['CNY', '-3000.00']],
-      [
-        makeNode(
-          'Income:Bohan',
-          'income',
-          [['CNY', '-3000.00']],
-          [
-            makeNode(
-              'Income:Bohan:Salary',
-              'income',
-              [['CNY', '-3000.00']],
-              [],
-              [['CNY', '-3000.00']],
-            ),
-          ],
-        ),
-      ],
-    ),
-    makeNode(
-      'Expenses',
-      'expenses',
-      [['CNY', '400.00']],
-      [
-        makeNode(
-          'Expenses:Family',
-          'expenses',
-          [['CNY', '400.00']],
-          [
-            makeNode(
-              'Expenses:Family:Food',
-              'expenses',
-              [['CNY', '400.00']],
-              [],
-              [['CNY', '400.00']],
-            ),
-          ],
-        ),
-      ],
-    ),
+    makeNode('Liabilities', '-200.00', branch('Liabilities:Bohan', 'Card', '-200.00')),
+    makeNode('Equity', '-1300.00', makeNode('Equity:OpeningBalances', '-1300.00')),
+    makeNode('Income', '-3000.00', branch('Income:Bohan', 'Salary', '-3000.00')),
+    makeNode('Expenses', '400.00', branch('Expenses:Family', 'Food', '400.00')),
   ];
+  const { tabs, knownOwners } = buildOwnerTabs(tree, [], { Bohan: '🧑‍💻', Family: '🏠' });
 
   test('detects owner tabs with emojis and Other bucket for unowned accounts', () => {
-    const { tabs, knownOwners } = buildOwnerTabs(tree, [], { Bohan: '🧑‍💻', Family: '🏠' });
     expect([...knownOwners].sort()).toEqual(['Bohan', 'Family']);
     expect(tabs.map((t) => t.id)).toEqual([OWNER_TAB_ALL, 'Bohan', 'Family', OWNER_TAB_OTHER]);
     expect(tabs[1]?.emoji).toBe('🧑‍💻');
@@ -150,7 +63,6 @@ describe('ownerTabs — owner subtabs & two-column account slicing', () => {
   });
 
   test('slices tree for a single owner, unwraps owner container, and recalculates root totals', () => {
-    const { knownOwners } = buildOwnerTabs(tree, [], { Bohan: '🧑‍💻', Family: '🏠' });
     const bohanRoots = sliceAccountTreeForOwner(tree, 'Bohan', knownOwners);
 
     const assets = bohanRoots.find((r) => r.rootType === 'assets')!;
@@ -163,7 +75,6 @@ describe('ownerTabs — owner subtabs & two-column account slicing', () => {
   });
 
   test('slices Other tab with exact BigInt rollup for unowned accounts', () => {
-    const { knownOwners } = buildOwnerTabs(tree, [], { Bohan: '🧑‍💻', Family: '🏠' });
     const otherRoots = sliceAccountTreeForOwner(tree, OWNER_TAB_OTHER, knownOwners);
 
     const equity = otherRoots.find((r) => r.rootType === 'equity')!;
