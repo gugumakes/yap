@@ -1,6 +1,6 @@
 import { token, computed, Image, Scroll, signal, Text, View } from 'nsh';
 import { Block, Row, ConditionalText } from './primitives';
-import { Button as Pressable } from 'nsh/base';
+import { Button as Pressable, Tabs } from 'nsh/base';
 import logo from '../assets/yap_black.svg';
 import { primary } from './lib/shortcuts';
 import { actions, readOnly, overlay } from './actions';
@@ -29,7 +29,7 @@ export function navigate(page: AppPage) {
   void ledger.navigate(page);
 }
 
-function Tabs() {
+function PageTabs() {
   const wrapped = () => contentWidth() <= 920;
   return (
     <Scroll
@@ -38,18 +38,24 @@ function Tabs() {
       class={wrapped() ? 'h-[34px]' : 'flex-1 h-[42px]'}
       contentClass="flex-row items-end gap-[3px] pb-px"
     >
-      <View role="navigation" class="flex-row items-end gap-[3px]">
-        <Each of={pages}>
-          {(page) => (
-            <PaperTab
-              testID={'nav-' + page().id}
-              label={t(page().name)}
-              active={ledger.activePage === page().id}
-              chord={page().chord}
-              onPress={() => navigate(page().id)}
-            />
-          )}
-        </Each>
+      <View role="navigation">
+        <Tabs
+          orientation="horizontal"
+          accessibilityLabel={t('Navigation')}
+          class="flex-row items-end gap-[3px]"
+        >
+          <Each of={pages}>
+            {(page) => (
+              <PaperTab
+                testID={'nav-' + page().id}
+                label={t(page().name)}
+                active={ledger.activePage === page().id}
+                chord={page().chord}
+                onPress={() => navigate(page().id)}
+              />
+            )}
+          </Each>
+        </Tabs>
       </View>
     </Scroll>
   );
@@ -185,7 +191,7 @@ export function Header() {
         <Row class="gap-[8px]" style={{ height: wrapped() ? 38 : 42 }}>
           <WorkspaceButton />
           <If when={!wrapped()} else={<View class="grow" />}>
-            <Tabs />
+            <PageTabs />
           </If>
           <Row class="gap-[5px]">
             <If
@@ -248,7 +254,7 @@ export function Header() {
           </Row>
         </Row>
         <If when={wrapped()}>
-          <Tabs />
+          <PageTabs />
         </If>
       </View>
       <Block when={mounted()} classList={{ hidden: !visible() }}>

@@ -362,7 +362,7 @@ export function Register(props: { snapshot: Snapshot }) {
   const toggleAll = () => s.setFolded(groups(), foldAll());
   bindKeys({ when: 'notEditing', forFocus: true }, () => {
     const id = s.focused();
-    if (id == null || s.dialog()) return;
+    if (id == null || s.pane() !== 'envelopes' || s.opened() != null || !s.canNavigate()) return;
     const step = (delta: number) => {
       const index = s.visible().findIndex((env) => env.id === id);
       const next = index < 0 ? undefined : s.visible()[index + delta];

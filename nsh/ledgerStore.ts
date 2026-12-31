@@ -2,6 +2,7 @@ import * as budget from './api/budgetInput';
 import type { BudgetDialog, BudgetSource, OpenBudgetDialog } from './budgets/types';
 import { clearAmountCache } from './lib/ledger/currency';
 import { batch, computed, signal, setColorScheme } from 'nsh';
+import { createNavStack } from 'nsh/base';
 import { PageScope, readScroll, restoreScroll, LoadingFrame } from './runtime';
 import { writePreference, THEME_KEY, REGISTER_VIEW_STORAGE_KEY } from './lib/preferences';
 import { createNativeLedgerClient, type LedgerApi } from './api/nativeClient';
@@ -212,7 +213,18 @@ class LedgerState {
   budgetAsOfDate: IsoDate = todayIso();
   selectedBudgetProject: string | null = null;
   selectedBudgetCurrency: string | null = null;
-  openBudgetEnvelope: EntityId | null = null;
+  // A fresh workspace owns a fresh stack. History stores the ID, never native state.
+  budgetStack = createNavStack<'register' | EntityId>(['register']);
+
+  get openBudgetEnvelope(): EntityId | null {
+    const route = this.budgetStack.routes()[1];
+    return typeof route === 'number' ? route : null;
+  }
+
+  set openBudgetEnvelope(id: EntityId | null) {
+    if (this.openBudgetEnvelope === id) return;
+    this.budgetStack.setRoutes(id === null ? ['register'] : ['register', id]);
+  }
 
   asOfDate: IsoDate = todayIso();
 
@@ -3506,6 +3518,13 @@ export class LedgerStore extends LedgerState {
 
   private budgetPending: { date: IsoDate; version: number; promise: Promise<void> } | null = null;
 
+  // Reconcile a deep link or historical selection only against its loaded overview.
+  private reconcileBudgetEnvelope(overview: BudgetOverviewDto) {
+    const opened = this.openBudgetEnvelope;
+    if (opened !== null && !overview.envelopes.some((env) => env.id === opened))
+      this.openBudgetEnvelope = null;
+  }
+
   ensureBudgetOverview(): Promise<void> {
     const pending = this.budgetPending;
     if (pending?.date === this.budgetAsOfDate && pending.version === this.snapshotVersion)
@@ -3514,8 +3533,10 @@ export class LedgerStore extends LedgerState {
       this.budgetOverview &&
       !this.budgetSnapshotStale &&
       this.budgetLoadedAsOf === this.budgetAsOfDate
-    )
+    ) {
+      this.reconcileBudgetEnvelope(this.budgetOverview);
       return Promise.resolve();
+    }
     return this.refreshBudgetOverview();
   }
 
@@ -3555,6 +3576,7 @@ export class LedgerStore extends LedgerState {
           return;
         }
         this.budgetOverview = res;
+        this.reconcileBudgetEnvelope(res);
         this.budgetLoadedVersion = res.snapshotVersion;
         this.budgetLoadedAsOf = res.asOfDate;
         this.budgetStale = res.snapshotVersion < expectedVersion;

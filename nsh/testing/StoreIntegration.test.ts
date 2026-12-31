@@ -192,6 +192,23 @@ test('typed modules share one snapshot, reject six stale writes and publish only
   expect(snapshots.length).toBe(1);
 });
 
+test('a removed envelope stays closed on refresh and on Back to the cached overview', async () => {
+  const api = createMockLedgerApi();
+  const store = testStore(api);
+  await store.init();
+  await store.navigate('budgets');
+  const snapshot = store.budgetOverview!;
+  store.openBudgetEnvelope = snapshot.envelopes[0]!.id;
+  await store.navigate('dashboard');
+  const updated = { ...snapshot, envelopes: snapshot.envelopes.slice(1) };
+  api.getBudgetOverview = async () => updated;
+  await store.refreshBudgetOverview();
+  expect(store.openBudgetEnvelope).toBe(null);
+  await store.goBack();
+  expect(store.activePage).toBe('budgets');
+  expect(store.openBudgetEnvelope).toBe(null);
+});
+
 test('budget sources cannot cross workspaces even when snapshot versions match', async () => {
   const api = createMockLedgerApi();
   api.switchWorkspaceOutcome = async () => 'switched';
@@ -199,8 +216,10 @@ test('budget sources cannot cross workspaces even when snapshot versions match',
   await store.init();
   await store.refreshBudgetOverview();
   const source = store.captureSource(store.budgetOverview!);
+  store.openBudgetEnvelope = source.snapshot.envelopes[0]!.id;
   await store.switchWorkspace();
   await store.refreshBudgetOverview();
+  expect(store.openBudgetEnvelope).toBe(null);
   expect(store.budgetOverview!.snapshotVersion).toBe(source.sourceVersion);
   expect(store.workspaceEpoch === source.workspaceEpoch).toBe(false);
   const writes: number[] = [];

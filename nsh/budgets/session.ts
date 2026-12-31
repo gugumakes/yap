@@ -8,6 +8,8 @@ import type {
   ResolutionFilter,
 } from '../api/types';
 import { isZeroWire } from '../lib/decimal';
+import { overlay } from '../actions';
+import { blocked } from '../controls';
 import { ledger, t } from '../store';
 
 export type Envelope = BudgetEnvelopeEvaluationDto;
@@ -89,6 +91,14 @@ export function createSession() {
   const dialog = ledger.budgetDialog;
   const open = (input: BudgetDialog, source?: BudgetSource) => ledger.openDialog(input, source);
   const opened = () => ledger.openBudgetEnvelope;
+  const canNavigate = computed(
+    () =>
+      !blocked() &&
+      !ledger.switchingWorkspace &&
+      !overlay() &&
+      !dialog() &&
+      ledger.activeModal.kind === 'none',
+  );
   const payments = signal<PaymentFilter>({});
   const historyEnvelope = signal<number | undefined>();
   const query = signal('');
@@ -140,7 +150,6 @@ export function createSession() {
   const visible = computed(() => groups().flatMap((g) => (folded(g) ? [] : g.rows)));
   const refs = new Map<number, ViewRef>();
   const focused = signal<number | null>(null);
-  let returning: number | null = null;
   function focusRow(id: number) {
     const row = refs.get(id);
     row?.focus();
@@ -148,10 +157,6 @@ export function createSession() {
   }
   function registerRow(id: number, node: ViewRef) {
     refs.set(id, node);
-    if (returning === id) {
-      returning = null;
-      focusRow(id);
-    }
   }
   function unregisterRow(id: number) {
     refs.delete(id);
@@ -163,12 +168,12 @@ export function createSession() {
     ledger.summary?.displayCurrency ??
     'CNY';
 
-  function show(view: Pane) {
-    returning = view === 'envelopes' && visible().some((e) => e.id === opened()) ? opened() : null;
+  function show(view: Pane, previous = opened()) {
     selectedPane.set(view);
     ledger.openBudgetEnvelope = null;
     historyEnvelope.set(undefined);
     payments.set({});
+    if (view === 'envelopes' && previous != null && canNavigate()) focusRow(previous);
   }
   function review(filter: PaymentFilter = {}) {
     show('payments');
@@ -214,6 +219,7 @@ export function createSession() {
     dialog,
     open,
     opened,
+    canNavigate,
     payments,
     historyEnvelope,
     query,

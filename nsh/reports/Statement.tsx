@@ -462,7 +462,9 @@ function Period() {
   });
   const ranges = computed(() => choices({ '30d': '30D', '90d': '90D', ytd: 'YTD', all: 'ALL' }));
   const chosen = () =>
-    ranges().find(([key]) => start()[key] === ledger.filter.dateFrom)?.[0] ?? null;
+    ledger.filter.dateTo === ledger.defaultDateTo
+      ? (ranges().find(([key]) => start()[key] === ledger.filter.dateFrom)?.[0] ?? null)
+      : null;
   return (
     <Choices
       id="account-period"

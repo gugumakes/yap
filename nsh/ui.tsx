@@ -1,6 +1,6 @@
 import { Scroll, Text, View, token, windowSize, type Signal, type JSX } from 'nsh';
 import { Row, Caption, ConditionalText, Note, whenVisible } from './primitives';
-import { Button as Pressable, Dialog, Input, Tooltip } from 'nsh/base';
+import { Button as Pressable, Dialog, Input, Tab, Tooltip } from 'nsh/base';
 import { Icon } from './icons';
 import { t } from './store';
 
@@ -58,12 +58,10 @@ export function PaperTab(props: {
   const page = 'chord' in props;
   const narrow = () => contentWidth() < 400;
   return (
-    <Pressable
+    <Tab
       testID={props.testID}
       accessibilityLabel={props.label}
-      accessibilityState={
-        page ? { current: props.active ? 'page' : false } : { selected: props.active }
-      }
+      selected={props.active}
       tooltip={
         props.chord ? (
           <Hint text={props.label + ' (G ' + props.chord.toUpperCase() + ')'} />
@@ -89,7 +87,7 @@ export function PaperTab(props: {
       >
         {props.label}
       </Text>
-    </Pressable>
+    </Tab>
   );
 }
 

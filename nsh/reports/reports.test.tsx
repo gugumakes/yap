@@ -1,4 +1,4 @@
-import { pressAll, pressAndWait, replaceInput } from '../testing/actions';
+import { keyAndWait, pressAll, pressAndWait, replaceInput } from '../testing/actions';
 import { openDemo } from '../testing/app';
 import { expect, test } from 'nsh/test';
 import { colorScheme, setColorScheme } from 'nsh';
@@ -17,6 +17,40 @@ async function report(page: 'analytics' | 'accounts', width = 1360, language = '
   await app.waitFor(page === 'analytics' ? 'id:cashflow-plot' : 'id:account-open-Assets:Bank:CMB');
   return app;
 }
+
+test('arrow keys activate report tabs and the next group of exclusive choices', async () => {
+  const app = await report('analytics', 390);
+  // The compact header has workspace, filters, command, new and the page tab stop.
+  for (let i = 0; i < 5; i++) await app.keyboard.press('tab');
+  await app.keyboard.press('tab');
+  await keyAndWait(app, 'right', 'id:breakdown-map');
+  expect(app.accessibility('id:analytics-tab-breakdown')?.selected).toBe(true);
+  expect(app.accessibility('id:analytics-tab-cashflow')?.selected).toBe(false);
+  await app.keyboard.press('tab');
+  await keyAndWait(app, 'right', 'id:breakdown-item-Assets:Bank');
+  const assets = app.accessibility('id:breakdown-root-assets');
+  expect(assets?.role).toBe('radio');
+  expect(assets?.checked).toBe('true');
+});
+
+test('account owner tabs filter the account list from the keyboard', async () => {
+  const bridge = mockLedgerModule();
+  const summary = bridge['Workspace.getSummary'];
+  bridge['Workspace.getSummary'] = () => ({
+    ...summary(),
+    ownerMode: true,
+    ownerEmojis: { Bank: 'B' },
+  });
+  const app = await openDemo({ bridge });
+  await pressAndWait(app, 'id:nav-accounts', 'id:account-open-Income:Salary');
+  await app.type('id:accounts-search', 'Salary');
+  await app.keyboard.press('shift+tab');
+  await app.keyboard.press('right');
+  expect(app.accessibility('id:accounts-owner-Bank')?.selected).toBe(true);
+  expect(app.shows('id:account-open-Income:Salary')).toBe(false);
+  await keyAndWait(app, 'home', 'id:account-open-Income:Salary');
+  expect(app.accessibility('id:accounts-owner-__all__')?.selected).toBe(true);
+});
 
 test('Chinese reports translate totals and periods while keeping account names intact', async () => {
   const app = await report('analytics', 1360, 'zh-CN');
@@ -147,6 +181,10 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
   expect(app.shows('id:statement-kpi')).toBe(true);
   expect(app.texts('id:statement-kpi').join('')).toContain('228,005.00 CNY');
   await app.setViewport(1360, 920);
+  await replaceInput(app, 'id:filter-to', '2026-11-20');
+  expect(app.accessibility('id:account-period-all')?.checked).toBe('false');
+  await app.press('id:account-period-all');
+  expect(app.value('id:filter-to')).toBe('2026-12-20');
   await pressAndWait(app, 'id:account-period-30d', '3 entries');
   await pressAndWait(app, 'id:statement-details', 'Opening balance');
   expect(app.texts()).toContain('204,505.00 CNY');
@@ -307,6 +345,13 @@ test('net worth grouping and hierarchical breakdown support drill-downs to accou
   await app.press('id:breakdown-item-Expenses:Food');
   await app.waitFor('id:breakdown-item-Expenses:Food:Dining');
   await app.press('id:breakdown-path-Expenses');
+  expect(app.shows('id:breakdown-item-Expenses:Food:Dining')).toBe(false);
+  await pressAndWait(
+    app,
+    'id:breakdown-item-Expenses:Food',
+    'id:breakdown-item-Expenses:Food:Dining',
+  );
+  await app.press('id:breakdown-root-expenses');
   expect(app.shows('id:breakdown-item-Expenses:Food:Dining')).toBe(false);
   await pressAndWait(app, 'id:breakdown-root-assets', 'id:breakdown-item-Assets:Bank');
   await pressAll(app, 'id:breakdown-item-Assets:Bank', 'id:breakdown-item-Assets:Bank:CMB');

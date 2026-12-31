@@ -130,6 +130,20 @@ test('compact tabs switch between the register, cash, payments and history', asy
   expect(app.shows('id:budget-timeline')).toBe(false);
 });
 
+test('the budget tab stop follows the active pane, including after keyboard re-entry', async () => {
+  const app = await budgets(390);
+  await app.type('id:budget-as-of', '2026-12-26');
+  await app.keyboard.press('shift+tab');
+  await keyAndWait(app, 'end', 'Allocation history');
+  expect(app.accessibility('id:budget-history')?.selected).toBe(true);
+  await app.keyboard.press('tab');
+  await app.keyboard.press('shift+tab');
+  await keyAndWait(app, 'left', 'id:payments-pending');
+  expect(app.accessibility('id:budget-payments')?.selected).toBe(true);
+  await keyAndWait(app, 'home', 'id:budget-search');
+  expect(app.accessibility('id:budget-envelopes')?.selected).toBe(true);
+});
+
 test('compact budgets filter currency and search without losing the query on back', async () => {
   const app = await budgets(390);
   expect(app.layout('id:pool-USD')?.clipped).toBe(false);
@@ -149,6 +163,49 @@ test('compact budgets filter currency and search without losing the query on bac
   expect(app.shows('Food & Dining')).toBe(true);
 });
 
+test('native Back returns to the scrolled register and focuses the last envelope visited', async () => {
+  const app = await budgets(390);
+  const first = 'id:envelope-row-2026090180000101';
+  const initial = app.layout(first)!.y;
+  await app.scroll('id:budgets-scroll', 110);
+  const scrolled = app.layout(first)!.y;
+  expect(scrolled < initial).toBe(true);
+  await pressAndWait(app, first, 'id:envelope-detail');
+  expect(app.count('id:budgets-scroll')).toBe(1);
+  await app.keyboard.press('right');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+  await app.back();
+  expect(app.shows('id:envelope-detail')).toBe(false);
+  expect(app.layout(first)!.y).toBe(scrolled);
+  await app.keyboard.press('enter');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+  await app.press('id:envelope-back');
+  await app.keyboard.press('enter');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+});
+
+test('a dashboard funding notice opens the envelope directly above its register', async () => {
+  const bridge = mockLedgerModule();
+  const summary = bridge['Workspace.getSummary'];
+  const read = bridge['Budgets.readOverview'];
+  bridge['Workspace.getSummary'] = () => ({ ...summary(), hasAutoAllocateRules: true });
+  bridge['Budgets.readOverview'] = (req) => {
+    const snapshot = read(req);
+    const food = snapshot.envelopes.find((env) => env.name === 'Food & Dining')!;
+    food.autoAllocateRules = [{ from: '2026-09-01', target: '3500' }];
+    food.autoAllocationShortfall = '50';
+    return snapshot;
+  };
+  const app = await openDemo({ bridge });
+  const notice = 'id:dashboard-auto-allocate-2026090180000102';
+  await app.waitFor(notice);
+  await pressAndWait(app, notice, 'id:envelope-detail');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+  await app.back();
+  expect(app.shows('id:budget-search')).toBe(true);
+  await keyAndWait(app, 'ctrl+left', notice);
+});
+
 test('the detail keyboard respects dialogs and the selected period drills into its exact transactions', async () => {
   const app = await budgets();
   await pressAndWait(app, 'Food & Dining', 'id:budget-timeline');
@@ -157,6 +214,10 @@ test('the detail keyboard respects dialogs and the selected period drills into i
   await app.keyboard.press('enter');
   expect(app.texts('id:envelope-detail')).toEqual(['Commute & Transit']);
   await app.keyboard.press('left');
+  await pressAndWait(app, 'id:period-jump', 'id:period-date');
+  await app.keyboard.press('right');
+  await keyAndWait(app, 'escape', 'id:period-jump');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
   await app.press('id:edit-envelope');
   await app.keyboard.press('escape');
   await app.waitFor('id:budget-submit', { state: 'gone' });
@@ -168,6 +229,7 @@ test('the detail keyboard respects dialogs and the selected period drills into i
   expect(app.texts()).toContain('Weekend bistro dinner');
   await keyAndWait(app, 'ctrl+left', 'id:envelope-detail');
   expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+  expect(app.shows('2026-11-01 – 2026-11-30')).toBe(true);
 });
 
 test('expected expenses affect the forecast only and are local to an envelope', async () => {

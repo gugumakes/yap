@@ -130,7 +130,7 @@ function PeriodPicker(props: { timeline: Periods; jump: (date: string) => void }
     props.jump(date());
   }
   bindKeys({ when: 'always', overFocused: true }, () => {
-    if (!picking() || session.dialog()) return;
+    if (!picking() || !session.canNavigate()) return;
     return { enter: apply, escape: () => picking.set(false) };
   });
   return (
@@ -272,7 +272,7 @@ function Activity(
   // A period change can move the due date outside the newly selected range.
   const draft = resetOn<Movement | null>(period, null);
   bindKeys({ when: 'always', overFocused: true }, () => {
-    if (!draft() || session.dialog()) return;
+    if (!draft() || !session.canNavigate()) return;
     return { escape: () => draft.set(null) };
   });
   const first = () => [props.data.from, nudgeIsoDate(props.snapshot.asOfDate, 1)].sort()[1]!;
@@ -648,11 +648,10 @@ export function DetailPage(props: Detail) {
     if (next) session.details(next);
   };
   bindKeys({ when: 'notEditing' }, () => {
-    if (session.dialog() || ledger.activeModal.kind !== 'none') return;
+    if (!session.canNavigate()) return;
     return {
       left: () => step(-1),
       right: () => step(1),
-      escape: () => session.show('envelopes'),
     };
   });
   return (

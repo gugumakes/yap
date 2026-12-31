@@ -1,5 +1,6 @@
-import { token, computed, signal, Text, View, type JSX, type ViewRef } from 'nsh';
+import { token, computed, signal, Text, View, type JSX } from 'nsh';
 import { Block, Row, ConditionalText, FinePrint } from '../primitives';
+import { Radio, RadioGroup, Tab, Tabs } from 'nsh/base';
 import { Area, Bar, Grid, Line, Plot, PlotAxis, PlotLabel } from 'nsh/base/plot';
 import type { AccountRootType, ValuedTotalDto } from '../api/types';
 import { amountTick, monthTicks } from '../axes';
@@ -88,87 +89,90 @@ export function Choices<K extends string | number>(props: {
   borderless?: boolean;
 }) {
   const narrow = () => contentWidth() < 350;
+  if (props.tabs) {
+    return (
+      <Tabs
+        orientation="horizontal"
+        accessibilityLabel={props.label}
+        class="flex-row flex-wrap items-end"
+        classList={{
+          'gap-0.5': narrow(),
+          'gap-1': !narrow(),
+          'border-b border-line': !props.borderless,
+        }}
+      >
+        <Each of={props.options} key={(option) => option[0]}>
+          {(item) => {
+            const active = () => item()[0] === props.value;
+            return (
+              <Tab
+                testID={props.id + '-' + item()[0]}
+                selected={active()}
+                onPress={() => props.onChange(item()[0])}
+                class="rounded-t-[3px] border items-center justify-center focus-visible:outline-2 focus-visible:outline-accent"
+                classList={{
+                  'px-1.5': narrow(),
+                  'px-2.5': !narrow(),
+                  '-mb-px h-8 border-line border-t-2 border-t-ink border-b-paper bg-paper':
+                    active(),
+                  'h-7 border-transparent hover:border-line/75 hover:bg-hover/60': !active(),
+                }}
+              >
+                <Text
+                  class={active() ? 'font-bold text-ink' : 'text-secondary'}
+                  style={{ fontSize: compact() ? 13 : 14 }}
+                >
+                  {item()[1]}
+                </Text>
+              </Tab>
+            );
+          }}
+        </Each>
+      </Tabs>
+    );
+  }
+
   const sizing = () => {
     if (props.size === 'dense') return { height: 20, paddingHorizontal: 4.69 };
     if (props.size === 'small') return { height: 22, paddingHorizontal: 7.81 };
     return undefined;
   };
   const itemClass = (active: boolean, first: boolean) => {
-    if (props.tabs) {
-      return [
-        'rounded-t-[3px] border items-center',
-        narrow() ? 'px-1.5' : 'px-2.5',
-        active
-          ? '-mb-px h-8 border-line border-t-2 border-t-ink border-b-paper bg-paper'
-          : 'h-7 border-transparent hover:border-line/75 hover:bg-hover/60',
-      ].join(' ');
-    }
     return [
       first ? '' : 'border-l border-line',
       props.size ? '' : narrow() ? 'items-center h-[26px] px-1.5' : 'items-center h-[26px] px-2',
       active ? 'bg-ink' : props.size ? 'hover:bg-subtle' : 'hover:bg-hover',
     ].join(' ');
   };
-  const refs = new Map<K, ViewRef>();
-  function move(from: number, key: string) {
-    if (props.size || (key !== 'ArrowLeft' && key !== 'ArrowRight')) return;
-    const length = props.options.length;
-    const next = props.options[(from + (key === 'ArrowLeft' ? -1 : 1) + length) % length]![0];
-    props.onChange(next);
-    refs.get(next)?.focus();
-  }
-
   return (
-    <View
-      role={props.tabs ? 'tablist' : 'group'}
+    <RadioGroup
+      axis="horizontal"
       accessibilityLabel={props.label}
-      class="flex-row"
-      classList={{
-        'flex-wrap': !props.size,
-        'items-end': !!props.tabs,
-        'gap-0.5': !!props.tabs && narrow(),
-        'gap-1': !!props.tabs && !narrow(),
-        'border-b border-line': !!props.tabs && !props.borderless,
-        'overflow-hidden rounded-[1.5px] border border-line bg-slip': !props.tabs,
-        'items-center': !props.tabs && !props.size,
-      }}
+      class="flex-row overflow-hidden rounded-[1.5px] border border-line bg-slip"
+      classList={{ 'flex-wrap items-center': !props.size }}
     >
       <Each of={props.options} key={(option) => option[0]}>
         {(item, index) => {
           const active = () => item()[0] === props.value;
           return (
-            <View
-              ref={(ref) => {
-                refs.set(item()[0], ref);
-              }}
+            <Radio
               testID={props.id + '-' + item()[0]}
-              role={props.tabs ? 'tab' : 'button'}
-              accessibilityState={props.tabs ? { selected: active() } : { pressed: active() }}
-              captureKeys={props.size ? undefined : ['ArrowLeft', 'ArrowRight']}
-              onKeyDown={(event) => move(index(), event.key)}
-              onPress={() => props.onChange(item()[0])}
+              checked={active()}
+              onChange={() => props.onChange(item()[0])}
               class={`justify-center focus-visible:outline-2 focus-visible:outline-accent ${itemClass(active(), index() === 0)}`}
               style={sizing()}
             >
               <Text
-                class={
-                  !active()
-                    ? 'text-secondary'
-                    : props.tabs
-                      ? 'font-bold text-ink'
-                      : 'font-bold text-slip'
-                }
-                style={{
-                  fontSize: props.tabs ? (compact() ? 13 : 14) : props.size === 'small' ? 13 : 12,
-                }}
+                class={active() ? 'font-bold text-slip' : 'text-secondary'}
+                style={{ fontSize: props.size === 'small' ? 13 : 12 }}
               >
                 {item()[1]}
               </Text>
-            </View>
+            </Radio>
           );
         }}
       </Each>
-    </View>
+    </RadioGroup>
   );
 }
 

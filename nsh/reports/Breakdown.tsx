@@ -129,7 +129,7 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
               liabilities: 'Liabilities',
               income: 'Income',
             })}
-            value={ledger.analyticsBreakdownRoot}
+            value={parentBranch() ? null : ledger.analyticsBreakdownRoot}
             onChange={(root) => {
               zoom.set(null);
               void ledger.setAnalyticsBreakdownRoot(root);

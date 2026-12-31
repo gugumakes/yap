@@ -36,6 +36,22 @@ test('the desktop header keeps the tabs above a full-width filter row', async ()
   expect(Math.abs(sheet.y - notes.y) <= 1).toBe(true);
 });
 
+test('the page tab stop selects and opens pages with arrows, Home and End', async () => {
+  const app = await dashboard();
+  const tab = (page: string) => app.accessibility('id:nav-' + page);
+  expect(app.count('role:navigation >> role:tablist >> role:tab')).toBe(5);
+  expect(tab('dashboard')?.selected).toBe(true);
+  await app.keyboard.press('tab'); // workspace menu
+  await app.keyboard.press('tab'); // selected page
+  await keyAndWait(app, 'right', 'id:transaction-register');
+  expect(tab('dashboard')?.selected).toBe(false);
+  expect(tab('transactions')?.selected).toBe(true);
+  await keyAndWait(app, 'end', 'id:cashflow-plot');
+  expect(tab('analytics')?.selected).toBe(true);
+  await keyAndWait(app, 'home', 'id:dashboard-total');
+  expect(tab('dashboard')?.selected).toBe(true);
+});
+
 test('each date filter can be cleared independently', async () => {
   const app = await dashboard();
   await app.type('id:filter-from', '2026-10-01');
