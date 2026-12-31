@@ -11,7 +11,7 @@ import { Swatch, ToolButton, compact, Empty, Icon } from '../ui';
 import { calendar, plotValue } from './model';
 import {
   ReportLabel,
-  Arrow,
+  ReportStepper,
   axisLabel,
   ChartFrame,
   Choices,
@@ -170,20 +170,14 @@ function CalendarPanel(props: Report) {
       subtitle={`${data().year} · ${t('{0} active days', active().length)}`}
       bordered={false}
       controls={
-        <Row class="gap-1">
-          <Arrow
-            prev
-            label={t('Previous year')}
-            disabled={yearIndex() <= 0}
-            onPress={() => ledger.setAnalyticsActivityYear(years()[yearIndex() - 1]!)}
-          />
+        <ReportStepper
+          labels={[t('Previous year'), t('Next year')]}
+          previous={years()[yearIndex() - 1]}
+          next={years()[yearIndex() + 1]}
+          select={(year) => ledger.setAnalyticsOption('activityYear', year)}
+        >
           <Text class="text-[14px] text-ink font-bold tabular-nums">{data().year}</Text>
-          <Arrow
-            label={t('Next year')}
-            disabled={yearIndex() >= years().length - 1}
-            onPress={() => ledger.setAnalyticsActivityYear(years()[yearIndex() + 1]!)}
-          />
-        </Row>
+        </ReportStepper>
       }
     >
       <Row class="flex-wrap gap-2 justify-between">
@@ -221,29 +215,24 @@ function CalendarPanel(props: Report) {
         )}
       </Each>
       <Row class="gap-2 flex-wrap justify-between border-t border-dashed border-line pt-2">
-        <Row when={active().length}>
-          <Arrow
-            prev
-            label={t('Previous active day')}
-            testID="activity-day-prev"
-            disabled={previous() == null}
-            onPress={() => cursor.set(previous()!)}
-          />
-          <ToolButton
-            label={day()?.date ?? ''}
-            disabled={!day() || day()?.level === 'future'}
-            tone="ghost"
-            icon="arrow-up-right"
-            testID="activity-day-open"
-            onPress={() => choose(current())}
-          />
-          <Arrow
-            label={t('Next active day')}
-            testID="activity-day-next"
-            disabled={next() == null}
-            onPress={() => cursor.set(next()!)}
-          />
-        </Row>
+        <If when={active().length}>
+          <ReportStepper
+            id="activity-day"
+            labels={[t('Previous active day'), t('Next active day')]}
+            previous={previous()}
+            next={next()}
+            select={cursor.set}
+          >
+            <ToolButton
+              label={day()?.date ?? ''}
+              disabled={!day() || day()?.level === 'future'}
+              tone="ghost"
+              icon="arrow-up-right"
+              testID="activity-day-open"
+              onPress={() => choose(current())}
+            />
+          </ReportStepper>
+        </If>
         <Text class="text-[13px] tabular-nums text-ink max-w-full">{label()}</Text>
       </Row>
     </ChartFrame>
@@ -346,7 +335,7 @@ function Dimensions(props: Report) {
   const data = () => props.data;
   const project = () => data().dimension === 'project';
   const expanded = (item: api.DimensionBreakdownItemDto) =>
-    project() && item.key === ledger.analyticsSelectedProject;
+    project() && item.key === ledger.analytics.selectedProject;
   const max = computed(() =>
     data().dimensionItems.reduce(
       (high, item) =>
@@ -355,7 +344,8 @@ function Dimensions(props: Report) {
     ),
   );
   function activate(item: api.DimensionBreakdownItemDto) {
-    if (project()) void ledger.setAnalyticsSelectedProject(expanded(item) ? null : item.key);
+    if (project())
+      void ledger.setAnalyticsOption('selectedProject', expanded(item) ? null : item.key);
     else void ledger.drillToTransactions({ [data().dimension]: item.key });
   }
   function label(item: api.DimensionBreakdownItemDto) {
@@ -372,7 +362,7 @@ function Dimensions(props: Report) {
           label={t('Activity breakdown dimension')}
           options={choices({ project: 'Projects', tag: 'Tags', payee: 'Payees' })}
           value={data().dimension}
-          onChange={(key) => ledger.setAnalyticsActivityDimension(key)}
+          onChange={(key) => ledger.setAnalyticsOption('activityDimension', key)}
         />
       }
     >
@@ -553,18 +543,18 @@ function Upcoming(props: Report) {
       subtitle={t(
         'Scheduled after {0} · {1}M horizon',
         props.data.asOfDate,
-        ledger.analyticsUpcomingMonths,
+        ledger.analytics.upcomingMonths,
       )}
       controls={
         <Choices
           id="upcoming-months"
           label={t('Upcoming runway horizon')}
-          value={ledger.analyticsUpcomingMonths}
+          value={ledger.analytics.upcomingMonths}
           options={[
             [6, t('{0}M', 6)],
             [12, t('{0}M', 12)],
           ]}
-          onChange={(count) => ledger.setAnalyticsUpcomingMonths(count)}
+          onChange={(count) => ledger.setAnalyticsOption('upcomingMonths', count)}
         />
       }
     >

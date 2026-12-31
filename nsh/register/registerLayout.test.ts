@@ -1,3 +1,4 @@
+import { transaction } from '../testing/fixture';
 import { shelfLayout, sidePad } from './shelfLayout';
 import { describe, expect, test } from 'nsh/test';
 import {
@@ -29,40 +30,10 @@ import {
   WHEEL_BOUNDARY_BREAKOUT_PX,
 } from './registerLayout';
 
-function txRow(id: number, date: string, memo = ''): RegisterRowDto {
+function txRow(id: number, date: string): RegisterRowDto {
   return {
     kind: 'transaction',
-    transaction: {
-      id,
-      date,
-      kind: 'standard',
-      status: 'cleared',
-      project: null,
-      tags: [],
-      memo,
-      postings: [
-        {
-          account: 'Assets:Bohan:Bank:Commonwealth',
-          amount: '-67.92',
-          currency: 'AUD',
-          payee: null,
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-        {
-          account: 'Expenses:Family:Food:Raw',
-          amount: '67.92',
-          currency: 'AUD',
-          payee: 'Coles',
-          tags: [],
-          memo: null,
-          autoTrading: false,
-          links: [],
-        },
-      ],
-    },
+    transaction: { ...transaction(date, ''), id, postings: [] },
     balanceAssertion: null,
   };
 }
@@ -193,7 +164,7 @@ describe('registerLayout helpers', () => {
     });
   });
 
-  test('buildRegisterDayBlocks groups same-day rows, separates balance/tx sections, chunks skeletons, and locates unloaded rows', () => {
+  test('buildRegisterDayBlocks groups same-day rows, preserves balance/tx order, chunks skeletons, and locates unloaded rows', () => {
     const rows = new Map<number, RegisterRowDto>([
       [0, balRow(10, '2026-11-22')],
       [1, txRow(11, '2026-11-22')],
@@ -212,7 +183,11 @@ describe('registerLayout helpers', () => {
       expect(day1.endIndex).toBe(2);
       expect(day1.balanceCount).toBe(1);
       expect(day1.txCount).toBe(2);
-      expect(day1.sections.map((s) => s.kind)).toEqual(['balances', 'transactions']);
+      expect(day1.items.map(({ row }) => row.kind)).toEqual([
+        'balance',
+        'transaction',
+        'transaction',
+      ]);
     }
 
     const day2 = blocks[1]!;
@@ -345,17 +320,20 @@ describe('registerLayout helpers', () => {
     expect(wheel(0, 60, 120, 900, true)).toBe('pan-horizontal');
     expect(wheel(0, 60, null)).toBe('pan-horizontal');
 
-    const state = createWheelArbitrationState();
-    expect(
-      resolveHorizontalWheelGesture(state, {
-        deltaX: 0,
-        deltaY: 70,
-        shiftKey: false,
-        colKey: '2026-11-22',
-        columnMetrics: { scrollTop: 460, clientHeight: 400, scrollHeight: 900 },
-        nowMs: 1000,
-      }),
-    ).toEqual({ action: 'native-vertical', stretchPx: 0 });
+    function gesture() {
+      const state = createWheelArbitrationState();
+      return (nowMs: number, deltaY: number, scrollTop = 500) =>
+        resolveHorizontalWheelGesture(state, {
+          deltaX: 0,
+          deltaY,
+          shiftKey: false,
+          colKey: '2026-11-22',
+          nowMs,
+          columnMetrics: { scrollTop, clientHeight: 400, scrollHeight: 900 },
+        });
+    }
+    const stroke = gesture();
+    expect(stroke(1000, 70, 460)).toEqual({ action: 'native-vertical', stretchPx: 0 });
 
     // Decaying momentum stream slamming into bottom (scrollTop = 500) over 200px+ total delta
     for (const [dt, dy] of [
@@ -365,74 +343,30 @@ describe('registerLayout helpers', () => {
       [64, 24],
       [80, 14],
     ] as const) {
-      const dec = resolveHorizontalWheelGesture(state, {
-        deltaX: 0,
-        deltaY: dy,
-        shiftKey: false,
-        colKey: '2026-11-22',
-        columnMetrics: { scrollTop: 500, clientHeight: 400, scrollHeight: 900 },
-        nowMs: 1000 + dt,
-      });
+      const dec = stroke(1000 + dt, dy);
       expect(dec.action).toBe('absorb-boundary');
       expect(dec.stretchPx).toBeLessThan(0);
     }
 
-    // 8. After gesture pause (>160ms), intentional push past WHEEL_BOUNDARY_BREAKOUT_PX stretches then breaks out to horizontal pan
-    const push1 = resolveHorizontalWheelGesture(state, {
-      deltaX: 0,
-      deltaY: 60,
-      shiftKey: false,
-      colKey: '2026-11-22',
-      columnMetrics: { scrollTop: 500, clientHeight: 400, scrollHeight: 900 },
-      nowMs: 1400,
-    });
+    // After gesture pause (>160ms), intentional push past WHEEL_BOUNDARY_BREAKOUT_PX stretches then breaks out to horizontal pan
+    const push1 = stroke(1400, 60);
     expect(push1.action).toBe('absorb-boundary');
     expect(push1.stretchPx).toBeLessThan(0);
 
-    const push2 = resolveHorizontalWheelGesture(state, {
-      deltaX: 0,
-      deltaY: WHEEL_BOUNDARY_BREAKOUT_PX - 40,
-      shiftKey: false,
-      colKey: '2026-11-22',
-      columnMetrics: { scrollTop: 500, clientHeight: 400, scrollHeight: 900 },
-      nowMs: 1440,
-    });
+    const push2 = stroke(1440, WHEEL_BOUNDARY_BREAKOUT_PX - 40);
     expect(push2).toEqual({ action: 'pan-horizontal', stretchPx: 0 });
 
     // Top boundary upward push gives positive downward stretch before breaking out leftward
-    const topPush = resolveHorizontalWheelGesture(state, {
-      deltaX: 0,
-      deltaY: -50,
-      shiftKey: false,
-      colKey: '2026-11-22',
-      columnMetrics: { scrollTop: 0, clientHeight: 400, scrollHeight: 900 },
-      nowMs: 1800,
-    });
+    const topPush = stroke(1800, -50, 0);
     expect(topPush.action).toBe('absorb-boundary');
     expect(topPush.stretchPx).toBeGreaterThan(0);
 
-    // 9. Gradually decaying OS inertial tail (~3-4% per 16ms frame: 52 -> 50 -> 48 -> 46 -> 44 -> 42) never breaks out horizontally
-    const gradualState = createWheelArbitrationState();
-    expect(
-      resolveHorizontalWheelGesture(gradualState, {
-        deltaX: 0,
-        deltaY: 52,
-        shiftKey: false,
-        colKey: '2026-11-22',
-        columnMetrics: { scrollTop: 460, clientHeight: 400, scrollHeight: 900 },
-        nowMs: 3000,
-      }),
-    ).toEqual({ action: 'native-vertical', stretchPx: 0 });
+    // Gradually decaying OS inertial tail (~3-4% per 16ms frame: 52 -> 50 -> 48 -> 46 -> 44 -> 42) never breaks out horizontally
+    const gradual = gesture();
+    expect(gradual(3000, 52, 460)).toEqual({ action: 'native-vertical', stretchPx: 0 });
 
     for (const [step, dy] of [50, 48, 46, 44, 42, 40, 38, 36].entries()) {
-      const dec = resolveHorizontalWheelGesture(gradualState, {
-        deltaX: 0,
-        deltaY: dy,
-        shiftKey: false,
-        colKey: '2026-11-22',
-        columnMetrics: { scrollTop: 500, clientHeight: 400, scrollHeight: 900 },
-        nowMs: 3000 + (step + 1) * 16,
-      });
+      const dec = gradual(3000 + (step + 1) * 16, dy);
       expect(dec.action).toBe('absorb-boundary');
       expect(dec.stretchPx).toBeLessThan(0);
     }
@@ -485,14 +419,17 @@ describe('registerLayout helpers', () => {
       },
     ];
 
-    const closedShelf = buildBookshelfLedgerItems({
+    const shelf = {
       yearMonths: buckets,
-      openMonth: null,
-      openMonthDayBlocks: [],
       openMonthLoading: false,
-      draftDate: '2026-12-05',
       sortDirection: 'desc',
       activeYear: 2026,
+    } as const;
+    const closedShelf = buildBookshelfLedgerItems({
+      ...shelf,
+      openMonth: null,
+      openMonthDayBlocks: [],
+      draftDate: '2026-12-05',
     });
     expect(closedShelf.map((i) => `${i.kind}:${'yearMonth' in i ? i.yearMonth : ''}`)).toEqual([
       'closed-spine:2026-12',
@@ -509,13 +446,10 @@ describe('registerLayout helpers', () => {
     ]);
     const openBlocks = buildRegisterDayBlocks(2, openRows, 4);
     const expandedShelf = buildBookshelfLedgerItems({
-      yearMonths: buckets,
+      ...shelf,
       openMonth: '2026-11',
       openMonthDayBlocks: openBlocks,
-      openMonthLoading: false,
       draftDate: '2026-11-20',
-      sortDirection: 'desc',
-      activeYear: 2026,
       openMonthBounds: { minDate: '2026-11-01', maxDate: '2026-11-30' },
     });
     expect(
@@ -553,14 +487,11 @@ describe('registerLayout helpers', () => {
 
     // Opened book error state renders opened-book-error between cover and endcap
     const errShelf = buildBookshelfLedgerItems({
-      yearMonths: buckets,
+      ...shelf,
       openMonth: '2026-11',
       openMonthDayBlocks: [],
-      openMonthLoading: false,
       openMonthError: 'Disk read failed',
       draftDate: null,
-      sortDirection: 'desc',
-      activeYear: 2026,
     });
     expect(errShelf.map((i) => i.kind)).toEqual([
       'opened-book-cover',

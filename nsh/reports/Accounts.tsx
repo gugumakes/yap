@@ -5,6 +5,7 @@ import { Button as Pressable, Input } from 'nsh/base';
 import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import {
   buildOwnerTabs,
+  visitAccounts,
   filterAccountRootsByQuery,
   LEFT_COLUMN_ROOTS,
   OWNER_TAB_ALL,
@@ -14,7 +15,7 @@ import {
 import { rootLabel } from '../lib/ledger/account';
 import { defaultDisplayDecimals, formatAmountDisplay, isNegativeWire } from '../lib/decimal';
 import { ledger, t } from '../store';
-import { Swatch, rootColor, compact, contentWidth, Empty, Icon } from '../ui';
+import { ToolButton, Swatch, rootColor, compact, contentWidth, Empty, Icon } from '../ui';
 import { Choices, rootTitleColor } from './parts';
 import { Statement } from './Statement';
 
@@ -25,56 +26,30 @@ type AccountRow = {
   sectionIndex: number;
 };
 
-function flattenAccounts(
-  roots: AccountTreeNodeDto[],
-  expanded: Readonly<Record<string, boolean>>,
-  searching: boolean,
-) {
-  const rows: AccountRow[] = [];
-  function visit(node: AccountTreeNodeDto, depth: number, sectionIndex: number) {
-    const open = searching || (expanded[node.name] ?? true);
-    rows.push({ node, depth, expanded: open, sectionIndex });
-    if (open) for (const child of node.children) visit(child, depth + 1, sectionIndex);
-  }
-  roots.forEach((root, sectionIndex) => {
-    visit(root, 0, sectionIndex);
-  });
-  return rows;
-}
-
-type ListRow = {
-  key: string;
-  left?: AccountRow;
-  right?: AccountRow;
-  first?: boolean;
-  last?: boolean;
-};
-
 // Share a single scroll position and measured row height across both columns.
 function accountRows(
   roots: AccountTreeNodeDto[],
   expanded: Readonly<Record<string, boolean>>,
   searching: boolean,
   wide: boolean,
-): ListRow[] {
+) {
   const byType = new Map(roots.map((root) => [root.rootType, root]));
-  const select = (types: readonly AccountRootType[]) =>
-    types.map((type) => byType.get(type)).filter((root): root is AccountTreeNodeDto => !!root);
-  if (!wide) {
-    const all = flattenAccounts(
-      [...select(LEFT_COLUMN_ROOTS), ...select(RIGHT_COLUMN_ROOTS)],
-      expanded,
-      searching,
-    );
-    return all.map((row, i) => ({
-      key: row.node.name,
-      left: row,
-      first: i === 0,
-      last: i === all.length - 1,
-    }));
+  function column(types: readonly AccountRootType[]) {
+    const rows: AccountRow[] = [];
+    function visit(node: AccountTreeNodeDto, depth: number, sectionIndex: number) {
+      const open = searching || (expanded[node.name] ?? true);
+      rows.push({ node, depth, expanded: open, sectionIndex });
+      if (open) for (const child of node.children) visit(child, depth + 1, sectionIndex);
+    }
+    let index = 0;
+    for (const type of types) {
+      const root = byType.get(type);
+      if (root) visit(root, 0, index++);
+    }
+    return rows;
   }
-  const left = flattenAccounts(select(LEFT_COLUMN_ROOTS), expanded, searching);
-  const right = flattenAccounts(select(RIGHT_COLUMN_ROOTS), expanded, searching);
+  const left = column(wide ? LEFT_COLUMN_ROOTS : [...LEFT_COLUMN_ROOTS, ...RIGHT_COLUMN_ROOTS]);
+  const right = wide ? column(RIGHT_COLUMN_ROOTS) : [];
   const count = Math.max(left.length, right.length);
   return Array.from({ length: count }, (_, i) => ({
     key: (left[i] ?? right[i]!).node.name,
@@ -112,15 +87,9 @@ export function Accounts() {
   );
   function expandAll(expand: boolean) {
     const next = { ...ledger.accountTreeExpanded };
-    function visit(nodes: AccountTreeNodeDto[]) {
-      for (const node of nodes) {
-        if (node.children.length) {
-          next[node.name] = expand;
-          visit(node.children);
-        }
-      }
-    }
-    visit(roots());
+    visitAccounts(roots(), (node) => {
+      if (node.children.length) next[node.name] = expand;
+    });
     ledger.accountTreeExpanded = next;
   }
   return (
@@ -167,68 +136,52 @@ export function Accounts() {
                 <View class="absolute left-2 top-0 bottom-0 justify-center pointer-events-none">
                   <Icon name="search" size={12} tone="muted" />
                 </View>
-                <If when={query()}>
-                  <Pressable
-                    testID="accounts-clear"
-                    accessibilityLabel={t('Clear account filter')}
-                    onPress={() => {
-                      ledger.accountTreeSearch = '';
-                    }}
-                    class="absolute right-1 top-0 bottom-0 w-5 items-center justify-center rounded-[1.5px] hover:bg-hover"
-                  >
-                    <Icon name="x" size={11.5} tone="muted" />
-                  </Pressable>
-                </If>
+                <ToolButton
+                  when={query()}
+                  testID="accounts-clear"
+                  icon="x"
+                  tone="ghost"
+                  accessibilityLabel={t('Clear account filter')}
+                  onPress={() => {
+                    ledger.accountTreeSearch = '';
+                  }}
+                  class="absolute right-1 top-0 w-5"
+                />
               </View>
-              <Pressable
+              <ToolButton
                 testID="accounts-sign"
                 accessibilityLabel={t('Toggle Display Sign vs Raw Double-Entry Sign')}
-                accessibilityState={{ pressed: raw() }}
+                pressed={raw()}
+                label={raw() ? t('Raw ±') : t('Display ±')}
                 onPress={() => raw.update((v) => !v)}
-                class="h-[26px] rounded-[1.5px] border px-2 items-center justify-center focus-visible:outline-2 focus-visible:outline-accent"
-                classList={{
-                  'border-dashed border-accent/55 bg-selected': raw(),
-                  'border-line bg-slip hover:border-strong hover:bg-hover': !raw(),
-                }}
-              >
-                <Text
-                  class={
-                    raw()
-                      ? 'text-[12px] font-bold text-accent'
-                      : 'text-[12px] font-bold text-secondary'
-                  }
-                >
-                  {raw() ? t('Raw ±') : t('Display ±')}
-                </Text>
-              </Pressable>
-              <View class="flex-row h-[26px] overflow-hidden rounded-[1.5px] border border-line bg-slip">
-                <Pressable
+                class="h-[26px]"
+                tone={raw() ? 'selected' : 'default'}
+              />
+              <Row class="h-[26px] overflow-hidden rounded-[1.5px] border border-line bg-slip">
+                <ToolButton
                   testID="accounts-expand"
+                  tone="ghost"
+                  label={t('Expand')}
                   accessibilityLabel={t('Expand all')}
                   onPress={() => expandAll(true)}
-                  class="px-2 items-center justify-center hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  <Text class="text-[12px] font-bold text-secondary">{t('Expand')}</Text>
-                </Pressable>
-                <Pressable
+                />
+                <ToolButton
                   testID="accounts-collapse"
+                  tone="ghost"
+                  class="border-l border-line"
+                  label={t('Collapse')}
                   accessibilityLabel={t('Collapse all')}
                   onPress={() => expandAll(false)}
-                  class="border-l border-line px-2 items-center justify-center hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  <Text class="text-[12px] font-bold text-secondary">{t('Collapse')}</Text>
-                </Pressable>
-              </View>
-              <Pressable
+                />
+              </Row>
+              <ToolButton
                 testID="accounts-assert"
-                accessibilityLabel={t('Assert EOD')}
+                icon="scale"
+                label={t('Assert EOD')}
                 disabled={ledger.isMutationsLocked}
+                class="h-[26px]"
                 onPress={() => ledger.openNewBalanceAssertion()}
-                class="h-[26px] flex-row items-center gap-1 rounded-[1.5px] border border-line bg-slip px-2 hover:border-strong hover:bg-hover disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <Icon name="scale" size={12} />
-                <Text class="text-[12px] font-bold text-ink">{t('Assert EOD')}</Text>
-              </Pressable>
+              />
             </Row>
           </View>
           <List

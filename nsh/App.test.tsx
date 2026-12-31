@@ -73,15 +73,35 @@ test('the dashboard reports actual ledger totals, native balances and pending en
   await pressAndWait(app, ['id:reset-filters', 'id:month-2026-11'], 'id:register-row-1');
 });
 
-test('back returns to the account tree with its search and consumes one history entry', async () => {
+test('back restores the account tree and its search before returning to the dashboard', async () => {
   const app = await dashboard();
   await app.press('id:nav-accounts');
   await app.type('id:accounts-search', 'cmb');
   await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:account-statement');
   await keyAndWait(app, 'ctrl+left', 'id:accounts-search');
   expect(app.value('id:accounts-search')).toBe('cmb');
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
   await app.keyboard.press('ctrl+left');
-  expect(app.shows('id:accounts-page')).toBe(true);
+  expect(app.shows('id:dashboard-total')).toBe(true);
+});
+
+test('revisiting a tab keeps one mounted page and restores each visit in order', async () => {
+  const app = await dashboard();
+  await pressAll(
+    app,
+    'id:nav-accounts',
+    'id:nav-analytics',
+    'id:analytics-tab-activity',
+    'id:nav-accounts',
+  );
+  await keyAndWait(app, 'ctrl+left', 'id:analytics-page');
+  expect(app.accessibility('id:analytics-tab-activity')?.selected).toBe(true);
+  await keyAndWait(app, 'ctrl+left', 'id:cashflow-plot');
+  await keyAndWait(app, 'ctrl+left', 'id:accounts-page');
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
+  await pressAndWait(app, 'id:nav-budgets', 'id:budget-search');
+  await app.back();
+  await app.waitFor('id:dashboard-total');
 });
 
 test('as-of dates bound balances, reject an impossible date, and can be restored', async () => {
@@ -114,28 +134,28 @@ test('commands support fuzzy catalog search and page chords, with no draft loss'
   await app.keyboard.press('j');
   await keyAndWait(app, 'e', 'id:transaction-form');
   await input(app, 'transaction-memo', 'Untitled receipt');
-  await keyAndWait(app, 'ctrl+k', 'id:command-search');
+  await keyAndWait(app, 'ctrl+k', 'label:Search commands, accounts, tags and payees');
   await app.keyboard.press('escape');
   expect(app.value('id:transaction-memo')).toBe('Untitled receipt');
   await pressAll(app, 'Cancel', 'Discard', 'id:command-palette-trigger');
-  await app.type('id:command-search', 'cmb');
+  await app.type('label:Search commands, accounts, tags and payees', 'cmb');
   await app.waitFor('Assets:Bank:CMB');
-  await app.submit('id:command-search');
+  await app.submit('label:Search commands, accounts, tags and payees');
   await app.waitFor('id:statement-details');
 });
 
 test('the palette scrolls through commands with the search field fixed', async () => {
   const app = await dashboard(760, 560);
   await app.press('id:command-palette-trigger');
-  const top = app.layout('id:command-search')!.y;
-  const list = app.layout('id:command-results')!;
+  const top = app.layout('label:Search commands, accounts, tags and payees')!.y;
+  const list = app.layout('id:command-results >> role:listbox')!;
   for (let i = 0; i < 11; i++) await app.keyboard.press('down');
   const command = app.layout('label:Filter: Exchange Transactions')!;
   expect(command.y >= list.y && command.y + command.height <= list.y + list.height).toBe(true);
-  expect(app.layout('id:command-search')!.y).toBe(top);
-  await app.submit('id:command-search');
+  expect(app.layout('label:Search commands, accounts, tags and payees')!.y).toBe(top);
+  await app.submit('label:Search commands, accounts, tags and payees');
   await app.waitFor('id:register-filter-bar');
-  expect(app.shows('id:command-search')).toBe(false);
+  expect(app.shows('label:Search commands, accounts, tags and payees')).toBe(false);
 });
 
 test('the healthy workspace has no diagnostics stamp', async () => {
@@ -151,6 +171,7 @@ test('the healthy workspace has no diagnostics stamp', async () => {
 
 test('switching workspaces resets navigation and locks writes until a healthy reload', async () => {
   const app = await dashboard(1360, 860, '/tmp/locked');
+  await pressAll(app, 'id:nav-analytics', 'id:nav-dashboard');
   await pressAndWait(app, 'id:dashboard-pending-attention', 'id:register-row-0');
   await app.press('id:workspace-menu-trigger');
   expect(app.shows('label:Open folder')).toBe(true);
@@ -161,6 +182,9 @@ test('switching workspaces resets navigation and locks writes until a healthy re
   expect(stamp.x + stamp.width <= app.layout('id:command-palette-trigger')!.x).toBe(true);
   await app.waitFor('id:dashboard-total');
   expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
+  await app.keyboard.press('ctrl+left');
+  await app.keyboard.press('ctrl+left');
+  expect(app.shows('id:dashboard-total')).toBe(true);
   expect(app.enabled('id:new-transaction')).toBe(false);
   await pressAll(app, 'label:Workspace Diagnostics', 'label:Reload workspace', 'label:Close');
   await app.waitUntil(() => app.enabled('id:new-transaction'));

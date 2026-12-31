@@ -1,6 +1,15 @@
 import { Scroll, Text, View, token, windowSize, type Signal, type JSX } from 'nsh';
 import { Row, Caption, ConditionalText, Note, whenVisible } from './primitives';
-import { Button as Pressable, Dialog, Input, Tab, Tooltip } from 'nsh/base';
+import {
+  Button as Pressable,
+  Dialog,
+  Input,
+  Tab,
+  Tabs,
+  Radio,
+  RadioGroup,
+  Tooltip,
+} from 'nsh/base';
 import { Icon } from './icons';
 import { t } from './store';
 
@@ -46,48 +55,124 @@ export function Hint(props: { text: string }) {
   );
 }
 
-/** The page and budget tabs share a paper edge. Top-level tabs also
- * identify the current page and advertise their keyboard chord. */
-export function PaperTab(props: {
-  testID: string;
+type Options<K extends string | number> = {
+  id: string;
   label: string;
-  active: boolean;
-  chord?: string;
-  onPress: () => void;
-}) {
-  const page = 'chord' in props;
-  const narrow = () => contentWidth() < 400;
+  value: K | null;
+  options: readonly (readonly [K, string, string?])[];
+  onChange: (value: K) => void;
+};
+
+export function PaperTabs<K extends string | number>(
+  props: Options<K> & { variant?: 'page' | 'budget'; borderless?: boolean },
+) {
+  const page = props.variant === 'page';
+  const budget = props.variant === 'budget';
+  const narrow = () => contentWidth() < (budget ? 400 : 350);
+  function style(active: boolean) {
+    if (page)
+      return { height: active ? 34 : 31, paddingHorizontal: Math.min(9, contentWidth() * 0.01) };
+    if (budget) return { height: 30, paddingHorizontal: narrow() ? 3 : 8 };
+    return { height: active ? 32 : 28, paddingHorizontal: narrow() ? 6 : 10 };
+  }
+  function size() {
+    if (page) return Math.max(11, Math.min(15, contentWidth() * 0.03));
+    if (budget) return narrow() ? 11 : 12;
+    return compact() ? 13 : 14;
+  }
   return (
-    <Tab
-      testID={props.testID}
+    <Tabs
+      orientation="horizontal"
       accessibilityLabel={props.label}
-      selected={props.active}
-      tooltip={
-        props.chord ? (
-          <Hint text={props.label + ' (G ' + props.chord.toUpperCase() + ')'} />
-        ) : undefined
-      }
-      onPress={props.onPress}
-      class="rounded-t-[3px] border items-center justify-center focus-visible:ring-2 focus-visible:ring-accent"
+      class="flex-row items-end"
       classList={{
-        'shrink-0': page,
-        '-mb-px border-line border-t-2 border-t-ink border-b-paper bg-paper': props.active,
-        'border-transparent hover:bg-hover': !props.active,
-      }}
-      style={{
-        height: page ? (props.active ? 34 : 31) : 30,
-        paddingHorizontal: page ? Math.min(9, contentWidth() * 0.01) : narrow() ? 3 : 8,
+        'gap-[3px]': page,
+        'flex-wrap max-w-full': !page,
+        'border-b border-line': !props.variant && !props.borderless,
+        'gap-0.5': !props.variant && narrow(),
+        'gap-1': !props.variant && !narrow(),
       }}
     >
-      <Text
-        class={props.active ? 'font-bold text-ink' : 'text-secondary'}
-        style={{
-          fontSize: page ? Math.max(11, Math.min(15, contentWidth() * 0.03)) : narrow() ? 11 : 12,
+      <Each of={props.options} key={(option) => option[0]}>
+        {(item) => {
+          const active = () => props.value === item()[0];
+          return (
+            <Tab
+              testID={props.id + '-' + item()[0]}
+              accessibilityLabel={item()[1]}
+              selected={active()}
+              onPress={() => props.onChange(item()[0])}
+              tooltip={
+                item()[2] ? (
+                  <Hint text={item()[1] + ' (G ' + item()[2]!.toUpperCase() + ')'} />
+                ) : undefined
+              }
+              class="rounded-t-[3px] border items-center justify-center focus-visible:ring-2 focus-visible:ring-accent"
+              classList={{
+                'shrink-0': page,
+                '-mb-px border-line border-t-2 border-t-ink border-b-paper bg-paper': active(),
+                'border-transparent hover:bg-hover': !active(),
+              }}
+              style={style(active())}
+            >
+              <Text
+                class={active() ? 'font-bold text-ink' : 'text-secondary'}
+                style={{ fontSize: size() }}
+              >
+                {item()[1]}
+              </Text>
+            </Tab>
+          );
         }}
-      >
-        {props.label}
-      </Text>
-    </Tab>
+      </Each>
+    </Tabs>
+  );
+}
+
+export function Choices<K extends string | number>(
+  props: Options<K> & {
+    size?: 'small' | 'dense' | 'footer';
+    shortLabels?: Partial<Record<K, string>>;
+    tabs?: boolean;
+    borderless?: boolean;
+  },
+) {
+  if (props.tabs) return <PaperTabs {...props} />;
+  const footer = props.size === 'footer';
+  function sizing() {
+    if (footer) return { height: 22, paddingHorizontal: compact() ? 4 : 6 };
+    if (props.size === 'small') return { height: 22, paddingHorizontal: 7.81 };
+    if (props.size === 'dense') return { height: 20, paddingHorizontal: 4.69 };
+    return { height: 26, paddingHorizontal: contentWidth() < 350 ? 6 : 8 };
+  }
+  return (
+    <RadioGroup
+      axis="horizontal"
+      accessibilityLabel={props.label}
+      class="flex-row overflow-hidden rounded-[1.5px] border border-line bg-slip"
+      classList={{ 'flex-wrap items-center': !props.size }}
+    >
+      <Each of={props.options} key={(option) => option[0]}>
+        {(item, index) => (
+          <Radio
+            testID={props.id + '-' + item()[0]}
+            accessibilityLabel={item()[1]}
+            checked={props.value === item()[0]}
+            onChange={() => props.onChange(item()[0])}
+            class="group justify-center items-center hover:bg-hover checked:bg-ink focus-visible:outline-2 focus-visible:outline-accent"
+            classList={{ 'border-l border-line': !footer && index() > 0 }}
+            style={sizing()}
+          >
+            <Text
+              class="text-secondary group-checked:font-bold group-checked:text-slip"
+              style={{ fontSize: props.size === 'small' || (footer && !compact()) ? 13 : 12 }}
+            >
+              {props.shortLabels?.[item()[0]] ?? item()[1]}
+            </Text>
+          </Radio>
+        )}
+      </Each>
+    </RadioGroup>
   );
 }
 
@@ -103,6 +188,7 @@ const buttonClasses = {
 type ButtonProps = {
   onPress: () => void;
   tone?: keyof typeof buttonClasses;
+  pressed?: boolean;
   disabled?: boolean;
   class?: string;
   testID?: string;
@@ -126,6 +212,7 @@ function button(props: ButtonProps, small: boolean) {
     <Pressable
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityState={props.pressed === undefined ? undefined : { pressed: props.pressed }}
       tooltip={
         !props.label && props.accessibilityLabel ? (
           <Hint text={props.accessibilityLabel} />

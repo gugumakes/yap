@@ -69,14 +69,14 @@ export function Folio(props: {
   const rows = computed<layout.IndexedRegisterRow[]>(() =>
     props.preview
       ? (preview()?.rows ?? []).map((row, rowIndex) => ({ row, rowIndex }))
-      : (day()?.sections.flatMap((s) => s.items) ?? []),
+      : (day()?.items ?? []),
   );
   const selected = computed(() => {
     const block = day();
     if (!block || props.preview) return -1;
     const index = selectedIndex();
     if (index < block.startIndex || index > block.endIndex) return -1;
-    return rows().findIndex((i) => i.rowIndex === index);
+    return index - block.startIndex;
   });
   const rowRefs = new Map<number, ViewRef>();
   effect(() => {

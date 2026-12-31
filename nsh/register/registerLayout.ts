@@ -1,4 +1,4 @@
-import { monthName } from '../lib/date';
+import { monthDateRange, monthName } from '../lib/date';
 import type { IsoDate, RegisterFilter, RegisterMonthBucketDto, RegisterRowDto } from '../api/types';
 import { getRowDate } from '../lib/ledger/account';
 
@@ -23,41 +23,15 @@ export const PRINTER_WIDTH_COMPACT_PX = 396;
 export const PRINTER_WIDE_BREAKPOINT_PX = 1200;
 export const PRINTER_DOCK_GAP_PX = 16;
 
-export type PrinterAlignmentMode = 'left-of-center-printer' | 'paired-center' | 'center-overlap';
-
-export interface PrinterDockLayout {
-  mode: PrinterAlignmentMode;
-  printerWidthPx: number;
-  /** Horizontal offset from exact viewport center (0 = dead-center; positive = minimal right nudge on medium viewports so the full day fits unobstructed on the left) */
-  printerShiftFromCenterPx: number;
-  /** Left edge of NO.80 PRESS in scroller/viewport coordinates */
-  printerLeftPx: number;
-  /** Ideal left edge of the target day/spine column in scroller/viewport coordinates */
-  targetLeftPx: number;
-  /** Leading virtualizer slack needed in flat Days mode so item 0 can reach targetLeftPx */
-  leadingSlackPx: number;
-  /** Trailing virtualizer slack needed so even the last column can scroll to targetLeftPx */
-  trailingSlackPx: number;
-}
-
-/**
- * Computes responsive horizontal placement for the bottom-centered `NO.80 PRESS` printer
- * and its synced target day/spine column:
- * 1. Wide viewports (`left-of-center-printer`): printer stays dead-center; target sits flush
- *    to the printer's left with `gap` clearance and zero overlap.
- * 2. Medium viewports (`paired-center`): when `[target + gap + printer]` still fits side-by-side
- *    inside the safe viewport span, nudges the printer rightward by ONLY the exact pixel deficit
- *    so the target day stays 100% unobstructed on the left while keeping the printer near center.
- * 3. Narrow viewports (`center-overlap`): when side-by-side cannot fit at all, both printer and
- *    target day center horizontally so the entire day column stays within viewport bounds.
- */
+// Keep the printer centered when possible. Otherwise nudge it just enough
+// to fit the selected day, or center both if the pair cannot fit.
 export function computePrinterAndTargetLayout(params: {
   viewportWidth: number;
   targetItemWidth: number;
   scrollerPadX?: number;
   stickyLeftReserve?: number;
   gap?: number;
-}): PrinterDockLayout {
+}) {
   const {
     viewportWidth,
     targetItemWidth,
@@ -87,59 +61,32 @@ export function computePrinterAndTargetLayout(params: {
   );
 
   const minTargetLeft = scrollerPadX + stickyLeftReserve;
-  const maxRightEdge = Math.max(minTargetLeft, viewportWidth - scrollerPadX);
-  const availableWidth = Math.max(0, maxRightEdge - minTargetLeft);
-
-  // Tier 1: fits completely to the left of the dead-center printer
-  const leftOfCenteredPrinter = centeredPrinterLeft - gap - targetItemWidth;
-  if (leftOfCenteredPrinter >= minTargetLeft) {
-    const targetLeftPx = leftOfCenteredPrinter;
-    return {
-      mode: 'left-of-center-printer',
-      printerWidthPx,
-      printerShiftFromCenterPx: 0,
-      printerLeftPx: centeredPrinterLeft,
-      targetLeftPx,
-      leadingSlackPx: Math.max(0, Math.round(targetLeftPx - scrollerPadX)),
-      trailingSlackPx: Math.max(
-        0,
-        Math.ceil(viewportWidth - scrollerPadX - (targetLeftPx + targetItemWidth)),
-      ),
-    };
-  }
-
-  // Tier 2: fits side-by-side without overlap by minimally nudging the printer rightward
-  const pairWidth = targetItemWidth + gap + printerWidthPx;
-  if (pairWidth <= availableWidth) {
-    const targetLeftPx = minTargetLeft;
-    const printerLeftPx = targetLeftPx + targetItemWidth + gap;
-    return {
-      mode: 'paired-center',
-      printerWidthPx,
-      printerShiftFromCenterPx: Math.max(0, Math.round(printerLeftPx - centeredPrinterLeft)),
-      printerLeftPx,
-      targetLeftPx,
-      leadingSlackPx: Math.max(0, Math.round(targetLeftPx - scrollerPadX)),
-      trailingSlackPx: Math.max(
-        0,
-        Math.ceil(viewportWidth - scrollerPadX - (targetLeftPx + targetItemWidth)),
-      ),
-    };
-  }
-
-  // Tier 3: truly narrow viewport -> printer dead-center & target day centered horizontally so the full day stays inside the frame
+  const availableWidth = Math.max(0, viewportWidth - scrollerPadX - minTargetLeft);
+  const pairFits = targetItemWidth + gap + printerWidthPx <= availableWidth;
+  const left = centeredPrinterLeft - gap - targetItemWidth;
   const targetLeftPx =
-    minTargetLeft + Math.max(0, Math.floor((availableWidth - targetItemWidth) / 2));
+    left >= minTargetLeft
+      ? left
+      : pairFits
+        ? minTargetLeft
+        : minTargetLeft + Math.max(0, Math.floor((availableWidth - targetItemWidth) / 2));
+  const printerLeftPx =
+    left < minTargetLeft && pairFits ? targetLeftPx + targetItemWidth + gap : centeredPrinterLeft;
   return {
-    mode: 'center-overlap',
+    mode:
+      left >= minTargetLeft
+        ? 'left-of-center-printer'
+        : pairFits
+          ? 'paired-center'
+          : 'center-overlap',
     printerWidthPx,
-    printerShiftFromCenterPx: 0,
-    printerLeftPx: centeredPrinterLeft,
+    printerShiftFromCenterPx: Math.round(printerLeftPx - centeredPrinterLeft),
+    printerLeftPx,
     targetLeftPx,
     leadingSlackPx: Math.max(0, Math.round(targetLeftPx - scrollerPadX)),
     trailingSlackPx: Math.max(
       0,
-      Math.ceil(viewportWidth - scrollerPadX - (targetLeftPx + targetItemWidth)),
+      Math.ceil(viewportWidth - scrollerPadX - targetLeftPx - targetItemWidth),
     ),
   };
 }
@@ -165,21 +112,11 @@ export function resolveBookSpineWidth(entryCount: number): number {
  * Returns exact `[YYYY-MM-01, YYYY-MM-DD]` calendar bounds for a `YYYY-MM` key (leap-year safe).
  */
 export function monthDateBounds(yearMonth: string): { start: IsoDate; end: IsoDate } | null {
-  const m = /^(\d{4})-(\d{2})$/.exec(yearMonth);
-  if (!m) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  if (!Number.isInteger(year) || month < 1 || month > 12) return null;
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return {
-    start: `${m[1]}-${m[2]}-01`,
-    end: `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`,
-  };
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) return null;
+  const { from: start, to: end } = monthDateRange(yearMonth);
+  return { start, end };
 }
 
-/**
- * Intersects a global `RegisterFilter` with a single `YYYY-MM` calendar month window.
- */
 export function clampFilterToMonth(filter: RegisterFilter, yearMonth: string): RegisterFilter {
   const bounds = monthDateBounds(yearMonth);
   if (!bounds) return filter;
@@ -194,25 +131,13 @@ export function clampFilterToMonth(filter: RegisterFilter, yearMonth: string): R
 }
 
 export function resolveDayColumnWidth(density: DayColumnDensity): number {
-  switch (density) {
-    case 'compact':
-      return 292;
-    case 'wide':
-      return 368;
-    case 'standard':
-    default:
-      return 324;
-  }
+  return { compact: 292, standard: 324, wide: 368 }[density];
 }
 
 export interface IndexedRegisterRow {
   rowIndex: number;
   row: RegisterRowDto;
 }
-
-export type DaySection =
-  | { kind: 'transactions'; items: IndexedRegisterRow[] }
-  | { kind: 'balances'; items: IndexedRegisterRow[] };
 
 export type RegisterDayBlock = {
   kind: 'day';
@@ -222,7 +147,7 @@ export type RegisterDayBlock = {
   endIndex: number;
   txCount: number;
   balanceCount: number;
-  sections: DaySection[];
+  items: IndexedRegisterRow[];
 };
 
 export type RegisterSkeletonBlock = {
@@ -238,44 +163,16 @@ export type RegisterVisualBlock = RegisterDayBlock | RegisterSkeletonBlock;
 export type HorizontalLedgerItem =
   | (RegisterDayBlock & { folioNumber: number })
   | RegisterSkeletonBlock
-  | {
-      kind: 'month-divider';
-      key: string;
-      yearMonth: string;
-      label: string;
-    }
-  | {
-      kind: 'draft-day';
-      key: string;
-      date: IsoDate;
-    };
+  | { kind: 'month-divider'; key: string; yearMonth: string; label: string }
+  | { kind: 'draft-day'; key: string; date: IsoDate };
 
+type BookItem = { key: string; yearMonth: string };
 export type BookshelfLedgerItem =
   | HorizontalLedgerItem
-  | {
-      kind: 'closed-spine';
-      key: string;
-      yearMonth: string;
-      bucket: RegisterMonthBucketDto;
-      isDraftVolume?: boolean;
-    }
-  | {
-      kind: 'opened-book-cover';
-      key: string;
-      yearMonth: string;
-      bucket: RegisterMonthBucketDto;
-    }
-  | {
-      kind: 'opened-book-error';
-      key: string;
-      yearMonth: string;
-      message: string;
-    }
-  | {
-      kind: 'opened-book-endcap';
-      key: string;
-      yearMonth: string;
-    };
+  | (BookItem & { kind: 'closed-spine'; bucket: RegisterMonthBucketDto; isDraftVolume?: boolean })
+  | (BookItem & { kind: 'opened-book-cover'; bucket: RegisterMonthBucketDto })
+  | (BookItem & { kind: 'opened-book-error'; message: string })
+  | (BookItem & { kind: 'opened-book-endcap' });
 
 export interface DraftDayBounds {
   minDate?: IsoDate | null;
@@ -317,193 +214,117 @@ export function buildRegisterDayBlocks(
   rangeEnd = totalCount,
   maxSkeletonBlocks: number = DEFAULT_MAX_SKELETON_BLOCKS,
 ): RegisterVisualBlock[] {
-  if (totalCount <= 0) return [];
-  const start = Math.max(0, Math.min(rangeStart, totalCount));
-  const end = Math.max(start, Math.min(rangeEnd, totalCount));
-  if (start >= end) return [];
-  const chunkSize = Math.max(1, chunkCols);
-  const skeletonBudget = Math.max(0, Math.floor(maxSkeletonBlocks));
+  const end = Math.min(rangeEnd, totalCount);
+  const budget = Math.floor(maxSkeletonBlocks);
   const blocks: RegisterVisualBlock[] = [];
-
-  let i = start;
+  let i = Math.max(0, rangeStart);
   while (i < end) {
     const row = rows.get(i);
+    const startIndex = i;
     if (!row) {
-      const gapStart = i;
-      while (i < end && !rows.has(i)) {
-        i++;
-      }
-      const gapEnd = i - 1;
-      const gapLen = gapEnd - gapStart + 1;
-      if (skeletonBudget === 0) {
-        continue;
-      }
-      const rawCount = Math.ceil(gapLen / chunkSize);
-      const step = rawCount <= skeletonBudget ? chunkSize : Math.ceil(gapLen / skeletonBudget);
-      for (let cursor = gapStart; cursor <= gapEnd; cursor += step) {
-        const bEnd = Math.min(gapEnd, cursor + step - 1);
+      while (i < end && !rows.has(i)) i++;
+      if (budget <= 0) continue;
+      const step = Math.max(1, chunkCols, Math.ceil((i - startIndex) / budget));
+      for (let start = startIndex; start < i; start += step) {
+        const count = Math.min(step, i - start);
         blocks.push({
           kind: 'skeleton',
-          key: `skel:${cursor}`,
-          startIndex: cursor,
-          endIndex: bEnd,
-          count: bEnd - cursor + 1,
+          key: `skel:${start}`,
+          startIndex: start,
+          endIndex: start + count - 1,
+          count,
         });
       }
       continue;
     }
 
     const date = getRowDate(row) ?? 'unknown';
-    const startIndex = i;
-    const sections: DaySection[] = [];
-    let txCount = 0;
+    const items: IndexedRegisterRow[] = [];
     let balanceCount = 0;
-
     while (i < end) {
       const next = rows.get(i);
-      if (!next) break;
-      const nextDate = getRowDate(next) ?? 'unknown';
-      if (nextDate !== date) break;
-
-      const sectionKind = next.kind === 'balance' ? 'balances' : 'transactions';
-      if (sectionKind === 'balances') balanceCount++;
-      else txCount++;
-
-      const lastSection = sections[sections.length - 1];
-      if (lastSection && lastSection.kind === sectionKind) {
-        lastSection.items.push({ rowIndex: i, row: next });
-      } else {
-        sections.push({ kind: sectionKind, items: [{ rowIndex: i, row: next }] });
-      }
-      i++;
+      if (!next || (getRowDate(next) ?? 'unknown') !== date) break;
+      if (next.kind === 'balance') balanceCount++;
+      items.push({ rowIndex: i++, row: next });
     }
-
     blocks.push({
       kind: 'day',
       key: `day:${date}:${startIndex}`,
       date,
       startIndex,
       endIndex: i - 1,
-      txCount,
+      txCount: i - startIndex - balanceCount,
       balanceCount,
-      sections,
+      items,
     });
   }
-
   return blocks;
 }
 
-function formatMonthDividerLabel(yearMonth: string): string {
-  if (yearMonth.length >= 7 && yearMonth[4] === '-') {
-    return `${yearMonth.slice(0, 4)} · ${yearMonth.slice(5, 7)}`;
+// A loaded day or month may already own this draft. Never synthesize
+// a second column, or a day inside an unloaded end of the window.
+function draftPosition(
+  blocks: readonly RegisterVisualBlock[],
+  date: IsoDate,
+  order: 'asc' | 'desc',
+  bounds: DraftDayBounds,
+) {
+  let min: string | undefined;
+  let max: string | undefined;
+  let slot = blocks.length;
+  for (const [index, block] of blocks.entries()) {
+    if (block.kind !== 'day') continue;
+    if (block.date === date) return -1;
+    if (!min || block.date < min) min = block.date;
+    if (!max || block.date > max) max = block.date;
+    if (slot === blocks.length && (order === 'asc' ? date < block.date : date > block.date))
+      slot = index;
   }
-  return yearMonth;
+  const { minDate = min, maxDate = max } = bounds;
+  if (!min && !bounds.allowWhenEmpty) return -1;
+  if ((minDate && date < minDate) || (maxDate && date > maxDate)) return -1;
+  if (min && date < min && bounds.hasUnloadedOlderRows) return -1;
+  if (max && date > max && bounds.hasUnloadedNewerRows) return -1;
+  return slot;
 }
 
-/**
- * Transforms day/skeleton blocks into horizontal folio columns:
- * - Assigns 1-based folio numbers (`№ 0001`) to each loaded day column.
- * - Optionally inserts a temporary `draft-day` column in chronological order when `draftDate`
- *   falls within the current span/bounds and has no existing entries.
- * - Inserts `28px` vertical `month-divider` strips (`YYYY · MM`) whenever adjacent dated columns cross months.
- */
 export function buildHorizontalLedgerItems(
   blocks: readonly RegisterVisualBlock[],
   draftDate: IsoDate | null = null,
   sortDirection: 'desc' | 'asc' = 'desc',
-  bounds?: DraftDayBounds,
+  bounds: DraftDayBounds = {},
 ): HorizontalLedgerItem[] {
-  const dayBlocks = blocks.filter((b): b is RegisterDayBlock => b.kind === 'day');
-  const hasExactDay = draftDate !== null && dayBlocks.some((b) => b.date === draftDate);
-
-  let shouldInsertDraftDay = false;
-  if (draftDate !== null && /^\d{4}-\d{2}-\d{2}$/.test(draftDate) && !hasExactDay) {
-    if (dayBlocks.length > 0) {
-      let loadedMin = dayBlocks[0]!.date;
-      let loadedMax = dayBlocks[0]!.date;
-      for (const db of dayBlocks) {
-        if (db.date < loadedMin) loadedMin = db.date;
-        if (db.date > loadedMax) loadedMax = db.date;
-      }
-      const minDate = bounds?.minDate !== undefined ? bounds.minDate : loadedMin;
-      const maxDate = bounds?.maxDate !== undefined ? bounds.maxDate : loadedMax;
-      const afterMin = minDate === null || draftDate >= minDate;
-      const beforeMax = maxDate === null || draftDate <= maxDate;
-      const fallsIntoUnloadedOlder = Boolean(bounds?.hasUnloadedOlderRows) && draftDate < loadedMin;
-      const fallsIntoUnloadedNewer = Boolean(bounds?.hasUnloadedNewerRows) && draftDate > loadedMax;
-      shouldInsertDraftDay =
-        afterMin && beforeMax && !fallsIntoUnloadedOlder && !fallsIntoUnloadedNewer;
-    } else if (bounds?.allowWhenEmpty) {
-      const afterMin = !bounds.minDate || draftDate >= bounds.minDate;
-      const beforeMax = !bounds.maxDate || draftDate <= bounds.maxDate;
-      shouldInsertDraftDay = afterMin && beforeMax;
-    }
-  }
-
-  const staged: HorizontalLedgerItem[] = [];
-  let draftInserted = false;
-
-  for (const block of blocks) {
-    if (block.kind === 'day') {
-      if (
-        shouldInsertDraftDay &&
-        !draftInserted &&
-        draftDate !== null &&
-        (sortDirection === 'desc' ? draftDate > block.date : draftDate < block.date)
-      ) {
-        staged.push({
-          kind: 'draft-day',
-          key: `draft-day:${draftDate}`,
-          date: draftDate,
-        });
-        draftInserted = true;
-      }
-      staged.push({
-        ...block,
-        folioNumber: block.startIndex + 1,
-      });
-    } else {
-      staged.push(block);
-    }
-  }
-
-  if (shouldInsertDraftDay && !draftInserted && draftDate !== null) {
-    staged.push({
-      kind: 'draft-day',
-      key: `draft-day:${draftDate}`,
-      date: draftDate,
-    });
-  }
-
+  const slot =
+    draftDate && /^\d{4}-\d{2}-\d{2}$/.test(draftDate)
+      ? draftPosition(blocks, draftDate, sortDirection, bounds)
+      : -1;
   const output: HorizontalLedgerItem[] = [];
-  let prevYearMonth: string | null = null;
-
-  for (let idx = 0; idx < staged.length; idx++) {
-    const item = staged[idx]!;
-    if (item.kind === 'day' || item.kind === 'draft-day') {
-      const ym = item.date.slice(0, 7);
-      if (prevYearMonth !== null && ym !== prevYearMonth && /^\d{4}-\d{2}$/.test(ym)) {
+  let previous = '';
+  function append(item: HorizontalLedgerItem) {
+    if ('date' in item) {
+      const yearMonth = item.date.slice(0, 7);
+      if (previous && yearMonth !== previous && /^\d{4}-\d{2}$/.test(yearMonth)) {
         output.push({
           kind: 'month-divider',
-          key: `month:${prevYearMonth}->${ym}:${idx}`,
-          yearMonth: ym,
-          label: formatMonthDividerLabel(ym),
+          key: `month:${previous}->${yearMonth}:${output.length}`,
+          yearMonth,
+          label: yearMonth.replace('-', ' · '),
         });
       }
-      prevYearMonth = ym;
+      previous = yearMonth;
     }
     output.push(item);
   }
-
+  for (let i = 0; i <= blocks.length; i++) {
+    if (slot === i && draftDate)
+      append({ kind: 'draft-day', key: 'draft-day:' + draftDate, date: draftDate });
+    const block = blocks[i];
+    if (block)
+      append(block.kind === 'day' ? { ...block, folioNumber: block.startIndex + 1 } : block);
+  }
   return output;
 }
 
-/**
- * Builds the unified horizontal shelf item list for Bookshelf mode:
- * - Closed monthly ledger spines (`closed-spine`) for every collapsed month in the active year.
- * - Inline expansion for the single currently opened month (`opened-book-cover` + day columns + `opened-book-endcap`).
- * - Optional temporary dashed draft spine when the open POS printer targets an empty month in the active year.
- */
 export function buildBookshelfLedgerItems(params: {
   yearMonths: readonly RegisterMonthBucketDto[];
   openMonth: string | null;
@@ -519,127 +340,74 @@ export function buildBookshelfLedgerItems(params: {
   const {
     yearMonths,
     openMonth,
-    openMonthDayBlocks,
-    openMonthLoading,
-    openMonthError = null,
+    openMonthDayBlocks: days,
+    openMonthError,
     draftDate,
     sortDirection,
     activeYear,
-    openMonthBounds,
-    allowDraftVolume = true,
   } = params;
-
-  const validDraft = draftDate !== null && /^\d{4}-\d{2}-\d{2}$/.test(draftDate) ? draftDate : null;
-  const draftYear = validDraft ? Number(validDraft.slice(0, 4)) : null;
-  const draftYm = validDraft ? validDraft.slice(0, 7) : null;
-  const hasDraftMonthBucket =
-    draftYm !== null && yearMonths.some((bucket) => bucket.yearMonth === draftYm);
-
-  const shouldInsertDraftSpine =
-    allowDraftVolume &&
-    validDraft !== null &&
-    draftYm !== null &&
-    draftYear !== null &&
-    !hasDraftMonthBucket &&
-    (activeYear === null || draftYear === activeYear);
-
-  const draftBucket: RegisterMonthBucketDto | null =
-    shouldInsertDraftSpine && draftYm !== null && draftYear !== null
-      ? {
-          year: draftYear,
-          month: Number(draftYm.slice(5, 7)),
-          yearMonth: draftYm,
-          txCount: 0,
-          balanceCount: 0,
-          dayCount: 0,
-          pendingCount: 0,
-          failedAssertionCount: 0,
-        }
-      : null;
-
+  const draft = draftDate && /^\d{4}-\d{2}-\d{2}$/.test(draftDate) ? draftDate : null;
+  const ym = draft?.slice(0, 7);
   const output: BookshelfLedgerItem[] = [];
-  let draftSpineInserted = false;
-
-  const pushDraftSpine = () => {
-    if (!draftBucket || draftSpineInserted) return;
-    output.push({
-      kind: 'closed-spine',
-      key: `draft-spine:${draftBucket.yearMonth}`,
-      yearMonth: draftBucket.yearMonth,
-      bucket: draftBucket,
-      isDraftVolume: true,
-    });
-    draftSpineInserted = true;
-  };
-
   for (const bucket of yearMonths) {
-    if (
-      draftBucket &&
-      !draftSpineInserted &&
-      (sortDirection === 'desc'
-        ? draftBucket.yearMonth > bucket.yearMonth
-        : draftBucket.yearMonth < bucket.yearMonth)
-    ) {
-      pushDraftSpine();
+    const { yearMonth } = bucket;
+    if (yearMonth !== openMonth) {
+      output.push({ kind: 'closed-spine', key: 'spine:' + yearMonth, yearMonth, bucket });
+      continue;
     }
-
-    if (bucket.yearMonth === openMonth) {
-      output.push({
-        kind: 'opened-book-cover',
-        key: `book-cover:${bucket.yearMonth}`,
-        yearMonth: bucket.yearMonth,
-        bucket,
-      });
-
-      if (openMonthLoading && openMonthDayBlocks.length === 0) {
-        const skelCount = Math.min(3, Math.max(1, bucket.dayCount || 1));
-        for (let k = 0; k < skelCount; k++) {
-          output.push({
-            kind: 'skeleton',
-            key: `book-skel:${bucket.yearMonth}:${k}`,
-            startIndex: 0,
-            endIndex: 0,
-            count: 1,
-          });
-        }
-      } else if (openMonthError && openMonthDayBlocks.length === 0) {
+    output.push({ kind: 'opened-book-cover', key: 'book-cover:' + yearMonth, yearMonth, bucket });
+    if (!days.length && params.openMonthLoading) {
+      for (let i = 0; i < Math.min(3, Math.max(1, bucket.dayCount)); i++)
         output.push({
-          kind: 'opened-book-error',
-          key: `book-err:${bucket.yearMonth}`,
-          yearMonth: bucket.yearMonth,
-          message: openMonthError,
+          kind: 'skeleton',
+          key: `book-skel:${yearMonth}:${i}`,
+          startIndex: 0,
+          endIndex: 0,
+          count: 1,
         });
-      } else {
-        const monthDraft = validDraft && draftYm === bucket.yearMonth ? validDraft : null;
-        const monthItems = buildHorizontalLedgerItems(
-          openMonthDayBlocks,
-          monthDraft,
-          sortDirection,
-          openMonthBounds,
-        );
-        for (const mi of monthItems) {
-          if (mi.kind !== 'month-divider') {
-            output.push(mi);
-          }
-        }
-      }
-
+    } else if (!days.length && openMonthError) {
       output.push({
-        kind: 'opened-book-endcap',
-        key: `book-endcap:${bucket.yearMonth}`,
-        yearMonth: bucket.yearMonth,
+        kind: 'opened-book-error',
+        key: 'book-err:' + yearMonth,
+        yearMonth,
+        message: openMonthError,
       });
     } else {
-      output.push({
-        kind: 'closed-spine',
-        key: `spine:${bucket.yearMonth}`,
-        yearMonth: bucket.yearMonth,
-        bucket,
-      });
+      const items = buildHorizontalLedgerItems(
+        days,
+        ym === yearMonth ? draft : null,
+        sortDirection,
+        params.openMonthBounds,
+      );
+      for (const item of items) if (item.kind !== 'month-divider') output.push(item);
     }
+    output.push({ kind: 'opened-book-endcap', key: 'book-endcap:' + yearMonth, yearMonth });
   }
 
-  pushDraftSpine();
+  if (!ym || params.allowDraftVolume === false || yearMonths.some((m) => m.yearMonth === ym))
+    return output;
+  const year = Number(ym.slice(0, 4));
+  if (activeYear !== null && year !== activeYear) return output;
+  const index = output.findIndex(
+    (item) =>
+      'bucket' in item && (sortDirection === 'asc' ? item.yearMonth > ym : item.yearMonth < ym),
+  );
+  output.splice(index < 0 ? output.length : index, 0, {
+    kind: 'closed-spine',
+    key: 'draft-spine:' + ym,
+    yearMonth: ym,
+    isDraftVolume: true,
+    bucket: {
+      year,
+      month: Number(ym.slice(5)),
+      yearMonth: ym,
+      txCount: 0,
+      balanceCount: 0,
+      dayCount: 0,
+      pendingCount: 0,
+      failedAssertionCount: 0,
+    },
+  });
   return output;
 }
 
@@ -664,57 +432,21 @@ export function estimateHorizontalItemStride(
   }
 }
 
-/**
- * Finds the horizontal item index (`day` or `skeleton`) containing `rowIndex`.
- */
-export function findHorizontalItemIndexForRow(
-  items: readonly BookshelfLedgerItem[],
-  rowIndex: number,
-): number {
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]!;
-    if (item.kind === 'day' || item.kind === 'skeleton') {
-      if (rowIndex >= item.startIndex && rowIndex <= item.endIndex) {
-        return i;
-      }
-    }
-  }
-  return -1;
+export function findHorizontalItemIndexForRow(items: readonly BookshelfLedgerItem[], row: number) {
+  return items.findIndex(
+    (item) => 'startIndex' in item && row >= item.startIndex && row <= item.endIndex,
+  );
 }
 
-/**
- * Finds the horizontal item index (`day` or `draft-day`) matching `date`.
- */
-export function findBlockIndexForDate(
-  items: readonly BookshelfLedgerItem[],
-  date: IsoDate,
-): number {
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]!;
-    if ((item.kind === 'day' || item.kind === 'draft-day') && item.date === date) {
-      return i;
-    }
-  }
-  return -1;
+export function findBlockIndexForDate(items: readonly BookshelfLedgerItem[], date: IsoDate) {
+  return items.findIndex((item) => 'date' in item && item.date === date);
 }
 
-/**
- * Finds the horizontal item index (`closed-spine` or `opened-book-cover`) matching `yearMonth`.
- */
 export function findBookshelfItemIndexForMonth(
   items: readonly BookshelfLedgerItem[],
-  yearMonth: string,
-): number {
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]!;
-    if (
-      (item.kind === 'closed-spine' || item.kind === 'opened-book-cover') &&
-      item.yearMonth === yearMonth
-    ) {
-      return i;
-    }
-  }
-  return -1;
+  month: string,
+) {
+  return items.findIndex((item) => 'bucket' in item && item.yearMonth === month);
 }
 
 export interface DayColumnScrollMetrics {
@@ -774,16 +506,6 @@ export function createWheelArbitrationState(): WheelArbitrationState {
   };
 }
 
-function resetWheelState(state: WheelArbitrationState): void {
-  state.colKey = null;
-  state.lastDir = 0;
-  state.lastAbsDeltaY = 0;
-  state.latchedVertical = false;
-  state.inMomentumTail = false;
-  state.brokeOutHorizontal = false;
-  state.overscrollPx = 0;
-}
-
 // Keep a vertical gesture in its column through the momentum tail. A deliberate
 // push past the boundary starts paging horizontally.
 export function resolveHorizontalWheelGesture(
@@ -792,92 +514,51 @@ export function resolveHorizontalWheelGesture(
 ): WheelGestureDecision {
   const { deltaX, deltaY, shiftKey, colKey, columnMetrics, nowMs } = input;
 
-  if (Math.abs(deltaX) > Math.abs(deltaY)) {
-    resetWheelState(state);
+  const absY = Math.abs(deltaY);
+  if (Math.abs(deltaX) > absY) {
+    Object.assign(state, createWheelArbitrationState());
     return { action: 'native-horizontal', stretchPx: 0 };
   }
-  if (deltaY === 0) {
-    return { action: 'noop', stretchPx: 0 };
-  }
+  if (!deltaY) return { action: 'noop', stretchPx: 0 };
   if (shiftKey || !columnMetrics || columnMetrics.scrollHeight <= columnMetrics.clientHeight + 1) {
-    resetWheelState(state);
+    Object.assign(state, createWheelArbitrationState());
     return { action: 'pan-horizontal', stretchPx: 0 };
   }
-
-  const dir: -1 | 1 = deltaY > 0 ? 1 : -1;
-  const absY = Math.abs(deltaY);
-  const isNewGesture =
+  const dir = deltaY > 0 ? 1 : -1;
+  if (
     nowMs - state.lastWheelAtMs > WHEEL_GESTURE_IDLE_MS ||
     state.colKey !== colKey ||
-    state.lastDir !== dir;
+    state.lastDir !== dir
+  )
+    Object.assign(state, createWheelArbitrationState(), { colKey, lastDir: dir });
+  const last = state.lastAbsDeltaY;
+  state.lastAbsDeltaY = absY;
+  state.lastWheelAtMs = nowMs;
 
-  if (isNewGesture) {
-    state.colKey = colKey;
-    state.lastDir = dir;
-    state.latchedVertical = false;
-    state.inMomentumTail = false;
-    state.brokeOutHorizontal = false;
-    state.overscrollPx = 0;
-    state.lastAbsDeltaY = 0;
-  }
-
-  const hasDownwardHeadroom =
-    dir > 0 &&
-    columnMetrics.scrollTop + columnMetrics.clientHeight < columnMetrics.scrollHeight - 1;
-  const hasUpwardHeadroom = dir < 0 && columnMetrics.scrollTop > 1;
-
-  if (hasDownwardHeadroom || hasUpwardHeadroom) {
+  const { scrollTop, clientHeight, scrollHeight } = columnMetrics;
+  if (dir > 0 ? scrollTop + clientHeight < scrollHeight - 1 : scrollTop > 1) {
     state.latchedVertical = true;
-    state.inMomentumTail = false;
-    state.brokeOutHorizontal = false;
+    state.inMomentumTail = state.brokeOutHorizontal = false;
     state.overscrollPx = 0;
-    state.lastAbsDeltaY = absY;
-    state.lastWheelAtMs = nowMs;
     return { action: 'native-vertical', stretchPx: 0 };
   }
+  if (state.brokeOutHorizontal) return { action: 'pan-horizontal', stretchPx: 0 };
 
-  if (state.brokeOutHorizontal) {
-    state.lastAbsDeltaY = absY;
-    state.lastWheelAtMs = nowMs;
-    return { action: 'pan-horizontal', stretchPx: 0 };
-  }
-
-  // Passive decaying inertial tail from a vertical scroll (including gentle 2-4% per-frame OS trackpad friction):
-  // Once an event after consuming vertical headroom decreases (`absY < lastAbsDeltaY`), latch `inMomentumTail`
-  // until the gesture ends (`isNewGesture`) or the user actively re-accelerates (`absY > lastAbsDeltaY * 1.15`).
-  if (state.latchedVertical && !isNewGesture && state.lastAbsDeltaY > 0) {
-    if (state.inMomentumTail) {
-      if (absY > state.lastAbsDeltaY * 1.15) {
-        state.inMomentumTail = false;
-      }
-    } else if (absY < state.lastAbsDeltaY) {
-      state.inMomentumTail = true;
-    }
-  }
-
-  if (state.inMomentumTail) {
-    state.lastAbsDeltaY = absY;
-    state.lastWheelAtMs = nowMs;
-    const ratio = Math.min(1, absY / 45);
-    const stretchPx = -dir * (Math.round(WHEEL_MAX_STRETCH_PX * 0.75 * ratio * 10) / 10);
-    return { action: 'absorb-boundary', stretchPx };
-  }
-
+  // Latch even a gently decaying trackpad tail until deliberate acceleration.
+  if (state.latchedVertical && last > 0)
+    state.inMomentumTail = state.inMomentumTail ? absY <= last * 1.15 : absY < last;
+  const absorb = (ratio: number): WheelGestureDecision => ({
+    action: 'absorb-boundary',
+    stretchPx: (-dir * Math.round(WHEEL_MAX_STRETCH_PX * ratio * 10)) / 10,
+  });
+  if (state.inMomentumTail) return absorb(0.75 * Math.min(1, absY / 45));
   const threshold = state.latchedVertical
     ? WHEEL_CONTINUOUS_BREAKOUT_PX
     : WHEEL_BOUNDARY_BREAKOUT_PX;
   state.overscrollPx += absY;
-  state.lastAbsDeltaY = absY;
-  state.lastWheelAtMs = nowMs;
-
-  if (state.overscrollPx >= threshold) {
-    state.brokeOutHorizontal = true;
-    state.overscrollPx = 0;
-    return { action: 'pan-horizontal', stretchPx: 0 };
-  }
-
-  const progress = Math.min(1, state.overscrollPx / threshold);
-  const eased = 1 - Math.pow(1 - progress, 1.7);
-  const stretchPx = -dir * (Math.round(WHEEL_MAX_STRETCH_PX * eased * 10) / 10);
-  return { action: 'absorb-boundary', stretchPx };
+  if (state.overscrollPx < threshold)
+    return absorb(1 - Math.pow(1 - state.overscrollPx / threshold, 1.7));
+  state.brokeOutHorizontal = true;
+  state.overscrollPx = 0;
+  return { action: 'pan-horizontal', stretchPx: 0 };
 }

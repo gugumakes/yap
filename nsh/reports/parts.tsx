@@ -1,6 +1,5 @@
 import { token, computed, signal, Text, View, type JSX } from 'nsh';
 import { Block, Row, ConditionalText, FinePrint } from '../primitives';
-import { Radio, RadioGroup, Tab, Tabs } from 'nsh/base';
 import { Area, Bar, Grid, Line, Plot, PlotAxis, PlotLabel } from 'nsh/base/plot';
 import type { AccountRootType, ValuedTotalDto } from '../api/types';
 import { amountTick, monthTicks } from '../axes';
@@ -9,7 +8,7 @@ import { formatShortMonth, monthDateRange } from '../lib/date';
 import { ledger, t } from '../store';
 import type { Label } from '../i18n';
 import type { ColorToken } from '../icons';
-import { rootColor, compact, contentWidth, Empty, Icon } from '../ui';
+import { Choices, rootColor, compact, contentWidth, Empty, ToolButton } from '../ui';
 import { ticks } from './model';
 
 const description = 'text-[12px] text-secondary shrink truncate line-clamp-1';
@@ -78,103 +77,7 @@ export function rootTitleColor(rootType: AccountRootType) {
   return rootType === 'equity' ? token('secondary') : rootColor(rootType);
 }
 
-export function Choices<K extends string | number>(props: {
-  id: string;
-  label: string;
-  value: K | null;
-  options: readonly (readonly [K, string])[];
-  onChange: (value: K) => void;
-  size?: 'small' | 'dense';
-  tabs?: boolean;
-  borderless?: boolean;
-}) {
-  const narrow = () => contentWidth() < 350;
-  if (props.tabs) {
-    return (
-      <Tabs
-        orientation="horizontal"
-        accessibilityLabel={props.label}
-        class="flex-row flex-wrap items-end"
-        classList={{
-          'gap-0.5': narrow(),
-          'gap-1': !narrow(),
-          'border-b border-line': !props.borderless,
-        }}
-      >
-        <Each of={props.options} key={(option) => option[0]}>
-          {(item) => {
-            const active = () => item()[0] === props.value;
-            return (
-              <Tab
-                testID={props.id + '-' + item()[0]}
-                selected={active()}
-                onPress={() => props.onChange(item()[0])}
-                class="rounded-t-[3px] border items-center justify-center focus-visible:outline-2 focus-visible:outline-accent"
-                classList={{
-                  'px-1.5': narrow(),
-                  'px-2.5': !narrow(),
-                  '-mb-px h-8 border-line border-t-2 border-t-ink border-b-paper bg-paper':
-                    active(),
-                  'h-7 border-transparent hover:border-line/75 hover:bg-hover/60': !active(),
-                }}
-              >
-                <Text
-                  class={active() ? 'font-bold text-ink' : 'text-secondary'}
-                  style={{ fontSize: compact() ? 13 : 14 }}
-                >
-                  {item()[1]}
-                </Text>
-              </Tab>
-            );
-          }}
-        </Each>
-      </Tabs>
-    );
-  }
-
-  const sizing = () => {
-    if (props.size === 'dense') return { height: 20, paddingHorizontal: 4.69 };
-    if (props.size === 'small') return { height: 22, paddingHorizontal: 7.81 };
-    return undefined;
-  };
-  const itemClass = (active: boolean, first: boolean) => {
-    return [
-      first ? '' : 'border-l border-line',
-      props.size ? '' : narrow() ? 'items-center h-[26px] px-1.5' : 'items-center h-[26px] px-2',
-      active ? 'bg-ink' : props.size ? 'hover:bg-subtle' : 'hover:bg-hover',
-    ].join(' ');
-  };
-  return (
-    <RadioGroup
-      axis="horizontal"
-      accessibilityLabel={props.label}
-      class="flex-row overflow-hidden rounded-[1.5px] border border-line bg-slip"
-      classList={{ 'flex-wrap items-center': !props.size }}
-    >
-      <Each of={props.options} key={(option) => option[0]}>
-        {(item, index) => {
-          const active = () => item()[0] === props.value;
-          return (
-            <Radio
-              testID={props.id + '-' + item()[0]}
-              checked={active()}
-              onChange={() => props.onChange(item()[0])}
-              class={`justify-center focus-visible:outline-2 focus-visible:outline-accent ${itemClass(active(), index() === 0)}`}
-              style={sizing()}
-            >
-              <Text
-                class={active() ? 'font-bold text-slip' : 'text-secondary'}
-                style={{ fontSize: props.size === 'small' ? 13 : 12 }}
-              >
-                {item()[1]}
-              </Text>
-            </Radio>
-          );
-        }}
-      </Each>
-    </RadioGroup>
-  );
-}
+export { Choices };
 
 export function ChartFrame(props: {
   title: string;
@@ -214,24 +117,34 @@ export function ChartFrame(props: {
   );
 }
 
-export function Arrow(props: {
-  prev?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-  label: string;
-  testID?: string;
+export function ReportStepper(props: {
+  id?: string;
+  labels: [string, string];
+  previous?: number;
+  next?: number;
+  select: (value: number) => void;
+  children: JSX.Element;
 }) {
   return (
-    <View
-      role="button"
-      accessibilityLabel={props.label}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      class="size-7 rounded-[2px] items-center justify-center hover:bg-hover disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-accent"
-      testID={props.testID}
-    >
-      <Icon name={props.prev ? 'chevron-left' : 'chevron-right'} size={15} tone="muted" />
-    </View>
+    <Row>
+      <ToolButton
+        tone="ghost"
+        icon="chevron-left"
+        accessibilityLabel={props.labels[0]}
+        testID={props.id && props.id + '-prev'}
+        disabled={props.previous === undefined}
+        onPress={() => props.select(props.previous!)}
+      />
+      {props.children}
+      <ToolButton
+        tone="ghost"
+        icon="chevron-right"
+        accessibilityLabel={props.labels[1]}
+        testID={props.id && props.id + '-next'}
+        disabled={props.next === undefined}
+        onPress={() => props.select(props.next!)}
+      />
+    </Row>
   );
 }
 
@@ -336,11 +249,11 @@ export function Range(props: { report: 'cashflow' | 'networth' }) {
         id={props.report + '-range'}
         label={cashflow() ? t('Cashflow window') : t('Net worth range')}
         options={monthOptions(6, 12, 36, 60)}
-        value={cashflow() ? ledger.analyticsCashflowMonths : ledger.analyticsNetWorthMonths}
+        value={cashflow() ? ledger.analytics.cashflowMonths : ledger.analytics.netWorthMonths}
         onChange={(months) =>
           cashflow()
-            ? ledger.setAnalyticsCashflowMonths(months)
-            : ledger.setAnalyticsNetWorthMonths(months)
+            ? ledger.setAnalyticsOption('cashflowMonths', months)
+            : ledger.setAnalyticsOption('netWorthMonths', months)
         }
       />
     </If>
@@ -577,33 +490,22 @@ export function MonthChart(props: {
         </Plot>
       </View>
       <Row class="flex-wrap gap-2 justify-between border-t border-dashed border-line pt-2">
-        <Row>
-          <Arrow
-            prev
-            label={t('Previous period')}
-            testID={props.id + '-prev'}
-            disabled={current() <= 0}
-            onPress={() => select(current() - 1)}
-          />
-          <Row
-            role="button"
-            class="gap-1 rounded-[2px] hover:bg-selected px-1.5 py-1"
+        <ReportStepper
+          id={props.id}
+          labels={[t('Previous period'), t('Next period')]}
+          previous={current() > 0 ? current() - 1 : undefined}
+          next={current() + 1 < props.rows.length ? current() + 1 : undefined}
+          select={select}
+        >
+          <ToolButton
+            tone="ghost"
+            icon="arrow-up-right"
+            label={formatShortMonth(month() ?? '')}
             accessibilityLabel={t('Filter journal to {0}', month())}
             testID={props.id + '-open'}
             onPress={() => props.onSelect(month()!, current())}
-          >
-            <Text class="text-accent text-[13px] font-bold tabular-nums">
-              {formatShortMonth(month() ?? '')}
-            </Text>
-            <Icon name="arrow-up-right" size={13} tone="accent" />
-          </Row>
-          <Arrow
-            label={t('Next period')}
-            testID={props.id + '-next'}
-            disabled={current() >= props.rows.length - 1}
-            onPress={() => select(current() + 1)}
           />
-        </Row>
+        </ReportStepper>
         <Text
           class="text-[13px] tabular-nums text-ink font-medium max-w-full"
           testID={props.id + '-detail'}

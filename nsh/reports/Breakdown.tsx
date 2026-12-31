@@ -129,10 +129,10 @@ export function Breakdown(props: { data: HierarchyBreakdownDto }) {
               liabilities: 'Liabilities',
               income: 'Income',
             })}
-            value={parentBranch() ? null : ledger.analyticsBreakdownRoot}
+            value={parentBranch() ? null : ledger.analytics.breakdownRoot}
             onChange={(root) => {
               zoom.set(null);
-              void ledger.setAnalyticsBreakdownRoot(root);
+              void ledger.setAnalyticsOption('breakdownRoot', root);
             }}
           />
           <View class="flex-row flex-wrap items-baseline gap-2.5">

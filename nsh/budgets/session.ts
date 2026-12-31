@@ -13,7 +13,6 @@ import type {
   ResolutionFilter,
   WorkspaceSummaryDto,
 } from '../api/types';
-import { overlay } from '../actions';
 import { blocked } from '../controls';
 import { todayIso } from '../lib/date';
 import { isZeroWire } from '../lib/decimal';
@@ -53,14 +52,6 @@ type BudgetReadApi = Pick<
 type BudgetCatalog = Pick<AutocompleteCatalogDto, 'accounts' | 'projects' | 'currencies'>;
 type BudgetFxOverview = Pick<OverviewDto, 'asOfDate' | 'displayCurrency' | 'fxQuotes'>;
 
-interface BudgetDeps {
-  readonly api: BudgetReadApi;
-  readonly catalog: BudgetCatalog;
-  readonly overview: BudgetFxOverview | null;
-  readonly hasBudgetResolutions: boolean;
-  readonly readAccountTree: LedgerStore['readAccountTree'];
-}
-
 export interface BudgetHost extends BudgetOperationsHost {
   readonly api: BudgetOperationsApi & BudgetReadApi;
   readonly activePage: AppPage;
@@ -76,6 +67,8 @@ export interface BudgetHost extends BudgetOperationsHost {
   readonly errMsg: LedgerStore['errMsg'];
   readonly readAccountTree: LedgerStore['readAccountTree'];
   readonly bindBudgetPage: LedgerStore['bindBudgetPage'];
+  readonly rememberView: LedgerStore['rememberView'];
+  readonly goBack: LedgerStore['goBack'];
   readonly setPageModal: LedgerStore['setPageModal'];
 }
 
@@ -117,6 +110,15 @@ export function openBudgetEnvelope(
 
 export type Pane = 'envelopes' | 'cash' | 'history' | 'payments';
 
+export interface BudgetLocation {
+  route: Pane | EntityId;
+  historyEnvelope?: EntityId;
+  payments: PaymentFilter;
+  date: IsoDate;
+  currency: string | null;
+  project: string | null;
+}
+
 export function createSession(host: BudgetHost = ledger) {
   const workspaceEpoch = host.workspaceEpoch;
   const modalOwner = {};
@@ -132,8 +134,8 @@ export function createSession(host: BudgetHost = ledger) {
   const selectedCurrency = signal<string | null>(null);
   const loadedRevision = signal(host.refreshSeq);
 
-  const deps: BudgetDeps = {
-    get api() {
+  const deps = {
+    get api(): BudgetReadApi {
       return host.api;
     },
     get catalog() {
@@ -145,20 +147,26 @@ export function createSession(host: BudgetHost = ledger) {
     get hasBudgetResolutions() {
       return Boolean(host.summary?.hasBudgetResolutions);
     },
-    readAccountTree: (date, version) => host.readAccountTree(date, version),
+    readAccountTree: host.readAccountTree.bind(host),
   };
 
   // Each Budgets page mount belongs to one workspace epoch and owns its nav stack.
-  const stack = createNavStack<'register' | EntityId>(['register']);
-
-  const opened = (): EntityId | null => {
-    const route = stack.routes()[1];
-    return typeof route === 'number' ? route : null;
+  const stack = createNavStack<Pane | EntityId>(['envelopes']);
+  const route = () => stack.routes().at(-1)!;
+  const opened = () => {
+    const top = route();
+    return typeof top === 'number' ? top : null;
   };
-  const setOpened = (id: EntityId | null) => {
-    if (opened() === id) return;
-    stack.setRoutes(id === null ? ['register'] : ['register', id]);
+  const pane = (): Pane => {
+    const top = route();
+    return typeof top === 'number' ? 'envelopes' : top;
   };
+  function setRoute(next: Pane | EntityId) {
+    if (route() === next) return;
+    if (next === 'envelopes') stack.popToRoot();
+    else if (route() === 'envelopes') stack.push(next);
+    else stack.replace(next);
+  }
 
   const dialog = signal<OpenBudgetDialog | null>(null);
   const setDialog = (next: OpenBudgetDialog | null) => {
@@ -234,13 +242,8 @@ export function createSession(host: BudgetHost = ledger) {
   // Reconcile a deep link or historical selection only against its loaded overview.
   function reconcileEnvelope(snap: Snapshot) {
     const current = opened();
-    if (current !== null && !snap.envelopes.some((env) => env.id === current)) setOpened(null);
-  }
-
-  function restoreEnvelope(id: EntityId | null) {
-    setOpened(id);
-    const snap = overview();
-    if (id !== null && snap && !isStale()) reconcileEnvelope(snap);
+    if (current !== null && !snap.envelopes.some((env) => env.id === current))
+      setRoute('envelopes');
   }
 
   function cancelReads() {
@@ -347,8 +350,22 @@ export function createSession(host: BudgetHost = ledger) {
     const unregister = host.bindBudgetPage({
       refresh: refreshOverview,
       activate,
-      captureNavigation: opened,
-      restoreNavigation: restoreEnvelope,
+      captureNavigation: () => ({
+        route: route(),
+        historyEnvelope: historyEnvelope(),
+        payments: payments(),
+        date: asOfDate(),
+        currency: selectedCurrency(),
+        project: selectedProject(),
+      }),
+      restoreNavigation(target) {
+        selectDate(target.date);
+        selectedCurrency.set(target.currency);
+        selectedProject.set(target.project);
+        payments.set(target.payments);
+        historyEnvelope.set(target.historyEnvelope);
+        setRoute(target.route);
+      },
     });
     if (host.activePage === 'budgets') void untracked(activate);
     return () => {
@@ -361,14 +378,8 @@ export function createSession(host: BudgetHost = ledger) {
     };
   }
 
-  const selectedPane = signal<Pane>('envelopes');
   const canNavigate = computed(
-    () =>
-      !blocked() &&
-      !host.switchingWorkspace &&
-      !overlay() &&
-      !dialog() &&
-      host.activeModal.kind === 'none',
+    () => !blocked() && !host.switchingWorkspace && !dialog() && host.activeModal.kind === 'none',
   );
   const payments = signal<PaymentFilter>({});
   const historyEnvelope = signal<number | undefined>();
@@ -384,9 +395,10 @@ export function createSession(host: BudgetHost = ledger) {
   const currency = () =>
     selectedCurrency() ?? overview()?.pools[0]?.currency ?? host.summary?.displayCurrency ?? 'CNY';
 
-  function show(view: Pane, previous = opened()) {
-    selectedPane.set(view);
-    setOpened(null);
+  function show(view: Pane) {
+    const previous = opened();
+    if (view !== pane()) host.rememberView();
+    setRoute(view);
     historyEnvelope.set(undefined);
     payments.set({});
     if (view === 'envelopes' && previous != null && canNavigate())
@@ -402,8 +414,7 @@ export function createSession(host: BudgetHost = ledger) {
   }
   function details(env: Pick<Envelope, 'id' | 'project'>) {
     selectedProject.set(env.project);
-    setOpened(env.id);
-    selectedPane.set('envelopes');
+    setRoute(env.id);
   }
   function reveal(project: string | null, code?: string) {
     show('envelopes');
@@ -429,7 +440,6 @@ export function createSession(host: BudgetHost = ledger) {
 
   return {
     deps,
-    isDisposed: () => disposed,
     overview,
     loading,
     error,
@@ -442,14 +452,14 @@ export function createSession(host: BudgetHost = ledger) {
     selectedCurrency,
     stack,
     opened,
-    setOpened,
+    back: () => (opened() !== null ? show('envelopes') : void host.goBack()),
     captureSource,
     sourceChanged,
     conflictMessage,
     connect,
     bindRegister,
     visibleEnvelopes,
-    pane: () => (opened() == null ? selectedPane() : 'envelopes'),
+    pane,
     dialog: () => dialog(),
     open,
     canNavigate,

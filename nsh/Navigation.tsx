@@ -1,14 +1,14 @@
 import { token, computed, Image, Scroll, signal, Text, View } from 'nsh';
 import { Block, Row, ConditionalText } from './primitives';
-import { Button as Pressable, Tabs } from 'nsh/base';
+import { Button as Pressable } from 'nsh/base';
 import logo from '../assets/yap_black.svg';
 import { primary } from './lib/shortcuts';
-import { actions, readOnly, overlay } from './actions';
+import { actions, readOnly, showOverlay } from './actions';
 import type { GitBackupStatusDto } from './api/types';
 import type { AppPage } from './ledgerStore';
 import { FilterBar } from './register';
 import { ledger, t } from './store';
-import { PaperTab, Swatch, ToolButton, compact, contentWidth, Hint, Icon } from './ui';
+import { PaperTabs, Swatch, ToolButton, compact, contentWidth, Hint, Icon } from './ui';
 
 export const pages = [
   { id: 'dashboard', name: 'Dashboard', icon: 'dashboard', chord: 'd' },
@@ -39,23 +39,14 @@ function PageTabs() {
       contentClass="flex-row items-end gap-[3px] pb-px"
     >
       <View role="navigation">
-        <Tabs
-          orientation="horizontal"
-          accessibilityLabel={t('Navigation')}
-          class="flex-row items-end gap-[3px]"
-        >
-          <Each of={pages}>
-            {(page) => (
-              <PaperTab
-                testID={'nav-' + page().id}
-                label={t(page().name)}
-                active={ledger.activePage === page().id}
-                chord={page().chord}
-                onPress={() => navigate(page().id)}
-              />
-            )}
-          </Each>
-        </Tabs>
+        <PaperTabs
+          variant="page"
+          id="nav"
+          label={t('Navigation')}
+          value={ledger.activePage}
+          options={pages.map((p) => [p.id, t(p.name), p.chord] as const)}
+          onChange={navigate}
+        />
       </View>
     </Scroll>
   );
@@ -66,7 +57,7 @@ function WorkspaceButton() {
     <Pressable
       testID="workspace-menu-trigger"
       accessibilityLabel={t('Workspace menu')}
-      onPress={() => overlay.set('workspace')}
+      onPress={() => showOverlay('workspace')}
       class="flex-row items-center gap-[6px] rounded-[3px] px-[5px] py-[3px] hover:bg-hover min-w-0 shrink"
       style={{
         maxWidth:
@@ -110,7 +101,7 @@ function DiagnosticsStamp() {
       <Pressable
         testID="toolbar-diagnostics-trigger"
         accessibilityLabel={t('Workspace Diagnostics')}
-        onPress={() => overlay.set('health')}
+        onPress={() => showOverlay('health')}
         class={stamp(tone())}
       >
         <Text

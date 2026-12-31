@@ -352,7 +352,7 @@ export function Breakdown(props: { data: OverviewDto; title: string }) {
             label={t('Treemap →')}
             testID="dashboard-treemap-link"
             onPress={() => {
-              void ledger.setAnalyticsBreakdownRoot(mode());
+              void ledger.setAnalyticsOption('breakdownRoot', mode());
               void ledger.openAnalytics('breakdown');
             }}
           />

@@ -3,14 +3,14 @@ import { Block, Row, Body, Caption, Note, Problem, Warning } from './primitives'
 import { languagePreference, languages, setLanguage } from './i18n';
 import { formatCalendarDate, parseCompleteNativeDate, todayIso } from './lib/date';
 import { workspaceName } from './Navigation';
-import { actions, readOnly, overlay } from './actions';
+import { actions, readOnly, overlay, showOverlay } from './actions';
 import { DayInput } from './controls';
 import { Choices } from './reports/parts';
 import { choices, ledger, t } from './store';
 import { Button, ToolButton, Icon, Modal, Section, compact } from './ui';
 import { ExchangeRates } from './ExchangeRates';
 
-const close = () => overlay.set(null);
+const close = () => showOverlay(null);
 function item(action: keyof typeof actions, dismiss: 'close' | 'stay' = 'close') {
   const { icon, run } = actions[action];
   return {
@@ -84,7 +84,7 @@ function Settings() {
             formatCalendarDate(new Date(ledger.asOfDate + 'T00:00:00Z'), 'fullDate')
           }
           testID="workspace-as-of"
-          onPress={() => overlay.set('date')}
+          onPress={() => showOverlay('date')}
         />
         <ToolButton {...item('rates', 'stay')} />
         <ToolButton {...item('git')} testID="workspace-menu-git-backup" />

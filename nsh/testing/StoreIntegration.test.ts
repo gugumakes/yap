@@ -233,7 +233,7 @@ budgetTest(
   async ({ api, store, budgets }) => {
     await store.navigate('budgets');
     const snapshot = budgets.overview()!;
-    budgets.setOpened(snapshot.envelopes[0]!.id);
+    budgets.details(snapshot.envelopes[0]!);
     await store.navigate('dashboard');
     const updated = { ...snapshot, envelopes: snapshot.envelopes.slice(1) };
     api.getBudgetOverview = async () => updated;
@@ -250,7 +250,7 @@ test('budget sources cannot cross workspaces even when snapshot versions match',
   api.switchWorkspaceOutcome = async () => 'switched';
   await budgets1.refreshOverview();
   const source = budgets1.captureSource(budgets1.overview()!);
-  budgets1.setOpened(source.snapshot.envelopes[0]!.id);
+  budgets1.details(source.snapshot.envelopes[0]!);
   await store.switchWorkspace();
   stop1();
   const budgets2 = createBudgetSession(store);
@@ -416,6 +416,8 @@ test('budget session runs on a narrowed BudgetHost with live reactive deps and n
     overview: null,
     errMsg: (err) => (err instanceof Error ? err.message : String(err)),
     readAccountTree: async () => [],
+    rememberView() {},
+    goBack: async () => {},
     bindBudgetPage(bridge) {
       boundBridge = bridge;
       return () => {

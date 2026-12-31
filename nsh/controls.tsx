@@ -375,9 +375,7 @@ export function blocked() {
   const page = PageScope();
   return (
     (page !== null && page !== ledger.activePage) ||
-    ledger.commandPaletteOpen ||
-    ledger.shortcutsHelpOpen ||
-    ledger.gitBackupModalOpen ||
+    !!ledger.overlay ||
     ledger.discardConfirmOpen ||
     Boolean(ledger.budgetImpact)
   );

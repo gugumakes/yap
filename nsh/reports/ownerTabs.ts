@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import type { AccountRootType, AccountTreeNodeDto, CurrencyAmount } from '../api/types';
+import type { AccountRootType, AccountTreeNodeDto } from '../api/types';
 import { parseExactDecimal, type ExactDecimal } from '../lib/decimal';
 import {
   detectKnownOwners,
@@ -20,174 +20,96 @@ export interface OwnerTabItem {
 export const LEFT_COLUMN_ROOTS: readonly AccountRootType[] = ['assets', 'liabilities', 'equity'];
 export const RIGHT_COLUMN_ROOTS: readonly AccountRootType[] = ['income', 'expenses'];
 
-function collectAccountNames(nodes: readonly AccountTreeNodeDto[], out: { name: string }[]): void {
+export function visitAccounts(
+  nodes: readonly AccountTreeNodeDto[],
+  visit: (node: AccountTreeNodeDto) => void,
+) {
   for (const node of nodes) {
-    if (!node.isVirtual || node.children.length === 0) {
-      out.push({ name: node.name });
-    }
-    if (node.children.length > 0) {
-      collectAccountNames(node.children, out);
-    }
+    visit(node);
+    visitAccounts(node.children, visit);
   }
 }
 
-function sumRollupBalances(
-  children: readonly AccountTreeNodeDto[],
-  negateForDisplay: boolean,
-): { rollup: CurrencyAmount[]; displayRollup: CurrencyAmount[] } {
-  const map = new Map<string, ExactDecimal>();
-  for (const child of children) {
-    for (const bal of child.rollupBalances) {
-      const parsed = parseExactDecimal(bal.amount);
-      if (!parsed) continue;
-      addBalanceMap(map, bal.currency, parsed);
-    }
-  }
-  return {
-    rollup: formatCurrencyMap(map, { omitZero: true, padDisplayDecimals: false }),
-    displayRollup: formatCurrencyMap(map, {
-      negateForDisplay,
-      omitZero: true,
-      padDisplayDecimals: false,
-    }),
-  };
-}
-
-/**
- * Builds owner subtabs from the current workspace account catalog, account tree, and configured
- * `ownerEmojis`. Returns `[All]` when no owners exist, or `[All, <Owner1>, ..., (Other)]`.
- */
 export function buildOwnerTabs(
   accountTree: readonly AccountTreeNodeDto[],
   catalogAccounts: readonly { name: string }[],
   ownerEmojis: Readonly<Record<string, string>>,
 ): { tabs: OwnerTabItem[]; knownOwners: Set<string> } {
   const combined: { name: string }[] = [...catalogAccounts];
-  collectAccountNames(accountTree, combined);
-
+  visitAccounts(accountTree, (node) => {
+    if (!node.isVirtual || !node.children.length) combined.push(node);
+  });
   const knownOwners = detectKnownOwners(combined, ownerEmojis);
-  if (knownOwners.size === 0) {
-    return {
-      tabs: [{ id: OWNER_TAB_ALL, label: t('All'), emoji: null }],
-      knownOwners,
-    };
-  }
-
-  // Order owners: configured ownerEmojis keys first (preserving config order), then remaining alphabetically.
-  const orderedOwners: string[] = [];
-  const seen = new Set<string>();
-  for (const rawKey of Object.keys(ownerEmojis)) {
-    const key = rawKey.trim();
-    if (key && knownOwners.has(key) && !seen.has(key)) {
-      orderedOwners.push(key);
-      seen.add(key);
-    }
-  }
-  const remaining = [...knownOwners].filter((o) => !seen.has(o)).sort((a, b) => a.localeCompare(b));
-  orderedOwners.push(...remaining);
-
-  // Check if any root has children outside knownOwners (e.g. Equity:OpeningBalances or unowned accounts).
-  let hasUnowned = false;
-  for (const root of accountTree) {
-    if (root.children.some((child) => !knownOwners.has(child.segment))) {
-      hasUnowned = true;
-      break;
-    }
-  }
-
   const tabs: OwnerTabItem[] = [{ id: OWNER_TAB_ALL, label: t('All'), emoji: null }];
-  for (const owner of orderedOwners) {
-    tabs.push({
-      id: owner,
-      label: owner,
-      emoji: ownerEmojis[owner] ?? null,
-    });
-  }
-  if (hasUnowned) {
-    tabs.push({ id: OWNER_TAB_OTHER, label: t('Other'), emoji: null });
-  }
+  if (!knownOwners.size) return { tabs, knownOwners };
 
+  // Configured owners keep their order, followed by inferred owners by name.
+  const ordered = new Set(
+    Object.keys(ownerEmojis)
+      .map((key) => key.trim())
+      .filter((key) => knownOwners.has(key)),
+  );
+  for (const owner of [...knownOwners].sort((a, b) => a.localeCompare(b))) ordered.add(owner);
+  for (const id of ordered) tabs.push({ id, label: id, emoji: ownerEmojis[id] ?? null });
+  if (accountTree.some((root) => root.children.some((child) => !knownOwners.has(child.segment))))
+    tabs.push({ id: OWNER_TAB_OTHER, label: t('Other'), emoji: null });
   return { tabs, knownOwners };
 }
 
-/**
- * Slices each of the 5 canonical root nodes for the selected owner tab, recalculating exact
- * root rollup balances so each tab shows strictly that owner's accounts and totals.
- */
 export function sliceAccountTreeForOwner(
   accountTree: readonly AccountTreeNodeDto[],
   ownerTabId: string,
   knownOwners: ReadonlySet<string>,
 ): AccountTreeNodeDto[] {
-  if (ownerTabId === OWNER_TAB_ALL || knownOwners.size === 0) {
-    return [...accountTree];
-  }
-
+  if (ownerTabId === OWNER_TAB_ALL || !knownOwners.size) return [...accountTree];
   return accountTree.map((root) => {
-    const negate = isDisplaySignFlipped(root.rootType);
-
     if (ownerTabId === OWNER_TAB_OTHER) {
-      const otherChildren = root.children.filter((c) => !knownOwners.has(c.segment));
-      const { rollup, displayRollup } = sumRollupBalances(otherChildren, negate);
+      const children = root.children.filter((child) => !knownOwners.has(child.segment));
+      const totals = new Map<string, ExactDecimal>();
+      for (const child of children) {
+        for (const { amount, currency } of child.rollupBalances) {
+          const value = parseExactDecimal(amount);
+          if (value) addBalanceMap(totals, currency, value);
+        }
+      }
+      const balances = (negateForDisplay = false) =>
+        formatCurrencyMap(totals, { negateForDisplay, omitZero: true, padDisplayDecimals: false });
       return {
         ...root,
-        rollupBalances: rollup,
-        displayRollupBalances: displayRollup,
-        children: otherChildren,
+        children,
+        rollupBalances: balances(),
+        displayRollupBalances: balances(isDisplaySignFlipped(root.rootType)),
       };
     }
-
-    const ownerNode = root.children.find((c) => c.segment === ownerTabId);
-    if (!ownerNode) {
-      return {
-        ...root,
-        rollupBalances: [],
-        displayRollupBalances: [],
-        children: [],
-      };
-    }
-
-    // Unwrap redundant owner container when it has children and no direct postings of its own
-    // (child.name retains the full canonical path e.g. `Assets:Bohan:Bank:CMB`).
-    const unwrappedChildren =
-      ownerNode.children.length > 0 && ownerNode.directBalances.length === 0
-        ? ownerNode.children
-        : [ownerNode];
-
+    const owner = root.children.find((c) => c.segment === ownerTabId);
+    // Keep the owner itself when it holds direct postings.
     return {
       ...root,
-      rollupBalances: ownerNode.rollupBalances,
-      displayRollupBalances: ownerNode.displayRollupBalances,
-      children: unwrappedChildren,
+      rollupBalances: owner?.rollupBalances ?? [],
+      displayRollupBalances: owner?.displayRollupBalances ?? [],
+      children: !owner
+        ? []
+        : owner.children.length && !owner.directBalances.length
+          ? owner.children
+          : [owner],
     };
   });
 }
 
-function filterNodeByQuery(node: AccountTreeNodeDto, q: string): AccountTreeNodeDto | null {
-  const matchedChildren = node.children
-    .map((child) => filterNodeByQuery(child, q))
-    .filter((child): child is AccountTreeNodeDto => child !== null);
-
-  if (node.name.toLowerCase().includes(q) || matchedChildren.length > 0) {
-    return { ...node, children: matchedChildren };
-  }
-  return null;
-}
-
-/**
- * Filters children beneath the 5 canonical roots by search query while preserving the 5 root
- * buckets so the two-column Balance Sheet / Flow layout remains stable.
- */
-export function filterAccountRootsByQuery(
-  roots: readonly AccountTreeNodeDto[],
-  query: string,
-): AccountTreeNodeDto[] {
+export function filterAccountRootsByQuery(roots: readonly AccountTreeNodeDto[], query: string) {
   const q = query.trim().toLowerCase();
   if (!q) return [...roots];
-  return roots.map((root) => ({
-    ...root,
-    children: root.children
-      .map((child) => filterNodeByQuery(child, q))
-      .filter((child): child is AccountTreeNodeDto => child !== null),
-  }));
+  function filtered(node: AccountTreeNodeDto): AccountTreeNodeDto {
+    const children: AccountTreeNodeDto[] = [];
+    for (const child of node.children) {
+      if (child.name.toLowerCase().includes(q)) children.push(child);
+      else if (child.children.length) {
+        const branch = filtered(child);
+        if (branch.children.length) children.push(branch);
+      }
+    }
+    return { ...node, children };
+  }
+  // Keep even empty root buckets so the two account columns stay aligned.
+  return roots.map(filtered);
 }

@@ -1,12 +1,12 @@
 import { trackScroll } from '../runtime';
 import { cleanup, computed, Scroll, linkedSignal, View, type JSX } from 'nsh';
-import { NavPage, NavStack, Tabs } from 'nsh/base';
+import { NavPage, NavStack } from 'nsh/base';
 import { Block, Row, Body, Caption, Note, Problem } from '../primitives';
 import { todayIso } from '../lib/date';
 import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput } from '../controls';
 import { t } from '../store';
-import { PaperTab, Button, ToolButton, compact, contentWidth, Empty } from '../ui';
+import { PaperTabs, Button, ToolButton, compact, contentWidth, Empty } from '../ui';
 import { budget, createSession, Session, type OpenBudgetDialog, type Snapshot } from './session';
 import { Payments, PaymentDialog } from './Payments';
 import { History } from './History';
@@ -93,36 +93,24 @@ function Toolbar(props: { snapshot: Snapshot }) {
   const pending = computed(() =>
     Object.values(props.snapshot.pendingCounts).reduce((n, v) => n + v, 0),
   );
-  const tabs = computed(
-    () =>
-      [
-        { key: 'envelopes', label: t('Envelopes') },
-        { key: 'cash', label: t('Cash flow') },
-        { key: 'payments', label: t('Payments{0}', pending() ? ' · ' + pending() : '') },
-        { key: 'history', label: t('History') },
-      ] as const,
-  );
   return (
     <View
       testID="budget-toolbar"
       class="shrink-0 flex-row flex-wrap-reverse items-start justify-between bg-paper border-b border-line px-3.5 pt-1.5 gap-1"
     >
-      <Tabs
-        orientation="horizontal"
-        accessibilityLabel={t('Budgets')}
-        class="flex-row flex-wrap max-w-full items-end"
-      >
-        <Each of={tabs()} key={(tab) => tab.key}>
-          {(tab) => (
-            <PaperTab
-              testID={'budget-' + tab().key}
-              label={tab().label}
-              active={session.pane() === tab().key}
-              onPress={() => session.show(tab().key)}
-            />
-          )}
-        </Each>
-      </Tabs>
+      <PaperTabs
+        variant="budget"
+        id="budget"
+        label={t('Budgets')}
+        value={session.pane()}
+        onChange={session.show}
+        options={[
+          ['envelopes', t('Envelopes')],
+          ['cash', t('Cash flow')],
+          ['payments', t('Payments{0}', pending() ? ' · ' + pending() : '')],
+          ['history', t('History')],
+        ]}
+      />
       <Row class="flex-wrap max-w-full gap-1 pb-1">
         <AsOfDate />
         <ToolButton
@@ -187,44 +175,49 @@ function BudgetScroll(props: { name: string; snapshot: Snapshot; children: JSX.E
   );
 }
 
-function Envelopes(props: { snapshot: Snapshot; wide: boolean }) {
+function BudgetPages(props: { snapshot: Snapshot; wide: boolean }) {
   const session = budget();
-  const stack = session.stack;
   return (
-    <NavStack state={stack} class={session.pane() === 'envelopes' ? 'flex-1 min-w-0' : 'hidden'}>
-      {(route) =>
-        route === 'register' ? (
-          <NavPage animation="none" headerVisible={false}>
-            <BudgetScroll name="budgets" snapshot={props.snapshot}>
-              <If when={!props.wide}>
-                <Pools snapshot={props.snapshot} />
-              </If>
-              <Register snapshot={props.snapshot} />
+    <NavStack state={session.stack} class={session.pane() === 'cash' ? 'hidden' : 'flex-1 min-w-0'}>
+      {(route) => (
+        <NavPage
+          animation="none"
+          headerVisible={false}
+          popOnBack={false}
+          onBackPress={() => {
+            if (session.canNavigate()) session.back();
+          }}
+        >
+          {/* Cash stays mounted in the wide sidebar when it switches to full width. */}
+          {route !== 'cash' && (
+            <BudgetScroll
+              name={typeof route === 'number' ? 'budget-detail' : route}
+              snapshot={props.snapshot}
+            >
+              {route === 'envelopes' ? (
+                <>
+                  <If when={!props.wide}>
+                    <Pools snapshot={props.snapshot} />
+                  </If>
+                  <Register snapshot={props.snapshot} />
+                </>
+              ) : route === 'payments' ? (
+                <Payments snapshot={props.snapshot} />
+              ) : route === 'history' ? (
+                <History snapshot={props.snapshot} />
+              ) : (
+                <If when={props.snapshot.envelopes.find((env) => env.id === route)}>
+                  {(env) => (
+                    <Each of={[props.snapshot.asOfDate]}>
+                      {() => <DetailPage env={env()} snapshot={props.snapshot} />}
+                    </Each>
+                  )}
+                </If>
+              )}
             </BudgetScroll>
-          </NavPage>
-        ) : (
-          <NavPage
-            animation="none"
-            headerVisible={false}
-            popOnBack={session.canNavigate()}
-            onDismiss={() => {
-              // Native dismissal has already removed this route.
-              if (!session.isDisposed() && session.opened() === null)
-                session.show('envelopes', route);
-            }}
-          >
-            <BudgetScroll name="budget-detail" snapshot={props.snapshot}>
-              <If when={props.snapshot.envelopes.find((env) => env.id === route)}>
-                {(env) => (
-                  <Each of={[props.snapshot.asOfDate]}>
-                    {() => <DetailPage env={env()} snapshot={props.snapshot} />}
-                  </Each>
-                )}
-              </If>
-            </BudgetScroll>
-          </NavPage>
-        )
-      }
+          )}
+        </NavPage>
+      )}
     </NavStack>
   );
 }
@@ -259,17 +252,7 @@ function Screen(props: { snapshot: Snapshot }) {
           testID="budget-spine"
           class="w-[3px] shrink-0 border-l border-r border-line"
         />
-        <Envelopes snapshot={props.snapshot} wide={wide()} />
-        <If when={session.pane() === 'payments'}>
-          <BudgetScroll name="budget-payments" snapshot={props.snapshot}>
-            <Payments snapshot={props.snapshot} />
-          </BudgetScroll>
-        </If>
-        <If when={session.pane() === 'history'}>
-          <BudgetScroll name="budget-history" snapshot={props.snapshot}>
-            <History snapshot={props.snapshot} />
-          </BudgetScroll>
-        </If>
+        <BudgetPages snapshot={props.snapshot} wide={wide()} />
       </View>
     </>
   );

@@ -184,6 +184,19 @@ test('native Back returns to the scrolled register and focuses the last envelope
   expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
 });
 
+test('back retraces budget panes and returns to the same envelope', async () => {
+  const app = await budgets();
+  await pressAndWait(app, 'Food & Dining', 'id:envelope-detail');
+  await pressAndWait(app, 'id:budget-history', 'Allocation history');
+  await pressAndWait(app, 'id:budget-payments', 'id:payments-pending');
+  await keyAndWait(app, 'ctrl+left', 'Allocation history');
+  await app.back();
+  await app.waitFor('id:envelope-detail');
+  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+  await app.back();
+  await app.waitFor('id:budget-search');
+});
+
 for (const warm of [false, true]) {
   test(
     'a dashboard funding notice opens the envelope on ' + (warm ? 'warm' : 'cold') + ' mount',
@@ -219,6 +232,10 @@ for (const warm of [false, true]) {
       await app.back();
       expect(app.shows('id:budget-search')).toBe(true);
       await keyAndWait(app, 'ctrl+left', notice);
+      if (warm) {
+        await keyAndWait(app, 'ctrl+left', 'id:budget-search');
+        expect(app.value('id:budget-as-of')).toBe('2026-11-30');
+      }
     },
   );
 }
@@ -581,20 +598,20 @@ for (const action of [
 test('command palette New Project works on cold and warm mount and blocks shortcuts', async () => {
   const app = await openDemo({ entry: '../App.tsx', width: 1360, date: '2026-12-26' });
   await app.press('id:command-palette-trigger');
-  await app.type('id:command-search', 'New Project');
-  await app.submit('id:command-search');
+  await app.type('label:Search commands, accounts, tags and payees', 'New Project');
+  await app.submit('label:Search commands, accounts, tags and payees');
   await app.waitFor('id:project-name');
   expect(app.shows('id:budgets-page')).toBe(true);
   // Open dialog blocks global shortcuts like command palette trigger via mod+k.
   await app.keyboard.press('ctrl+k');
-  expect(app.shows('id:command-search')).toBe(false);
+  expect(app.shows('label:Search commands, accounts, tags and payees')).toBe(false);
   await app.press('Cancel');
   await app.waitFor('id:project-name', { state: 'gone' });
   // Re-trigger while Budgets is already mounted and hidden.
   await pressAndWait(app, 'id:nav-dashboard', 'id:dashboard-total');
   await app.press('id:command-palette-trigger');
-  await app.type('id:command-search', 'New Project');
-  await app.submit('id:command-search');
+  await app.type('label:Search commands, accounts, tags and payees', 'New Project');
+  await app.submit('label:Search commands, accounts, tags and payees');
   await app.waitFor('id:project-name');
   expect(app.shows('id:budgets-page')).toBe(true);
 });
@@ -669,8 +686,8 @@ test('command palette New Project works when Budgets is already active without r
   const app = await budgets(1360, bridge);
   const readsBefore = overviewReads;
   await app.press('id:command-palette-trigger');
-  await app.type('id:command-search', 'New Project');
-  await app.submit('id:command-search');
+  await app.type('label:Search commands, accounts, tags and payees', 'New Project');
+  await app.submit('label:Search commands, accounts, tags and payees');
   await app.waitFor('id:project-name');
   expect(overviewReads).toBe(readsBefore);
   await app.press('Cancel');

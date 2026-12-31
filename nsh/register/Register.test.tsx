@@ -255,9 +255,9 @@ test('the command palette keeps a dirty receipt mounted through cancel and disca
   const app = await register();
   await pressAndWait(app, 'id:new-transaction', 'id:transaction-form');
   await app.type('id:transaction-memo', 'Still editing');
-  await keyAndWait(app, 'ctrl+k', 'id:command-search');
+  await keyAndWait(app, 'ctrl+k', 'label:Search commands, accounts, tags and payees');
   await app.keyboard.press('escape');
-  await app.waitFor('id:command-search', { state: 'gone' });
+  await app.waitFor('label:Search commands, accounts, tags and payees', { state: 'gone' });
   expect(app.value('id:transaction-memo')).toBe('Still editing');
   await pressAll(app, 'Cancel', 'Keep editing');
   expect(app.value('id:transaction-memo')).toBe('Still editing');

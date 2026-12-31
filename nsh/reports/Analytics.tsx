@@ -96,7 +96,7 @@ export function Analytics() {
                 activity: compact() ? 'Activity' : 'Activity & Projects',
               })}
               value={ledger.analyticsTab}
-              onChange={(tab) => ledger.setAnalyticsTab(tab)}
+              onChange={(tab) => ledger.openAnalytics(tab)}
             />
             <If
               when={ledger.analyticsError}
@@ -365,13 +365,10 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
     }));
     return flows(nodes, props.data.sankeyLinks);
   });
+  // Changing depth preserves the selected branch within the same reporting period.
+  const months = computed(() => ledger.analytics.cashflowMonths);
   const selected = resetOn<api.SankeyNodeDto | null>(
-    () => [
-      ledger.filter,
-      ledger.effectiveAsOfDate,
-      ledger.analyticsCashflowMonths,
-      ledger.snapshotVersion,
-    ],
+    () => [ledger.filter, ledger.effectiveAsOfDate, months(), ledger.snapshotVersion],
     null,
   );
   const visible = computed(() => {
@@ -447,8 +444,8 @@ function CashflowMap(props: { data: api.CashflowAnalyticsDto }) {
               [2, '2'],
               [3, '3'],
             ]}
-            value={ledger.analyticsSankeyDepth}
-            onChange={(depth) => ledger.setAnalyticsSankeyDepth(depth)}
+            value={ledger.analytics.sankeyDepth}
+            onChange={(depth) => ledger.setAnalyticsOption('sankeyDepth', depth)}
           />
         </Row>
       }
@@ -652,7 +649,7 @@ function NetWorth(props: { data: api.NetWorthAnalyticsDto }) {
                 owner: ledger.ownerMode && 'Owner',
               })}
               value={data().groupBy}
-              onChange={(group) => ledger.setAnalyticsNetWorthGroupBy(group)}
+              onChange={(group) => ledger.setAnalyticsOption('netWorthGroupBy', group)}
             />
             <Range report="networth" />
           </Row>

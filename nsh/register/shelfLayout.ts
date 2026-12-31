@@ -1,15 +1,11 @@
 import * as layout from './registerLayout';
 import { ledger } from '../store';
 
-export const selectedIndex = () =>
-  ledger.isBookshelfActive ? ledger.archiveMonthSelectedIndex : ledger.selectedRowIndex;
-export const first = () => (ledger.isBookshelfActive ? 0 : ledger.registerPageStart);
-export const afterLast = () =>
-  ledger.isBookshelfActive ? ledger.archiveMonthTotalCount : ledger.registerPageEnd;
-
+export const selectedIndex = () => ledger.selectionIndex;
+export const first = () => ledger.selectionStart;
+export const afterLast = () => ledger.selectionEnd;
 export function selectRow(index: number) {
-  if (ledger.isBookshelfActive) ledger.archiveMonthSelectedIndex = index;
-  else ledger.selectedRowIndex = index;
+  ledger.selectionIndex = index;
 }
 
 export function ensureRows(from: number, to: number) {
@@ -28,27 +24,31 @@ export const sidePad = 12;
 export function registerItems(): layout.BookshelfLedgerItem[] {
   const date = ledger.activeDraftDate;
   const draft = date && !ledger.isDraftDateOutOfRegisterSpan(date) ? date : null;
-  const min = ledger.filter.dateFrom;
-  const max = ledger.filter.dateTo ?? ledger.registerCutoff;
-  if (!ledger.isBookshelfActive) {
+  const books = ledger.isBookshelfActive;
+  const month = books ? ledger.openArchiveMonth : null;
+  const filter = month
+    ? layout.clampFilterToMonth(ledger.globalQueryFilter, month)
+    : ledger.globalQueryFilter;
+  const rows = books ? ledger.archiveMonthRows : ledger.registerRows;
+  const desc = ledger.sortDirection === 'desc';
+  const bounds = {
+    minDate: filter.dateFrom,
+    maxDate: filter.dateTo,
+    allowWhenEmpty: !ledger.hasSliceFilter,
+    hasUnloadedOlderRows: !rows.has(desc ? afterLast() - 1 : first()),
+    hasUnloadedNewerRows: !rows.has(desc ? first() : afterLast() - 1),
+  };
+  if (!books) {
     const days = layout.buildRegisterDayBlocks(
       ledger.registerTotalCount,
-      ledger.registerRows,
+      rows,
       4,
       first(),
       afterLast(),
     );
-    return layout.buildHorizontalLedgerItems(days, draft, ledger.sortDirection, {
-      minDate: min,
-      maxDate: max,
-      allowWhenEmpty: !ledger.hasSliceFilter,
-      hasUnloadedOlderRows: ledger.hasUnloadedOlderRowsOnPage,
-      hasUnloadedNewerRows: ledger.hasUnloadedNewerRowsOnPage,
-    });
+    return layout.buildHorizontalLedgerItems(days, draft, ledger.sortDirection, bounds);
   }
-  const month = ledger.openArchiveMonth;
-  const bounds = month ? layout.monthDateBounds(month) : null;
-  const months = ledger.activeArchiveYearMonths;
+  const months = ledger.activeArchiveYearMonths();
   const bucket = months.find((m) => m.yearMonth === month);
   const unloaded = bucket
     ? Math.max(
@@ -68,13 +68,7 @@ export function registerItems(): layout.BookshelfLedgerItem[] {
     draftDate: draft,
     sortDirection: ledger.sortDirection,
     activeYear: ledger.activeArchiveYear,
-    openMonthBounds: {
-      minDate: min && bounds && min > bounds.start ? min : (bounds?.start ?? min),
-      maxDate: max && bounds && max < bounds.end ? max : (bounds?.end ?? max),
-      allowWhenEmpty: !ledger.hasSliceFilter,
-      hasUnloadedOlderRows: ledger.hasUnloadedOlderRowsInOpenMonth,
-      hasUnloadedNewerRows: ledger.hasUnloadedNewerRowsInOpenMonth,
-    },
+    openMonthBounds: bounds,
     allowDraftVolume: !ledger.hasSliceFilter,
   });
 }

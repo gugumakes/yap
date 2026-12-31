@@ -298,7 +298,9 @@ test('workspace changes discard stale Git results, drafts and previous subscript
   expect(store.summary?.snapshotVersion).toBe(2);
   store.activeDraftDate = '2026-01-10';
   store.isDraftDirty = true;
-  store.commandPaletteOpen = true;
+  await store.navigate('accounts');
+  await store.navigate('dashboard');
+  store.overlay = 'palette';
   store.accountTreeSearch = 'Cash';
   store.registerViewPref = 'days';
   store.theme = 'dark';
@@ -313,7 +315,9 @@ test('workspace changes discard stale Git results, drafts and previous subscript
   expect(store.isMutationsLocked).toBe(false);
   expect(store.activeDraftDate).toBe(null);
   expect(store.isDraftDirty).toBe(false);
-  expect(store.commandPaletteOpen).toBe(false);
+  expect(store.overlay).toBe(null);
+  await store.goBack();
+  expect(store.pages.routes()).toEqual(['dashboard']);
   expect(store.accountTreeSearch).toBe('');
   expect(store.registerViewPref).toBe('days');
   expect(store.theme).toBe('dark');

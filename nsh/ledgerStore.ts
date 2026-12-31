@@ -1,5 +1,7 @@
+import type { BudgetLocation } from './budgets/session';
 import { clearAmountCache } from './lib/ledger/currency';
 import { batch, computed, signal, setColorScheme } from 'nsh';
+import { createNavStack } from 'nsh/base';
 import { PageScope, readScroll, restoreScroll, LoadingFrame } from './runtime';
 import { writePreference, THEME_KEY, REGISTER_VIEW_STORAGE_KEY } from './lib/preferences';
 import { createNativeLedgerClient, type LedgerApi } from './api/nativeClient';
@@ -29,7 +31,6 @@ import {
   type RegisterArchiveIndexDto,
   type RegisterFilter,
   type RegisterFilterOptions,
-  type RegisterMonthBucketDto,
   type RegisterPageRequest,
   type RegisterPageResponse,
   type RegisterRowDto,
@@ -82,8 +83,8 @@ export type AnalyticsTab = 'cashflow' | 'breakdown' | 'networth' | 'activity';
 export interface BudgetPageBridge {
   refresh(): Promise<void>;
   activate(): Promise<void>;
-  captureNavigation(): EntityId | null;
-  restoreNavigation(envelopeId: EntityId | null): void;
+  captureNavigation(): BudgetLocation;
+  restoreNavigation(target: BudgetLocation): void;
 }
 
 export interface ToastNotice {
@@ -147,6 +148,18 @@ const EMPTY_OWNERS: ReadonlySet<string> = new Set();
 export const REGISTER_VIEW_PAGE_SIZE = 1000;
 export const ARCHIVE_AUTO_FLATTEN_MAX_ROWS = 30;
 
+class AnalyticsOptions {
+  cashflowMonths: 6 | 12 | 36 | 60 = 12;
+  sankeyDepth: 1 | 2 | 3 = 2;
+  breakdownRoot: 'expenses' | 'assets' | 'liabilities' | 'income' = 'expenses';
+  netWorthMonths: 6 | 12 | 36 | 60 = 12;
+  netWorthGroupBy: NetWorthGroupBy = 'category';
+  activityYear: number | null = null;
+  activityDimension: ActivityDimension = 'project';
+  selectedProject: string | null = null;
+  upcomingMonths: 6 | 12 = 6;
+}
+
 /** Each mutable field is a separate dependency. Replace objects and arrays
  * on write. Request generations, timers and other non-UI state stay on LedgerStore. */
 class LedgerState {
@@ -161,7 +174,9 @@ class LedgerState {
     currencies: ['CNY', 'USD'],
   };
 
-  activePage: AppPage = 'dashboard';
+  // One native page per visited tab. setRoutes preserves a page when it moves
+  // to the top. Separate visit snapshots cover repeated visits and in-tab changes.
+  readonly pages = createNavStack<AppPage>(['dashboard']);
   accountTreeExpanded: Record<string, boolean> = {};
   accountsOwnerTab: string = OWNER_TAB_ALL;
   analyticsTab: AnalyticsTab = 'cashflow';
@@ -172,15 +187,7 @@ class LedgerState {
   hierarchyBreakdown: HierarchyBreakdownDto | null = null;
   netWorthAnalytics: NetWorthAnalyticsDto | null = null;
   activityAnalytics: ActivityAnalyticsDto | null = null;
-  analyticsCashflowMonths: 6 | 12 | 36 | 60 = 12;
-  analyticsSankeyDepth: 1 | 2 | 3 = 2;
-  analyticsBreakdownRoot: 'expenses' | 'assets' | 'liabilities' | 'income' = 'expenses';
-  analyticsNetWorthMonths: 6 | 12 | 36 | 60 = 12;
-  analyticsNetWorthGroupBy: NetWorthGroupBy = 'category';
-  analyticsActivityYear: number | null = null;
-  analyticsActivityDimension: ActivityDimension = 'project';
-  analyticsSelectedProject: string | null = null;
-  analyticsUpcomingMonths: 6 | 12 = 6;
+  analytics = new AnalyticsOptions();
 
   asOfDate: IsoDate = todayIso();
 
@@ -224,11 +231,10 @@ class LedgerState {
 
   /** Form modals stay mounted even while Command Palette or Shortcuts Help is toggled on top (P1.7) */
   activeModal: ActiveModal = { kind: 'none' };
-  commandPaletteOpen: boolean = false;
-  shortcutsHelpOpen: boolean = false;
+  overlay: 'workspace' | 'rates' | 'date' | 'health' | 'palette' | 'shortcuts' | 'backup' | null =
+    null;
   gitBackup: GitBackupStatusDto | null = null;
   gitBackupBusy: boolean = false;
-  gitBackupModalOpen: boolean = false;
   gitBackupError: string | null = null;
 
   /** Live POS printer -> horizontal day-column ledger synchronization state (one-way, zero filter mutation) */
@@ -279,6 +285,18 @@ export class LedgerStore extends LedgerState {
   constructor(override?: LedgerApi) {
     super();
     this.client = override;
+  }
+
+  get activePage(): AppPage {
+    return this.pages.routes().at(-1)!;
+  }
+
+  set activePage(page: AppPage) {
+    const routes = this.pages.routes();
+    if (routes.at(-1) === page) return;
+    if (routes.at(-1) === 'analytics') this.cancelAnalytics();
+    if (routes.includes(page)) this.pages.setRoutes([...routes.filter((id) => id !== page), page]);
+    else this.pages.push(page);
   }
 
   private readonly workspaceGeneration = signal(0);
@@ -467,7 +485,6 @@ export class LedgerStore extends LedgerState {
   healthGen = 0;
   private analyticsGen = 0;
   private overviewGen = 0;
-  private treeGen = 0;
   private catalogGen = 0;
   private registerGen = 0;
   private archiveIndexGen = 0;
@@ -520,23 +537,15 @@ export class LedgerStore extends LedgerState {
     );
   }
 
-  get hasFilterBarFilter() {
+  get hasActiveFilter() {
     return (
       Boolean(this.filter.dateFrom || this.filter.dateTo !== this.defaultDateTo) ||
       this.hasSliceFilter
     );
   }
 
-  get hasActiveFilter() {
-    return this.hasFilterBarFilter;
-  }
-
   get isArchiveAutoFlattened() {
-    if (this.registerViewPref !== 'books' || this.manualBooksOverride) return false;
-    if (!this.hasActiveFilter) return false;
-    const idx = this.archiveIndex;
-    if (!idx || idx.totalCount === 0) return false;
-    return idx.totalCount <= ARCHIVE_AUTO_FLATTEN_MAX_ROWS || idx.months.length <= 1;
+    return !!this.archiveIndex && this.willIndexAutoFlatten(this.archiveIndex);
   }
 
   get effectiveRegisterViewMode(): RegisterViewMode {
@@ -569,14 +578,10 @@ export class LedgerStore extends LedgerState {
     );
   }
 
-  private readonly computeActiveArchiveYearMonths = computed(() => {
+  readonly activeArchiveYearMonths = computed(() => {
     if (!this.archiveIndex || this.activeArchiveYear === null) return [];
     return this.archiveIndex.months.filter((m) => m.year === this.activeArchiveYear);
   });
-
-  get activeArchiveYearMonths(): RegisterMonthBucketDto[] {
-    return this.computeActiveArchiveYearMonths();
-  }
 
   // A visible draft may be the only entry in its year, until it is saved.
   private get draftArchiveYear() {
@@ -586,28 +591,12 @@ export class LedgerStore extends LedgerState {
       : null;
   }
 
-  private readonly computeArchiveYearsForPager = computed(() => {
+  readonly archiveYearsForPager = computed(() => {
     const base = this.archiveIndex?.years ?? [];
     const draft = this.isBookshelfActive ? this.draftArchiveYear : null;
     if (draft === null || !Number.isInteger(draft) || base.includes(draft)) return base;
     return [...base, draft].sort((a, b) => (this.sortDirection === 'asc' ? a - b : b - a));
   });
-
-  get archiveYearsForPager(): number[] {
-    return this.computeArchiveYearsForPager();
-  }
-
-  get hasUnloadedOlderRowsInOpenMonth() {
-    if (!this.openArchiveMonth || this.archiveMonthTotalCount <= 0) return false;
-    const edge = this.sortDirection === 'desc' ? this.archiveMonthTotalCount - 1 : 0;
-    return !this.archiveMonthRows.has(edge);
-  }
-
-  get hasUnloadedNewerRowsInOpenMonth() {
-    if (!this.openArchiveMonth || this.archiveMonthTotalCount <= 0) return false;
-    const edge = this.sortDirection === 'desc' ? 0 : this.archiveMonthTotalCount - 1;
-    return !this.archiveMonthRows.has(edge);
-  }
 
   applyTheme(theme: 'dark' | 'light' = this.theme): void {
     batch(() => {
@@ -640,17 +629,20 @@ export class LedgerStore extends LedgerState {
     this.refreshError = null;
   }
 
-  setRefreshErrorGuarded(errGen: number, message: string): void {
+  setRefreshErrorGuarded(errGen: number, message: string | null): void {
     if (errGen >= this.refreshErrGen) {
       this.refreshErrGen = errGen;
       this.refreshError = message;
     }
   }
 
-  clearRefreshErrorGuarded(errGen: number): void {
-    if (errGen >= this.refreshErrGen) {
-      this.refreshErrGen = errGen;
-      this.refreshError = null;
+  private async refreshView(read: () => Promise<unknown>, describe: (message: string) => string) {
+    const gen = ++this.refreshErrGen;
+    try {
+      // Superseded register reads return false and must not clear a newer error.
+      if ((await read()) !== false) this.setRefreshErrorGuarded(gen, null);
+    } catch (err) {
+      this.setRefreshErrorGuarded(gen, describe(this.errMsg(err)));
     }
   }
 
@@ -707,7 +699,7 @@ export class LedgerStore extends LedgerState {
       }
       this.unsubEvents = unsubscribe;
       // Pass errGen so initial read failures are NOT discarded by double-incrementing refreshErrGen (P2)
-      await Promise.all([this.refreshAll(errGen), this.loadInitialGitBackupStatus()]);
+      await Promise.all([this.refreshAll(errGen), this.refreshGitBackupStatus()]);
     } catch (err) {
       if (life !== this.lifecycle) return;
       const msg = this.errMsg(err);
@@ -734,7 +726,7 @@ export class LedgerStore extends LedgerState {
     this.toastTimers.clear();
     this.toasts = [];
 
-    this.previous = null;
+    this.history.length = 0;
     this.returning.set(null);
     this.accountTreeSearch = '';
 
@@ -750,7 +742,6 @@ export class LedgerStore extends LedgerState {
     this.dayNavInFlight = false;
 
     this.overviewGen++;
-    this.treeGen++;
     this.catalogGen++;
     this.catalogStale = true;
     this.overviewStale = this.accountTreeStale = true;
@@ -775,159 +766,71 @@ export class LedgerStore extends LedgerState {
     }
   }
 
-  get isCurrentPageFullyLoaded() {
-    if (this.registerPageEnd <= this.registerPageStart) return true;
-    const firstChunk = Math.floor(this.registerPageStart / PAGE_SIZE);
-    const lastChunk = Math.floor((this.registerPageEnd - 1) / PAGE_SIZE);
-    for (let p = firstChunk; p <= lastChunk; p++) {
-      const probe = Math.max(this.registerPageStart, p * PAGE_SIZE);
-      if (!chunkLoaded(this.registerRows, probe, this.registerTotalCount)) return false;
-    }
-    return true;
-  }
-
-  get hasUnloadedOlderRowsOnPage() {
-    if (this.registerPageEnd <= this.registerPageStart) return false;
-    if (this.isCurrentPageFullyLoaded) return false;
-    const oldestEdgeIdx =
-      this.sortDirection === 'desc' ? this.registerPageEnd - 1 : this.registerPageStart;
-    return !this.registerRows.has(oldestEdgeIdx);
-  }
-
-  get hasUnloadedNewerRowsOnPage() {
-    if (this.registerPageEnd <= this.registerPageStart) return false;
-    if (this.isCurrentPageFullyLoaded) return false;
-    const newestEdgeIdx =
-      this.sortDirection === 'desc' ? this.registerPageStart : this.registerPageEnd - 1;
-    return !this.registerRows.has(newestEdgeIdx);
-  }
-
-  get currentDraftChunkScopeKey(): string {
+  private get currentDraftChunkScopeKey() {
     return `${this.registerGen}:${this.registerPage}`;
   }
 
-  canDateExistInUnloadedCurrentPage(date: IsoDate): boolean {
-    if (this.registerPageEnd <= this.registerPageStart || this.isCurrentPageFullyLoaded) {
-      return false;
-    }
-    if (this.failedDraftChunkPageKey === this.currentDraftChunkScopeKey) {
-      return false;
-    }
-    const minFilter = this.filter.dateFrom;
-    const maxFilter = this.filter.dateTo ?? this.registerCutoff;
-    if (minFilter && date < minFilter) return false;
-    if (maxFilter && date > maxFilter) return false;
-
-    let i = this.registerPageStart;
-    while (i < this.registerPageEnd) {
-      if (this.registerRows.has(i)) {
-        i++;
+  // Treat an unloaded gap as a possible match until its neighbours rule out
+  // the draft date. An exact loaded row always wins over a gap on the same day.
+  private flatDraftLocation(date: IsoDate) {
+    const start = this.registerPageStart;
+    const end = this.registerPageEnd;
+    const desc = this.sortDirection === 'desc';
+    const failed = this.failedDraftChunkPageKey === this.currentDraftChunkScopeKey;
+    let previous: IsoDate | null = null;
+    let gap = false;
+    let possible = false;
+    let missing = false;
+    for (let i = start; i < end; i++) {
+      const row = this.registerRows.get(i);
+      if (!row) {
+        gap = missing = true;
         continue;
       }
-      const uStart = i;
-      while (i < this.registerPageEnd && !this.registerRows.has(i)) {
-        i++;
-      }
-      const uEnd = i - 1;
-      const prevRow = uStart > this.registerPageStart ? this.registerRows.get(uStart - 1) : null;
-      const nextRow = uEnd + 1 < this.registerPageEnd ? this.registerRows.get(uEnd + 1) : null;
-      const prevDate = prevRow ? getRowDate(prevRow) : null;
-      const nextDate = nextRow ? getRowDate(nextRow) : null;
-
-      if (this.sortDirection === 'desc') {
-        const fitsAfterPrev = prevDate === null || date <= prevDate;
-        const fitsBeforeNext = nextDate === null || date >= nextDate;
-        if (fitsAfterPrev && fitsBeforeNext) return true;
-      } else {
-        const fitsAfterPrev = prevDate === null || date >= prevDate;
-        const fitsBeforeNext = nextDate === null || date <= nextDate;
-        if (fitsAfterPrev && fitsBeforeNext) return true;
-      }
+      const next = getRowDate(row);
+      if (next === date) return 'loaded';
+      if (
+        gap &&
+        (!previous || (desc ? previous >= date : previous <= date)) &&
+        (!next || (desc ? next <= date : next >= date))
+      )
+        possible = true;
+      previous = next;
+      gap = false;
     }
-    return false;
+    if (this.outsideDateFilter(date) || (missing && failed)) return 'preview';
+    if (possible || (gap && (!previous || (desc ? previous >= date : previous <= date))))
+      return 'gap';
+    if (this.hasSliceFilter) return 'preview';
+    const head = this.registerRows.get(start);
+    const first = head && getRowDate(head);
+    if (start > 0 && first && (desc ? date > first : date < first)) return 'preview';
+    if (
+      end < this.registerTotalCount &&
+      !gap &&
+      previous &&
+      (desc ? date < previous : date > previous)
+    )
+      return 'preview';
+    return 'insert';
   }
 
-  /**
-   * Determines whether `date` falls outside the currently visible/filterable register day columns
-   * (State C: excluded by FilterBar date/slice filter, or located on another 1,000-row page).
-   * Never misclassifies unloaded chunks of the current page using partial 200-row bounds.
-   */
+  private outsideDateFilter(date: IsoDate) {
+    const { dateFrom, dateTo } = this.filter;
+    const cutoff = dateTo ?? this.registerCutoff;
+    return !!((dateFrom && date < dateFrom) || (cutoff && date > cutoff));
+  }
+
   isDraftDateOutOfRegisterSpan(date: IsoDate): boolean {
-    if (this.isBookshelfActive) {
-      const minFilter = this.filter.dateFrom;
-      const maxFilter = this.filter.dateTo ?? this.registerCutoff;
-      if (minFilter && date < minFilter) return true;
-      if (maxFilter && date > maxFilter) return true;
-      if (this.hasSliceFilter) {
-        const draftYm = date.slice(0, 7);
-        const monthInIndex =
-          this.archiveIndex?.months.some((m) => m.yearMonth === draftYm) ?? false;
-        if (!monthInIndex) return true;
-        if (this.openArchiveMonth === draftYm) {
-          for (const r of this.archiveMonthRows.values()) {
-            if (getRowDate(r) === date) return false;
-          }
-          if (this.archiveMonthRows.size < this.archiveMonthTotalCount) {
-            return false;
-          }
-          return true;
-        }
-        return false;
-      }
+    if (!this.isBookshelfActive) return this.flatDraftLocation(date) === 'preview';
+    if (this.outsideDateFilter(date)) return true;
+    if (!this.hasSliceFilter) return false;
+    const month = date.slice(0, 7);
+    if (!this.archiveIndex?.months.some((m) => m.yearMonth === month)) return true;
+    if (this.openArchiveMonth !== month || this.archiveMonthRows.size < this.archiveMonthTotalCount)
       return false;
-    }
-
-    for (let i = this.registerPageStart; i < this.registerPageEnd; i++) {
-      const r = this.registerRows.get(i);
-      if (r && getRowDate(r) === date) {
-        return false; // State A: already present in loaded page rows
-      }
-    }
-    const minFilter = this.filter.dateFrom;
-    const maxFilter = this.filter.dateTo ?? this.registerCutoff;
-    if (minFilter && date < minFilter) return true;
-    if (maxFilter && date > maxFilter) return true;
-
-    // If an unloaded gap on the current 1,000-row page can chronologically hold `date` (and hasn't failed loading),
-    // keep it on the current page while `resolveCurrentPageForDraft` loads the missing chunk(s), even under slice filters.
-    if (this.canDateExistInUnloadedCurrentPage(date)) {
-      return false;
-    }
-
-    // If chunk loading failed while the page is still incomplete, fall back to State C preview so errors surface cleanly.
-    if (
-      !this.isCurrentPageFullyLoaded &&
-      this.failedDraftChunkPageKey === this.currentDraftChunkScopeKey
-    ) {
-      return true;
-    }
-
-    if (this.hasSliceFilter) {
-      return true;
-    }
-
-    if (this.registerTotalPages > 1 && this.registerPageEnd > this.registerPageStart) {
-      const newestEdgeIdx =
-        this.sortDirection === 'desc' ? this.registerPageStart : this.registerPageEnd - 1;
-      const oldestEdgeIdx =
-        this.sortDirection === 'desc' ? this.registerPageEnd - 1 : this.registerPageStart;
-      const newestRow = this.registerRows.get(newestEdgeIdx);
-      const oldestRow = this.registerRows.get(oldestEdgeIdx);
-
-      const atNewestEdge =
-        (this.sortDirection === 'desc' && this.registerPage === 0) ||
-        (this.sortDirection === 'asc' && this.registerPage === this.registerTotalPages - 1);
-      const atOldestEdge =
-        (this.sortDirection === 'asc' && this.registerPage === 0) ||
-        (this.sortDirection === 'desc' && this.registerPage === this.registerTotalPages - 1);
-
-      const newestDate = newestRow ? getRowDate(newestRow) : null;
-      const oldestDate = oldestRow ? getRowDate(oldestRow) : null;
-
-      if (!atNewestEdge && newestDate && date > newestDate) return true;
-      if (!atOldestEdge && oldestDate && date < oldestDate) return true;
-    }
-    return false;
+    for (const row of this.archiveMonthRows.values()) if (getRowDate(row) === date) return false;
+    return true;
   }
 
   // A retained slip or posting menu can outlive the page that supplied it.
@@ -1089,7 +992,6 @@ export class LedgerStore extends LedgerState {
   }
 
   private async resolveCurrentPageForDraft(date: IsoDate): Promise<void> {
-    if (this.registerPageEnd <= this.registerPageStart || this.isCurrentPageFullyLoaded) return;
     const scopeKey = this.currentDraftChunkScopeKey;
     if (this.failedDraftChunkPageKey === scopeKey || this.draftPageResolvingKey === scopeKey) {
       return;
@@ -1108,23 +1010,12 @@ export class LedgerStore extends LedgerState {
   }
 
   syncDraftPreviewForCurrentState(date: IsoDate): void {
-    const onTransactions = this.activePage === 'transactions';
-    const onFlatTransactions = onTransactions && !this.isBookshelfActive;
-    const canLiveInUnloadedGap = onFlatTransactions && this.canDateExistInUnloadedCurrentPage(date);
-
-    if (canLiveInUnloadedGap) {
-      let exactLoaded = false;
-      for (let i = this.registerPageStart; i < this.registerPageEnd; i++) {
-        const r = this.registerRows.get(i);
-        if (r && getRowDate(r) === date) {
-          exactLoaded = true;
-          break;
-        }
-      }
-      if (!exactLoaded) {
-        void this.resolveCurrentPageForDraft(date);
-      }
-    }
+    if (
+      this.activePage === 'transactions' &&
+      !this.isBookshelfActive &&
+      this.flatDraftLocation(date) === 'gap'
+    )
+      void this.resolveCurrentPageForDraft(date);
 
     if (!this.needsDraftPreview(date)) {
       this.cancelDraftPreviewTimer();
@@ -1421,7 +1312,7 @@ export class LedgerStore extends LedgerState {
       if (epoch !== this.workspaceEpoch || sumGen !== this.summaryGen) return;
       for (const result of reads) if (result.status === 'rejected') throw result.reason;
       this.handledSnapshot = summary.snapshotVersion;
-      this.clearRefreshErrorGuarded(errGen);
+      this.setRefreshErrorGuarded(errGen, null);
     } finally {
       if (sumGen === this.summaryGen) this.refreshTarget = 0;
     }
@@ -1458,15 +1349,12 @@ export class LedgerStore extends LedgerState {
       this.archiveMonthSelectedIndex = 0;
       this.manualBooksOverride = false;
     }
-    const errGen = ++this.refreshErrGen;
     this.invalidate(false);
     this.cancelAnalytics();
-    try {
-      await Promise.all(this.viewReads(false, preserveWindow));
-      this.clearRefreshErrorGuarded(errGen);
-    } catch (err) {
-      this.setRefreshErrorGuarded(errGen, `${errorPrefix}: ${this.errMsg(err)}`);
-    }
+    await this.refreshView(
+      () => Promise.all(this.viewReads(false, preserveWindow)),
+      (message) => `${errorPrefix}: ${message}`,
+    );
   }
 
   private viewReads(full: boolean, preserveWindow: boolean) {
@@ -1479,30 +1367,20 @@ export class LedgerStore extends LedgerState {
     ];
   }
 
-  async syncRegisterForActiveView(): Promise<void> {
-    const errGen = ++this.refreshErrGen;
-    try {
-      if (this.needsArchiveIndex && (this.archiveIndexStale || !this.archiveIndex)) {
-        await this.refreshArchiveState(true);
-      }
-      if (this.needsFlatRegister) {
-        if (
-          this.flatRegisterStale ||
-          (this.registerTotalCount > 0 && this.registerRows.size === 0)
-        ) {
+  syncRegisterForActiveView() {
+    return this.refreshView(
+      async () => {
+        if (this.needsArchiveIndex && (this.archiveIndexStale || !this.archiveIndex))
+          await this.refreshArchiveState(true);
+        if (!this.needsFlatRegister) this.markFlatRegisterStaleAndRelease();
+        else if (this.flatRegisterStale || (this.registerTotalCount && !this.registerRows.size)) {
           if (this.restoring) await this.reloadRegisterPreservingWindow();
           else await this.reloadRegisterFromStart(false);
         }
-      } else {
-        this.markFlatRegisterStaleAndRelease();
-      }
-      if (!this.isBookshelfActive && this.openArchiveMonth !== null) {
-        this.closeArchiveMonth();
-      }
-      this.clearRefreshErrorGuarded(errGen);
-    } catch (err) {
-      this.setRefreshErrorGuarded(errGen, t('Failed to load register view: {0}', this.errMsg(err)));
-    }
+        if (!this.isBookshelfActive && this.openArchiveMonth !== null) this.closeArchiveMonth();
+      },
+      (message) => t('Failed to load register view: {0}', message),
+    );
   }
 
   async setAsOfDate(date: IsoDate): Promise<void> {
@@ -1524,13 +1402,9 @@ export class LedgerStore extends LedgerState {
 
   clampAnalyticsActivityYear(): void {
     const maxYear = Number(this.effectiveAsOfDate.slice(0, 4));
-    if (
-      this.analyticsActivityYear !== null &&
-      Number.isInteger(maxYear) &&
-      this.analyticsActivityYear > maxYear
-    ) {
-      this.analyticsActivityYear = maxYear;
-    }
+    const year = this.analytics.activityYear;
+    if (year !== null && Number.isInteger(maxYear) && year > maxYear)
+      this.analytics = { ...this.analytics, activityYear: maxYear };
   }
 
   boundedFilter(filter: RegisterFilter): RegisterFilter {
@@ -1594,23 +1468,23 @@ export class LedgerStore extends LedgerState {
         return report(
           {
             ...scope,
-            rangeMonths: this.analyticsCashflowMonths,
-            sankeyDepth: this.analyticsSankeyDepth,
+            rangeMonths: this.analytics.cashflowMonths,
+            sankeyDepth: this.analytics.sankeyDepth,
           },
           (p) => this.api.readCashflow(p),
           (data) => (this.cashflowAnalytics = data),
         );
       case 'breakdown':
         return report(
-          { ...scope, rootType: this.analyticsBreakdownRoot },
+          { ...scope, rootType: this.analytics.breakdownRoot },
           (p) => this.api.readHierarchy(p),
           (data) => (this.hierarchyBreakdown = data),
         );
       case 'networth': {
-        const group = this.analyticsNetWorthGroupBy;
+        const group = this.analytics.netWorthGroupBy;
         const groupBy = !this.ownerMode && group === 'owner' ? 'category' : group;
         return report(
-          { ...scope, rangeMonths: this.analyticsNetWorthMonths, groupBy },
+          { ...scope, rangeMonths: this.analytics.netWorthMonths, groupBy },
           (p) => this.api.readNetWorth(p),
           (data) => (this.netWorthAnalytics = data),
         );
@@ -1620,10 +1494,10 @@ export class LedgerStore extends LedgerState {
         return report(
           {
             ...scope,
-            year: this.analyticsActivityYear ?? (Number.isInteger(year) ? year : null),
-            dimension: this.analyticsActivityDimension,
-            selectedProject: this.analyticsSelectedProject,
-            upcomingMonths: this.analyticsUpcomingMonths,
+            year: this.analytics.activityYear ?? (Number.isInteger(year) ? year : null),
+            dimension: this.analytics.activityDimension,
+            selectedProject: this.analytics.selectedProject,
+            upcomingMonths: this.analytics.upcomingMonths,
           },
           (p) => this.api.readActivity(p),
           (data) => (this.activityAnalytics = data),
@@ -1694,92 +1568,18 @@ export class LedgerStore extends LedgerState {
     await this.refreshDashboardOverview();
   }
 
-  async setAnalyticsTab(tab: AnalyticsTab): Promise<void> {
-    if (this.activePage === 'analytics' && tab !== this.analyticsTab) this.rememberView();
-    await batch(() => {
+  openAnalytics(tab = this.analyticsTab) {
+    if (this.activePage !== 'analytics' || tab !== this.analyticsTab) this.rememberView();
+    return batch(() => {
       this.analyticsTab = tab;
-      return this.refreshActiveAnalytics();
+      return this.showPage('analytics');
     });
   }
 
-  async openAnalytics(tab?: AnalyticsTab): Promise<void> {
-    if (this.activePage !== 'analytics' || (tab && tab !== this.analyticsTab)) this.rememberView();
-    if (tab) this.analyticsTab = tab;
-    await this.showPage('analytics');
-  }
-
-  async setAnalyticsCashflowMonths(months: 6 | 12 | 36 | 60): Promise<void> {
-    if (this.analyticsCashflowMonths === months) return;
-    this.analyticsCashflowMonths = months;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'cashflow') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsSankeyDepth(depth: 1 | 2 | 3): Promise<void> {
-    if (this.analyticsSankeyDepth === depth) return;
-    this.analyticsSankeyDepth = depth;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'cashflow') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsBreakdownRoot(
-    root: 'expenses' | 'assets' | 'liabilities' | 'income',
-  ): Promise<void> {
-    if (this.analyticsBreakdownRoot === root) return;
-    this.analyticsBreakdownRoot = root;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'breakdown') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsNetWorthMonths(months: 6 | 12 | 36 | 60): Promise<void> {
-    if (this.analyticsNetWorthMonths === months) return;
-    this.analyticsNetWorthMonths = months;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'networth') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsNetWorthGroupBy(groupBy: NetWorthGroupBy): Promise<void> {
-    if (this.analyticsNetWorthGroupBy === groupBy) return;
-    this.analyticsNetWorthGroupBy = groupBy;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'networth') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsActivityYear(year: number): Promise<void> {
-    if (this.analyticsActivityYear === year) return;
-    this.analyticsActivityYear = year;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsActivityDimension(dim: ActivityDimension): Promise<void> {
-    if (this.analyticsActivityDimension === dim) return;
-    this.analyticsActivityDimension = dim;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsSelectedProject(project: string | null): Promise<void> {
-    if (this.analyticsSelectedProject === project) return;
-    this.analyticsSelectedProject = project;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
-      await this.refreshActiveAnalytics();
-    }
-  }
-
-  async setAnalyticsUpcomingMonths(months: 6 | 12): Promise<void> {
-    if (this.analyticsUpcomingMonths === months) return;
-    this.analyticsUpcomingMonths = months;
-    if (this.activePage === 'analytics' && this.analyticsTab === 'activity') {
-      await this.refreshActiveAnalytics();
-    }
+  async setAnalyticsOption<K extends keyof AnalyticsOptions>(key: K, value: AnalyticsOptions[K]) {
+    if (this.analytics[key] === value) return;
+    this.analytics = { ...this.analytics, [key]: value };
+    if (this.activePage === 'analytics') await this.refreshActiveAnalytics();
   }
 
   private releaseCutoffForFutureDate(targetDate: IsoDate): void {
@@ -1789,7 +1589,7 @@ export class LedgerStore extends LedgerState {
   }
 
   // Navigation shares immutable filter and register values, never rows or component instances.
-  private previous: ReturnType<LedgerStore['navigationState']> | null = null;
+  private readonly history: ReturnType<LedgerStore['navigationState']>[] = [];
 
   private readonly returning = signal<ReturnType<LedgerStore['navigationState']> | null>(null);
 
@@ -1797,34 +1597,75 @@ export class LedgerStore extends LedgerState {
     return this.returning() !== null;
   }
 
+  private captureRegister() {
+    return this.isRegisterActive
+      ? {
+          sortDirection: this.sortDirection,
+          registerPage: this.registerPage,
+          selectedRowIndex: this.selectedRowIndex,
+          visibleRange: this.visibleRange,
+          dayRowLimits: this.dayRowLimits,
+          manualBooksOverride: this.manualBooksOverride,
+          activeArchiveYear: this.activeArchiveYear,
+          openArchiveMonth: this.openArchiveMonth,
+          archiveMonthSelectedIndex: this.archiveMonthSelectedIndex,
+          archiveMonthVisibleRange: this.archiveMonthVisibleRange,
+        }
+      : null;
+  }
+
+  private restoreRegister(target: ReturnType<LedgerStore['captureRegister']>, sameQuery: boolean) {
+    const registerChanged =
+      target &&
+      (target.sortDirection !== this.sortDirection ||
+        target.registerPage !== this.registerPage ||
+        target.openArchiveMonth !== this.openArchiveMonth);
+    if (!sameQuery || registerChanged) {
+      // Cancel outstanding reads before exposing a different filter, sort or page.
+      this.markFlatRegisterStaleAndRelease();
+      this.archiveIndexGen++;
+      this.archiveIndexStale = true;
+      this.closeArchiveMonth();
+    }
+    this.pendingScrollReset = false;
+    if (!target) return;
+    Object.assign(this, target);
+    if (this.registerViewPref === 'days') {
+      this.manualBooksOverride = false;
+      if (this.openArchiveMonth) this.closeArchiveMonth();
+    }
+  }
+
   private navigationState() {
+    const page = this.activePage;
     return {
-      page: this.activePage,
+      page,
       filter: this.filter,
       asOfDate: this.asOfDate,
       version: this.summary?.snapshotVersion,
-      tab: this.analyticsTab,
-      activityYear: this.analyticsActivityYear,
-      budgetEnvelopeId:
-        this.activePage === 'budgets' ? (this.budgetPage?.captureNavigation() ?? null) : null,
-      scroll: readScroll(this.activePage),
-      register: this.captureNavigation(),
+      accounts:
+        page === 'accounts'
+          ? { accountTreeSearch: this.accountTreeSearch, accountsOwnerTab: this.accountsOwnerTab }
+          : null,
+      report:
+        page === 'analytics'
+          ? { analyticsTab: this.analyticsTab, analytics: this.analytics }
+          : null,
+      range: page === 'dashboard' ? this.dashboardRangeMonths : null,
+      budget: page === 'budgets' ? this.budgetPage?.captureNavigation() : undefined,
+      scroll: readScroll(page),
+      register: this.captureRegister(),
     };
   }
 
   rememberView() {
     this.returning.set(null);
-    this.previous = this.navigationState();
-  }
-
-  get canGoBack() {
-    return this.previous !== null;
+    this.history.push(this.navigationState());
   }
 
   async goBack(): Promise<void> {
-    const target = this.previous;
+    const target = this.history.pop();
     if (!target) return;
-    this.previous = null;
     const sameQuery =
       this.filter === target.filter &&
       this.asOfDate === target.asOfDate &&
@@ -1832,18 +1673,16 @@ export class LedgerStore extends LedgerState {
     try {
       await batch(() => {
         this.returning.set(target);
-        this.prepareRestore(target.register, sameQuery);
+        this.restoreRegister(target.register, sameQuery);
         this.filterResetSeq++;
         this.asOfDate = target.asOfDate;
         this.filter = target.filter;
-        if (target.page === 'analytics') {
-          this.analyticsTab = target.tab;
-          this.analyticsActivityYear = target.activityYear;
+        Object.assign(this, target.accounts, target.report);
+        if (target.range && this.dashboardRangeMonths !== target.range) {
+          this.dashboardRangeMonths = target.range;
+          this.overviewStale = true;
         }
-        if (target.page === 'budgets') {
-          this.budgetPage?.restoreNavigation(target.budgetEnvelopeId);
-        }
-        this.restoreNavigation(target.register);
+        if (target.budget) this.budgetPage?.restoreNavigation(target.budget);
         if (sameQuery) return this.showPage(target.page);
         this.activePage = target.page;
         return Promise.all([
@@ -1851,7 +1690,7 @@ export class LedgerStore extends LedgerState {
           target.page === 'budgets' ? this.budgetPage?.activate() : undefined,
         ]);
       });
-      if (this.returning() === target) await restoreScroll(target.page, target.scroll);
+      if (this.returning() === target) restoreScroll(target.page, target.scroll);
     } finally {
       if (this.returning() === target) this.returning.set(null);
     }
@@ -1878,9 +1717,6 @@ export class LedgerStore extends LedgerState {
   showPage(page: AppPage): Promise<void> {
     return batch(() => {
       const changed = this.activePage !== page;
-      if (changed && this.activePage === 'analytics') {
-        this.cancelAnalytics();
-      }
       this.activePage = page;
       if (page === 'budgets' && this.budgetPage) return this.budgetPage.activate();
       if (page === 'analytics') return this.refreshActiveAnalytics();
@@ -1892,7 +1728,10 @@ export class LedgerStore extends LedgerState {
         ]).then(() => {});
       // Keep a mounted register's rows and open month on pure tab switches.
       // Query changes and snapshot refreshes still invalidate both representations.
-      if (this.isRegisterActive && (changed || (this.needsArchiveIndex && this.archiveIndexStale)))
+      if (
+        this.isRegisterActive &&
+        (changed || this.restoring || (this.needsArchiveIndex && this.archiveIndexStale))
+      )
         return this.syncRegisterForActiveView();
       return Promise.resolve();
     });
@@ -1912,43 +1751,21 @@ export class LedgerStore extends LedgerState {
   }
 
   async openAccountView(accountName: string): Promise<void> {
-    const prevPage = this.activePage;
-    if (prevPage === 'accounts' && this.filter.accountPrefix === accountName) return;
+    if (this.filter.accountPrefix === accountName) return this.navigate('accounts');
     this.rememberView();
-    if (prevPage === 'analytics') {
-      this.cancelAnalytics();
-    }
     this.activePage = 'accounts';
-    if (this.filter.accountPrefix !== accountName) {
-      await this.applyFilter({ ...this.filter, accountPrefix: accountName });
-    } else if (prevPage !== 'accounts') {
-      await Promise.all([
-        this.syncRegisterForActiveView(),
-        this.accountTreeStale ? this.refreshDashboardOverview() : undefined,
-      ]);
-    }
+    await this.applyFilter({ ...this.filter, accountPrefix: accountName });
   }
 
   async resetFilter(): Promise<void> {
     this.filterResetSeq++;
-    await this.setFilter({ ...EMPTY_REGISTER_FILTER, dateTo: this.defaultDateTo });
-  }
-
-  async resetFilterBar(): Promise<void> {
-    this.filterResetSeq++;
-    if (!this.hasFilterBarFilter && this.filter.tagScope === 'effective') return;
-    await this.setFilter({
-      ...EMPTY_REGISTER_FILTER,
-      dateTo: this.defaultDateTo,
-    });
+    if (this.hasActiveFilter || this.filter.tagScope !== 'effective')
+      await this.setFilter({ ...EMPTY_REGISTER_FILTER, dateTo: this.defaultDateTo });
   }
 
   async resetAccountTreeFilter(): Promise<void> {
     this.accountTreeSearch = '';
-    if (!this.filter.accountPrefix) {
-      return;
-    }
-    await this.setFilter({ accountPrefix: null });
+    if (this.filter.accountPrefix) await this.setFilter({ accountPrefix: null });
   }
 
   async toggleSortDirection(): Promise<void> {
@@ -1957,23 +1774,10 @@ export class LedgerStore extends LedgerState {
     this.archiveMonthSelectedIndex = 0;
     this.archiveMonthVisibleRange = null;
     this.pendingScrollReset = true;
-    const errGen = ++this.refreshErrGen;
-    try {
-      let applied = true;
-      if (this.needsArchiveIndex) {
-        applied = await this.refreshArchiveState(false);
-      } else {
-        this.archiveIndexStale = true;
-      }
-      if (this.needsFlatRegister) {
-        applied = (await this.reloadRegisterFromStart()) && applied;
-      } else {
-        this.markFlatRegisterStaleAndRelease();
-      }
-      if (applied) this.clearRefreshErrorGuarded(errGen);
-    } catch (err) {
-      this.setRefreshErrorGuarded(errGen, t('Failed to sort register: {0}', this.errMsg(err)));
-    }
+    await this.refreshView(
+      () => this.refreshRegisterViews(false),
+      (message) => t('Failed to sort register: {0}', message),
+    );
   }
 
   setRegisterViewPref(mode: RegisterViewMode): Promise<void> {
@@ -1984,13 +1788,6 @@ export class LedgerStore extends LedgerState {
     if (mode === 'days') {
       this.closeArchiveMonth();
     }
-    return this.syncRegisterForActiveView();
-  }
-
-  overrideAutoFlattenToBooks(): Promise<void> {
-    this.registerViewPref = 'books';
-    this.manualBooksOverride = true;
-    writePreference(REGISTER_VIEW_STORAGE_KEY, 'books');
     return this.syncRegisterForActiveView();
   }
 
@@ -2122,13 +1919,7 @@ export class LedgerStore extends LedgerState {
 
   async reloadOpenArchiveMonth(): Promise<void> {
     const ym = this.openArchiveMonth;
-    if (!ym) {
-      this.archiveMonthRows = new Map();
-      this.archiveMonthTotalCount = 0;
-      this.archiveMonthLoading = false;
-      this.archiveMonthError = null;
-      return;
-    }
+    if (!ym) return this.closeArchiveMonth();
     await this.loadArchiveMonth(ym, false);
   }
 
@@ -2197,11 +1988,6 @@ export class LedgerStore extends LedgerState {
     }
   }
 
-  private async loadArchiveMonthChunksQuietly(start: number, end: number) {
-    const month = this.openArchiveMonth;
-    return month ? this.loadChunks(start, end, month, 'quiet') : true;
-  }
-
   async ensureArchiveMonthRangeLoaded(startIndex: number, endIndex: number): Promise<void> {
     if (!this.needsOpenArchiveMonth || this.restoring) return;
     const ym = this.openArchiveMonth;
@@ -2225,13 +2011,10 @@ export class LedgerStore extends LedgerState {
     this.registerPage = targetPage;
     this.selectedRowIndex = pageStart;
     this.pendingScrollReset = true;
-    const errGen = ++this.refreshErrGen;
-    try {
-      const applied = await this.reloadRegisterFromStart(false);
-      if (applied) this.clearRefreshErrorGuarded(errGen);
-    } catch (err) {
-      this.setRefreshErrorGuarded(errGen, t('Failed to load register page: {0}', this.errMsg(err)));
-    }
+    await this.refreshView(
+      () => this.reloadRegisterFromStart(false),
+      (message) => t('Failed to load register page: {0}', message),
+    );
   }
 
   async reloadRegisterFromStart(resetPage = true, expected?: number): Promise<boolean> {
@@ -2349,153 +2132,94 @@ export class LedgerStore extends LedgerState {
     return row ? getRowDate(row) : null;
   }
 
+  get selectionStart() {
+    return this.isBookshelfActive ? 0 : this.registerPageStart;
+  }
+
+  get selectionEnd() {
+    return this.isBookshelfActive ? this.archiveMonthTotalCount : this.registerPageEnd;
+  }
+
+  get selectionIndex() {
+    return this.isBookshelfActive ? this.archiveMonthSelectedIndex : this.selectedRowIndex;
+  }
+
+  set selectionIndex(index: number) {
+    if (this.isBookshelfActive) this.archiveMonthSelectedIndex = index;
+    else this.selectedRowIndex = index;
+  }
+
   moveSelection(delta: number): void {
-    if (this.isBookshelfActive) {
-      if (!this.openArchiveMonth || this.archiveMonthTotalCount === 0) return;
-      const next = Math.max(
-        0,
-        Math.min(this.archiveMonthTotalCount - 1, this.archiveMonthSelectedIndex + delta),
-      );
-      this.archiveMonthSelectedIndex = next;
-      this.selectionNavSeq++;
+    if (
+      this.selectionEnd <= this.selectionStart ||
+      (this.isBookshelfActive && !this.openArchiveMonth)
+    )
       return;
-    }
-    if (this.registerTotalCount === 0) return;
-    const minIdx = this.registerPageStart;
-    const maxIdx = Math.max(minIdx, this.registerPageEnd - 1);
-    const next = Math.max(minIdx, Math.min(maxIdx, this.selectedRowIndex + delta));
-    this.selectedRowIndex = next;
-    this.pendingScrollReset = false;
+    this.selectionIndex = Math.max(
+      this.selectionStart,
+      Math.min(this.selectionEnd - 1, this.selectionIndex + delta),
+    );
+    if (!this.isBookshelfActive) this.pendingScrollReset = false;
     this.selectionNavSeq++;
   }
 
-  private getActiveDayStepWindow(): {
-    rows: ReadonlyMap<number, RegisterRowDto>;
-    minIdx: number;
-    maxIdx: number;
-    selectedIdx: number;
-    setSelectedIdx: (next: number) => void;
-    loadChunk: (start: number, end: number) => Promise<boolean>;
-  } | null {
-    if (this.isBookshelfActive) {
-      if (!this.openArchiveMonth || this.archiveMonthTotalCount === 0) return null;
-      return {
-        rows: this.archiveMonthRows,
-        minIdx: 0,
-        maxIdx: this.archiveMonthTotalCount,
-        selectedIdx: this.archiveMonthSelectedIndex,
-        setSelectedIdx: (next) => {
-          this.archiveMonthSelectedIndex = next;
-          this.selectionNavSeq++;
-        },
-        loadChunk: (s, e) => this.loadArchiveMonthChunksQuietly(s, e),
-      };
-    }
-    if (this.registerTotalCount === 0) return null;
-    return {
-      rows: this.registerRows,
-      minIdx: this.registerPageStart,
-      maxIdx: Math.max(this.registerPageStart, this.registerPageEnd),
-      selectedIdx: this.selectedRowIndex,
-      setSelectedIdx: (next) => {
-        this.selectedRowIndex = next;
-        this.pendingScrollReset = false;
-        this.selectionNavSeq++;
-      },
-      loadChunk: (s, e) => this.loadPageChunksQuietly(s, e),
-    };
-  }
-
-  private tryStepByDay(
-    dayDelta: -1 | 1,
-  ): { kind: 'moved' | 'at-edge' } | { kind: 'needs-load'; missingIdx: number } {
-    const win = this.getActiveDayStepWindow();
-    if (!win || win.maxIdx <= win.minIdx) return { kind: 'at-edge' };
-    const { rows, minIdx, maxIdx } = win;
-    const clampedCur = Math.max(minIdx, Math.min(maxIdx - 1, win.selectedIdx));
-    const curRow = rows.get(clampedCur);
-    if (!curRow) return { kind: 'needs-load', missingIdx: clampedCur };
-    const curDate = getRowDate(curRow) ?? 'unknown';
-
-    // Always locate curStart (left boundary of current day) to preserve within-day ordinal
-    let curStart = clampedCur;
-    while (curStart > minIdx) {
-      const prev = rows.get(curStart - 1);
-      if (!prev) return { kind: 'needs-load', missingIdx: curStart - 1 };
-      if ((getRowDate(prev) ?? 'unknown') !== curDate) break;
-      curStart--;
-    }
-    const ordinal = Math.max(0, clampedCur - curStart);
-
-    if (dayDelta < 0) {
-      // Stepping left does NOT require curEnd (right boundary of current day), avoiding wasted rightward chunk loads
-      const targetEnd = curStart - 1;
-      if (targetEnd < minIdx) return { kind: 'at-edge' };
-      const targetEndRow = rows.get(targetEnd);
-      if (!targetEndRow) return { kind: 'needs-load', missingIdx: targetEnd };
-      const targetDate = getRowDate(targetEndRow) ?? 'unknown';
-
-      let targetStart = targetEnd;
-      while (targetStart > minIdx) {
-        const prev = rows.get(targetStart - 1);
-        if (!prev) return { kind: 'needs-load', missingIdx: targetStart - 1 };
-        if ((getRowDate(prev) ?? 'unknown') !== targetDate) break;
-        targetStart--;
+  // Keep the same within-day ordinal, clamping at the last row of a shorter
+  // day. Stop at the first missing row rather than loading both neighbours.
+  private stepDay(direction: -1 | 1): number | undefined {
+    const rows = this.isBookshelfActive ? this.archiveMonthRows : this.registerRows;
+    const first = this.selectionStart;
+    const end = this.selectionEnd;
+    if (first >= end) return;
+    let missing: number | undefined;
+    function dayEdge(index: number, step: number, limit: number) {
+      const row = rows.get(index);
+      if (!row) return (missing = index);
+      const date = getRowDate(row);
+      while (index !== limit) {
+        const next = rows.get(index + step);
+        if (!next) return (missing = index + step);
+        if (getRowDate(next) !== date) break;
+        index += step;
       }
-      win.setSelectedIdx(Math.min(targetEnd, targetStart + ordinal));
-      return { kind: 'moved' };
+      return index;
     }
-
-    // Stepping right: scan right to curEnd, then into the next day up to `ordinal`
-    let curEnd = clampedCur;
-    while (curEnd + 1 < maxIdx) {
-      const next = rows.get(curEnd + 1);
-      if (!next) return { kind: 'needs-load', missingIdx: curEnd + 1 };
-      if ((getRowDate(next) ?? 'unknown') !== curDate) break;
-      curEnd++;
-    }
-
-    const targetStart = curEnd + 1;
-    if (targetStart >= maxIdx) return { kind: 'at-edge' };
-    const targetStartRow = rows.get(targetStart);
-    if (!targetStartRow) return { kind: 'needs-load', missingIdx: targetStart };
-    const targetDate = getRowDate(targetStartRow) ?? 'unknown';
-
-    let targetEnd = targetStart;
-    while (targetEnd < targetStart + ordinal && targetEnd + 1 < maxIdx) {
-      const next = rows.get(targetEnd + 1);
-      if (!next) return { kind: 'needs-load', missingIdx: targetEnd + 1 };
-      if ((getRowDate(next) ?? 'unknown') !== targetDate) break;
-      targetEnd++;
-    }
-    win.setSelectedIdx(targetEnd);
-    return { kind: 'moved' };
+    const cursor = Math.max(first, Math.min(end - 1, this.selectionIndex));
+    const start = dayEdge(cursor, -1, first);
+    if (missing !== undefined) return missing;
+    const ordinal = cursor - start;
+    const adjacent = direction < 0 ? start - 1 : dayEdge(cursor, 1, end - 1) + 1;
+    if (missing !== undefined) return missing;
+    if (adjacent < first || adjacent >= end) return;
+    const target =
+      direction < 0
+        ? Math.min(adjacent, dayEdge(adjacent, -1, first) + ordinal)
+        : dayEdge(adjacent, 1, Math.min(end - 1, adjacent + ordinal));
+    if (missing !== undefined) return missing;
+    this.moveSelection(target - this.selectionIndex);
   }
 
-  private async loadAndMoveSelectionByDay(dayDelta: -1 | 1): Promise<void> {
-    if (this.dayNavInFlight) return;
+  async moveSelectionByDay(direction: -1 | 1) {
+    let missing = this.stepDay(direction);
+    if (missing === undefined || this.dayNavInFlight) return;
     this.dayNavInFlight = true;
+    const page = this.activePage;
+    const month = this.isBookshelfActive ? this.openArchiveMonth : null;
+    const limit = Math.min(
+      24,
+      Math.ceil((this.selectionEnd - this.selectionStart) / PAGE_SIZE) + 2,
+    );
     try {
-      const win = this.getActiveDayStepWindow();
-      const maxSpan = win ? Math.max(1, win.maxIdx - win.minIdx) : REGISTER_VIEW_PAGE_SIZE;
-      const maxAttempts = Math.min(24, Math.ceil(maxSpan / PAGE_SIZE) + 2);
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const res = this.tryStepByDay(dayDelta);
-        if (res.kind !== 'needs-load') return;
-        const activeWin = this.getActiveDayStepWindow();
-        if (!activeWin) return;
-        const ok = await activeWin.loadChunk(res.missingIdx, res.missingIdx);
-        if (!ok) return;
+      for (let i = 0; i < limit && missing !== undefined; i++) {
+        if (
+          !(await this.loadChunks(missing, missing, month, 'quiet')) ||
+          page !== this.activePage ||
+          (this.isBookshelfActive ? this.openArchiveMonth : null) !== month
+        )
+          return;
+        missing = this.stepDay(direction);
       }
     } finally {
       this.dayNavInFlight = false;
-    }
-  }
-
-  moveSelectionByDay(dayDelta: -1 | 1): void {
-    const res = this.tryStepByDay(dayDelta);
-    if (res.kind === 'needs-load') {
-      void this.loadAndMoveSelectionByDay(dayDelta);
     }
   }
 
@@ -2515,10 +2239,8 @@ export class LedgerStore extends LedgerState {
       this.pushToast('warning', this.resolveLockToastMessage(lockedMessage));
       return false;
     }
+    this.overlay = null;
     if (!force && this.activeModal.kind === 'transaction' && this.isDraftDirty) {
-      this.commandPaletteOpen = false;
-      this.shortcutsHelpOpen = false;
-      this.gitBackupModalOpen = false;
       this.pendingGuardedAction = () => {
         this.openGuardedModal(buildModal, lockedMessage, true);
       };
@@ -2528,11 +2250,7 @@ export class LedgerStore extends LedgerState {
     this.discardConfirmOpen = false;
     this.pendingGuardedAction = null;
     this.isDraftDirty = false;
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
-    this.gitBackupModalOpen = false;
-    const nextModal = buildModal(this.nextModalSeq++);
-    this.activeModal = nextModal;
+    this.activeModal = buildModal(this.nextModalSeq++);
     return true;
   }
 
@@ -2705,47 +2423,23 @@ export class LedgerStore extends LedgerState {
     await this.setFilter(patch);
   }
 
-  openCommandPalette(): void {
-    this.shortcutsHelpOpen = false;
-    this.gitBackupModalOpen = false;
-    this.commandPaletteOpen = true;
-  }
-
-  closeCommandPalette(): void {
-    this.commandPaletteOpen = false;
-  }
-
-  openShortcutsHelp(): void {
-    this.commandPaletteOpen = false;
-    this.gitBackupModalOpen = false;
-    this.shortcutsHelpOpen = true;
-  }
-
-  closeShortcutsHelp(): void {
-    this.shortcutsHelpOpen = false;
-  }
-
-  openGitBackupModal(): void {
-    this.commandPaletteOpen = false;
-    this.shortcutsHelpOpen = false;
+  openGitBackupModal() {
     this.gitBackupError = null;
-    this.gitBackupModalOpen = true;
-    if (!this.gitBackupBusy) {
-      void this.refreshGitBackupStatus();
-    }
+    this.overlay = 'backup';
+    if (!this.gitBackupBusy) void this.refreshGitBackupStatus();
   }
 
-  closeGitBackupModal(): void {
-    this.gitBackupModalOpen = false;
+  closeGitBackupModal() {
+    this.overlay = null;
     this.gitBackupError = null;
+  }
+
+  private isCurrentModal(seq?: number) {
+    return seq === undefined || (this.activeModal.kind !== 'none' && this.activeModal.seq === seq);
   }
 
   requestCloseModal(expectedSeq?: number): void {
-    if (expectedSeq !== undefined) {
-      if (this.activeModal.kind === 'none' || this.activeModal.seq !== expectedSeq) {
-        return;
-      }
-    }
+    if (!this.isCurrentModal(expectedSeq)) return;
     if (this.activeModal.kind === 'transaction' && this.isDraftDirty) {
       const seq = this.activeModal.seq;
       this.pendingGuardedAction = () => {
@@ -2758,11 +2452,7 @@ export class LedgerStore extends LedgerState {
   }
 
   closeModal(expectedSeq?: number): void {
-    if (expectedSeq !== undefined) {
-      if (this.activeModal.kind === 'none' || this.activeModal.seq !== expectedSeq) {
-        return; // Never close an unrelated newly opened modal (P1.2)
-      }
-    }
+    if (!this.isCurrentModal(expectedSeq)) return;
     if (this.activeModal.kind === 'transaction') {
       this.clearDraftSync(this.activeModal.seq);
     }
@@ -3199,20 +2889,6 @@ export class LedgerStore extends LedgerState {
     return true;
   }
 
-  private async loadInitialGitBackupStatus(): Promise<void> {
-    const gen = ++this.gitBackupGen;
-    try {
-      const status = await this.api.getGitBackupStatus();
-      if (gen === this.gitBackupGen) {
-        this.applyGitBackupStatus(status, true);
-      }
-    } catch (err) {
-      if (gen === this.gitBackupGen) {
-        this.gitBackupError = this.errMsg(err);
-      }
-    }
-  }
-
   async refreshGitBackupStatus(): Promise<GitBackupStatusDto | null> {
     const gen = ++this.gitBackupGen;
     try {
@@ -3222,201 +2898,124 @@ export class LedgerStore extends LedgerState {
       }
       return this.gitBackup;
     } catch (err) {
-      const msg = this.errMsg(err);
-      if (gen === this.gitBackupGen) {
-        this.gitBackupError = msg;
-      }
+      if (gen === this.gitBackupGen) this.gitBackupError = this.errMsg(err);
       return null;
     }
   }
 
-  async initGitBackup(allowNested = false): Promise<GitBackupStatusDto | null> {
+  private async runBackupAction(
+    request: () => Promise<GitBackupStatusDto>,
+    complete: (status: GitBackupStatusDto, applied: boolean) => GitBackupStatusDto | null,
+    announceLock = true,
+  ) {
     if (this.gitBackupBusy) return null;
     this.gitBackupBusy = true;
     this.gitBackupError = null;
     this.gitBackupGen++;
     try {
-      const status = await this.api.initGitBackup(allowNested);
+      const status = await request();
       this.gitBackupGen++;
-      this.applyGitBackupStatus(status, true);
-      this.pushToast('success', t('Git backup initialized for workspace'));
-      return status;
+      return complete(status, this.applyGitBackupStatus(status, announceLock));
     } catch (err) {
-      const msg = this.errMsg(err);
-      this.gitBackupError = msg;
-      this.pushToast('error', msg);
+      this.reportWorkspaceError(err);
       return null;
     } finally {
       this.gitBackupBusy = false;
     }
   }
 
-  async updateGitBackupSettings(
-    settings: GitBackupSettingsDto,
-  ): Promise<GitBackupStatusDto | null> {
-    if (this.gitBackupBusy) return null;
-    this.gitBackupBusy = true;
-    this.gitBackupError = null;
-    this.gitBackupGen++;
-    try {
-      const status = await this.api.updateGitBackupSettings(settings);
-      this.gitBackupGen++;
-      this.applyGitBackupStatus(status, true);
-      this.pushToast('success', t('Git backup settings saved'));
-      return status;
-    } catch (err) {
-      const msg = this.errMsg(err);
-      this.gitBackupError = msg;
-      this.pushToast('error', msg);
-      return null;
-    } finally {
-      this.gitBackupBusy = false;
-    }
+  initGitBackup(allowNested = false) {
+    return this.runBackupAction(
+      () => this.api.initGitBackup(allowNested),
+      (status) => {
+        this.pushToast('success', t('Git backup initialized for workspace'));
+        return status;
+      },
+    );
   }
 
-  async syncGitBackupNow(): Promise<GitBackupStatusDto | null> {
-    if (this.gitBackupBusy) return null;
-    this.gitBackupBusy = true;
-    this.gitBackupError = null;
-    this.gitBackupGen++;
-    try {
-      const status = await this.api.syncGitBackupNow();
-      this.gitBackupGen++;
-      const applied = this.applyGitBackupStatus(status, true);
-      if (applied && !status.mutationsLocked) {
-        if (status.phase === 'local-only') {
-          this.pushToast('success', t('Committed workspace changes locally'));
-        } else if (status.phase === 'idle') {
-          this.pushToast('success', t('Git backup synced'));
-        } else if (status.lastError) {
-          this.pushToast('warning', status.lastError);
+  updateGitBackupSettings(settings: GitBackupSettingsDto) {
+    return this.runBackupAction(
+      () => this.api.updateGitBackupSettings(settings),
+      (status) => {
+        this.pushToast('success', t('Git backup settings saved'));
+        return status;
+      },
+    );
+  }
+
+  syncGitBackupNow() {
+    return this.runBackupAction(
+      () => this.api.syncGitBackupNow(),
+      (status, applied) => {
+        if (applied && !status.mutationsLocked) {
+          if (status.phase === 'local-only') {
+            this.pushToast('success', t('Committed workspace changes locally'));
+          } else if (status.phase === 'idle') {
+            this.pushToast('success', t('Git backup synced'));
+          } else if (status.lastError) {
+            this.pushToast('warning', status.lastError);
+          }
         }
-      }
-      return applied ? status : this.gitBackup;
-    } catch (err) {
-      const msg = this.errMsg(err);
-      this.gitBackupError = msg;
-      this.pushToast('error', msg);
-      return null;
-    } finally {
-      this.gitBackupBusy = false;
-    }
+        return applied ? status : this.gitBackup;
+      },
+    );
   }
 
-  async resolveGitConflict(action: GitResolutionAction): Promise<GitBackupStatusDto | null> {
-    if (this.gitBackupBusy) return null;
-    this.gitBackupBusy = true;
-    this.gitBackupError = null;
-    this.gitBackupGen++;
-    try {
-      const status = await this.api.resolveGitConflict(action);
-      this.gitBackupGen++;
-      const applied = this.applyGitBackupStatus(status, false);
-      if (applied) {
-        if (status.phase === 'idle') {
-          const label =
-            action === 'merge'
-              ? t('Merged remote changes cleanly')
-              : action === 'keep-local'
-                ? t('Kept local ledger and archived remote backup branch')
-                : t('Switched to remote ledger and archived local backup branch');
-          this.pushToast('success', label);
-        } else if (status.phase === 'auth-required' || status.phase === 'sync-error') {
-          const detail = status.lastError ? ` (${status.lastError})` : '';
-          const warningMsg =
-            action === 'use-remote'
-              ? t(
-                  'Switched to remote branch locally, but workspace check reported an error{0}',
-                  detail,
-                )
-              : t('Resolved Git conflict locally, but pushing to remote failed{0}', detail);
-          this.pushToast('warning', warningMsg);
-        } else if (status.phase === 'local-only' || status.phase === 'needs-upstream') {
-          this.pushToast(
-            'info',
-            t('Resolved Git conflict locally (remote upstream is not configured)'),
-          );
+  resolveGitConflict(action: GitResolutionAction) {
+    return this.runBackupAction(
+      () => this.api.resolveGitConflict(action),
+      (status, applied) => {
+        if (applied) {
+          if (status.phase === 'idle') {
+            const label =
+              action === 'merge'
+                ? t('Merged remote changes cleanly')
+                : action === 'keep-local'
+                  ? t('Kept local ledger and archived remote backup branch')
+                  : t('Switched to remote ledger and archived local backup branch');
+            this.pushToast('success', label);
+          } else if (status.phase === 'auth-required' || status.phase === 'sync-error') {
+            const detail = status.lastError ? ` (${status.lastError})` : '';
+            const warningMsg =
+              action === 'use-remote'
+                ? t(
+                    'Switched to remote branch locally, but workspace check reported an error{0}',
+                    detail,
+                  )
+                : t('Resolved Git conflict locally, but pushing to remote failed{0}', detail);
+            this.pushToast('warning', warningMsg);
+          } else if (status.phase === 'local-only' || status.phase === 'needs-upstream') {
+            this.pushToast(
+              'info',
+              t('Resolved Git conflict locally (remote upstream is not configured)'),
+            );
+          }
         }
-      }
-      void this.refreshAllSafe(t('Git resolution succeeded, but view refresh failed'));
-      return applied ? status : this.gitBackup;
-    } catch (err) {
-      const msg = this.errMsg(err);
-      this.gitBackupError = msg;
-      this.pushToast('error', msg);
-      return null;
-    } finally {
-      this.gitBackupBusy = false;
-    }
+        void this.refreshAllSafe(t('Git resolution succeeded, but view refresh failed'));
+        return applied ? status : this.gitBackup;
+      },
+      false,
+    );
   }
 
-  async openWorkspaceInTerminal(): Promise<void> {
-    try {
-      await this.api.openWorkspaceInTerminal();
-    } catch (err) {
-      const msg = this.errMsg(err);
-      this.gitBackupError = msg;
-      this.pushToast('error', msg);
-    }
+  private reportWorkspaceError(err: unknown) {
+    this.gitBackupError = this.errMsg(err);
+    this.pushToast('error', this.gitBackupError);
   }
 
-  async openWorkspaceInFolder(): Promise<void> {
+  async openWorkspaceIn(target: 'terminal' | 'folder') {
     try {
-      await this.api.openWorkspaceInFolder();
+      if (target === 'terminal') await this.api.openWorkspaceInTerminal();
+      else await this.api.openWorkspaceInFolder();
     } catch (err) {
-      const msg = this.errMsg(err);
-      this.gitBackupError = msg;
-      this.pushToast('error', msg);
+      this.reportWorkspaceError(err);
     }
   }
 
   errMsg(err: unknown): string {
     if (err instanceof Error) return systemLabel(err.message);
     return systemLabel(String(err));
-  }
-
-  captureNavigation() {
-    return this.isRegisterActive
-      ? {
-          sortDirection: this.sortDirection,
-          registerPage: this.registerPage,
-          selectedRowIndex: this.selectedRowIndex,
-          visibleRange: this.visibleRange,
-          dayRowLimits: this.dayRowLimits,
-          manualBooksOverride: this.manualBooksOverride,
-          activeArchiveYear: this.activeArchiveYear,
-          openArchiveMonth: this.openArchiveMonth,
-          archiveMonthSelectedIndex: this.archiveMonthSelectedIndex,
-          archiveMonthVisibleRange: this.archiveMonthVisibleRange,
-        }
-      : null;
-  }
-
-  prepareRestore(target: ReturnType<LedgerStore['captureNavigation']>, sameQuery: boolean) {
-    const registerChanged =
-      target &&
-      (target.sortDirection !== this.sortDirection || target.registerPage !== this.registerPage);
-    if (!sameQuery || registerChanged) {
-      // Cancel outstanding reads before exposing a different filter, sort or page.
-      this.markFlatRegisterStaleAndRelease();
-      this.archiveIndexGen++;
-      this.archiveIndexStale = true;
-      this.closeArchiveMonth();
-    }
-    this.pendingScrollReset = false;
-  }
-
-  restoreNavigation(target: ReturnType<LedgerStore['captureNavigation']>) {
-    if (target) {
-      const monthChanged = this.openArchiveMonth !== target.openArchiveMonth;
-      Object.assign(this, target);
-      if (this.registerViewPref === 'days') {
-        this.manualBooksOverride = false;
-        if (this.openArchiveMonth) this.closeArchiveMonth();
-      } else if (monthChanged && this.openArchiveMonth) {
-        this.archiveIndexStale = true;
-      }
-    }
   }
 
   private ratesVisible = false;
@@ -3458,16 +3057,10 @@ export class LedgerStore extends LedgerState {
   }
 
   async refreshDashboardOverview(): Promise<void> {
-    const errGen = ++this.refreshErrGen;
-    try {
-      await this.readActiveDashboard();
-      this.clearRefreshErrorGuarded(errGen);
-    } catch (err) {
-      this.setRefreshErrorGuarded(
-        errGen,
-        t('Failed to load overview window: {0}', this.errMsg(err)),
-      );
-    }
+    await this.refreshView(
+      () => this.readActiveDashboard(),
+      (message) => t('Failed to load overview window: {0}', message),
+    );
   }
 }
 

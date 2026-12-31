@@ -1,23 +1,11 @@
-import {
-  cleanup,
-  computed,
-  effect,
-  Keyboard,
-  keymap,
-  List,
-  type ListRef,
-  signal,
-  Text,
-  View,
-  windowSize,
-} from 'nsh';
+import { cleanup, computed, effect, Keyboard, keymap, signal, Text, View, windowSize } from 'nsh';
 import { Row, Body } from './primitives';
-import { Button as Pressable, Dialog, Input } from 'nsh/base';
+import { Button as Pressable, Dialog, Command as CommandList } from 'nsh/base';
 import { accountRootType } from './lib/ledger/account';
 import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
 import { escapeSequence, primary } from './lib/shortcuts';
 import { filters, navigate, pages } from './Navigation';
-import { actions, readOnly, overlay, command } from './actions';
+import { actions, readOnly, overlay, showOverlay, command } from './actions';
 import { openNewProject } from './budgets';
 import { focusSearch } from './register';
 import { ledger, t } from './store';
@@ -27,11 +15,12 @@ const blocked = () =>
   ledger.discardConfirmOpen ||
   !!ledger.budgetImpact ||
   ledger.switchingWorkspace ||
-  !!overlay() ||
-  ledger.gitBackupModalOpen ||
   ledger.hasPageModal ||
-  ledger.shortcutsHelpOpen;
-const idle = () => !blocked() && !ledger.commandPaletteOpen && ledger.activeModal.kind === 'none';
+  (!!overlay() && overlay() !== 'palette');
+const idle = () => !blocked() && overlay() !== 'palette' && ledger.activeModal.kind === 'none';
+export function back() {
+  if (idle()) void ledger.goBack();
+}
 const create = actions.create.run;
 function selected(
   action: 'openEditTransaction' | 'openDuplicateTransaction' | 'openPostingActions',
@@ -54,7 +43,7 @@ export function bindCommands() {
     if (blocked()) return;
     return keymap.bind(
       'mod+k',
-      () => (ledger.commandPaletteOpen ? ledger.closeCommandPalette() : actions.palette.run()),
+      () => (overlay() === 'palette' ? showOverlay(null) : actions.palette.run()),
       { when: 'always' },
     );
   });
@@ -75,9 +64,7 @@ export function bindCommands() {
       cleanup(keymap.bind(keys, { when: 'notEditing', repeat }));
     cleanup(keymap.bind({ 'mod+n': create, 'mod+b': actions.assertion.run }, { when: 'always' }));
     shortcuts({
-      'mod+left': () => {
-        if (ledger.canGoBack) void ledger.goBack();
-      },
+      'mod+left': back,
       'mod+z': () => {
         if (!readOnly() && ledger.summary?.canUndo) actions.undo.run();
       },
@@ -100,7 +87,7 @@ export function bindCommands() {
       Keyboard.dismiss();
       filters.set(false);
       if (escape.press()) void ledger.resetAccountTreeFilter();
-      else void ledger.resetFilterBar();
+      else void ledger.resetFilter();
     }
     if (ledger.activePage !== 'budgets')
       cleanup(keymap.bind('escape', clearFilters, { when: 'always' }));
@@ -144,7 +131,7 @@ function commands(): Command[] {
     command(ledger.theme === 'dark' ? 'Light mode' : 'Dark mode', 'moon', () =>
       ledger.toggleTheme(),
     ),
-    command('Settings', 'settings', () => overlay.set('workspace')),
+    command('Settings', 'settings', () => showOverlay('workspace')),
   ];
   if (!readOnly()) {
     list.unshift(
@@ -196,39 +183,21 @@ function Keycap(props: { keys: string }) {
 
 export function Palette() {
   const term = signal('');
-  const index = signal(0);
-  const all = computed(commands);
-  const matches = computed(() =>
-    term().trim() ? rankFuzzyItems(all(), term(), 100).map((hit) => hit.item) : all(),
+  const all = computed(() =>
+    commands().map((item) => ({ ...item, id: JSON.stringify([item.category, item.value]) })),
   );
-  const rowHeight = 32;
-  const height = () => Math.min(320, windowSize().height * 0.55, matches().length * rowHeight);
-  const selected = () => Math.max(0, Math.min(matches().length - 1, index()));
-  let list: ListRef | undefined;
-  let scrollY = 0;
-  function move(delta: number) {
-    const n = matches().length;
-    if (!n) return;
-    const next = (selected() + delta + n) % n;
-    index.set(next);
-    const top = next * rowHeight;
-    if (top < scrollY || top + rowHeight > scrollY + height()) {
-      list?.scrollToIndex({ index: next, viewPosition: top < scrollY ? 0 : 1, animated: false });
-    }
-  }
-  function execute(command = matches()[selected()]) {
-    if (!command || !ledger.commandPaletteOpen) return;
-    ledger.closeCommandPalette();
-    command.run();
-  }
-  keymap.bind(
-    { up: () => move(-1), down: () => move(1) },
-    { when: 'always', repeat: true, overFocused: true },
-  );
+  const byId = computed(() => new Map(all().map((item) => [item.id, item])));
+  const items = computed(() => {
+    const matches = term().trim()
+      ? rankFuzzyItems(all(), term(), 100).map((hit) => hit.item)
+      : all();
+    return matches.map(({ id, value }) => ({ id, label: value }));
+  });
+  const close = () => showOverlay(null);
   return (
     <Dialog
       accessibilityLabel={t('Commands')}
-      onCancel={() => ledger.closeCommandPalette()}
+      onCancel={close}
       class="mx-auto rounded-[3px] border border-strong border-t-2 border-t-ink bg-slip shadow-xl"
       backdropClass="bg-scrim/40"
       style={{
@@ -236,77 +205,58 @@ export function Palette() {
         marginTop: windowSize().height * 0.12,
       }}
     >
-      <Row class="h-[42px] gap-[8px] px-[11px] bg-paper border-b border-dashed border-line">
-        <Icon name="command" size={15} tone="muted" />
-        <Input
-          autoFocus
-          testID="command-search"
-          value={term()}
-          accessibilityLabel={t('Search commands, accounts, tags and payees')}
-          placeholder={t('Search commands, accounts, tags and payees')}
-          class="flex-1 min-w-0 text-[16px] text-ink placeholder:text-muted"
-          autoCorrect={false}
-          autoCapitalize="none"
-          onChange={({ value }) => {
-            list?.scrollTo({ y: 0, animated: false });
-            index.set(0);
-            term.set(value);
-          }}
-          onSubmit={() => execute()}
-        />
-        <Pressable accessibilityLabel={t('Close')} onPress={() => ledger.closeCommandPalette()}>
-          <Keycap keys="Esc" />
-        </Pressable>
-      </Row>
-      <If when={matches().length} else={<Empty text={t('No matching commands')} />}>
-        <List
-          testID="command-results"
-          ref={(node: ListRef) => {
-            list = node;
-          }}
-          onScroll={({ offset }) => {
-            scrollY = offset.y;
-          }}
-          style={{ height: height() }}
-          estimatedItemSize={rowHeight}
-          each={matches()}
-          keyExtractor={(_, i) => String(i)}
-        >
-          {(item, position) => {
-            const active = () => position() === selected();
-            const root = () => accountRootType(item().value);
-            return (
-              <Pressable
-                onPress={() => execute(item())}
-                accessibilityLabel={item().value}
-                accessibilityState={{ selected: active() }}
-                class="flex-row gap-[8px] items-center px-[10px] rounded-[1.5px]"
-                style={{ height: rowHeight }}
-                classList={{ 'bg-selected': active(), 'hover:bg-subtle': !active() }}
+      <CommandList
+        testID="command-results"
+        autoFocus
+        filterable={false}
+        items={items()}
+        query={term()}
+        onQueryChange={({ query }) => term.set(query)}
+        onSelect={({ id }) => {
+          if (overlay() !== 'palette') return;
+          const item = byId().get(id);
+          close();
+          item?.run();
+        }}
+        onCancel={close}
+        accessibilityLabel={t('Commands')}
+        searchAccessibilityLabel={t('Search commands, accounts, tags and payees')}
+        placeholder={t('Search commands, accounts, tags and payees')}
+        searchBarClass="h-[42px] flex-row items-center gap-[8px] px-[11px] bg-paper border-b border-dashed border-line"
+        searchClass="flex-1 min-w-0 text-[16px] text-ink placeholder:text-muted"
+        searchPrefix={<Icon name="command" size={15} tone="muted" />}
+        searchSuffix={
+          <Pressable accessibilityLabel={t('Close')} onPress={close}>
+            <Keycap keys="Esc" />
+          </Pressable>
+        }
+        empty={<Empty text={t('No matching commands')} />}
+        listStyle={{ maxHeight: Math.min(320, windowSize().height * 0.55) }}
+        itemClass="group h-8 flex-row items-center gap-2 px-2.5 rounded-[1.5px] focus:bg-selected"
+        renderItem={({ id, label }) => {
+          const item = byId().get(id);
+          if (!item) return null;
+          return (
+            <>
+              <If
+                when={item.category === t('Account')}
+                else={<Icon name={item.icon} size={13} tone="muted" />}
               >
-                <If
-                  when={item().category === t('Account')}
-                  else={<Icon name={item().icon} size={13} tone={active() ? 'accent' : 'muted'} />}
-                >
-                  <View class="w-[13px] items-center">
-                    <Swatch color={rootColor(root())} />
-                  </View>
-                </If>
-                <Text
-                  class="text-[15px] truncate flex-1"
-                  classList={{ 'text-accent font-bold': active(), 'text-ink': !active() }}
-                >
-                  {item().value}
-                </Text>
-                <Text class="rounded-[1.5px] border border-line bg-paper px-[5px] py-px text-[11px] font-bold text-muted uppercase tracking-[0.04em]">
-                  {item().category ?? t('Action')}
-                </Text>
-                <If when={item().hint}>{(hint) => <Keycap keys={hint()} />}</If>
-              </Pressable>
-            );
-          }}
-        </List>
-      </If>
+                <View class="w-[13px] items-center">
+                  <Swatch color={rootColor(accountRootType(label))} />
+                </View>
+              </If>
+              <Text class="text-[15px] truncate flex-1 text-ink group-focus:text-accent group-focus:font-bold">
+                {label}
+              </Text>
+              <Text class="rounded-[1.5px] border border-line bg-paper px-[5px] py-px text-[11px] font-bold text-muted uppercase tracking-[0.04em]">
+                {item.category ?? t('Action')}
+              </Text>
+              <If when={item.hint}>{(hint) => <Keycap keys={hint()} />}</If>
+            </>
+          );
+        }}
+      />
     </Dialog>
   );
 }
@@ -329,7 +279,7 @@ function Bindings(props: { title: string; items: readonly (readonly [string, str
 
 export function Shortcuts() {
   return (
-    <Modal title={t('Keyboard shortcuts')} width={540} onClose={() => ledger.closeShortcutsHelp()}>
+    <Modal title={t('Keyboard shortcuts')} width={540} onClose={() => showOverlay(null)}>
       <Bindings
         title={t('General')}
         items={[

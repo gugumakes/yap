@@ -1,4 +1,4 @@
-import { overlay } from '../actions';
+import { showOverlay } from '../actions';
 import { token, computed, Scroll, Text, View } from 'nsh';
 import { Block, Row, ConditionalText, FinePrint, Meta, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
@@ -41,7 +41,7 @@ function Balances(props: Data) {
           else={
             <Pressable
               testID="as-of-date"
-              onPress={() => overlay.set('date')}
+              onPress={() => showOverlay('date')}
               class="hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
             >
               <Stamp muted>{t('as of {0}', props.data.asOfDate)}</Stamp>

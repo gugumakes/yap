@@ -1,20 +1,10 @@
-import {
-  cleanup,
-  computed,
-  effect,
-  type JSX,
-  colorScheme,
-  mount,
-  signal,
-  untracked,
-  View,
-} from 'nsh';
+import { cleanup, effect, colorScheme, mount, signal, untracked, View } from 'nsh';
 import '../assets/fonts/courier-prime-latin-400.woff2';
 import '../assets/fonts/courier-prime-latin-700.woff2';
 import '../assets/fonts/special-elite-latin-400.woff2';
+import { NavPage, NavStack } from 'nsh/base';
 import { Window } from 'nsh/desktop';
 import { PageScope } from './runtime';
-import type { AppPage } from './ledgerStore';
 import { initLanguage } from './i18n';
 import * as preferences from './lib/preferences';
 import { Dashboard } from './dashboard/Dashboard';
@@ -25,7 +15,7 @@ import { Header, filters } from './Navigation';
 import { overlay } from './actions';
 import { ledger } from './store';
 import { Backup } from './Backup';
-import { bindCommands, Palette, Shortcuts } from './Commands';
+import { bindCommands, back, Palette, Shortcuts } from './Commands';
 import { WorkspaceDialogs, ToastStack } from './Workspace';
 
 function Root() {
@@ -53,21 +43,15 @@ function App() {
   return <Each of={[ledger.workspaceEpoch]}>{() => <Workspace />}</Each>;
 }
 
-// Each workspace owns its visit history and all native page refs.
-function Page(props: { id: AppPage; render: () => JSX.Element }) {
-  const active = () => ledger.activePage === props.id;
-  const visited = computed<boolean>((previous) => previous || active());
-  return (
-    <If when={visited()}>
-      <PageScope.Provider value={props.id}>
-        <View class={active() ? 'min-h-0 flex-1' : 'hidden'}>{props.render()}</View>
-      </PageScope.Provider>
-    </If>
-  );
-}
+const screens = {
+  dashboard: Dashboard,
+  transactions: Register,
+  budgets: Budgets,
+  accounts: Accounts,
+  analytics: Analytics,
+};
 
 function Workspace() {
-  overlay.set(null);
   filters.set(false);
   bindCommands();
   effect(() => {
@@ -78,22 +62,29 @@ function Workspace() {
     <View class="flex-1 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <View class="flex-1 min-w-0">
         <Header />
-        <Page id="dashboard" render={() => <Dashboard />} />
-        <Page id="transactions" render={() => <Register />} />
-        <Page id="budgets" render={() => <Budgets />} />
-        <Page id="accounts" render={() => <Accounts />} />
-        <Page id="analytics" render={() => <Analytics />} />
+        <NavStack state={ledger.pages} class="min-h-0 flex-1">
+          {(page) => {
+            const Screen = screens[page];
+            return (
+              <NavPage animation="none" headerVisible={false} popOnBack={false} onBackPress={back}>
+                <PageScope.Provider value={page}>
+                  <Screen />
+                </PageScope.Provider>
+              </NavPage>
+            );
+          }}
+        </NavStack>
       </View>
       <EntryDialogs />
       <BudgetImpact />
       <WorkspaceDialogs />
-      <If when={ledger.gitBackupModalOpen}>
+      <If when={overlay() === 'backup'}>
         <Backup />
       </If>
-      <If when={ledger.shortcutsHelpOpen}>
+      <If when={overlay() === 'shortcuts'}>
         <Shortcuts />
       </If>
-      <If when={ledger.commandPaletteOpen}>
+      <If when={overlay() === 'palette'}>
         <Palette />
       </If>
       <ToastStack />

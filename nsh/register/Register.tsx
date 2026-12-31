@@ -18,11 +18,11 @@ import type { RegisterRowDto } from '../api/types';
 import { formatIsoWeekday } from '../lib/date';
 import { getRowDate } from '../lib/ledger/account';
 import { choices, ledger, t } from '../store';
-import { Button, ToolButton, compact, contentWidth, Empty, Icon } from '../ui';
+import { Choices, Button, ToolButton, compact, contentWidth, Empty, Icon } from '../ui';
 import { bindKeys } from '../controls';
 import { EntryDetail, EntryRow, type StatementAccount } from './Entry';
 
-import { Button as Pressable } from 'nsh/base';
+import { Checkbox } from 'nsh/base';
 import { readPreference, writePreference, DENSITY_KEY } from '../lib/preferences';
 import type { DayColumnDensity } from './registerLayout';
 import { Shelf } from './Shelf';
@@ -236,40 +236,6 @@ function savedDensity(value: string | null): DayColumnDensity {
   return value === 'compact' || value === 'wide' ? value : 'standard';
 }
 
-function Switches<K extends string>(props: {
-  id: string;
-  options: [K, string][];
-  shortLabels?: Record<K, string>;
-  value: K | null;
-  onChange: (choice: K) => void;
-}) {
-  return (
-    <Each of={props.options} key={(option) => option[0]}>
-      {(item) => {
-        const selected = () => item()[0] === props.value;
-        return (
-          <Pressable
-            class="h-[22px] justify-center focus-visible:ring-2 focus-visible:ring-accent"
-            style={{ paddingHorizontal: compact() ? 4 : 6 }}
-            classList={{ 'bg-ink': selected(), 'bg-slip hover:bg-hover': !selected() }}
-            testID={props.id + '-' + item()[0]}
-            accessibilityLabel={item()[1]}
-            accessibilityState={{ selected: selected() }}
-            onPress={() => props.onChange(item()[0])}
-          >
-            <Text
-              style={{ fontSize: compact() ? 12 : 13 }}
-              classList={{ 'font-bold text-slip': selected(), 'text-secondary': !selected() }}
-            >
-              {props.shortLabels?.[item()[0]] ?? item()[1]}
-            </Text>
-          </Pressable>
-        );
-      }}
-    </Each>
-  );
-}
-
 type TradingOptions = { account: boolean; showAuto: Signal<boolean> };
 
 const narrowFooter = () => contentWidth() < 520;
@@ -282,24 +248,21 @@ function TradingToggle(props: TradingOptions) {
     return trading();
   }
   return (
-    <Pressable
+    <Checkbox
       testID="show-trading"
-      role="checkbox"
-      accessibilityState={{ checked: props.showAuto() }}
+      checked={props.showAuto()}
       accessibilityLabel={trading()}
+      onChange={({ checked }) => props.showAuto.set(checked)}
       class="h-[22px] flex-row items-center gap-1 hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent"
-      onPress={() => props.showAuto.update((visible) => !visible)}
-    >
-      <View
-        class="size-[11px] rounded-[1px] border border-strong items-center justify-center"
-        classList={{ 'bg-accent': props.showAuto(), 'bg-slip': !props.showAuto() }}
-      >
+      indicatorClass="size-[11px] rounded-[1px] border border-strong items-center justify-center bg-slip checked:bg-accent"
+      indicator={
         <If when={props.showAuto()}>
           <Icon name="check" size={10} tone="slip" />
         </If>
-      </View>
+      }
+    >
       <Meta>{label()}</Meta>
-    </Pressable>
+    </Checkbox>
   );
 }
 
@@ -311,7 +274,7 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
   const books = () => ledger.isBookshelfActive;
   const count = () =>
     books() ? (ledger.archiveIndex?.totalCount ?? 0) : ledger.registerTotalCount;
-  const months = () => ledger.activeArchiveYearMonths.length;
+  const months = () => ledger.activeArchiveYearMonths().length;
   const group = () =>
     (props.account ? 'max-w-full flex-wrap gap-y-1 ' : '') +
     (compact() ? 'gap-x-[5px]' : 'gap-x-2');
@@ -330,23 +293,20 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
           label={t('Statement view')}
           onPress={() => void ledger.openAccountView(ledger.filter.accountPrefix!)}
         />
-        <If when={books() && ledger.archiveYearsForPager.length}>
-          <Pager years={ledger.archiveYearsForPager} />
+        <If when={books() && ledger.archiveYearsForPager().length}>
+          <Pager years={ledger.archiveYearsForPager()} />
         </If>
         <If when={!books() && ledger.registerTotalPages > 1}>
           <Pager />
         </If>
-        <If when={!props.account && ledger.isArchiveAutoFlattened}>
-          <Pressable
-            testID="auto-flatten-pill"
-            class="h-[23px] justify-center rounded-[1.5px] border border-accent bg-selected px-2 border-dashed"
-            onPress={() => void ledger.overrideAutoFlattenToBooks()}
-          >
-            <Text class="text-[12px] font-bold text-accent">
-              {t('Auto-expanded') + ' · ' + t('View books')}
-            </Text>
-          </Pressable>
-        </If>
+        <ToolButton
+          when={!props.account && ledger.isArchiveAutoFlattened}
+          testID="auto-flatten-pill"
+          tone="selected"
+          class="border-dashed"
+          label={t('Auto-expanded') + ' · ' + t('View books')}
+          onPress={() => void ledger.setRegisterViewPref('books')}
+        />
         <If when={!props.account && contentWidth() > 1200}>
           <Each of={Object.entries(ledger.ownerEmojis)} key={(owner) => owner[0]}>
             {(owner) => <Secondary>{owner()[1] + ' ' + owner()[0]}</Secondary>}
@@ -354,42 +314,34 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
         </If>
       </Row>
       <Row class={group()}>
-        <Row
-          when={!props.account}
-          class="rounded-[1.5px] border border-line"
-          accessibilityLabel={t('Register view mode')}
-        >
-          <Switches
+        <If when={!props.account}>
+          <Choices
+            size="footer"
+            label={t('Register view mode')}
             id="view"
             options={choices({ books: 'Books', days: 'Days' })}
             value={books() ? 'books' : 'days'}
             onChange={(mode) => void ledger.setRegisterViewPref(mode)}
           />
-        </Row>
-        <Pressable
-          class="h-[24px] flex-row items-center gap-1 rounded-[1.5px] border border-line bg-slip px-[6px] hover:border-strong focus-visible:ring-2 focus-visible:ring-accent"
+        </If>
+        <ToolButton
           testID="register-sort"
           accessibilityLabel={t('Toggle chronological sort order')}
+          icon={ledger.sortDirection === 'desc' ? 'arrow-down' : 'arrow-up'}
+          label={
+            props.account || !narrowFooter()
+              ? t(ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest')
+              : ''
+          }
           onPress={() => void ledger.toggleSortDirection()}
-        >
-          <Icon
-            name={ledger.sortDirection === 'desc' ? 'arrow-down' : 'arrow-up'}
-            size={12}
-            tone="secondary"
-          />
-          <Secondary when={props.account || !narrowFooter()} class="font-bold">
-            {t(ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest')}
-          </Secondary>
-        </Pressable>
-        <Row
-          when={!props.account}
-          class="rounded-[1.5px] border border-line bg-subtle"
-          accessibilityLabel={t('Day column width')}
-        >
+        />
+        <Row when={!props.account} class="rounded-[1.5px] bg-subtle">
           <FinePrint when={!compact()} class="px-[5px] uppercase font-bold">
             {t('Folio')}
           </FinePrint>
-          <Switches
+          <Choices
+            size="footer"
+            label={t('Day column width')}
             id="folio"
             options={choices({ compact: 'Compact', standard: 'Standard', wide: 'Wide' })}
             shortLabels={narrowFooter() ? { compact: 'S', standard: 'M', wide: 'L' } : undefined}

@@ -1,9 +1,11 @@
 import type { Message } from './i18n';
-import { signal } from 'nsh';
 import { primary } from './lib/shortcuts';
 import { ledger, t } from './store';
 
-export const overlay = signal<'workspace' | 'rates' | 'date' | 'health' | null>(null);
+export const overlay = () => ledger.overlay;
+export const showOverlay = (name: ReturnType<typeof overlay>) => {
+  ledger.overlay = name;
+};
 export const readOnly = () => ledger.busy || ledger.loading || ledger.isMutationsLocked;
 const create = () =>
   ledger.openNewTransaction(
@@ -29,10 +31,10 @@ export const actions = {
   undo: command('Undo', 'undo', () => ledger.undo(), primary + 'Z'),
   redo: command('Redo', 'redo', () => ledger.redo(), primary + 'Shift+Z'),
   git: command('Git backup', 'git-branch', () => ledger.openGitBackupModal()),
-  palette: command('Commands', 'command', () => ledger.openCommandPalette()),
-  shortcuts: command('Shortcuts', 'help', () => ledger.openShortcutsHelp(), '?'),
-  rates: command('Exchange rates', 'globe', () => overlay.set('rates')),
-  diagnostics: command('Workspace Diagnostics', 'circle-check', () => overlay.set('health')),
+  palette: command('Commands', 'command', () => showOverlay('palette')),
+  shortcuts: command('Shortcuts', 'help', () => showOverlay('shortcuts'), '?'),
+  rates: command('Exchange rates', 'globe', () => showOverlay('rates')),
+  diagnostics: command('Workspace Diagnostics', 'circle-check', () => showOverlay('health')),
   reload: command('Reload workspace', 'refresh', () => ledger.reload()),
   switch: command('Switch workspace', 'arrow-left-right', () => ledger.switchWorkspace()),
   assertion: command(
@@ -41,6 +43,6 @@ export const actions = {
     () => ledger.openNewBalanceAssertion(),
     primary + 'B',
   ),
-  terminal: command('Open terminal', 'terminal', () => ledger.openWorkspaceInTerminal()),
-  folder: command('Open folder', 'folder', () => ledger.openWorkspaceInFolder()),
+  terminal: command('Open terminal', 'terminal', () => ledger.openWorkspaceIn('terminal')),
+  folder: command('Open folder', 'folder', () => ledger.openWorkspaceIn('folder')),
 };
