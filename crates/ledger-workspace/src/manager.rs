@@ -24,12 +24,13 @@ use ledger_core::model::{
 };
 
 use crate::atomic::ensure_dir_synced;
+use crate::codec::cache::JournalCache;
 use crate::codec::{
     format_budget_settlements_file,
     compute_managed_file_hashes, discover_canonical_budget_allocations, format_accounts_file,
     format_budget_allocations_file, format_budget_envelopes_slices, format_journal_file,
     format_journal_records, format_prices_file, format_projects_file, format_tags_file,
-    format_workspace_config, load_raw_workspace, parse_budget_allocations_file, parse_prices_file,
+    format_workspace_config, load_workspace, parse_budget_allocations_file, parse_prices_file,
     validate_balance_record_for_codec, validate_budget_allocation_for_codec,
     validate_budget_envelope_for_codec, validate_price_record_for_codec,
     validate_project_budget_cap_for_codec, validate_project_record_for_codec, validate_tag_name,
@@ -321,13 +322,17 @@ impl WorkspaceManager {
         file_lock: Option<WorkspaceFileLock>,
     ) -> WorkspaceResult<Self> {
         let read_only = !options.acquire_lock;
-        let initial_state = match load_workspace_from_disk(root, read_only) {
+        let cache = options.acquire_lock.then(|| JournalCache::new(root));
+        let initial_state = match load_workspace_from_disk(root, read_only, cache.as_ref()) {
             DiskLoadResult::Valid {
                 ledger,
                 config,
                 file_hashes,
                 warnings,
             } => {
+                if let Some(cache) = cache {
+                    cache.publish(&file_hashes);
+                }
                 let status = build_workspace_status(true, Some(&ledger), Vec::new(), &warnings);
                 WorkspaceState {
                     version: 1,
@@ -513,7 +518,7 @@ impl WorkspaceManager {
                 .read()
                 .expect("external_write_lock poisoned")
                 .is_some();
-        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only);
+        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only, None);
 
         let mut guard = self.inner.state.write().expect("state poisoned");
         let (next_version, now_valid, _diag_count, _conflict_count) =
@@ -595,7 +600,7 @@ impl WorkspaceManager {
                 .read()
                 .expect("external_write_lock poisoned")
                 .is_some();
-        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only);
+        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only, None);
 
         let mut guard = self.inner.state.write().expect("state poisoned");
 
@@ -3781,7 +3786,7 @@ impl WorkspaceManager {
                 (out_version, events)
             }
             MetaUndoKind::FullReload => {
-                let loaded = load_workspace_from_disk(&self.inner.root, false);
+                let loaded = load_workspace_from_disk(&self.inner.root, false, None);
                 let mut guard = self.inner.state.write().expect("state poisoned");
                 let (next_version, now_valid, _diag_count, _conflict_count) =
                     install_disk_load_result(&mut guard, loaded);
@@ -4685,7 +4690,11 @@ enum DiskLoadResult {
     },
 }
 
-fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
+fn load_workspace_from_disk(
+    root: &Path,
+    read_only: bool,
+    cache: Option<&JournalCache<'_>>,
+) -> DiskLoadResult {
     let warnings: Vec<Diagnostic> = scan_sync_conflicts(root)
         .unwrap_or_default()
         .into_iter()
@@ -4702,7 +4711,7 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
             None
         };
 
-        let raw = match load_raw_workspace(root) {
+        let raw = match load_workspace(root, cache) {
             Ok(r) => r,
             Err(err) => {
                 if read_only && attempt + 1 < max_attempts {

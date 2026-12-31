@@ -31,6 +31,7 @@ use crate::schema::{
     TagsFile, WorkspaceConfig, CURRENT_SCHEMA_VERSION,
 };
 
+pub(crate) mod cache;
 mod journal;
 
 pub const WORKSPACE_TOML: &str = "workspace.toml";
@@ -1141,10 +1142,14 @@ pub fn parse_tags_file(content: &str) -> WorkspaceResult<TagsFile> {
 }
 
 pub fn parse_journal_file(content: &str, rel_path: &str) -> WorkspaceResult<JournalFile> {
-    let root = match journal::parse(content) {
-        Some(table) => table,
-        None => parse_root_table(content, rel_path)?,
-    };
+    if let Some(journal) = journal::parse(content, rel_path) {
+        return Ok(journal);
+    }
+    parse_journal_toml(content, rel_path)
+}
+
+fn parse_journal_toml(content: &str, rel_path: &str) -> WorkspaceResult<JournalFile> {
+    let root = parse_root_table(content, rel_path)?;
     reject_unknown_keys(&root, &["schema_version", "tx", "balance"], rel_path, rel_path)?;
     let schema_version = req_u32(&root, "schema_version", rel_path, rel_path)?;
     validate_schema_version(schema_version, rel_path)?;
@@ -2130,6 +2135,13 @@ fn discover_budget_years(
 /// Symlinks escaping the workspace root are rejected.
 /// Uses `rayon` to parse shard files in parallel for fast startup on large ledgers.
 pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspaceData> {
+    load_workspace(workspace_root, None)
+}
+
+pub(crate) fn load_workspace(
+    workspace_root: &Path,
+    cache: Option<&cache::JournalCache<'_>>,
+) -> WorkspaceResult<RawWorkspaceData> {
     let mut file_hashes = BTreeMap::new();
 
     // 1. workspace.toml (required, symlink-checked)
@@ -2192,11 +2204,17 @@ pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspace
             let abs = resolve_contained_path(workspace_root, rel_path, Some("journals/"))?;
             let bytes = fs::read(&abs).map_err(|e| WorkspaceError::io(&abs, e))?;
             let hash = sha256_bytes(&bytes);
+            if let Some(journal) = cache.and_then(|c| c.read(&hash, bytes.len())) {
+                return Ok((rel_path.clone(), hash, journal));
+            }
             let s = std::str::from_utf8(&bytes).map_err(|e| WorkspaceError::TomlParse {
                 file: rel_path.clone(),
                 message: format!("invalid UTF-8: {e}"),
             })?;
             let jf = parse_journal_file(s, rel_path)?;
+            if let Some(cache) = cache {
+                cache.stage(&hash, bytes.len(), &jf);
+            }
             Ok((rel_path.clone(), hash, jf))
         })
         .collect();
@@ -2233,6 +2251,11 @@ pub fn load_raw_workspace(workspace_root: &Path) -> WorkspaceResult<RawWorkspace
         }
         transactions.append(&mut jf.transactions);
         balance_assertions.append(&mut jf.balances);
+    }
+
+    // Automatic relocation and migrations must use the original records.
+    if cache.is_some() && !dirty_journals.is_empty() {
+        return load_raw_workspace(workspace_root);
     }
 
     // 6. Canonical annual prices (`prices/YYYY.toml`, symlink-checked & parsed in parallel)
