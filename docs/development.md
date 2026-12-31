@@ -1,6 +1,6 @@
 # Development
 
-Follow [Get started](./start) first. Run app commands from the repository root. The launcher uses NSH 0.11.1. If needed, it downloads the matching official release, verifies its checksum and extracts it to `.nsh/tools` with `tar`.
+Follow [Get started](./start) first. Run app commands from the repository root. The launcher uses NSH 0.12.0. If needed, it downloads the matching official release, verifies its checksum and extracts it to `.nsh/tools` with `tar`.
 
 ## Run and test
 

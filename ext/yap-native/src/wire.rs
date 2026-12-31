@@ -1,4 +1,4 @@
-//! NSH 0.11.1 adapters for the few shapes that cannot derive JsObject.
+//! NSH adapters for the few shapes that cannot derive JsObject.
 //! Keep runtime keys, presence rules and declared TypeScript in one place.
 
 use ledger_app::dto::{JS_MAX_SAFE_INTEGER, validate_safe_int};

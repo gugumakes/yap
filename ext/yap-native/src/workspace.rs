@@ -1,5 +1,5 @@
-//! Use typed readers and subscriptions for workspace state. NSH 0.11.1's
-//! Rust signal handles do not implement JsValue and cannot cross the VM boundary.
+//! Use typed readers and subscriptions for workspace state. NSH's Rust signal
+//! handles do not implement JsValue and cannot cross the VM boundary.
 
 use std::{collections::BTreeMap, sync::LazyLock};
 
