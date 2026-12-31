@@ -231,12 +231,12 @@ export function Palette() {
         }
         empty={<Empty text={t('No matching commands')} />}
         listStyle={{ maxHeight: Math.min(320, windowSize().height * 0.55) }}
-        itemClass="group h-8 flex-row items-center gap-2 px-2.5 rounded-[1.5px] focus:bg-selected"
+        itemClass="group h-8 px-2.5 rounded-[1.5px] focus:bg-selected"
         renderItem={({ id, label }) => {
           const item = byId().get(id);
           if (!item) return null;
           return (
-            <>
+            <Row class="flex-1 min-w-0 gap-2">
               <If
                 when={item.category === t('Account')}
                 else={<Icon name={item.icon} size={13} tone="muted" />}
@@ -245,14 +245,14 @@ export function Palette() {
                   <Swatch color={rootColor(accountRootType(label))} />
                 </View>
               </If>
-              <Text class="text-[15px] truncate flex-1 text-ink group-focus:text-accent group-focus:font-bold">
+              <Text class="text-[15px] truncate flex-1 min-w-0 text-ink group-focus:text-accent group-focus:font-bold">
                 {label}
               </Text>
               <Text class="rounded-[1.5px] border border-line bg-paper px-[5px] py-px text-[11px] font-bold text-muted uppercase tracking-[0.04em]">
                 {item.category ?? t('Action')}
               </Text>
               <If when={item.hint}>{(hint) => <Keycap keys={hint()} />}</If>
-            </>
+            </Row>
           );
         }}
       />

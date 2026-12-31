@@ -347,6 +347,15 @@ export function MonthChart(props: {
   const percent = () => lines().some((line) => line.percent);
   const right = () => (percent() ? 46 : 22);
   const width = signal(reportWidth() - 50 - right());
+  const highlighted = () => (props.id === 'cashflow' ? hovered() : null);
+  const monthLabels = computed(() => {
+    const months = ticks(props.rows.length, width());
+    const active = highlighted();
+    if (active === null) return months;
+    // Keep space for the hovered month even when the axis skips some labels.
+    const step = width() / props.rows.length;
+    return months.filter((i) => Math.abs(i - active) * step >= 48);
+  });
   const detail = computed(() => props.detail(current()));
   const areas = () => props.areas && props.rows.length > 1;
   const select = (index: number) => {
@@ -395,7 +404,13 @@ export function MonthChart(props: {
           }
           motion={motion}
           appearGeneration={props.id}
-          crossLineClass={areas() ? 'bg-ink/40 w-px h-full' : 'bg-hover/50 w-full h-full'}
+          crossLineClass={
+            areas()
+              ? 'bg-ink/40 w-px h-full'
+              : props.id === 'cashflow'
+                ? 'bg-accent/15 border-b-2 border-accent w-full h-full'
+                : 'bg-hover/50 w-full h-full'
+          }
           dotClass="size-2 rounded-[1px] border border-ink bg-paper"
           onHoverChange={({ index }) => {
             hovered.set(index);
@@ -483,10 +498,17 @@ export function MonthChart(props: {
             />
           </If>
           <PlotAxis
-            tickValues={ticks(props.rows.length, width())}
+            tickValues={monthLabels()}
             format={tickLabel()}
             labelClass={axisLabel + ' pt-2'}
           />
+          <If when={highlighted() !== null}>
+            <PlotAxis
+              tickValues={[current()]}
+              format={tickLabel()}
+              labelClass="text-accent font-bold text-[11px] tabular-nums pt-2"
+            />
+          </If>
         </Plot>
       </View>
       <Row class="flex-wrap gap-2 justify-between border-t border-dashed border-line pt-2">

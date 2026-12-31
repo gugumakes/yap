@@ -153,7 +153,9 @@ export function Suggest(
         placeholder={props.placeholder ?? props.label}
         items={matches()}
         value={field.value ? [field.value] : []}
-        query={query()}
+        // Keep the editable account's query in sync with the picked title.
+        // Switching to an empty query on the first edit resets the native caret.
+        query={props.suggestOnInput ? field.value : query()}
         open={props.suggestOnInput ? isOpen() : undefined}
         presentation={props.suggestOnInput ? 'popover' : 'auto'}
         autoFocus={props.autoFocus}
