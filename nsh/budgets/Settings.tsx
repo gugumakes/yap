@@ -4,7 +4,7 @@ import type { AccountTreeNodeDto, CurrencyAmount } from '../api/types';
 import { todayIso } from '../lib/date';
 import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput } from '../controls';
-import { ledger, t } from '../store';
+import { t } from '../store';
 import { Button, ToolButton, Field } from '../ui';
 import { Editor, Tick, money } from './controls';
 import { budget } from './session';
@@ -18,14 +18,14 @@ export function Settings() {
     const start = date().trim() || null;
     if (start && !isValidPersistedIsoDate(start))
       throw Error(t('Budget start date must be a valid YYYY-MM-DD date.'));
-    return !changed() || ledger.setBudgetStartDate(start, source);
+    return !changed() || session.setBudgetStartDate(start, source);
   }
   return (
     <Editor title={t('Budget settings')} submit={save}>
       <Button
         label={t('On-Budget Accounts ({0})', source.snapshot.onBudgetAccounts.length)}
         testID="open-budget-accounts"
-        disabled={changed() || ledger.sourceChanged(source)}
+        disabled={changed() || session.sourceChanged(source)}
         onPress={() => session.open({ kind: 'accounts' })}
       />
       <View class="gap-1.5">
@@ -48,7 +48,8 @@ export function Settings() {
 type Candidate = { name: string; selected: boolean; amounts?: CurrencyAmount[] };
 
 export function AccountsForm() {
-  const { source } = budget().dialog()!;
+  const session = budget();
+  const { source } = session.dialog()!;
   const initial = source.snapshot;
   const firstTime = !initial.onBudgetAccounts.length && !initial.budgetStartDate;
   const start = signal(firstTime ? todayIso() : '');
@@ -56,11 +57,11 @@ export function AccountsForm() {
   const toggled = signal(new Map<string, boolean>());
   const data = resource(
     () => initial,
-    (snapshot) => ledger.readAccountTree(snapshot.asOfDate, snapshot.snapshotVersion),
+    (snapshot) => session.deps.readAccountTree(snapshot.asOfDate, snapshot.snapshotVersion),
   );
   const accounts = computed(() => {
     const result = new Map<string, Candidate>();
-    for (const acc of ledger.catalog.accounts) {
+    for (const acc of session.deps.catalog.accounts) {
       if (acc.rootType === 'assets' || acc.rootType === 'liabilities') {
         result.set(acc.name, { name: acc.name, selected: acc.onBudget });
       }
@@ -96,9 +97,9 @@ export function AccountsForm() {
       const date = start().trim() || null;
       if (date && !isValidPersistedIsoDate(date))
         throw Error(t('Budget start date must be a valid YYYY-MM-DD date.'));
-      return ledger.setAccountsOnBudget(updates, source, date);
+      return session.setAccountsOnBudget(updates, source, date);
     }
-    return ledger.setAccountsOnBudget(updates, source);
+    return session.setAccountsOnBudget(updates, source);
   }
   return (
     <Editor

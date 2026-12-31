@@ -10,8 +10,8 @@ use ledger_core::{
     is_reserved_trading_account_name, is_valid_currency_code, month_end_date,
     reconcile_difference_valuation, to_display_sign, AccountBalance, AccountBalances, AccountId,
     AccountType, BalanceMap, EntityId, EnvelopeEvaluation, ExactDecimal, FilteredPostingSummary,
-    FxValuation, KindOrder, Ledger, RawBudgetEnvelope, Transaction, TransactionStatus,
-    ValuationConfig, ValuationStatus, ValuedAmount, YearMonth,
+    FxValuation, KindOrder, Ledger, Transaction, TransactionStatus, ValuationConfig,
+    ValuationStatus, ValuedAmount, YearMonth,
 };
 
 use crate::dto::{
@@ -3815,118 +3815,64 @@ pub fn map_budget_snapshot(
     })
 }
 
+pub(crate) fn budget_envelope(ledger: &Ledger, id: EntityId) -> Option<&ledger_core::RawBudgetEnvelope> {
+    let all = ledger.budget_envelopes();
+    all.binary_search_by_key(&id, |e| e.id).ok().map(|i| &all[i])
+}
+
+/// The ledger maintains allocations in ascending (date, id) order.
+pub(crate) fn allocation_window(
+    ledger: &Ledger,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> &[ledger_core::RawBudgetAllocation] {
+    let all = ledger.budget_allocations();
+    let end = all.partition_point(|a| a.date <= to);
+    let start = all[..end].partition_point(|a| a.date < from);
+    &all[start..end]
+}
+
 pub fn query_budget_allocations(
     ledger: &Ledger,
     filter: Option<&BudgetAllocationFilterDto>,
 ) -> Result<Vec<BudgetAllocationDto>, String> {
-    let date_from = filter
-        .and_then(|f| f.date_from.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| parse_iso_date(s, "dateFrom"))
-        .transpose()?;
-    let date_to = filter
-        .and_then(|f| f.date_to.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| parse_iso_date(s, "dateTo"))
-        .transpose()?;
-    let envelope_id = filter.and_then(|f| f.envelope_id);
-    if let Some(eid) = envelope_id {
-        validate_safe_int(eid, "envelopeId")?;
+    fn text(value: &Option<String>) -> Option<&str> {
+        value.as_deref().map(str::trim).filter(|s| !s.is_empty())
     }
-    let project_filter = filter
-        .and_then(|f| f.project.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let general_only = filter.is_some_and(|f| f.general_only) && project_filter.is_none();
-    let currency_filter = filter
-        .and_then(|f| f.currency.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    let env_map: HashMap<EntityId, &RawBudgetEnvelope> = ledger
-        .budget_envelopes()
-        .iter()
-        .map(|e| (e.id, e))
-        .collect();
-
-    let mut matched = Vec::new();
-    for alloc in ledger.budget_allocations() {
-        if date_from.is_some_and(|from| alloc.date < from)
-            || date_to.is_some_and(|to| alloc.date > to)
+    let defaults = BudgetAllocationFilterDto::default();
+    let f = filter.unwrap_or(&defaults);
+    let from = text(&f.date_from).map_or(Ok(NaiveDate::MIN), |d| parse_iso_date(d, "dateFrom"))?;
+    let to = text(&f.date_to).map_or(Ok(NaiveDate::MAX), |d| parse_iso_date(d, "dateTo"))?;
+    if let Some(id) = f.envelope_id {
+        validate_safe_int(id, "envelopeId")?;
+    }
+    let project = text(&f.project);
+    let currency = text(&f.currency);
+    let find = |id| budget_envelope(ledger, id);
+    let mut out = Vec::new();
+    for alloc in allocation_window(ledger, from, to).iter().rev() {
+        let from_envelope = alloc.from_envelope.map(EntityId::raw);
+        let to_envelope = alloc.to_envelope.map(EntityId::raw);
+        if currency.is_some_and(|c| !alloc.currency.eq_ignore_ascii_case(c))
+            || f.envelope_id.is_some_and(|id| ![from_envelope, to_envelope].contains(&Some(id)))
         {
             continue;
         }
-        if let Some(ccy) = currency_filter {
-            if !alloc.currency.eq_ignore_ascii_case(ccy) {
-                continue;
-            }
+        let source = alloc.from_envelope.and_then(find);
+        let target = alloc.to_envelope.and_then(find);
+        if (project.is_some() || f.general_only)
+            && ![source, target].into_iter().flatten().any(|e| e.project.as_deref() == project)
+        {
+            continue;
         }
-        if let Some(eid) = envelope_id {
-            let matches_from = alloc.from_envelope.map(EntityId::raw) == Some(eid);
-            let matches_to = alloc.to_envelope.map(EntityId::raw) == Some(eid);
-            if !matches_from && !matches_to {
-                continue;
-            }
-        }
-        if let Some(proj) = project_filter {
-            let from_proj = alloc
-                .from_envelope
-                .and_then(|id| env_map.get(&id))
-                .and_then(|e| e.project.as_deref());
-            let to_proj = alloc
-                .to_envelope
-                .and_then(|id| env_map.get(&id))
-                .and_then(|e| e.project.as_deref());
-            if from_proj != Some(proj) && to_proj != Some(proj) {
-                continue;
-            }
-        } else if general_only {
-            let from_is_general = alloc
-                .from_envelope
-                .and_then(|id| env_map.get(&id))
-                .is_some_and(|e| e.project.is_none());
-            let to_is_general = alloc
-                .to_envelope
-                .and_then(|id| env_map.get(&id))
-                .is_some_and(|e| e.project.is_none());
-            if !from_is_general && !to_is_general {
-                continue;
-            }
-        }
-        matched.push(alloc);
-    }
-
-    // Sort descending by (date, id)
-    matched.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
-
-    let mut out = Vec::with_capacity(matched.len());
-    for alloc in matched {
-        let id = validate_safe_int(alloc.id.raw(), "allocation.id")?;
-        let from_envelope = alloc
-            .from_envelope
-            .map(|e| validate_safe_int(e.raw(), "fromEnvelope"))
-            .transpose()?;
-        let to_envelope = alloc
-            .to_envelope
-            .map(|e| validate_safe_int(e.raw(), "toEnvelope"))
-            .transpose()?;
-        let from_envelope_name = alloc
-            .from_envelope
-            .and_then(|id| env_map.get(&id).map(|e| e.name.clone()));
-        let to_envelope_name = alloc
-            .to_envelope
-            .and_then(|id| env_map.get(&id).map(|e| e.name.clone()));
-
         out.push(BudgetAllocationDto {
-            id,
+            id: alloc.id.raw(),
             date: format_iso_date(alloc.date),
             currency: alloc.currency.clone(),
             from_envelope,
-            from_envelope_name,
+            from_envelope_name: source.map(|e| e.name.clone()),
             to_envelope,
-            to_envelope_name,
+            to_envelope_name: target.map(|e| e.name.clone()),
             amount: alloc.amount.to_wire(),
             memo: alloc.memo.clone(),
         });

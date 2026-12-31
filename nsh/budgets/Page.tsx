@@ -1,11 +1,11 @@
 import { trackScroll } from '../runtime';
-import { computed, Scroll, linkedSignal, View, type JSX } from 'nsh';
+import { cleanup, computed, Scroll, linkedSignal, View, type JSX } from 'nsh';
 import { NavPage, NavStack, Tabs } from 'nsh/base';
 import { Block, Row, Body, Caption, Note, Problem } from '../primitives';
 import { todayIso } from '../lib/date';
 import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput } from '../controls';
-import { ledger, t } from '../store';
+import { t } from '../store';
 import { PaperTab, Button, ToolButton, compact, contentWidth, Empty } from '../ui';
 import { budget, createSession, Session, type OpenBudgetDialog, type Snapshot } from './session';
 import { Payments, PaymentDialog } from './Payments';
@@ -50,9 +50,10 @@ function Dialogs(props: { dialog: OpenBudgetDialog }) {
 }
 
 function AsOfDate() {
-  const date = linkedSignal(() => ledger.budgetAsOfDate);
+  const session = budget();
+  const date = linkedSignal(() => session.asOfDate());
   const apply = () => {
-    if (isValidPersistedIsoDate(date())) void ledger.setBudgetAsOfDate(date());
+    if (isValidPersistedIsoDate(date())) void session.setAsOfDate(date());
   };
   return (
     <Row class="flex-wrap gap-1.5">
@@ -65,7 +66,7 @@ function AsOfDate() {
         accessibilityLabel={t('As of')}
       />
       <ToolButton
-        when={date() !== ledger.budgetAsOfDate}
+        when={date() !== session.asOfDate()}
         class="h-[26px]"
         testID="apply-budget-date"
         label={t('Apply')}
@@ -188,7 +189,7 @@ function BudgetScroll(props: { name: string; snapshot: Snapshot; children: JSX.E
 
 function Envelopes(props: { snapshot: Snapshot; wide: boolean }) {
   const session = budget();
-  const stack = ledger.budgetStack;
+  const stack = session.stack;
   return (
     <NavStack state={stack} class={session.pane() === 'envelopes' ? 'flex-1 min-w-0' : 'hidden'}>
       {(route) =>
@@ -208,7 +209,7 @@ function Envelopes(props: { snapshot: Snapshot; wide: boolean }) {
             popOnBack={session.canNavigate()}
             onDismiss={() => {
               // Native dismissal has already removed this route.
-              if (stack === ledger.budgetStack && session.opened() === null)
+              if (!session.isDisposed() && session.opened() === null)
                 session.show('envelopes', route);
             }}
           >
@@ -275,29 +276,26 @@ function Screen(props: { snapshot: Snapshot }) {
 }
 
 function StaleBudget() {
-  const loaded = () => ledger.budgetOverview?.asOfDate;
-  const wrongDate = () => loaded() && loaded() !== ledger.budgetAsOfDate;
+  const session = budget();
+  const loaded = () => session.overview()?.asOfDate;
+  const wrongDate = () => loaded() && loaded() !== session.asOfDate();
   return (
     <Row class="flex-wrap gap-2 rounded-[3px] bg-paper p-3" testID="budget-stale">
       <View class="min-w-[162px] flex-1 gap-1">
         <Problem role="alert">
-          {ledger.budgetError
-            ? t(
-                'Failed to evaluate budgets for {0}: {1}',
-                ledger.budgetAsOfDate,
-                ledger.budgetError,
-              )
+          {session.error()
+            ? t('Failed to evaluate budgets for {0}: {1}', session.asOfDate(), session.error()!)
             : t('Refresh the budget to see the latest projections.')}
         </Problem>
         <Note when={wrongDate()}>
           {t('Viewing balances as of')} {loaded()}
         </Note>
       </View>
-      <Button label={t('Retry')} onPress={() => void ledger.refreshBudgetOverview()} />
+      <Button label={t('Retry')} onPress={() => void session.refreshOverview()} />
       <Button
-        when={wrongDate() || ledger.budgetAsOfDate !== todayIso()}
+        when={wrongDate() || session.asOfDate() !== todayIso()}
         label={t('Reset Date ({0})', wrongDate() ? loaded() : t('Today'))}
-        onPress={() => void ledger.setBudgetAsOfDate(wrongDate() ? loaded()! : todayIso())}
+        onPress={() => void session.setAsOfDate(wrongDate() ? loaded()! : todayIso())}
       />
     </Row>
   );
@@ -305,15 +303,16 @@ function StaleBudget() {
 
 export function Budgets() {
   const session = createSession();
+  cleanup(session.connect());
   return (
     <Session.Provider value={session}>
       <View class="flex-1 bg-paper" testID="budgets-page">
-        <If when={ledger.budgetSnapshotStale && !ledger.budgetLoading}>
+        <If when={session.isStale() && !session.loading()}>
           <StaleBudget />
         </If>
         <If
-          when={ledger.budgetOverview}
-          else={<Empty text={ledger.budgetLoading ? t('Loading…') : t('Budgets')} />}
+          when={session.overview()}
+          else={<Empty text={session.loading() ? t('Loading…') : t('Budgets')} />}
         >
           {(snapshot) => <Screen snapshot={snapshot()} />}
         </If>

@@ -2,19 +2,18 @@ import { token, cleanup, computed, resource, signal, Text, View } from 'nsh';
 import { Row, Body, Caption, Figure, MemoTitle, Note, Problem } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type { ResolutionItem, ResolutionPart, ResolutionStatus } from '../api/types';
-import { paymentBalance } from './payment';
 import { todayIso } from '../lib/date';
 import { isZeroWire } from '../lib/decimal';
 import { isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { paymentPending } from '../lib/ledger/budgetSettlement';
 import { DayInput, bindSubmit, submission } from '../controls';
-import { ledger, systemLabel, resetOn, t } from '../store';
+import { systemLabel, resetOn, t } from '../store';
 import { Button, ToolButton, Empty, Icon, Modal, Panel, Section } from '../ui';
 import { Data, Filters, Pager, money } from './controls';
 import { automatic, balanced, editParts, label, paymentName, settlement } from './paymentModel';
 import { PaymentFields } from './PaymentFields';
 import { Changes } from './Preview';
-import { budget, locked, paymentPage, type Envelope, type Snapshot } from './session';
+import { budget, type Envelope, type Snapshot } from './session';
 
 const size = 25;
 type Filter = 'all' | 'pending' | 'settled' | 'needsValue' | 'needsReview' | 'needsSplit';
@@ -27,7 +26,7 @@ export function Payments(props: { snapshot: Snapshot }) {
   );
   const offset = resetOn(() => [status(), session.payments(), props.snapshot.snapshotVersion], 0);
   const page = computed(async () =>
-    paymentPage(props.snapshot, {
+    session.paymentPage(props.snapshot, {
       envelopeId: session.payments().envelopeId,
       transactionId: session.payments().transactionId,
       status: status().startsWith('needs') ? (status() as ResolutionStatus) : undefined,
@@ -136,8 +135,14 @@ function Parts(props: { parts: ResolutionPart[]; snapshot: Snapshot }) {
 }
 
 function Balance(props: { env: Envelope; snapshot: Snapshot; item: ResolutionItem }) {
-  const amount = resource(({ signal }) =>
-    paymentBalance(ledger.api, props.snapshot, props.env, props.item, signal),
+  const { deps } = budget();
+  const amount = resource(() =>
+    deps.api.readPaymentBalance({
+      expectedVersion: props.snapshot.snapshotVersion,
+      asOfDate: props.snapshot.asOfDate,
+      envelopeId: props.env.id,
+      transactionId: props.item.transactionId,
+    }),
   );
   return (
     <View class="flex-row flex-wrap justify-between gap-2 rounded-[3px] bg-subtle p-3">
@@ -172,7 +177,7 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
     date() >= (item.history.at(-1)?.date ?? item.date) &&
     date() <= todayIso();
   const { saving, error, submit } = submission(
-    () => ledger.applySettlement(request()!, source),
+    () => session.applySettlement(request()!, source),
     session.dismiss,
   );
   function close() {
@@ -185,7 +190,7 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
     } else session.dismiss();
   }
   const canReview = computed(
-    () => canEdit && balanced(item, parts()) && !locked() && !ledger.sourceChanged(source),
+    () => canEdit && balanced(item, parts()) && !session.locked() && !session.sourceChanged(source),
   );
   const refund = item.parts.some((p) => p.kind === 'refund' || p.kind === 'inflow');
   const limit = signal(100);
@@ -196,7 +201,7 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
       let total = 0;
       do {
         signal.throwIfAborted();
-        const result = await paymentPage(props.snapshot, {
+        const result = await session.paymentPage(props.snapshot, {
           refundFor: item.transactionId,
           offset: items.length,
           limit: 100,
@@ -215,7 +220,7 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
   );
   const preview = resource(request, async (input) => ({
     input,
-    result: await ledger.previewSettlement(input),
+    result: await session.previewSettlement(input),
   }));
   const reviewing = () => mode() === 'review';
   const ready = () =>
@@ -241,14 +246,14 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
             label={t('View transaction')}
             onPress={() => {
               session.dismiss();
-              void ledger.openBudgetTransaction(item.transactionId);
+              void session.openTransaction(item.transactionId);
             }}
           />
           <Button
             when={canEdit && mode() !== 'edit'}
             tone={reviewing() ? 'default' : 'primary'}
             label={t('Edit')}
-            disabled={reviewing() ? saving() : locked()}
+            disabled={reviewing() ? saving() : session.locked()}
             onPress={() => {
               error.set('');
               mode.set('edit');
@@ -275,8 +280,8 @@ function PaymentEditor(props: { item: ResolutionItem; snapshot: Snapshot; memo: 
       }
     >
       <View class="gap-2">
-        <Problem when={ledger.sourceChanged(source)} role="alert">
-          {ledger.conflictMessage()}
+        <Problem when={session.sourceChanged(source)} role="alert">
+          {session.conflictMessage()}
         </Problem>
         <MemoTitle class="text-[17px]">{props.memo}</MemoTitle>
         <Caption>
@@ -370,19 +375,19 @@ export function PaymentDialog(props: { id: number }) {
   const payment = resource(
     () => ({ id: props.id, snapshot }),
     async ({ id, snapshot }) => {
-      const page = await ledger.budgetPayments({
+      const page = await session.budgetPayments({
         asOfDate: snapshot.asOfDate,
         transactionId: id,
         limit: 1,
       });
       if (page.snapshotVersion !== snapshot.snapshotVersion || page.asOfDate !== snapshot.asOfDate)
-        throw Error(ledger.conflictMessage());
+        throw Error(session.conflictMessage());
       const item = page.items[0];
       if (!item) throw Error(t('No matching payments.'));
       return { snapshot, item, memo: paymentName(item, page.memos) };
     },
   );
-  cleanup(() => ledger.cancelSettlement());
+  cleanup(() => session.cancelSettlement());
   return (
     <If
       when={payment.state() === 'ready' ? payment() : null}

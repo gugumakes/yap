@@ -1,11 +1,6 @@
 import { t } from '../../i18n';
 import type { BudgetCadence, IsoDate, ProjectDto } from '../../api/types';
-import { daysBetweenIso, daysInMonth, formatShortMonth } from '../date';
-
-export const MIN_PERSISTED_YEAR = 1;
-export const MAX_PERSISTED_YEAR = 9999;
-export const MIN_PERSISTED_ISO_DATE: IsoDate = '0001-01-01';
-export const MAX_PERSISTED_ISO_DATE: IsoDate = '9999-12-31';
+import { daysBetweenIso, daysInMonth, isValidIsoDate } from '../date';
 
 export const MAX_CADENCE_COUNTS = {
   days: 36_600,
@@ -15,121 +10,38 @@ export const MAX_CADENCE_COUNTS = {
 } as const;
 
 export function isValidPersistedIsoDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [y, m, d] = value.split('-').map(Number);
-  if (!y || !m || !d) return false;
-  if (y < MIN_PERSISTED_YEAR || y > MAX_PERSISTED_YEAR) return false;
-  if (m < 1 || m > 12) return false;
-  const maxDay = daysInMonth(y, m);
-  return d >= 1 && d <= maxDay;
+  return isValidIsoDate(value) && value >= '0001-01-01';
 }
 
 export function addDaysIso(iso: IsoDate, deltaDays: number): IsoDate | null {
   if (!isValidPersistedIsoDate(iso) || !Number.isFinite(deltaDays)) return null;
-  const [y, m, d] = iso.split('-').map(Number);
-  const base = new Date(0);
-  base.setUTCFullYear(y!, m! - 1, d!);
-  const targetMs = base.getTime() + Math.trunc(deltaDays) * 86_400_000;
-  if (!Number.isFinite(targetMs) || Math.abs(targetMs) > 8_640_000_000_000_000) {
-    return null;
-  }
-  const dt = new Date(targetMs);
-  const ny = dt.getUTCFullYear();
-  if (ny < MIN_PERSISTED_YEAR || ny > MAX_PERSISTED_YEAR) return null;
-  const nm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const nd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${String(ny).padStart(4, '0')}-${nm}-${nd}`;
+  const dt = new Date(iso);
+  dt.setUTCDate(dt.getUTCDate() + Math.trunc(deltaDays));
+  const year = dt.getUTCFullYear();
+  return year >= 1 && year <= 9999 ? dt.toISOString().slice(0, 10) : null;
 }
 
-function monthStepStart(anchor: IsoDate, stepMonths: number, k: number): IsoDate | null {
-  if (!isValidPersistedIsoDate(anchor) || stepMonths <= 0 || !Number.isFinite(k)) return null;
-  const [aY, aM, aD] = anchor.split('-').map(Number);
-  const anchorYm = aY! * 12 + (aM! - 1);
-  const targetYm = anchorYm + k * stepMonths;
-  if (!Number.isFinite(targetYm)) return null;
-  const year = Math.floor(targetYm / 12);
-  if (year < MIN_PERSISTED_YEAR || year > MAX_PERSISTED_YEAR) return null;
-  const month = (((targetYm % 12) + 12) % 12) + 1;
-  const lastDay = daysInMonth(year, month);
-  const day = Math.min(aD!, lastDay);
-  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
-export function periodicStartForIndex(cadence: BudgetCadence, k: number): IsoDate | null {
-  switch (cadence.kind) {
-    case 'total':
-      return null;
-    case 'days':
-      return addDaysIso(cadence.anchor, k * Math.max(1, cadence.count));
-    case 'weeks':
-      return addDaysIso(cadence.anchor, k * Math.max(1, cadence.count) * 7);
-    case 'months':
-      return monthStepStart(cadence.anchor, Math.max(1, cadence.count), k);
-    case 'years':
-      return monthStepStart(cadence.anchor, Math.max(1, cadence.count) * 12, k);
-  }
-}
-
-export function periodicIndexAndBounds(
-  cadence: BudgetCadence,
+// A draft cannot auto-fund before its anchor. Clamp month ends against the
+// original day, so a February adjustment never shifts the March start.
+export function fundingStart(
+  { kind, anchor, count }: Exclude<BudgetCadence, { kind: 'total' }>,
   date: IsoDate,
-): { k: number; start: IsoDate; end: IsoDate } | null {
-  if (!isValidPersistedIsoDate(date)) return null;
-  switch (cadence.kind) {
-    case 'total':
-      return null;
-    case 'days':
-    case 'weeks': {
-      if (!isValidPersistedIsoDate(cadence.anchor)) return null;
-      const step =
-        cadence.kind === 'days' ? Math.max(1, cadence.count) : Math.max(1, cadence.count) * 7;
-      const delta = daysBetweenIso(cadence.anchor, date);
-      const k = Math.floor(delta / step);
-      const start = periodicStartForIndex(cadence, k) ?? MIN_PERSISTED_ISO_DATE;
-      const nextStart = periodicStartForIndex(cadence, k + 1);
-      const end = nextStart
-        ? (addDaysIso(nextStart, -1) ?? MAX_PERSISTED_ISO_DATE)
-        : MAX_PERSISTED_ISO_DATE;
-      return { k, start, end };
-    }
-    case 'months':
-    case 'years': {
-      if (!isValidPersistedIsoDate(cadence.anchor)) return null;
-      const stepMonths =
-        cadence.kind === 'months' ? Math.max(1, cadence.count) : Math.max(1, cadence.count) * 12;
-      const [aY, aM] = cadence.anchor.split('-').map(Number);
-      const [dY, dM] = date.split('-').map(Number);
-      const anchorYm = aY! * 12 + (aM! - 1);
-      const dateYm = dY! * 12 + (dM! - 1);
-      let k = Math.floor((dateYm - anchorYm) / stepMonths);
-      for (let guard = 0; guard < 4; guard++) {
-        const curStart = periodicStartForIndex(cadence, k);
-        if (curStart !== null && curStart > date) {
-          k -= 1;
-        } else {
-          break;
-        }
-      }
-      for (let guard = 0; guard < 4; guard++) {
-        const curStart = periodicStartForIndex(cadence, k);
-        const nextStart = periodicStartForIndex(cadence, k + 1);
-        if (nextStart === null || (curStart !== null && nextStart <= curStart)) {
-          break;
-        }
-        if (nextStart <= date) {
-          k += 1;
-        } else {
-          break;
-        }
-      }
-      const start = periodicStartForIndex(cadence, k) ?? MIN_PERSISTED_ISO_DATE;
-      const nextStart = periodicStartForIndex(cadence, k + 1);
-      const end = nextStart
-        ? (addDaysIso(nextStart, -1) ?? MAX_PERSISTED_ISO_DATE)
-        : MAX_PERSISTED_ISO_DATE;
-      return { k, start, end };
-    }
+): IsoDate {
+  if (date <= anchor) return anchor;
+  if (kind === 'days' || kind === 'weeks') {
+    const step = kind === 'weeks' ? 7 * count : count;
+    return addDaysIso(date, -(daysBetweenIso(anchor, date) % step))!;
   }
+  const step = kind === 'years' ? 12 * count : count;
+  const [ay, am, day] = anchor.split('-').map(Number);
+  const [y, m, d] = date.split('-').map(Number);
+  let elapsed = (y! - ay!) * 12 + m! - am!;
+  if (d! < Math.min(day!, daysInMonth(y!, m!))) elapsed--;
+  const month = am! - 1 + elapsed - (elapsed % step);
+  const year = ay! + Math.floor(month / 12);
+  const start = new Date(0);
+  start.setUTCFullYear(year, month % 12, Math.min(day!, daysInMonth(year, (month % 12) + 1)));
+  return start.toISOString().slice(0, 10);
 }
 
 export function resolveTotalCadenceBounds(
@@ -145,51 +57,17 @@ export function resolveTotalCadenceBounds(
   };
 }
 
-export function formatCadenceLabel(
-  cadence: BudgetCadence,
-  periodStart: IsoDate | null,
-  periodEnd: IsoDate | null,
-): { badge: string; windowLabel: string } {
-  let badge: string;
+export function formatCadenceLabel(cadence: BudgetCadence): string {
   switch (cadence.kind) {
     case 'total':
-      badge = t('Total');
-      break;
+      return t('Total');
     case 'days':
-      badge = cadence.count === 1 ? t('Daily') : t('Every {0}d', cadence.count);
-      break;
+      return cadence.count === 1 ? t('Daily') : t('Every {0}d', cadence.count);
     case 'weeks':
-      badge = cadence.count === 1 ? t('Weekly') : t('Every {0}w', cadence.count);
-      break;
+      return cadence.count === 1 ? t('Weekly') : t('Every {0}w', cadence.count);
     case 'months':
-      badge = cadence.count === 1 ? t('Monthly') : t('Every {0}mo', cadence.count);
-      break;
+      return cadence.count === 1 ? t('Monthly') : t('Every {0}mo', cadence.count);
     case 'years':
-      badge = cadence.count === 1 ? t('Yearly') : t('Every {0}yr', cadence.count);
-      break;
+      return cadence.count === 1 ? t('Yearly') : t('Every {0}yr', cadence.count);
   }
-
-  let windowLabel: string;
-  if (periodStart && periodEnd) {
-    if (
-      cadence.kind === 'months' &&
-      cadence.count === 1 &&
-      periodStart.slice(0, 7) === periodEnd.slice(0, 7) &&
-      periodStart.endsWith('-01')
-    ) {
-      windowLabel = formatShortMonth(periodStart.slice(0, 7));
-    } else if (periodStart.slice(0, 4) === periodEnd.slice(0, 4)) {
-      windowLabel = t('{0} to {1}', periodStart.slice(5), periodEnd.slice(5));
-    } else {
-      windowLabel = t('{0} to {1}', periodStart, periodEnd);
-    }
-  } else if (periodStart) {
-    windowLabel = t('From {0}', periodStart);
-  } else if (periodEnd) {
-    windowLabel = t('Until {0}', periodEnd);
-  } else {
-    windowLabel = t('All time');
-  }
-
-  return { badge, windowLabel };
 }

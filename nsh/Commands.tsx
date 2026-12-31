@@ -18,6 +18,7 @@ import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
 import { escapeSequence, primary } from './lib/shortcuts';
 import { filters, navigate, pages } from './Navigation';
 import { actions, readOnly, overlay, command } from './actions';
+import { openNewProject } from './budgets';
 import { focusSearch } from './register';
 import { ledger, t } from './store';
 import { Swatch, rootColor, compact, Empty, Icon, Modal, Section } from './ui';
@@ -28,7 +29,7 @@ const blocked = () =>
   ledger.switchingWorkspace ||
   !!overlay() ||
   ledger.gitBackupModalOpen ||
-  ledger.budgetModalOpen ||
+  ledger.hasPageModal ||
   ledger.shortcutsHelpOpen;
 const idle = () => !blocked() && !ledger.commandPaletteOpen && ledger.activeModal.kind === 'none';
 const create = actions.create.run;
@@ -149,7 +150,7 @@ function commands(): Command[] {
     list.unshift(
       actions.create,
       actions.assertion,
-      command('New Project', 'folder', () => ledger.openNewProjectInBudgets()),
+      command('New Project', 'folder', () => openNewProject()),
     );
     if (ledger.summary?.canUndo) list.push(actions.undo);
     if (ledger.summary?.canRedo) list.push(actions.redo);

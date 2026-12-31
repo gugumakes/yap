@@ -11,25 +11,24 @@ import {
   Problem,
   Warning,
 } from '../primitives';
-import {
-  autoAllocationNotice,
-  buildSeries,
-  loadEnvelopeSeries,
-  projectedAllocations,
-  type Movement,
-} from './budgetSeries';
-import { envelopeHorizon, type PeriodScope } from './envelopePeriods';
+import { autoAllocationNotice, clipSeries } from './budgetSeries';
+import type { BudgetEstimate, BudgetPeriodScope, EnvelopeDetail as Forecast } from '../api/types';
 import { nudgeIsoDate } from '../lib/date';
-import { formatExactDecimal, isZeroWire, parseExactDecimal } from '../lib/decimal';
+import {
+  defaultDisplayDecimals,
+  formatExactDecimal,
+  isZeroWire,
+  parseExactDecimal,
+} from '../lib/decimal';
 import { formatCadenceLabel, isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { DayInput, bindKeys } from '../controls';
-import { choices, ledger, resetOn, t } from '../store';
+import { choices, resetOn, t } from '../store';
 import { Button, ToolButton, contentWidth, Empty, Field, Section } from '../ui';
 import {
+  Data,
   EditButton,
   EditTool,
   balanceColor,
-  Data,
   Filters,
   money,
   Pager,
@@ -37,18 +36,19 @@ import {
   Values,
   type Metric,
 } from './controls';
-import { forecast, type Forecast } from './forecast';
 import { budget, type Envelope, type Snapshot } from './session';
 import { Timeline } from './Timeline';
 
+type EstimateDraft = BudgetEstimate & { name: string };
+type Movement = Forecast['rows'][number];
 type Detail = { env: Envelope; snapshot: Snapshot };
 
 function Estimate(props: {
-  row: Movement;
+  row: EstimateDraft;
   first: string;
   last: string;
   code: string;
-  save: (row: Movement) => void;
+  save: (row: EstimateDraft) => void;
   close: () => void;
 }) {
   const name = signal(props.row.name);
@@ -119,7 +119,12 @@ function Estimate(props: {
 }
 
 type Periods = NonNullable<Forecast['timeline']>;
-function PeriodPicker(props: { timeline: Periods; jump: (date: string) => void }) {
+function PeriodPicker(props: {
+  from: string;
+  to: string;
+  timeline: Periods;
+  jump: (date: string) => void;
+}) {
   const session = budget();
   const picking = signal(false);
   const date = signal('');
@@ -148,12 +153,12 @@ function PeriodPicker(props: { timeline: Periods; jump: (date: string) => void }
             />
             <ToolButton
               tone="ghost"
-              label={props.timeline.from + ' – ' + props.timeline.to}
+              label={props.from + ' – ' + props.to}
               testID="period-jump"
               accessibilityLabel={t('Jump to period')}
               icon={contentWidth() < 350 ? undefined : 'calendar'}
               onPress={() => {
-                date.set(props.timeline.from);
+                date.set(props.from);
                 picking.set(true);
               }}
             />
@@ -192,24 +197,18 @@ function PeriodPicker(props: { timeline: Periods; jump: (date: string) => void }
   );
 }
 
-function Targets(props: { timeline: Periods; env: Envelope; jump: (date: string) => void }) {
-  const size = 12;
-  const total = () => props.timeline.last - props.timeline.first + 1;
-  const offset = linkedSignal(() => {
-    const current = props.timeline.period.k - props.timeline.first;
-    return Math.max(0, Math.min(total() - size, current - 3));
-  });
-  const rows = computed(() =>
-    Array.from({ length: Math.min(size, total() - offset()) }, (_, i) =>
-      props.timeline.summary(props.timeline.first + offset() + i),
-    ),
-  );
+function Targets(props: {
+  timeline: Periods;
+  env: Envelope;
+  jump: (date: string) => void;
+  page: (offset: number) => void;
+}) {
   return (
     <>
       <Caption>
         {t('Current target applied to each period')} · {money(props.env.target, props.env.currency)}
       </Caption>
-      <Each of={rows()} key={(r) => r.k}>
+      <Each of={props.timeline.targets} key={(r) => r.start}>
         {(row) => (
           <Row class="flex-wrap gap-3 border-t border-line pt-2">
             <ToolButton
@@ -228,7 +227,12 @@ function Targets(props: { timeline: Periods; env: Envelope; jump: (date: string)
           </Row>
         )}
       </Each>
-      <Pager size={size} total={total()} offset={offset} />
+      <Pager
+        size={12}
+        total={props.timeline.total}
+        offset={props.timeline.offset}
+        onChange={props.page}
+      />
     </>
   );
 }
@@ -237,53 +241,80 @@ function Activity(
   props: Detail & {
     data: Forecast;
     jump: (date: string) => void;
-    estimates: Signal<Movement[]>;
+    estimates: Signal<EstimateDraft[]>;
+    page: (offset: number) => void;
     included: Signal<boolean>;
     highlight: (date: string | null) => void;
   },
 ) {
   const session = budget();
   const period = computed(() => props.data.from + '/' + props.data.to);
+  const spending = (row: Movement) => row.kind === 'payment' || row.kind === 'estimate';
+  const upcoming = computed(() =>
+    props.data.rows.filter((row) => spending(row) && row.date > props.snapshot.asOfDate),
+  );
+  function labelFor(row: Movement) {
+    switch (row.kind) {
+      case 'automatic':
+        return t('Autoallocate');
+      case 'from':
+        return t('From {0}', row.name || t('unassigned funds'));
+      case 'to':
+        return t('To {0}', row.name || t('unassigned funds'));
+      case 'estimate':
+        return t(
+          '{0} · Expected',
+          props.estimates().find((e) => e.estimate === row.estimate)?.name ?? '',
+        );
+      default:
+        return row.name;
+    }
+  }
   const tab = linkedSignal<number>(() => {
     void period();
     return untracked(() =>
-      props.data.from > props.snapshot.asOfDate || props.data.upcoming.length ? 0 : 1,
+      props.data.from > props.snapshot.asOfDate || upcoming().length ? 0 : 1,
     );
   });
   const names = () => [t('Upcoming'), t('Activity'), t('Allocations'), t('Targets')];
   const label = () => names()[tab()]!;
   const rows = computed(() =>
     tab() === 0
-      ? props.data.upcoming
+      ? upcoming()
       : props.data.rows
-          .filter(
-            (e) => e.series === tab() - 1 && (tab() === 2 || e.date <= props.snapshot.asOfDate),
+          .filter((e) =>
+            tab() === 2 ? !spending(e) : spending(e) && e.date <= props.snapshot.asOfDate,
           )
           .reverse(),
   );
   const size = 20;
   function amounts(row: ReturnType<typeof rows>[number]) {
     const items: Metric[] = [[t('Amount'), row.pending ? null : row.amount]];
-    const day = props.data.byDay.get(row.date);
-    if (props.data.complete && day) items.push([t('Day-end balance'), props.data.balance(day)]);
+    if (row.balance !== null) items.push([t('Day-end balance'), row.balance]);
     return items;
   }
   const offset = resetOn(rows, 0);
   // A period change can move the due date outside the newly selected range.
-  const draft = resetOn<Movement | null>(period, null);
+  const draft = resetOn<EstimateDraft | null>(period, null);
   bindKeys({ when: 'always', overFocused: true }, () => {
     if (!draft() || !session.canNavigate()) return;
     return { escape: () => draft.set(null) };
   });
   const first = () => [props.data.from, nudgeIsoDate(props.snapshot.asOfDate, 1)].sort()[1]!;
-  function edit(row?: Movement) {
-    const id = Math.max(0, ...props.estimates().map((r) => r.estimate ?? 0)) + 1;
-    draft.set(row ?? { date: first(), name: '', amount: '', series: 0, estimate: id });
+  function edit(estimate?: number) {
+    draft.set(
+      props.estimates().find((e) => e.estimate === estimate) ?? {
+        date: first(),
+        name: '',
+        amount: '',
+        estimate: Math.max(0, ...props.estimates().map((e) => e.estimate)) + 1,
+      },
+    );
   }
-  function remove(row: Movement) {
-    props.estimates.update((rows) => rows.filter((e) => e.estimate !== row.estimate));
+  function remove(estimate: number) {
+    props.estimates.update((rows) => rows.filter((e) => e.estimate !== estimate));
   }
-  function save(row: Movement) {
+  function save(row: EstimateDraft) {
     props.estimates.update((rows) => [...rows.filter((e) => e.estimate !== row.estimate), row]);
     props.included.set(true);
   }
@@ -346,21 +377,23 @@ function Activity(
                   onMouseLeave={() => props.highlight(null)}
                 >
                   <View class="flex-1 min-w-[148px] gap-1">
-                    <MemoTitle>
-                      {row().estimate ? t('{0} · Expected', row().name) : row().name}
-                    </MemoTitle>
+                    <MemoTitle>{labelFor(row())}</MemoTitle>
                     <Caption>{row().date}</Caption>
                   </View>
                   <Values currency={code()} items={amounts(row())} />
                   <If when={row().estimate}>
-                    <ToolButton label={t('Edit')} onPress={() => edit(row())} />
-                    <ToolButton label={t('Remove')} tone="ghost" onPress={() => remove(row())} />
+                    <ToolButton label={t('Edit')} onPress={() => edit(row().estimate!)} />
+                    <ToolButton
+                      label={t('Remove')}
+                      tone="ghost"
+                      onPress={() => remove(row().estimate!)}
+                    />
                   </If>
                   <ToolButton
                     when={row().transactionId && row().date <= props.snapshot.asOfDate}
                     icon="arrow-right"
                     accessibilityLabel={t('View transaction')}
-                    onPress={() => void ledger.openBudgetTransaction(row().transactionId!)}
+                    onPress={() => void session.openTransaction(row().transactionId!)}
                   />
                 </Row>
               )}
@@ -373,7 +406,9 @@ function Activity(
           when={props.data.timeline}
           else={<Values currency={code()} items={[[t('Target'), props.env.target]]} />}
         >
-          {(timeline) => <Targets timeline={timeline()} env={props.env} jump={props.jump} />}
+          {(timeline) => (
+            <Targets timeline={timeline()} env={props.env} jump={props.jump} page={props.page} />
+          )}
         </If>
       </If>
     </View>
@@ -409,7 +444,7 @@ function Outlook(props: Detail & { data: Forecast }) {
       );
     } else {
       if (!current && timeline) {
-        items.push([t('Carry-in'), timeline.carry], [t('Net allocations'), timeline.period.net]);
+        items.push([t('Carry-in'), timeline.carry], [t('Net allocations'), timeline.net]);
       }
       items.push([t('To reach target'), toTarget]);
       if (!past()) {
@@ -464,183 +499,177 @@ function Outlook(props: Detail & { data: Forecast }) {
   );
 }
 
-function ForecastPanel(props: Detail & { events: Movement[] }) {
+function ForecastPanel(props: Detail) {
+  const session = budget();
   const asOf = () => props.snapshot.asOfDate;
   const code = () => props.env.currency;
-  const scope = signal<PeriodScope>('period');
+  const scope = signal<BudgetPeriodScope>('period');
   const range = signal(0);
   const date = signal(asOf());
-  const projectEnd = () =>
-    props.snapshot.projects.find((p) => p.name === props.env.project)?.endDate ?? null;
-  const estimates = signal<Movement[]>([]);
+  const targetOffset = signal<number | undefined>(undefined);
+  const estimates = signal<EstimateDraft[]>([]);
   const included = signal(true);
   const highlight = signal<string | null>(null);
   function jump(next: string) {
+    targetOffset.set(undefined);
     date.set(next);
     scope.set('period');
     highlight.set(null);
   }
-  const projection = resource(
-    () => {
-      const env = props.env;
-      if (!env.autoAllocateRules?.length || env.cadence.kind === 'total' || scope() === 'history')
-        return null;
-      const end = envelopeHorizon(
-        env.cadence,
-        asOf(),
-        date(),
-        props.events.at(-1)?.date,
-        projectEnd(),
-      ).end;
-      return end > asOf() ? end : null;
-    },
-    (end) => projectedAllocations(ledger.api, props.snapshot, props.env.id, end),
+  const detail = resource(
+    () => ({
+      asOfDate: asOf(),
+      expectedVersion: props.snapshot.snapshotVersion,
+      envelopeId: props.env.id,
+      scope: scope(),
+      selected: date(),
+      displayScale: defaultDisplayDecimals(code()),
+      estimates: included()
+        ? estimates().map(({ estimate, date, amount }) => ({ estimate, date, amount }))
+        : [],
+      targetOffset: targetOffset(),
+    }),
+    (request) => session.deps.api.readEnvelopeDetail(request),
   );
-  const data = computed(() =>
-    forecast(
-      props.snapshot,
-      props.env,
-      [...props.events, ...(projection.state() === 'ready' ? projection()! : [])],
-      included() ? estimates() : [],
-      date(),
-      scope(),
-      projectEnd(),
-    ),
-  );
-  const points = computed(() => {
-    const span = range();
-    const { days, rows, from, to, timeline } = data();
-    if (!span || timeline) return days;
-    const first = [from, nudgeIsoDate(asOf(), -span)].sort()[1]!;
-    const last = [to, nudgeIsoDate(asOf(), span)].sort()[0]!;
-    return buildSeries(rows, first, asOf(), last, ['0', '0', props.env.target]);
-  });
-  const split = () => contentWidth() >= 820;
   return (
-    <View class={split() ? 'flex-row items-stretch' : 'gap-2'}>
-      <View class={split() ? 'min-w-0 flex-1 pr-3 gap-2' : 'gap-2'}>
-        <View class="border-t border-line pt-2 gap-2">
-          <Row class="flex-wrap justify-between gap-2">
-            <If
-              when={scope() === 'period' ? data().timeline : null}
-              else={
-                <Figure class="font-medium">
-                  {data().from} – {data().to}
-                </Figure>
-              }
-            >
-              {(timeline) => <PeriodPicker timeline={timeline()} jump={jump} />}
-            </If>
-            <If
-              when={data().timeline}
-              else={
-                <Filters
-                  id="chart-days"
-                  value={range()}
-                  onChange={range.set}
-                  options={[0, 90, 30].map(
-                    (span) => [span, span ? t('± {0} days', span) : t('Full period')] as const,
-                  )}
-                />
-              }
-            >
-              <Filters
-                id="period"
-                value={scope()}
-                options={choices({ period: 'Period', history: 'History', all: 'All periods' })}
-                onChange={(next) => {
-                  jump(asOf());
-                  scope.set(next);
-                }}
-              />
-            </If>
-          </Row>
-          <View class="flex-row flex-wrap gap-2 border-b border-line pb-2">
-            <Values
-              currency={code()}
-              items={[
-                [t('Spent'), data().spent],
-                [t('Assigned'), data().assigned],
-                [t('Target'), data().target],
-              ]}
-            />
-            <View class="min-w-[160px] grow gap-1">
-              <Caption>{t('Available')}</Caption>
-              <Text
-                class="text-[22px] font-display tabular-nums"
-                style={{ color: balanceColor(data().remaining) }}
-              >
-                {money(data().remaining, code())}
-              </Text>
-            </View>
-          </View>
-          <Timeline points={points()} asOf={asOf()} currency={code()} highlight={highlight()} />
-          <Row class="flex-wrap justify-between gap-2">
-            <Caption>
-              {!data().complete
-                ? t('Known amounts only')
-                : data().to > asOf()
-                  ? t('Projected')
-                  : t('Posted')}
-            </Caption>
-            <ToolButton
-              label={t('View period transactions')}
-              icon="arrow-right"
-              testID="envelope-transactions"
-              disabled={!data().transactions.periodActivityTxIds.length}
-              onPress={() => void ledger.drillBudgetEnvelopeToTransactions(data().transactions)}
-            />
-          </Row>
-        </View>
-        <If
-          when={projection.error()}
-          else={
-            <If when={projection.loading()} else={<Outlook {...props} data={data()} />}>
-              <Note>{t('Loading…')}</Note>
-            </If>
-          }
-        >
-          <Problem>{String(projection.error())}</Problem>
-          <Button label={t('Retry')} onPress={() => projection.refetch()} />
-        </If>
-        <EnvelopeDetails {...props} />
-      </View>
-      <Block
-        when={split()}
-        class="shrink-0 w-[3px] border-l border-r border-line"
-        testID="detail-spine"
-      />
-      <View
-        testID="detail-activity"
-        classList={{ 'pl-3': split() }}
-        style={{ width: split() ? Math.max(310, Math.min(380, contentWidth() * 0.26)) : undefined }}
-      >
-        <Activity
-          {...props}
-          data={data()}
-          jump={jump}
-          estimates={estimates}
-          included={included}
-          highlight={highlight.set}
-        />
-      </View>
-    </View>
+    <Data value={detail} retain>
+      {render}
+    </Data>
   );
+
+  function render(data: () => Forecast) {
+    const split = () => contentWidth() >= 820;
+    const points = computed(() => {
+      const span = range();
+      const { days, from, to, timeline } = data();
+      if (!span || timeline) return days;
+      const first = [from, nudgeIsoDate(asOf(), -span)].sort()[1]!;
+      const last = [to, nudgeIsoDate(asOf(), span)].sort()[0]!;
+      return clipSeries(days, first, last);
+    });
+    return (
+      <View class={split() ? 'flex-row items-stretch' : 'gap-2'}>
+        <View class={split() ? 'min-w-0 flex-1 pr-3 gap-2' : 'gap-2'}>
+          <View class="border-t border-line pt-2 gap-2">
+            <Row class="flex-wrap justify-between gap-2">
+              <If
+                when={scope() === 'period' ? data().timeline : null}
+                else={
+                  <Figure class="font-medium">
+                    {data().from} – {data().to}
+                  </Figure>
+                }
+              >
+                {(timeline) => (
+                  <PeriodPicker
+                    from={data().from}
+                    to={data().to}
+                    timeline={timeline()}
+                    jump={jump}
+                  />
+                )}
+              </If>
+              <If
+                when={data().timeline}
+                else={
+                  <Filters
+                    id="chart-days"
+                    value={range()}
+                    onChange={range.set}
+                    options={[0, 90, 30].map(
+                      (span) => [span, span ? t('± {0} days', span) : t('Full period')] as const,
+                    )}
+                  />
+                }
+              >
+                <Filters
+                  id="period"
+                  value={scope()}
+                  options={choices({
+                    period: 'Period',
+                    history: 'History',
+                    all: 'All periods',
+                  })}
+                  onChange={(next) => {
+                    jump(asOf());
+                    scope.set(next);
+                  }}
+                />
+              </If>
+            </Row>
+            <View class="flex-row flex-wrap gap-2 border-b border-line pb-2">
+              <Values
+                currency={code()}
+                items={[
+                  [t('Spent'), data().spent],
+                  [t('Assigned'), data().assigned],
+                  [t('Target'), data().target],
+                ]}
+              />
+              <View class="min-w-[160px] grow gap-1">
+                <Caption>{t('Available')}</Caption>
+                <Text
+                  class="text-[22px] font-display tabular-nums"
+                  style={{ color: balanceColor(data().remaining) }}
+                >
+                  {money(data().remaining, code())}
+                </Text>
+              </View>
+            </View>
+            <Timeline points={points()} asOf={asOf()} currency={code()} highlight={highlight()} />
+            <Row class="flex-wrap justify-between gap-2">
+              <Caption>
+                {!data().complete
+                  ? t('Known amounts only')
+                  : data().to > asOf()
+                    ? t('Projected')
+                    : t('Posted')}
+              </Caption>
+              <ToolButton
+                label={t('View period transactions')}
+                icon="arrow-right"
+                testID="envelope-transactions"
+                disabled={!data().transactionIds.length}
+                onPress={() => void session.drillEnvelopeToTransactions(props.env, data())}
+              />
+            </Row>
+          </View>
+          <Outlook {...props} data={data()} />
+          <EnvelopeDetails {...props} />
+        </View>
+        <Block
+          when={split()}
+          class="shrink-0 w-[3px] border-l border-r border-line"
+          testID="detail-spine"
+        />
+        <View
+          testID="detail-activity"
+          classList={{ 'pl-3': split() }}
+          style={{
+            width: split() ? Math.max(310, Math.min(380, contentWidth() * 0.26)) : undefined,
+          }}
+        >
+          <Activity
+            {...props}
+            data={data()}
+            jump={jump}
+            page={targetOffset.set}
+            estimates={estimates}
+            included={included}
+            highlight={highlight.set}
+          />
+        </View>
+      </View>
+    );
+  }
 }
 
 export function DetailPage(props: Detail) {
   const session = budget();
   const code = () => props.env.currency;
-  const cadence = () =>
-    formatCadenceLabel(props.env.cadence, props.env.periodStart, props.env.periodEnd);
   const before = () =>
     props.snapshot.budgetStartDate && props.snapshot.budgetStartDate > props.snapshot.asOfDate;
-  const activity = resource(
-    () => (before() ? null : { snapshot: props.snapshot, env: props.env }),
-    ({ snapshot, env }, { signal }) =>
-      loadEnvelopeSeries(ledger.api, snapshot, env, signal, env.cadence.kind !== 'total'),
-  );
-  const visible = session.visible;
+  const visible = session.visibleEnvelopes;
   const position = () => visible().findIndex((e) => e.id === props.env.id);
   const step = (by: number) => {
     if (position() < 0) return;
@@ -681,7 +710,7 @@ export function DetailPage(props: Detail) {
             {props.env.name}
           </Text>
           <Caption>
-            {code()} · {cadence().badge}
+            {code()} · {formatCadenceLabel(props.env.cadence)}
             {props.env.archived ? ' · ' + t('Archived') : ''}
           </Caption>
         </View>
@@ -692,7 +721,7 @@ export function DetailPage(props: Detail) {
           onPress={() =>
             session.open(
               { kind: 'envelope', initial: props.env },
-              ledger.captureSource(props.snapshot),
+              session.captureSource(props.snapshot),
             )
           }
         />
@@ -704,12 +733,7 @@ export function DetailPage(props: Detail) {
           onPress={() => session.allocate(props.env)}
         />
       </Row>
-      <If
-        when={before()}
-        else={
-          <Data value={activity}>{(rows) => <ForecastPanel {...props} events={rows()} />}</Data>
-        }
-      >
+      <If when={before()} else={<ForecastPanel {...props} />}>
         <View class="border-t border-line pt-2 gap-2">
           <Body>{t('Budget tracking begins {0}.', props.snapshot.budgetStartDate)}</Body>
           <EnvelopeDetails {...props} />
@@ -724,9 +748,9 @@ function EnvelopeDetails(props: Detail) {
   const code = () => props.env.currency;
   async function archive() {
     if (
-      await ledger.archiveBudgetEnvelope(
+      await session.archiveBudgetEnvelope(
         props.env,
-        ledger.captureSource(props.snapshot),
+        session.captureSource(props.snapshot),
         !props.env.archived,
       )
     )
@@ -734,14 +758,14 @@ function EnvelopeDetails(props: Detail) {
   }
   function remove() {
     const env = props.env;
-    const source = ledger.captureSource(props.snapshot);
+    const source = session.captureSource(props.snapshot);
     session.open(
       {
         kind: 'confirm',
         title: t('Delete envelope'),
         message: t('Delete envelope “{0}”?', env.name),
         submit: async () => {
-          if (!(await ledger.deleteBudgetEnvelope(env.id, source, env.name))) return false;
+          if (!(await session.deleteBudgetEnvelope(env.id, source, env.name))) return false;
           session.show('envelopes');
           return true;
         },

@@ -1,14 +1,93 @@
-import { token, Canvas, cleanup, computed, reduceMotion, signal, Text, View } from 'nsh';
+import {
+  token,
+  Canvas,
+  cleanup,
+  computed,
+  context,
+  effect,
+  linkedSignal,
+  reduceMotion,
+  signal,
+  Text,
+  View,
+  type Signal,
+  type ViewRef,
+} from 'nsh';
 import { Block, Row, Caption, Note, Secondary } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import { autoAllocationNotice, fmt } from './budgetSeries';
 import { isNegativeWire, isZeroWire, subWireDecimals } from '../lib/decimal';
 import { formatCadenceLabel } from '../lib/ledger/budget';
 import { bindKeys } from '../controls';
-import { ledger, t } from '../store';
+import { t } from '../store';
 import { ToolButton, Empty, Field, Hint, Icon } from '../ui';
 import { EditTool, balanceColor, money, Tick } from './controls';
-import { budget, type Envelope, type Group, type Snapshot } from './session';
+import { budget, type Envelope, type Project, type Snapshot } from './session';
+
+interface Group {
+  project: Project | null;
+  name: string | null;
+  section: number;
+  rows: Envelope[];
+  catchAll?: string;
+}
+
+type Folds = Map<string | null, { section: number; hidden: boolean }>;
+
+interface RegisterRowContext {
+  focused: Signal<number | null>;
+  registerRow: (id: number, node: ViewRef) => void;
+  unregisterRow: (id: number) => void;
+}
+
+const RowContext = context<RegisterRowContext | undefined>(undefined);
+
+function useRegisterRows() {
+  const ctx = RowContext();
+  if (!ctx) throw Error('Envelope rows require an active budget register.');
+  return ctx;
+}
+
+function registerGroups(snap: Snapshot, currency: string | null, archived: boolean) {
+  const buckets = new Map<string | null, Envelope[]>();
+  const covered = new Map<string | null, Set<string>>();
+  for (const env of snap.envelopes) {
+    if ((env.archived && !archived) || (currency && currency !== env.currency)) continue;
+    const rows = buckets.get(env.project);
+    if (rows) rows.push(env);
+    else buckets.set(env.project, [env]);
+    if (!env.archived && env.matchAllOutflows) {
+      const codes = covered.get(env.project);
+      if (codes) codes.add(env.currency);
+      else covered.set(env.project, new Set([env.currency]));
+    }
+  }
+  // Keep the first eligible pool in snapshot order, independent of search.
+  const missing = new Map<string | null, string>();
+  for (const pool of snap.pools) {
+    if (currency && pool.currency !== currency) continue;
+    for (const { project } of pool.unbudgetedItems) {
+      if (!missing.has(project) && !covered.get(project)?.has(pool.currency))
+        missing.set(project, pool.currency);
+    }
+  }
+  const result: Group[] = [];
+  for (const project of [null, ...snap.projects]) {
+    const name = project?.name ?? null;
+    const rows = buckets.get(name) ?? [];
+    if (currency && !rows.length) continue;
+    const catchAll = missing.get(name);
+    const closed = project && project.status !== 'active';
+    const outside =
+      project &&
+      ((project.startDate && project.startDate > snap.asOfDate) ||
+        (snap.budgetStartDate &&
+          (snap.budgetStartDate > snap.asOfDate ||
+            (project.endDate && project.endDate < snap.budgetStartDate))));
+    result.push({ project, name, rows, catchAll, section: closed ? 2 : outside ? 1 : 0 });
+  }
+  return result.sort((a, b) => a.section - b.section);
+}
 
 function Legend() {
   return (
@@ -104,10 +183,11 @@ function Track(props: { env: Envelope }) {
 
 function EnvelopeCard(props: { env: Envelope; width: number }) {
   const session = budget();
+  const rows = useRegisterRows();
   const id = props.env.id;
-  cleanup(() => session.unregisterRow(id));
+  cleanup(() => rows.unregisterRow(id));
   const hovered = signal(false);
-  const active = () => hovered() || session.focused() === id;
+  const active = () => hovered() || rows.focused() === id;
   const amounts = computed(() => {
     const env = props.env;
     return {
@@ -138,7 +218,7 @@ function EnvelopeCard(props: { env: Envelope; width: number }) {
     const e = props.env;
     return [
       e.name,
-      formatCadenceLabel(e.cadence, e.periodStart, e.periodEnd).badge,
+      formatCadenceLabel(e.cadence),
       e.currency,
       t('Available {0}', amounts().available),
       t('Spent {0}', amounts().spent),
@@ -157,11 +237,11 @@ function EnvelopeCard(props: { env: Envelope; width: number }) {
         width: props.width || '100%',
         transform: hovered() && !reduceMotion() ? [{ translateY: -2 }] : undefined,
       }}
-      ref={(node) => session.registerRow(id, node)}
+      ref={(node) => rows.registerRow(id, node)}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
-      onFocusIn={() => session.focused.set(id)}
-      onFocusOut={() => session.focused.set(null)}
+      onFocusIn={() => rows.focused.set(id)}
+      onFocusOut={() => rows.focused.set(null)}
       onPress={() => session.details(props.env)}
       testID={'envelope-row-' + props.env.id}
       accessibilityLabel={label()}
@@ -273,7 +353,7 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
                   <EditTool
                     label={t('Reopen')}
                     testID={'reopen-project-' + project().name}
-                    onPress={() => void ledger.reopenProject(project())}
+                    onPress={() => void session.reopenProject(project())}
                   />
                 }
               >
@@ -357,34 +437,110 @@ function ProjectGroup(props: { group: Group; collapsed: boolean; toggle: () => v
 
 export function Register(props: { snapshot: Snapshot }) {
   const s = budget();
-  const { groups, folded } = s;
+  const query = signal('');
+  const archived = signal(false);
+  const allGroups = computed(() =>
+    registerGroups(props.snapshot, s.selectedCurrency(), archived()),
+  );
+  const keywords = new WeakMap<Envelope, string>();
+  const groups = computed(() => {
+    const search = query().trim().toLowerCase();
+    if (!search) return allGroups();
+    const result: Group[] = [];
+    for (const group of allGroups()) {
+      if ((group.name ?? t('General')).toLowerCase().includes(search)) {
+        result.push(group);
+        continue;
+      }
+      const rows = group.rows.filter((env) => {
+        let text = keywords.get(env);
+        if (text === undefined) {
+          text = [env.name, env.currency, ...env.categories].join(' ').toLowerCase();
+          keywords.set(env, text);
+        }
+        return text.includes(search);
+      });
+      if (rows.length) result.push({ ...group, rows });
+    }
+    return result;
+  });
+  const overrides = signal<Folds>(new Map());
+  const matches = linkedSignal<Folds>(() => {
+    void query();
+    return new Map();
+  });
+  function folded(group: Group) {
+    const searching = !!query().trim();
+    const setting = (searching ? matches : overrides)().get(group.name);
+    return setting?.section === group.section ? setting.hidden : !searching && group.section !== 0;
+  }
+  function setFolded(items: Group[], hidden: boolean) {
+    const state = query().trim() ? matches : overrides;
+    const next = new Map(state());
+    for (const { name, section } of items) next.set(name, { section, hidden });
+    state.set(next);
+  }
+  const visible = computed(() => groups().flatMap((g) => (folded(g) ? [] : g.rows)));
+  const refs = new Map<number, ViewRef>();
+  const focused = signal<number | null>(null);
+  function focusRow(id: number) {
+    const row = refs.get(id);
+    row?.focus();
+    row?.reveal({ vertical: 'nearest', animated: false });
+  }
+  function registerRow(id: number, node: ViewRef) {
+    refs.set(id, node);
+  }
+  function unregisterRow(id: number) {
+    refs.delete(id);
+    if (focused() === id) focused.set(null);
+  }
+  // A successful write can return before the new group or its new section exists.
+  // Expand it once on the refreshed overview, then respect manual folding again.
+  const pendingReveal = signal<string | null | undefined>();
+  function reveal(project: string | null) {
+    query.set('');
+    pendingReveal.set(project);
+  }
+  effect(() => {
+    const project = pendingReveal();
+    if (project === undefined || s.isStale()) return;
+    const group = allGroups().find((g) => g.name === project);
+    pendingReveal.set(undefined);
+    if (group)
+      overrides.update((prev) =>
+        new Map(prev).set(project, { section: group.section, hidden: false }),
+      );
+  });
+  cleanup(s.bindRegister({ focusRow, reveal, visible }));
+
   const foldAll = computed(() => groups().some((g) => !folded(g)));
-  const toggleAll = () => s.setFolded(groups(), foldAll());
+  const toggleAll = () => setFolded(groups(), foldAll());
   bindKeys({ when: 'notEditing', forFocus: true }, () => {
-    const id = s.focused();
+    const id = focused();
     if (id == null || s.pane() !== 'envelopes' || s.opened() != null || !s.canNavigate()) return;
     const step = (delta: number) => {
-      const index = s.visible().findIndex((env) => env.id === id);
-      const next = index < 0 ? undefined : s.visible()[index + delta];
-      if (next) s.focusRow(next.id);
+      const index = visible().findIndex((env) => env.id === id);
+      const next = index < 0 ? undefined : visible()[index + delta];
+      if (next) focusRow(next.id);
     };
     return { up: () => step(-1), down: () => step(1) };
   });
   return (
-    <>
+    <RowContext.Provider value={{ focused, registerRow, unregisterRow }}>
       <Row class="flex-wrap gap-2">
         <Field
           class="flex-1 min-w-[180px]"
           testID="budget-search"
-          model={s.query}
+          model={query}
           placeholder={t('Find project or envelope')}
         />
         <If when={props.snapshot.envelopes.some((e) => e.archived)}>
           <Tick
             testID="show-archived"
-            checked={s.archived()}
+            checked={archived()}
             label={t('Archived')}
-            onChange={s.archived.set}
+            onChange={archived.set}
           />
         </If>
         <ToolButton
@@ -409,24 +565,25 @@ export function Register(props: { snapshot: Snapshot }) {
               group={group()}
               collapsed={folded(group())}
               toggle={() => {
-                ledger.selectedBudgetProject = group().name;
-                s.setFolded([group()], !folded(group()));
+                s.selectedProject.set(group().name);
+                setFolded([group()], !folded(group()));
               }}
             />
           </>
         )}
       </Each>
-    </>
+    </RowContext.Provider>
   );
 }
 
 export function Pools(props: { snapshot: Snapshot }) {
+  const session = budget();
   return (
     <View class="flex-row flex-wrap gap-2">
       <Each of={props.snapshot.pools} key={(p) => p.currency}>
         {(pool) => {
           const code = () => pool().currency;
-          const selected = () => ledger.selectedBudgetCurrency === code();
+          const selected = () => session.selectedCurrency() === code();
           const label = () => t('Filter by {0}', code());
           return (
             <Pressable
@@ -440,7 +597,7 @@ export function Pools(props: { snapshot: Snapshot }) {
                 borderColor: token(selected() ? 'accent' : 'line'),
               }}
               onPress={() => {
-                ledger.selectedBudgetCurrency = selected() ? null : code();
+                session.selectedCurrency.set(selected() ? null : code());
               }}
             >
               <Row class="flex-wrap justify-between gap-1">

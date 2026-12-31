@@ -1,4 +1,5 @@
 {
+  "The ledger changed. Review the balance assertion before saving.": "账本已变更。请在保存前复查余额核对记录。",
   "The budget changed. Reopen this dialog to review the latest values.": "预算已变更。请重新打开此对话框，核对最新数据。",
   "Reopen": "重新打开",
   "Journal Entry": "日记账分录",

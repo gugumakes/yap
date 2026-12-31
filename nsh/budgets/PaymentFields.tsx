@@ -15,12 +15,12 @@ import {
 } from './payment';
 import { isZeroWire } from '../lib/decimal';
 import { excludedPart, pricePart } from '../lib/ledger/budgetSettlement';
-import { ledger, t } from '../store';
+import { t } from '../store';
 import { todayIso } from '../lib/date';
 import { Field, ToolButton } from '../ui';
 import { Choice, money } from './controls';
 import { linkRefund } from './paymentModel';
-import type { Snapshot } from './session';
+import { budget, type Snapshot } from './session';
 
 type Fields = {
   snapshot: Snapshot;
@@ -109,13 +109,14 @@ function RefundFields(props: {
 }
 
 function RateFill(props: { part: ResolutionPart; index: number; fill: (amount: string) => void }) {
+  const { deps } = budget();
   const from = computed(() => props.part.paidCurrency);
   const to = computed(() => props.part.targetCurrency);
   const rates = resource(
-    () => ({ from: from(), to: to(), overview: ledger.overview }),
+    () => ({ from: from(), to: to(), overview: deps.overview }),
     async (pair) => {
       if (!pair.from || !pair.to) return null;
-      return paymentRates(ledger.api, pair.overview, pair.from, pair.to, todayIso()).catch(
+      return paymentRates(deps.api, pair.overview, pair.from, pair.to, todayIso()).catch(
         () => null,
       );
     },

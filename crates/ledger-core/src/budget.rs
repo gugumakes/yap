@@ -982,7 +982,7 @@ fn month_step_start(anchor: NaiveDate, step_months: i64, k: i64) -> Option<Naive
     NaiveDate::from_ymd_opt(year, month, day).filter(|d| is_valid_persisted_date(*d))
 }
 
-fn periodic_start_for_index(cadence: &BudgetCadence, k: i64) -> Option<NaiveDate> {
+pub fn periodic_start_for_index(cadence: &BudgetCadence, k: i64) -> Option<NaiveDate> {
     match cadence {
         BudgetCadence::Total { .. } => None,
         BudgetCadence::Days { count, anchor } => {

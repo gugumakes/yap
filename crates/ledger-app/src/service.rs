@@ -1,5 +1,9 @@
 //! Ledger operations, snapshot-scoped caches and typed host methods.
+mod envelope_detail;
 mod refund;
+mod resolution_history;
+
+use resolution_history::{get_budget_resolution_items, ResolutionHistoryCache};
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -53,6 +57,7 @@ pub(crate) struct DashboardCache {
     aggregation: Mutex<Option<Arc<CachedDashboardAggregation>>>,
     currencies: Mutex<Option<Arc<CachedFxCurrencies>>>,
     budget_overviews: Mutex<(u64, BoundedSlotList<NaiveDate, Arc<CachedBudget>>)>,
+    resolution_histories: Mutex<ResolutionHistoryCache>,
 }
 
 // Keep only the derived data needed by the three readers. The full settlement
@@ -1508,115 +1513,6 @@ use ledger_core::budget::{
     evaluate_budget_overview, evaluate_budgets_with_overrides, prepare_resolutions, BudgetSnapshot,
     ResolutionRequest,
 };
-
-fn get_budget_resolution_items(
-    state: &AppState,
-    input: ResolutionFilter,
-) -> Result<ResolutionPage, String> {
-    with_readable_ledger(&state.manager, |version, ledger, _| {
-        let date = parse_iso_date(&input.as_of_date, "asOfDate")?;
-        let mut items = ledger_core::budget::budget_resolution_items(ledger, date)
-            .map_err(|e| e.to_string())?;
-        if let Some(ids) = input.history_envelope_ids {
-            let ids: std::collections::HashSet<_> = ids.into_iter().collect();
-            let latest = |item: &ledger_core::budget::ResolutionItem| {
-                item.history
-                    .iter()
-                    .rev()
-                    .find(|r| {
-                        r.parts
-                            .iter()
-                            .any(|p| p.envelope_id.is_some_and(|id| ids.contains(&id.raw())))
-                    })
-                    .map(|r| (r.date, r.id))
-            };
-            items.retain(|i| latest(i).is_some());
-            items.sort_by_cached_key(|i| std::cmp::Reverse(latest(i)));
-        }
-        if let Some(id) = input.refund_for {
-            let refund = items
-                .iter()
-                .find(|i| i.transaction_id.raw() == id)
-                .ok_or("SOURCE_CHANGED missing refund")?;
-            let date = refund.date;
-            let links = refund
-                .payments
-                .iter()
-                .chain(&refund.expenses)
-                .flat_map(|l| &l.links)
-                .filter(|s| s.starts_with("rf-"))
-                .cloned()
-                .collect::<std::collections::HashSet<_>>();
-            let selected = refund
-                .parts
-                .iter()
-                .filter_map(|p| p.original_transaction_id)
-                .collect::<std::collections::HashSet<_>>();
-            items.retain(|i| {
-                i.date <= date
-                    && i.transaction_id.raw() != id
-                    && i.conflict.is_none()
-                    && i.parts.iter().any(|p| {
-                        p.kind == ledger_core::budget::PartKind::Expense
-                            && p.paid_amount.is_some()
-                            && p.envelope_id.is_some()
-                            && (p.id.is_some() || i.parts.len() == 1)
-                    })
-            });
-            items.sort_by_key(|i| {
-                let linked = i
-                    .payments
-                    .iter()
-                    .chain(&i.expenses)
-                    .flat_map(|l| &l.links)
-                    .any(|l| links.contains(l));
-                (!selected.contains(&i.transaction_id), !linked)
-            });
-        }
-        items.retain(|i| {
-            input
-                .transaction_id
-                .is_none_or(|id| id == i.transaction_id.raw())
-                && input.envelope_id.is_none_or(|id| {
-                    i.parts
-                        .iter()
-                        .chain(i.history.iter().flat_map(|r| &r.parts))
-                        .any(|p| p.envelope_id.map(EntityId::raw) == Some(id))
-                })
-                && input.status.as_ref().is_none_or(|s| i.statuses.contains(s))
-        });
-        // Count transactions, not parts, before applying the tab and pagination.
-        let matched_total = items.len();
-        let mut pending_count = 0;
-        items.retain(|item| {
-            let pending = item.statuses.iter().any(|s| {
-                matches!(s.as_str(), "needsSplit" | "needsValue" | "needsReview")
-            });
-            pending_count += usize::from(pending);
-            input.pending.is_none_or(|required| required == pending)
-        });
-        let total = items.len();
-        let items: Vec<_> = items
-            .into_iter()
-            .skip(input.offset.unwrap_or(0))
-            .take(input.limit.unwrap_or(100).min(200))
-            .collect();
-        let memos = items
-            .iter()
-            .filter_map(|item| ledger.transaction_by_id(item.transaction_id))
-            .map(|tx| (tx.id.raw(), tx.memo.clone()))
-            .collect();
-        Ok(ResolutionPage {
-            memos,
-            matched_total,
-            pending_count,
-            snapshot_version: validate_safe_int(version, "snapshotVersion")?,
-            as_of_date: input.as_of_date,
-            total,
-            items,
-        })
-    })
-}
 
 fn preview_result(
     ledger: &Ledger,

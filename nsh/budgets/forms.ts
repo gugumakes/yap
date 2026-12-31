@@ -3,7 +3,7 @@ import { formatExactDecimal, isValidCurrencyCode, parseExactDecimal } from '../l
 import {
   isValidPersistedIsoDate,
   MAX_CADENCE_COUNTS,
-  periodicIndexAndBounds,
+  fundingStart,
   resolveTotalCadenceBounds,
 } from '../lib/ledger/budget';
 import { t } from '../store';
@@ -71,10 +71,8 @@ export function funding(d: EnvelopeDraft, overview: Snapshot, env?: Envelope) {
   const schedule = periodic(d);
   if (!schedule) return null;
   const project = overview.projects.find((p) => p.name === d.project);
-  const start = periodicIndexAndBounds(schedule, overview.asOfDate)?.start;
   const from = [
-    start ?? '',
-    schedule.anchor,
+    fundingStart(schedule, overview.asOfDate),
     overview.budgetStartDate ?? '',
     project?.startDate ?? '',
   ]

@@ -2,7 +2,7 @@ import { computed, linkedSignal, resource, signal, Text, View } from 'nsh';
 import { Block, Row, Body, Caption, Figure, Warning } from '../primitives';
 import { loadCashActivity, loadCashFlow, type CashFlow } from './budgetSeries';
 import { subWireDecimals as sub } from '../lib/decimal';
-import { ledger, resetOn, t } from '../store';
+import { resetOn, t } from '../store';
 import { ToolButton, Empty, Section } from '../ui';
 import { EditTool, Data, Filters, money, Pager, Values } from './controls';
 import { budget, type Pool, type Snapshot } from './session';
@@ -29,7 +29,7 @@ function Outflows(props: { pool: Pool; asOf: string }) {
             <Figure class="font-semibold">{money(item().amount, props.pool.currency)}</Figure>
             <ToolButton
               label={t('View Txs')}
-              onPress={() => void ledger.drillUnbudgetedToTransactions(item(), props.asOf)}
+              onPress={() => void session.drillUnbudgetedToTransactions(item(), props.asOf)}
             />
             <EditTool
               label={t('Envelope')}
@@ -74,7 +74,7 @@ function Flow(props: {
       offset: offset(),
       limit,
     }),
-    (request, { signal }) => loadCashActivity(ledger.api, request, signal),
+    (request, { signal }) => loadCashActivity(session.deps.api, request, signal),
   );
   const labels = () => [t('Inflow'), t('Assigned'), t('Outflow')];
   return (
@@ -85,7 +85,7 @@ function Flow(props: {
             <ToolButton
               label={t('Show {0} envelopes', code())}
               onPress={() => {
-                ledger.selectedBudgetCurrency = code();
+                session.selectedCurrency.set(code());
                 session.show('envelopes');
               }}
             />
@@ -190,14 +190,16 @@ function Flow(props: {
 }
 
 export function Cash(props: { snapshot: Snapshot; condensed: boolean }) {
+  const session = budget();
   const horizon = signal(90);
-  const currency = linkedSignal(() => ledger.selectedBudgetCurrency);
+  const currency = linkedSignal(() => session.selectedCurrency());
   const pool = computed(
     () => props.snapshot.pools.find((p) => p.currency === currency()) ?? props.snapshot.pools[0],
   );
   const data = resource(
     () => ({ snapshot: props.snapshot, horizon: horizon() }),
-    (request, { signal }) => loadCashFlow(ledger.api, request.snapshot, request.horizon, signal),
+    (request, { signal }) =>
+      loadCashFlow(session.deps.api, request.snapshot, request.horizon, signal),
   );
   return (
     <>

@@ -95,6 +95,27 @@ test('each client operation calls its typed method once and propagates failure',
     resolveGitConflict: [GitBackup.resolveConflict, 'merge'],
     openWorkspaceInTerminal: [Workspace.openInTerminal],
     openWorkspaceInFolder: [Workspace.openInFolder],
+    readEnvelopeDetail: [
+      Budgets.readEnvelopeDetail,
+      {
+        asOfDate: date,
+        expectedVersion: 2,
+        envelopeId: 1,
+        selected: date,
+        scope: 'period',
+        displayScale: 2,
+        estimates: [],
+      },
+    ],
+    readPaymentBalance: [
+      Budgets.readPaymentBalance,
+      {
+        asOfDate: date,
+        expectedVersion: 2,
+        envelopeId: 1,
+        transactionId: 3,
+      },
+    ],
     getBudgetCashFlow: [Budgets.getCashFlow, cash],
     getBudgetCashActivity: [
       Budgets.getCashActivity,

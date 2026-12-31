@@ -11,13 +11,15 @@ import {
   subWireDecimals,
 } from '../lib/decimal';
 import { formFields, DayInput } from '../controls';
-import { ledger, t } from '../store';
+import { t } from '../store';
 import { Button, ToolButton, Field } from '../ui';
 import { Choice, Data, Editor, money } from './controls';
 import type { AllocationDialog } from './forms';
 import { Changes } from './Preview';
+import { budget } from './session';
 
 export function AllocationForm(props: { dialog: AllocationDialog }) {
+  const session = budget();
   const { initial, source } = props.dialog;
   const { snapshot } = source;
   const field = formFields('allocation');
@@ -100,7 +102,7 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
     // Coalesce keystrokes before asking the ledger to re-evaluate all envelopes.
     await new Promise<void>((done) => setTimeout(done, 120));
     signal.throwIfAborted();
-    const result = await ledger.api.previewBudgetImpact({
+    const result = await session.deps.api.previewBudgetImpact({
       kind: 'allocation',
       payload: { allocation: input.allocation },
       expectedVersion: input.expectedVersion,
@@ -129,7 +131,7 @@ export function AllocationForm(props: { dialog: AllocationDialog }) {
   });
   async function save() {
     if (!ready()) return false;
-    return ledger.upsertBudgetAllocation(
+    return session.upsertBudgetAllocation(
       { ...request()!.allocation, memo: memo().trim() || null },
       source,
     );

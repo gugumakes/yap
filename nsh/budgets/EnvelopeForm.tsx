@@ -3,7 +3,7 @@ import { Block, Row, Caption, Warning } from '../primitives';
 import { rankFuzzyItems, type FuzzyItem } from '../lib/fuzzy';
 import type { Label } from '../i18n';
 import { DayInput, Suggest } from '../controls';
-import { selectItems, ledger, t } from '../store';
+import { selectItems, t } from '../store';
 import { Button, ToolButton, Field } from '../ui';
 import { Choice, Editor, Tick } from './controls';
 import {
@@ -22,7 +22,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
     envelopeDraft(
       props.dialog,
       session.currency(),
-      ledger.selectedBudgetProject,
+      session.selectedProject(),
       source.snapshot.asOfDate,
     ),
   );
@@ -44,7 +44,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
   const prefixes = computed(() => {
     const blocked = new Set(source.snapshot.onBudgetAccounts);
     const candidates = new Map<string, FuzzyItem>();
-    for (const account of ledger.catalog.accounts) {
+    for (const account of session.deps.catalog.accounts) {
       if (account.onBudget || account.rootType === 'income' || account.rootType === 'equity')
         continue;
       const parts = account.name.split(':');
@@ -72,9 +72,9 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
   }
   async function save() {
     const input = envelopeInput(draft(), source.snapshot, env);
-    if (!(await ledger.upsertBudgetEnvelope(input, source))) return false;
+    if (!(await session.upsertBudgetEnvelope(input, source))) return false;
     if (!env) session.reveal(input.project, input.currency);
-    else ledger.selectedBudgetProject = input.project;
+    else session.selectedProject.set(input.project);
     return true;
   }
 
@@ -109,7 +109,7 @@ export function EnvelopeForm(props: { dialog: EnvelopeDialog }) {
           {...field('target', 'Target')}
         />
         <Suggest
-          items={ledger.catalog.currencies.map((value) => ({ value }))}
+          items={session.deps.catalog.currencies.map((value) => ({ value }))}
           class="w-[110px]"
           {...field('currency', 'Currency')}
         />

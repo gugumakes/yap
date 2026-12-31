@@ -26,7 +26,7 @@ export function Timeline(props: {
     token(props.cash ? 'spent-ink' : 'muted'),
   ]);
   const boundary = () => Date.parse(props.asOf + 'T00:00:00Z');
-  // buildSeries includes the as-of point in both segments so their steps meet.
+  // Include the as-of point in both segments so their steps meet.
   const points = computed(() =>
     props.points.map(({ date, values }) => {
       const posted = date <= props.asOf;

@@ -65,7 +65,7 @@ pub struct AppState {
     subscriptions: Mutex<Vec<SubscriptionGuard>>,
     /// Dropped BEFORE `manager` so Git backup worker exits and releases its `WorkspaceManager` clone.
     pub git_backup: Arc<GitBackupController>,
-    pub(crate) dashboard_cache: service::DashboardCache,
+    pub(crate) dashboard_cache: Arc<service::DashboardCache>,
     pub(crate) analytics_cache: service::AnalyticsCache,
     pub manager: WorkspaceManager,
 }
@@ -108,7 +108,7 @@ impl AppState {
             watcher: Mutex::new(None),
             subscriptions: Mutex::new(Vec::new()),
             git_backup,
-            dashboard_cache: service::DashboardCache::default(),
+            dashboard_cache: Arc::new(service::DashboardCache::default()),
             analytics_cache: service::AnalyticsCache::default(),
             manager,
         }
@@ -162,9 +162,13 @@ impl EventSink for SessionScopedSink {
 
 fn subscribe_workspace(state: &AppState, sink: Arc<dyn EventSink>) {
     let git_backup = Arc::downgrade(&state.git_backup);
+    let dashboard_cache = Arc::downgrade(&state.dashboard_cache);
     let workspace_sink = Arc::clone(&sink);
     state.subscribe(move |event| match event {
         WorkspaceEvent::SnapshotPublished { version } => {
+            if let Some(cache) = dashboard_cache.upgrade() {
+                cache.evict_stale_resolution_history(version);
+            }
             if let Some(backup) = git_backup.upgrade() {
                 backup.notify_ledger_snapshot(version);
             }
@@ -173,6 +177,11 @@ fn subscribe_workspace(state: &AppState, sink: Arc<dyn EventSink>) {
             }));
         }
         WorkspaceEvent::ValidityChanged { status, .. } => {
+            if !status.is_valid {
+                if let Some(cache) = dashboard_cache.upgrade() {
+                    cache.clear_resolution_history();
+                }
+            }
             workspace_sink.emit(AppEvent::ValidityChanged(status));
         }
     });

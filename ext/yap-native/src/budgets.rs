@@ -1,4 +1,4 @@
-//! Typed in-process `Budgets` (15 methods) and `Projects` (6 methods) NSH modules.
+//! Typed in-process `Budgets` (17 methods) and `Projects` (6 methods) NSH modules.
 //!
 //! Calls `ledger_app::WorkspaceHost` directly without `dispatch_sync` or JSON
 //! strings. Enforces strict unknown-key rejection, `null` vs `undefined` on
@@ -45,6 +45,106 @@ fn safe_part_id(id: Option<EntityId>, field: &str) -> Result<Option<SafeU64>, St
 fn part_index(i: Option<usize>, field: &str) -> Result<Option<u32>, String> {
     i.map(|n| u32::try_from(n).map_err(|_| format!("{field} exceeds u32")))
         .transpose()
+}
+
+native_enums! {
+    BudgetPeriodScope(app::PeriodScope) { Period, History, All }
+    BudgetMovementKind(app::MovementKind) { Payment, Automatic, Memo, From, To, Estimate }
+}
+
+native_objects! {
+    into BudgetEstimateInput(r => app::BudgetEstimate) {
+        date: String,
+        amount: String,
+        estimate: u32,
+    }
+
+    into EnvelopeDetailRequestInput(r => app::EnvelopeDetailRequest) {
+        expected_version: SafeU64 = r.expected_version.0,
+        as_of_date: String,
+        envelope_id: SafeU64 = r.envelope_id.0,
+        selected: String,
+        display_scale: u32,
+        scope: BudgetPeriodScope,
+        estimates: Vec<BudgetEstimateInput>,
+        target_offset: Option<u32>,
+    }
+
+    try_from EnvelopeMovement(r: app::EnvelopeMovement) {
+        date: String,
+        amount: String,
+        kind: BudgetMovementKind,
+        name: String,
+        #[prop(skip_none)] transaction_id: Option<SafeU64> =
+            r.transaction_id.map(|id| SafeU64::new(id, "transactionId")).transpose()?,
+        #[prop(skip_none)] estimate: Option<u32>,
+        pending: bool,
+        #[prop(nullable)] balance: Option<String>,
+    }
+
+    from PeriodTarget(r: app::PeriodTarget) {
+        start: String,
+        end: String,
+        net: String,
+        #[prop(nullable)] used: Option<String>,
+        #[prop(nullable)] gap: Option<String>,
+    }
+
+    from EnvelopeTimeline(r: app::EnvelopeTimeline) {
+        start: String,
+        #[prop(nullable)] previous: Option<String>,
+        #[prop(nullable)] next: Option<String>,
+        carry: String,
+        net: String,
+        total: u32,
+        offset: u32,
+        targets: Vec<PeriodTarget>,
+    }
+
+    from PeriodAverages(r: app::PeriodAverages) {
+        #[prop(nullable)] spent: Option<String>,
+        assigned: String,
+        #[prop(nullable)] difference: Option<String>,
+    }
+
+    try_from EnvelopeDetail(r: app::EnvelopeDetail) {
+        #[prop(nullable)] averages: Option<PeriodAverages>,
+        from: String,
+        to: String,
+        rows: Vec<EnvelopeMovement> = try_all(r.rows)?,
+        days: Vec<BudgetCashPoint>,
+        #[prop(nullable)] timeline: Option<EnvelopeTimeline>,
+        current: bool,
+        complete: bool,
+        gap: String,
+        #[prop(nullable)] first_gap: Option<String>,
+        scheduled: String,
+        expected: String,
+        #[prop(nullable)] remaining: Option<String>,
+        #[prop(nullable)] spent: Option<String>,
+        assigned: String,
+        target: String,
+        #[prop(nullable)] to_target: Option<String>,
+        #[prop(nullable)] after_payments: Option<String>,
+        #[prop(nullable)] closing: Option<String>,
+        transaction_ids: Vec<SafeU64> = SafeU64::list(r.transaction_ids, "transactionIds")?,
+    }
+
+    into PaymentBalanceRequestInput(r => app::PaymentBalanceRequest) {
+        expected_version: SafeU64 = r.expected_version.0,
+        as_of_date: String,
+        envelope_id: SafeU64 = r.envelope_id.0,
+        transaction_id: SafeU64 = r.transaction_id.0,
+    }
+
+    from PaymentBalance(r: app::PaymentBalance) {
+        before: String,
+        after: String,
+    }
+
+    from PaymentBalanceResponse(r: Option<app::PaymentBalance>) {
+        #[prop(nullable)] balance: Option<PaymentBalance> = r.map(Into::into),
+    }
 }
 
 // Cash Flow & Cash Activity DTOs
@@ -544,6 +644,14 @@ host_methods! {
     /// Read the snapshot-versioned budget overview as of an optional ISO date.
     fn read_overview(request: Option<BudgetOverviewRequestInput>) -> BudgetOverview
         => host.read_budget_overview(request.and_then(|r| r.as_of_date));
+
+    /// Read one envelope's activity, funding projection and target page.
+    fn read_envelope_detail(input: EnvelopeDetailRequestInput) -> EnvelopeDetail
+        => host.read_envelope_detail(input.into());
+
+    /// Read balances immediately before and after a payment.
+    fn read_payment_balance(input: PaymentBalanceRequestInput) -> PaymentBalanceResponse
+        => host.read_payment_balance(input.into());
 
     /// Read multi-currency cash-flow projection series for a snapshot version and horizon.
     fn get_cash_flow(input: BudgetCashFlowRequestInput) -> BudgetCashFlowResponse

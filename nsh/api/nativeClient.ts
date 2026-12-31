@@ -145,6 +145,10 @@ export class NativeLedgerClient {
   resolveGitConflict = async (action: native.GitResolutionAction) =>
     this.modules.GitBackup.resolveConflict({ action });
 
+  readEnvelopeDetail = async (input: native.EnvelopeDetailRequestInput) =>
+    this.modules.Budgets.readEnvelopeDetail(input);
+  readPaymentBalance = async (input: native.PaymentBalanceRequestInput) =>
+    this.modules.Budgets.readPaymentBalance(input).balance;
   getBudgetCashFlow = async (input: native.BudgetCashFlowRequestInput) =>
     this.modules.Budgets.getCashFlow(input);
   getBudgetCashActivity = async (input: native.BudgetCashActivityRequestInput) => {

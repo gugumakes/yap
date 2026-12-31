@@ -5,6 +5,9 @@
 //! - Persistent entity IDs and snapshot versions are strictly `<= JS_MAX_SAFE_INTEGER` (`2^53 - 1`).
 //! - JSON wire format uses `camelCase` field names and lowercase enum tags.
 
+mod budget_detail;
+pub use budget_detail::*;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -1129,7 +1132,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Default, Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolutionFilter {
     pub pending: Option<bool>,
@@ -1142,7 +1145,7 @@ pub struct ResolutionFilter {
     pub offset: Option<usize>,
     pub limit: Option<usize>,
 }
-#[derive(Debug, Serialize)]
+#[derive(Default, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolutionPage {
     pub memos: BTreeMap<EntityIdDto, String>,

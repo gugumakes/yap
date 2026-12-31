@@ -1,10 +1,10 @@
 import { computed, resource, signal, View } from 'nsh';
 import { Row, Body, Caption, Figure } from '../primitives';
 import type { BudgetAllocationDto, BudgetAllocationFilterDto } from '../api/types';
-import { ledger, resetOn, t } from '../store';
+import { resetOn, t } from '../store';
 import { ToolButton, Empty, Panel, Section } from '../ui';
 import { EditTool, Choice, Data, money, Pager } from './controls';
-import { budget, paymentPage, type BudgetSource, type Envelope, type Snapshot } from './session';
+import { budget, type BudgetSource, type Envelope, type Snapshot } from './session';
 
 const size = 25;
 
@@ -23,7 +23,7 @@ function AllocationRow(props: { entry: BudgetAllocationDto; source: BudgetSource
         message: [entry.date, label(), money(entry.amount, entry.currency), entry.memo]
           .filter(Boolean)
           .join(' · '),
-        submit: () => ledger.deleteBudgetAllocation(entry.id, source),
+        submit: () => session.deleteBudgetAllocation(entry.id, source),
       },
       source,
     );
@@ -79,10 +79,11 @@ function HistoryRow(props: { row: { date: string; name?: string; amount: string;
 }
 
 function ResolutionHistory(props: { snapshot: Snapshot; envelopes: Envelope[] }) {
+  const session = budget();
   const offset = resetOn(() => props.envelopes, 0);
   const page = computed(async () => {
     const names = new Map(props.envelopes.map((env) => [env.id, env.name]));
-    const result = await paymentPage(props.snapshot, {
+    const result = await session.paymentPage(props.snapshot, {
       historyEnvelopeIds: [...names.keys()],
       offset: offset(),
       limit: size,
@@ -122,9 +123,9 @@ function ResolutionHistory(props: { snapshot: Snapshot; envelopes: Envelope[] })
 export function History(props: { snapshot: Snapshot }) {
   const session = budget();
   const scope = signal(
-    ledger.selectedBudgetProject ? 'project:' + ledger.selectedBudgetProject : 'general',
+    session.selectedProject() ? 'project:' + session.selectedProject() : 'general',
   );
-  const code = signal(ledger.selectedBudgetCurrency ?? '');
+  const code = signal(session.selectedCurrency() ?? '');
   const filter = computed<BudgetAllocationFilterDto>(() => {
     if (session.historyEnvelope()) return { envelopeId: session.historyEnvelope() };
     return {
@@ -158,8 +159,11 @@ export function History(props: { snapshot: Snapshot }) {
   const entries = resource(
     // Allocation reads have no version field. Keep the requesting overview
     // with the result so an old row can never borrow a newer overview.
-    () => ({ source: ledger.captureSource(props.snapshot), filter: filter() }),
-    async ({ source, filter }) => ({ source, rows: await ledger.getBudgetAllocations(filter) }),
+    () => ({ source: session.captureSource(props.snapshot), filter: filter() }),
+    async ({ source, filter }) => ({
+      source,
+      rows: await session.deps.api.getBudgetAllocations(filter),
+    }),
   );
   return (
     <>
@@ -222,7 +226,7 @@ export function History(props: { snapshot: Snapshot }) {
           <Pager total={automatic().length} offset={autoOffset} size={size} />
         </Panel>
       </If>
-      <If when={ledger.summary?.hasBudgetResolutions && envelopes().length}>
+      <If when={session.deps.hasBudgetResolutions && envelopes().length}>
         <ResolutionHistory snapshot={props.snapshot} envelopes={envelopes()} />
       </If>
     </>

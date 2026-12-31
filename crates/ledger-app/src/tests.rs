@@ -93,7 +93,7 @@ fn concurrent_reads(rounds: usize, write: impl FnOnce() + Send, check: impl Fn()
 // Test ledgers and their typed inputs. The host fixtures above also
 // serve dispatch and session tests that don't need these sample accounts.
 use sample::*;
-mod sample {
+pub(crate) mod sample {
     use super::*;
 
     pub(super) fn baseline_manager() -> (tempfile::TempDir, WorkspaceManager) {
@@ -102,7 +102,7 @@ mod sample {
         (dir, WorkspaceManager::open(&root).unwrap())
     }
 
-    pub(super) fn transaction(
+    pub(crate) fn transaction(
         date: NaiveDate,
         memo: &str,
         postings: Vec<RawPosting>,
@@ -120,11 +120,11 @@ mod sample {
         }
     }
 
-    pub(super) fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+    pub(crate) fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
     }
 
-    pub(super) fn dec(s: &str) -> ExactDecimal {
+    pub(crate) fn dec(s: &str) -> ExactDecimal {
         ExactDecimal::parse(s).unwrap()
     }
 
@@ -132,7 +132,7 @@ mod sample {
         PostingAmount::parse(s).unwrap()
     }
 
-    pub(super) fn posting(
+    pub(crate) fn posting(
         account: &str,
         amount: &str,
         currency: &str,

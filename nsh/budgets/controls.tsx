@@ -4,17 +4,18 @@ import { Checkbox } from 'nsh/base';
 import { fmt } from './budgetSeries';
 import { isNegativeWire, isZeroWire } from '../lib/decimal';
 import { bindSubmit, submission } from '../controls';
-import { ledger, t } from '../store';
+import { t } from '../store';
 import { Button, ToolButton, Icon, Modal } from '../ui';
-import { budget, locked } from './session';
+import { budget } from './session';
 
 export { BudgetChoice as Choice } from '../controls';
 
 // Keep edit actions locked together while the budget snapshot is stale.
 function editControl(Control: typeof Button) {
-  return (props: Parameters<typeof Button>[0]) => (
-    <Control {...props} disabled={locked() || props.disabled} />
-  );
+  return (props: Parameters<typeof Button>[0]) => {
+    const session = budget();
+    return <Control {...props} disabled={session.locked() || props.disabled} />;
+  };
 }
 export const EditTool = editControl(ToolButton);
 export const EditButton = editControl(Button);
@@ -115,9 +116,9 @@ export function Editor(props: {
 }) {
   const session = budget();
   const { source } = session.dialog()!;
-  const stale = () => ledger.sourceChanged(source);
+  const stale = () => session.sourceChanged(source);
   const { saving, error, submit } = submission(() => props.submit(), session.dismiss);
-  const disabled = () => locked() || stale() || saving() || !!props.disabled;
+  const disabled = () => session.locked() || stale() || saving() || !!props.disabled;
   const close = () => {
     if (!saving()) session.dismiss();
   };
@@ -133,12 +134,12 @@ export function Editor(props: {
       footer={
         <View class="flex-1 gap-2">
           <Problem when={stale() || error()} accessibilityLiveRegion="polite">
-            {stale() ? ledger.conflictMessage() : error()}
+            {stale() ? session.conflictMessage() : error()}
           </Problem>
           <ToolButton
-            when={ledger.budgetSnapshotStale && !ledger.budgetLoading}
+            when={session.isStale() && !session.loading()}
             label={t('Refresh payments')}
-            onPress={() => void ledger.refreshBudgetOverview()}
+            onPress={() => void session.refreshOverview()}
           />
           <Row class="flex-wrap justify-end gap-2">
             <Button label={t('Cancel')} onPress={close} disabled={saving()} />
@@ -160,11 +161,12 @@ export function Editor(props: {
 
 export function Data<T>(props: {
   value: Resource<T>;
+  retain?: boolean;
   children: (data: Accessor<T>) => JSX.Element;
 }) {
   return (
     <If
-      when={props.value.loading()}
+      when={props.value.loading() && !(props.retain && props.value())}
       else={
         <If
           when={props.value.error()}
@@ -182,23 +184,31 @@ export function Data<T>(props: {
   );
 }
 
-export function Pager(props: { total: number; offset: Signal<number>; size: number }) {
+export function Pager(
+  props: { total: number; size: number } & (
+    | { offset: Signal<number>; onChange?: never }
+    | { offset: number; onChange: (offset: number) => void }
+  ),
+) {
+  const offset = () => (typeof props.offset === 'number' ? props.offset : props.offset());
+  const change = (value: number) =>
+    props.onChange ? props.onChange(value) : props.offset.set(value);
   return (
     <Row when={props.total > props.size} class="flex-wrap justify-between gap-2">
       <ToolButton
         icon="arrow-left"
         label={t('Previous')}
-        onPress={() => props.offset.set(Math.max(0, props.offset() - props.size))}
-        disabled={!props.offset()}
+        onPress={() => change(Math.max(0, offset() - props.size))}
+        disabled={!offset()}
       />
       <Caption class="tabular-nums">
-        {props.offset() + 1}–{Math.min(props.total, props.offset() + props.size)} / {props.total}
+        {offset() + 1}–{Math.min(props.total, offset() + props.size)} / {props.total}
       </Caption>
       <ToolButton
         label={t('Next')}
         icon="arrow-right"
-        onPress={() => props.offset.set(props.offset() + props.size)}
-        disabled={props.offset() + props.size >= props.total}
+        onPress={() => change(offset() + props.size)}
+        disabled={offset() + props.size >= props.total}
       />
     </Row>
   );

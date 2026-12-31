@@ -184,27 +184,44 @@ test('native Back returns to the scrolled register and focuses the last envelope
   expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
 });
 
-test('a dashboard funding notice opens the envelope directly above its register', async () => {
-  const bridge = mockLedgerModule();
-  const summary = bridge['Workspace.getSummary'];
-  const read = bridge['Budgets.readOverview'];
-  bridge['Workspace.getSummary'] = () => ({ ...summary(), hasAutoAllocateRules: true });
-  bridge['Budgets.readOverview'] = (req) => {
-    const snapshot = read(req);
-    const food = snapshot.envelopes.find((env) => env.name === 'Food & Dining')!;
-    food.autoAllocateRules = [{ from: '2026-09-01', target: '3500' }];
-    food.autoAllocationShortfall = '50';
-    return snapshot;
-  };
-  const app = await openDemo({ bridge });
-  const notice = 'id:dashboard-auto-allocate-2026090180000102';
-  await app.waitFor(notice);
-  await pressAndWait(app, notice, 'id:envelope-detail');
-  expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
-  await app.back();
-  expect(app.shows('id:budget-search')).toBe(true);
-  await keyAndWait(app, 'ctrl+left', notice);
-});
+for (const warm of [false, true]) {
+  test(
+    'a dashboard funding notice opens the envelope on ' + (warm ? 'warm' : 'cold') + ' mount',
+    async () => {
+      const bridge = mockLedgerModule();
+      const summary = bridge['Workspace.getSummary'];
+      const read = bridge['Budgets.readOverview'];
+      const dates: string[] = [];
+      bridge['Workspace.getSummary'] = () => ({ ...summary(), hasAutoAllocateRules: true });
+      bridge['Budgets.readOverview'] = (req) => {
+        dates.push(req?.asOfDate ?? '');
+        const snapshot = read(req);
+        const food = snapshot.envelopes.find((env) => env.name === 'Food & Dining')!;
+        food.autoAllocateRules = [{ from: '2026-09-01', target: '3500' }];
+        food.autoAllocationShortfall = '50';
+        return snapshot;
+      };
+      const app = await openDemo({ entry: '../App.tsx', bridge, date: '2026-12-26' });
+      const notice = 'id:dashboard-auto-allocate-2026090180000102';
+      await app.waitFor(notice);
+      if (warm) {
+        // Mount Budgets first on a different date, then return to dashboard and open notice.
+        await pressAndWait(app, 'id:nav-budgets', 'id:pool-CNY');
+        await app.type('id:budget-as-of', '2026-11-30');
+        await pressAndWait(app, 'id:apply-budget-date', '126,905.00');
+        await pressAndWait(app, 'id:nav-dashboard', notice);
+      }
+      const before = dates.length;
+      await pressAndWait(app, notice, 'id:envelope-detail');
+      expect(app.texts('id:envelope-detail')).toEqual(['Food & Dining']);
+      expect(app.value('id:budget-as-of')).toBe('2026-12-26');
+      expect(dates.slice(before)).toEqual(['2026-12-26']);
+      await app.back();
+      expect(app.shows('id:budget-search')).toBe(true);
+      await keyAndWait(app, 'ctrl+left', notice);
+    },
+  );
+}
 
 test('the detail keyboard respects dialogs and the selected period drills into its exact transactions', async () => {
   const app = await budgets();
@@ -560,3 +577,102 @@ for (const action of [
     }
   });
 }
+
+test('command palette New Project works on cold and warm mount and blocks shortcuts', async () => {
+  const app = await openDemo({ entry: '../App.tsx', width: 1360, date: '2026-12-26' });
+  await app.press('id:command-palette-trigger');
+  await app.type('id:command-search', 'New Project');
+  await app.submit('id:command-search');
+  await app.waitFor('id:project-name');
+  expect(app.shows('id:budgets-page')).toBe(true);
+  // Open dialog blocks global shortcuts like command palette trigger via mod+k.
+  await app.keyboard.press('ctrl+k');
+  expect(app.shows('id:command-search')).toBe(false);
+  await app.press('Cancel');
+  await app.waitFor('id:project-name', { state: 'gone' });
+  // Re-trigger while Budgets is already mounted and hidden.
+  await pressAndWait(app, 'id:nav-dashboard', 'id:dashboard-total');
+  await app.press('id:command-palette-trigger');
+  await app.type('id:command-search', 'New Project');
+  await app.submit('id:command-search');
+  await app.waitFor('id:project-name');
+  expect(app.shows('id:budgets-page')).toBe(true);
+});
+
+test('search and collapse persist across panes and tabs, and creating an envelope reveals its group', async () => {
+  const app = await budgets();
+  await app.press('id:scope-general');
+  expect(app.shows('Food & Dining')).toBe(false);
+  await app.type('id:budget-search', 'commute');
+  await app.waitFor('Commute & Transit');
+  await pressAndWait(app, 'id:budget-cash', 'id:budget-timeline');
+  await pressAndWait(app, 'id:nav-dashboard', 'id:dashboard-total');
+  await pressAndWait(app, 'id:nav-budgets', 'id:budget-timeline');
+  await pressAndWait(app, 'id:budget-envelopes', 'id:budget-search');
+  expect(app.value('id:budget-search')).toBe('commute');
+  expect(app.shows('Commute & Transit')).toBe(true);
+
+  // Filter to USD, open New envelope for General (CNY), save -> clears search, clears
+  // mismatched currency filter, and expands General so the new envelope is visible.
+  await app.press('id:pool-USD');
+  await app.press('id:new-envelope');
+  await app.type('id:envelope-name', 'Revealed Envelope');
+  await replaceInput(app, 'id:envelope-currency', 'CNY');
+  await pressAndWait(app, 'id:envelope-mode-savings', 'id:budget-submit');
+  await pressAndWait(app, 'id:budget-submit', 'Revealed Envelope');
+  expect(app.value('id:budget-search')).toBe('');
+  expect(app.shows('Food & Dining')).toBe(true);
+  expect(app.shows('Revealed Envelope')).toBe(true);
+  expect(app.accessibility('id:pool-USD')?.selected).toBe(false);
+});
+
+test('saving a future project expands it after the refreshed overview arrives', async () => {
+  const app = await budgets();
+  await app.press('id:new-project');
+  await app.type('id:project-name', 'Orchard');
+  await app.type('id:project-start', '2027-04-01');
+  await app.type('id:project-description', 'Plant apple trees');
+  await pressAndWait(app, 'id:budget-submit', 'id:scope-Orchard');
+  expect(app.shows('Plant apple trees')).toBe(true);
+  await app.press('id:scope-Orchard');
+  expect(app.shows('Plant apple trees')).toBe(false);
+});
+
+test('register keyboard arrows skip collapsed groups and match detail left/right traversal', async () => {
+  const app = await budgets();
+  await app.press('id:scope-general');
+  expect(app.shows('Food & Dining')).toBe(false);
+  await pressAndWait(app, 'Materials & Furnishings', 'id:envelope-detail');
+  expect(app.texts('id:envelope-detail')).toEqual(['Materials & Furnishings']);
+  await app.keyboard.press('right');
+  expect(app.texts('id:envelope-detail')).toEqual(['Delivery & Logistics']);
+  await app.press('id:envelope-back');
+  // Focus is restored to Delivery & Logistics; up moves to Materials & Furnishings without visiting General.
+  await app.keyboard.press('up');
+  await app.keyboard.press('enter');
+  expect(app.texts('id:envelope-detail')).toEqual(['Materials & Furnishings']);
+  await app.press('id:envelope-back');
+  // Materials & Furnishings is the first visible envelope, so Up stays on it.
+  await app.keyboard.press('up');
+  await app.keyboard.press('enter');
+  expect(app.texts('id:envelope-detail')).toEqual(['Materials & Furnishings']);
+});
+
+test('command palette New Project works when Budgets is already active without reloading', async () => {
+  const bridge = mockLedgerModule();
+  const read = bridge['Budgets.readOverview'];
+  let overviewReads = 0;
+  bridge['Budgets.readOverview'] = (req) => {
+    overviewReads++;
+    return read(req);
+  };
+  const app = await budgets(1360, bridge);
+  const readsBefore = overviewReads;
+  await app.press('id:command-palette-trigger');
+  await app.type('id:command-search', 'New Project');
+  await app.submit('id:command-search');
+  await app.waitFor('id:project-name');
+  expect(overviewReads).toBe(readsBefore);
+  await app.press('Cancel');
+  await app.waitFor('id:project-name', { state: 'gone' });
+});

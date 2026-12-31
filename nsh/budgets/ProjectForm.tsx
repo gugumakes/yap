@@ -5,7 +5,7 @@ import { sumWireDecimals } from '../lib/decimal';
 import { addDaysIso, isValidPersistedIsoDate } from '../lib/ledger/budget';
 import { positiveAmount } from './payment';
 import { formFields, DayInput, Suggest } from '../controls';
-import { selectItems, ledger, t } from '../store';
+import { selectItems, t } from '../store';
 import { Button, ToolButton, Field, Section } from '../ui';
 import { Choice, Data, Editor, Tick, money } from './controls';
 import { checkProjectDates, projectInput } from './forms';
@@ -27,7 +27,7 @@ export function ProjectForm(props: { project?: Project }) {
     original?.map(({ currency, target }) => ({ currency, target })) ?? [],
   );
   function addCap() {
-    const codes = [source.displayCurrency, ...ledger.catalog.currencies];
+    const codes = [source.displayCurrency, ...session.deps.catalog.currencies];
     const currency =
       codes.find((code) => !caps().some((row) => row.currency.trim().toUpperCase() === code)) ?? '';
     caps.update((rows) => [...rows, { currency, target: '' }]);
@@ -47,9 +47,9 @@ export function ProjectForm(props: { project?: Project }) {
       caps(),
       original,
       source,
-      ledger.catalog.projects,
+      session.deps.catalog.projects,
     );
-    if (!(await ledger.upsertProjectWithCaps(input, undefined, sourceVersion))) return false;
+    if (!(await session.upsertProjectWithCaps(input, undefined, sourceVersion))) return false;
     session.reveal(input.project.name);
     return true;
   }
@@ -72,7 +72,7 @@ export function ProjectForm(props: { project?: Project }) {
         {(cap, i) => (
           <View class="flex-row flex-wrap items-end gap-2">
             <Suggest
-              items={ledger.catalog.currencies.map((value) => ({ value }))}
+              items={session.deps.catalog.currencies.map((value) => ({ value }))}
               class="w-[100px]"
               label={t('Currency')}
               testID={'cap-currency-' + i()}
@@ -102,7 +102,8 @@ export function ProjectForm(props: { project?: Project }) {
 }
 
 export function CloseProject(props: { project: Project }) {
-  const { snapshot: source, sourceVersion } = budget().dialog()!.source;
+  const session = budget();
+  const { snapshot: source, sourceVersion } = session.dialog()!.source;
   const project = props.project;
   const status = signal<'completed' | 'archived'>('completed');
   const date = signal(source.asOfDate);
@@ -123,10 +124,10 @@ export function CloseProject(props: { project: Project }) {
   const preview = resource(request, async ({ input, version }) => {
     const next = addDaysIso(input.closeDate, 1);
     const [result, allocations, register] = await Promise.all([
-      ledger.previewCloseProject(input, version),
-      next ? ledger.getBudgetAllocations({ project: input.name, dateFrom: next }) : [],
+      session.previewCloseProject(input, version),
+      next ? session.deps.api.getBudgetAllocations({ project: input.name, dateFrom: next }) : [],
       next
-        ? ledger.api.queryRegister({
+        ? session.deps.api.queryRegister({
             filter: { ...EMPTY_REGISTER_FILTER, project: input.name, dateFrom: next, dateTo: null },
             offset: 0,
             limit: 1,
@@ -153,12 +154,12 @@ export function CloseProject(props: { project: Project }) {
     !!request() &&
     preview.state() === 'ready' &&
     preview()?.input === request()?.input &&
-    preview()?.version === ledger.budgetOverview?.snapshotVersion;
+    preview()?.version === session.overview()?.snapshotVersion;
   async function save() {
     if (!ready()) return false;
     const { input } = request()!;
     checkProjectDates(project.name, project.startDate, input.endDate ?? project.endDate, source);
-    return ledger.closeProject(
+    return session.closeProject(
       { ...input, status: status(), sweepRemainingBalances: sweep() },
       preview()!.version,
     );

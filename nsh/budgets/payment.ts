@@ -1,14 +1,11 @@
 import type { LedgerApi } from '../api/nativeClient';
-import { t } from '../i18n';
 import type {
   BudgetEnvelopeEvaluationDto,
-  BudgetOverviewDto,
   OverviewDto,
   ResolutionItem,
   ResolutionPart,
 } from '../api/types';
 import {
-  addWireDecimals as add,
   subWireDecimals as sub,
   type ExactDecimal,
   equalsExact,
@@ -169,50 +166,6 @@ export function remainder(parts: ResolutionPart[], pay: boolean, index: number, 
       );
   } catch {
     return null;
-  }
-}
-
-// Undo activity newer than the selected payment, keeping the selected snapshot's
-// settlement versions. Allocations apply before payments on the same day.
-export async function paymentBalance(
-  api: Pick<LedgerApi, 'getBudgetAllocations' | 'getBudgetResolutionItems'>,
-  overview: BudgetOverviewDto,
-  env: BudgetEnvelopeEvaluationDto,
-  item: ResolutionItem,
-  signal: AbortSignal,
-) {
-  if (env.cumulativeActivity === null) return null;
-  let balance = sub(env.cumulativeAssigned, env.cumulativeActivity);
-  const allocations = await api.getBudgetAllocations({
-    envelopeId: env.id,
-    dateFrom: item.date,
-    dateTo: overview.asOfDate,
-  });
-  for (const a of allocations) {
-    if (a.date > item.date)
-      balance = a.toEnvelope === env.id ? sub(balance, a.amount) : add(balance, a.amount);
-  }
-  let offset = 0;
-  while (true) {
-    signal.throwIfAborted();
-    const page = await api.getBudgetResolutionItems({
-      envelopeId: env.id,
-      asOfDate: overview.asOfDate,
-      offset,
-      limit: 200,
-    });
-    if (page.snapshotVersion !== overview.snapshotVersion) throw Error(t('Refresh payments'));
-    for (const row of page.items) {
-      const after = balance;
-      if (row.conflict) return null;
-      for (const p of row.parts) {
-        if (p.envelopeId !== env.id || !p.targetAmount) continue;
-        balance = p.kind === 'refund' ? sub(balance, p.targetAmount) : add(balance, p.targetAmount);
-      }
-      if (row.transactionId === item.transactionId) return { before: balance, after };
-    }
-    offset += page.items.length;
-    if (offset >= page.total || !page.items.length) return null;
   }
 }
 
