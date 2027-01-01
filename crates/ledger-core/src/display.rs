@@ -971,6 +971,7 @@ mod tests {
                     close_date: None,
                     allowed_currencies: None,
                     on_budget: false,
+                    favourite: false,
                 },
                 RawAccount {
                     name: "Assets:EUR".into(),
@@ -979,6 +980,7 @@ mod tests {
                     close_date: None,
                     allowed_currencies: None,
                     on_budget: false,
+                    favourite: false,
                 },
                 RawAccount {
                     name: "Equity:Opening".into(),
@@ -987,6 +989,7 @@ mod tests {
                     close_date: None,
                     allowed_currencies: None,
                     on_budget: false,
+                    favourite: false,
                 },
             ],
             transactions: vec![

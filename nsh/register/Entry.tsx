@@ -12,7 +12,6 @@ import { ToolButton, Icon, Hint } from '../ui';
 
 export interface StatementAccount {
   prefix: string;
-  raw: boolean;
   includeOpening: boolean;
   opening: Map<string, ExactDecimal>;
   rootType: api.AccountRootType;
@@ -51,19 +50,10 @@ function detailLine(tx: api.TransactionDto, account: StatementAccount) {
 }
 
 function statementAmounts(row: api.RegisterRowDto, account: StatementAccount) {
-  const delta = accounts.computeRowDisplayRunningBalance(
-    row.matchedNet,
-    account.opening,
-    false,
-    account.rootType,
-    account.raw,
-  );
+  const delta = accounts.computeRowDisplayRunningBalance(row.matchedNet);
   const balance = accounts.computeRowDisplayRunningBalance(
     row.runningBalance,
-    account.opening,
-    account.includeOpening,
-    account.rootType,
-    account.raw,
+    account.includeOpening ? account.opening : undefined,
   );
   const flow = accounts.isFlowAccount(account.rootType);
   const label = account.includeOpening

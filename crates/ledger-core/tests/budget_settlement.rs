@@ -36,6 +36,7 @@ fn setup(c: &Value) -> LedgerData {
             close_date: None,
             allowed_currencies: None,
             on_budget: name == CASH,
+            favourite: false,
         });
     }
     data.transactions.push(tx(
@@ -712,6 +713,7 @@ fn auto_allocations_match_shared_history_and_do_not_modify_manual_entries() {
             close_date: None,
             allowed_currencies: None,
             on_budget: account == "Assets:Cash",
+            favourite: false,
         });
     }
     let ledger = Ledger::build(data).unwrap();

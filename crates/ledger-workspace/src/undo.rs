@@ -100,6 +100,11 @@ pub enum MetaUndoKind {
 /// A keyed metadata change. Names survive a reload that reassigns interned IDs.
 #[derive(Debug, Clone)]
 pub enum CatalogEdit {
+    Favourite {
+        name: String,
+        before: bool,
+        after: bool,
+    },
     Project {
         before: Option<RawProject>,
         after: RawProject,
@@ -113,6 +118,11 @@ pub enum CatalogEdit {
 impl CatalogEdit {
     pub(crate) fn apply(&self, ledger: &mut Ledger, undo: bool) -> Result<(), Diagnostic> {
         match self {
+            Self::Favourite {
+                name,
+                before,
+                after,
+            } => ledger.set_account_favourite(name, if undo { *before } else { *after }),
             Self::Project { before, after } => {
                 match if undo { before.as_ref() } else { Some(after) } {
                     Some(project) => ledger.upsert_project(project.clone()),

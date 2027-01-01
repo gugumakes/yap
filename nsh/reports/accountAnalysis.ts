@@ -19,15 +19,8 @@ import {
   ZERO_DECIMAL,
   type ExactDecimal,
 } from '../lib/decimal';
-import {
-  accountRootType,
-  applyAccountSign,
-  hasTransactionFilter,
-  isDisplaySignFlipped,
-} from '../lib/ledger/account';
+import { accountRootType, hasTransactionFilter } from '../lib/ledger/account';
 import { addBalanceMap, formatCurrencyMap } from '../lib/ledger/currency';
-
-export { applyAccountSign, isDisplaySignFlipped };
 
 export type AccountTxTopology =
   | 'simple-1-1'
@@ -171,24 +164,17 @@ export function computeOpeningBalanceMap(
 
 export function computeRowDisplayRunningBalance(
   rawRunning: CurrencyAmount[] | undefined,
-  openingMap: Map<string, ExactDecimal>,
-  includeOpening: boolean,
-  rootType: AccountRootType,
-  showRawSign: boolean,
+  openingMap?: ReadonlyMap<string, ExactDecimal>,
 ): CurrencyAmount[] {
   if (!rawRunning || rawRunning.length === 0) return [];
   return rawRunning.map((entry) => {
     const base = parseExactDecimal(entry.amount) ?? ZERO_DECIMAL;
-    const opening = includeOpening
-      ? (openingMap.get(entry.currency) ?? ZERO_DECIMAL)
-      : ZERO_DECIMAL;
-    const rawTotal = addExact(opening, base);
-    const signed = applyAccountSign(rawTotal, rootType, showRawSign);
+    const total = addExact(openingMap?.get(entry.currency) ?? ZERO_DECIMAL, base);
     return {
       currency: entry.currency,
       amount: formatExactDecimal(
-        signed,
-        Math.max(signed.scale, defaultDisplayDecimals(entry.currency)),
+        total,
+        Math.max(total.scale, defaultDisplayDecimals(entry.currency)),
       ),
     };
   });

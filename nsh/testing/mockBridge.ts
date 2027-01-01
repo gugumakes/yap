@@ -155,7 +155,7 @@ export function createMockTypedModules(): TypedNativeModules {
     },
     Register: { ...native.Register },
     Dashboard: { ...native.Dashboard },
-    Catalog: { ...native.Catalog },
+    Catalog: observe(native.Catalog),
     Analytics: { ...native.Analytics },
     Transactions: observe(native.Transactions),
     History: observe(native.History),

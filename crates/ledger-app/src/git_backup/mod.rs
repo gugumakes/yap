@@ -4415,6 +4415,7 @@ mod tests {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         })
         .unwrap();
         mgr.upsert_account(RawAccount {
@@ -4424,6 +4425,7 @@ mod tests {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         })
         .unwrap();
 

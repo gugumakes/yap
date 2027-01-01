@@ -1,5 +1,5 @@
 import type { AccountRootType, RegisterAccountStatsDto } from '../api/types';
-import * as accounts from './accountAnalysis';
+import { isFlowAccount } from './accountAnalysis';
 import {
   addExact,
   defaultDisplayDecimals,
@@ -23,7 +23,6 @@ function exactToChartNumber(val: ExactDecimal): number {
 export function computeAccountPeriodMetrics(
   stats: RegisterAccountStatsDto | undefined,
   rootType: AccountRootType,
-  showRawSign: boolean,
   openingMap: Map<string, ExactDecimal>,
   includeOpening: boolean,
 ) {
@@ -34,8 +33,6 @@ export function computeAccountPeriodMetrics(
     undefined,
   );
   const primaryCurrency = primary?.currency ?? null;
-  const signed = (amount: string, opening = ZERO_DECIMAL) =>
-    accounts.applyAccountSign(addExact(parseExactDecimal(amount)!, opening), rootType, showRawSign);
   const display = (value: ExactDecimal) =>
     formatAmountDisplay(formatExactDecimal(value), {
       minDecimals: primaryCurrency ? defaultDisplayDecimals(primaryCurrency) : 2,
@@ -43,7 +40,7 @@ export function computeAccountPeriodMetrics(
   function amounts(field: 'net' | 'inflow' | 'outflow' | 'refund') {
     const map = new Map<string, ExactDecimal>();
     for (const c of currencies) {
-      const value = signed(c[field]);
+      const value = parseExactDecimal(c[field])!;
       if (field === 'net' ? c.postingCount > 0 : !isZeroExact(value)) map.set(c.currency, value);
     }
     return formatCurrencyMap(map);
@@ -56,14 +53,14 @@ export function computeAccountPeriodMetrics(
         payee,
         currency: primary.currency,
         count,
-        amount: display(signed(amount)),
+        amount: display(parseExactDecimal(amount)!),
         sharePct: ratio ? Math.max(1, Math.round(Number(ratio) * 100)) : 0,
       };
     }) ?? [];
 
   // The ledger already resolved same-day order and assertion semantics.
   // Keep endpoints and every assertion when reducing the chart to screen size.
-  const flow = accounts.isFlowAccount(rootType);
+  const flow = isFlowAccount(rootType);
   const days = !flow && primary ? primary.eod : [];
   const stride = Math.ceil(days.length / 16);
   const stepPoints = days
@@ -79,7 +76,7 @@ export function computeAccountPeriodMetrics(
         includeOpening && !day.assertionOnly && primary
           ? openingMap.get(primary.currency)
           : undefined;
-      const value = signed(day.balance, opening);
+      const value = addExact(parseExactDecimal(day.balance)!, opening ?? ZERO_DECIMAL);
       return {
         date: day.date,
         value: exactToChartNumber(value),
@@ -95,12 +92,12 @@ export function computeAccountPeriodMetrics(
   const monthlyBars =
     flow && primary
       ? primary.months.slice(-8).map(({ month, net }) => {
-          const value = signed(net);
+          const value = parseExactDecimal(net)!;
           return { month, value: exactToChartNumber(value), formatted: display(value) };
         })
       : [];
   // The eight visible bars are a presentation window, not the averaging period.
-  const average = primary ? signed(primary.monthlyAverage) : ZERO_DECIMAL;
+  const average = primary ? parseExactDecimal(primary.monthlyAverage)! : ZERO_DECIMAL;
   // Keep the existing currency precision in the compact header, except
   // when rounding would hide a nonzero average.
   const label = roundDisplayDecimal(

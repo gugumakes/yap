@@ -621,6 +621,8 @@ pub struct AutocompleteAccountItemDto {
     pub autofill_currency: Option<String>,
     #[serde(default)]
     pub on_budget: bool,
+    #[serde(default)]
+    pub favourite: bool,
     pub usage_count: u32,
     pub last_used_date: Option<IsoDate>,
 }

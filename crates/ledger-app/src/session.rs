@@ -95,6 +95,7 @@ impl AppState {
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
             })
             .collect();
         let manager = WorkspaceManager::open_or_init(root, default_currency, &seed_accounts)

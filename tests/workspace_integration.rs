@@ -290,6 +290,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         close_date: None,
         allowed_currencies: Some(vec!["CNY".to_string()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -299,6 +300,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -308,6 +310,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -317,6 +320,7 @@ fn full_workspace_crud_exchange_cross_month_move_and_undo_redo() {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_project(RawProject {
@@ -639,6 +643,7 @@ fn regression_p1_7_p1_8_p1_9_p2_1_and_24_validation_and_update_semantics() {
         close_date: None,
         allowed_currencies: Some(vec!["CNY".to_string()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -648,6 +653,7 @@ fn regression_p1_7_p1_8_p1_9_p2_1_and_24_validation_and_update_semantics() {
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -657,6 +663,7 @@ fn regression_p1_7_p1_8_p1_9_p2_1_and_24_validation_and_update_semantics() {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
 
@@ -976,6 +983,7 @@ fn setup_basic_workspace() -> (TempDir, WorkspaceManager) {
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -985,9 +993,52 @@ fn setup_basic_workspace() -> (TempDir, WorkspaceManager) {
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     (dir, mgr)
+}
+
+#[test]
+fn account_favourite_roundtrips_and_replays_without_changing_budget_flags() {
+    let (dir, mgr) = setup_basic_workspace();
+    let path = dir.path().join("accounts.toml");
+    let before = fs::read(&path).unwrap();
+    let name = "Assets:Cash";
+    let flags = || {
+        mgr.with_ledger(|ledger| {
+            let account = ledger.account_by_name(name).unwrap();
+            (account.favourite, account.on_budget)
+        })
+        .unwrap()
+    };
+    let version = mgr.version();
+    assert_eq!(flags(), (false, false));
+    assert!(mgr
+        .set_account_favourite(version, "Assets:Missing".into(), true)
+        .is_err());
+    mgr.set_account_favourite(version, name.into(), true)
+        .unwrap();
+    assert!(mgr
+        .set_account_favourite(version, name.into(), false)
+        .is_err());
+    assert_eq!(flags(), (true, false));
+    assert!(fs::read_to_string(&path)
+        .unwrap()
+        .contains("favourite = true"));
+    mgr.undo().unwrap();
+    assert_eq!(flags(), (false, false));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    mgr.redo().unwrap();
+    assert_eq!(flags(), (true, false));
+    mgr.set_accounts_on_budget(mgr.version(), vec![(name.into(), true)])
+        .unwrap();
+    mgr.reload_from_disk();
+    assert_eq!(flags(), (true, true));
+    mgr.set_account_favourite(mgr.version(), name.into(), false)
+        .unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("favourite"));
+    assert_eq!(flags(), (false, true));
 }
 
 fn sample_tx(id: u64, date: NaiveDate, amount: &str) -> RawTransaction {
@@ -1679,6 +1730,7 @@ fn open_or_init_seeds_accounts_and_preserves_existing_workspace() {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Expenses:Food".to_string(),
@@ -1687,6 +1739,7 @@ fn open_or_init_seeds_accounts_and_preserves_existing_workspace() {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
     ];
 
@@ -2197,6 +2250,7 @@ fn tombstone_tx_undo_redo_avoids_rebuild_and_handles_generation_bump_fallback() 
         close_date: None,
         allowed_currencies: Some(vec!["USD".to_string()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     assert!(mgr.with_state(|st| st.ledger_generation) > gen_before_acc);
@@ -2510,6 +2564,7 @@ fn issue_7_multi_term_posting_amounts_persist_reload_and_undo_redo() {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         })
         .unwrap();
     }
@@ -2749,6 +2804,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Liabilities:CreditCard:CMB:Unbilled".to_string(),
@@ -2757,6 +2813,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Liabilities:CreditCard:CMB:billed".to_string(),
@@ -2765,6 +2822,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Expenses:Interest".to_string(),
@@ -2773,6 +2831,7 @@ fn create_transactions_batch_links_persists_across_months_and_undoes_atomically(
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
     ];
     let mgr = WorkspaceManager::open_or_init(dir.path(), "CNY", &seed_accounts).unwrap();
@@ -2987,6 +3046,7 @@ fn transaction_batch_preserves_trading_assertion_when_replacing_last_exchange() 
         close_date: None,
         allowed_currencies: Some(vec!["CNY".into()]),
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     let date = d(2026, 5, 10);
@@ -3453,6 +3513,7 @@ fn external_write_lock_blocks_all_workspace_manager_mutations_under_io_lock() {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         }),
         &reason,
     );
@@ -3705,6 +3766,7 @@ fn misplaced_budget_allocation_year_migrates_on_writable_open_and_stays_readonly
             close_date: None,
             allowed_currencies: None,
             on_budget: true,
+            favourite: false,
         })
         .unwrap();
         mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
@@ -3791,6 +3853,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
         close_date: None,
         allowed_currencies: None,
         on_budget: true,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -3800,6 +3863,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -3809,6 +3873,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -3818,6 +3883,7 @@ fn close_project_with_sweep_and_multi_year_batch_allocations_undo_redo_atomicall
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
 
@@ -4067,6 +4133,7 @@ fn external_budget_edits_trigger_reload_lkg_protection_and_atomic_rejection_roll
         close_date: None,
         allowed_currencies: None,
         on_budget: true,
+        favourite: false,
     })
     .unwrap();
 
@@ -4197,6 +4264,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
         close_date: None,
         allowed_currencies: None,
         on_budget: true,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -4206,6 +4274,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -4215,6 +4284,7 @@ fn close_project_with_prior_archived_envelope_sharing_prefix_sweeps_cleanly_and_
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
 
@@ -4425,6 +4495,7 @@ fn undo_status_only_close_project_preserves_external_envelope_edits() {
         close_date: None,
         allowed_currencies: None,
         on_budget: true,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_project(RawProject {
@@ -4529,6 +4600,7 @@ fn undo_allocation_delete_rejects_id_collision_with_external_shard_edit() {
         close_date: None,
         allowed_currencies: None,
         on_budget: true,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_budget_envelope(mgr.version(), RawBudgetEnvelope {
@@ -5101,6 +5173,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -5110,6 +5183,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
     mgr.upsert_account(RawAccount {
@@ -5119,6 +5193,7 @@ fn budget_start_date_roundtrip_atomic_onboarding_preservation_and_undo_redo() {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     })
     .unwrap();
 

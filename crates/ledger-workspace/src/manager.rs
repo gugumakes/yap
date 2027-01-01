@@ -1084,6 +1084,38 @@ impl WorkspaceManager {
         })
     }
 
+    pub fn set_account_favourite(
+        &self,
+        expected_version: u64,
+        name: String,
+        favourite: bool,
+    ) -> WorkspaceResult<MutationOutcome> {
+        let _io = self.lock_for_mutation(expected_version)?;
+        self.commit_catalog_edit(
+            ACCOUNTS_TOML,
+            format!("Update favourite for {name}"),
+            |ledger| {
+                let mut accounts = ledger.raw_accounts();
+                let account = accounts
+                    .iter_mut()
+                    .find(|a| a.name == name)
+                    .ok_or_else(|| WorkspaceError::NotFound(format!("account {name}")))?;
+                let before = std::mem::replace(&mut account.favourite, favourite);
+                Ok((
+                    format_accounts_file(&AccountsFile {
+                        schema_version: CURRENT_SCHEMA_VERSION,
+                        accounts,
+                    }),
+                    CatalogEdit::Favourite {
+                        name,
+                        before,
+                        after: favourite,
+                    },
+                ))
+            },
+        )
+    }
+
     /// Insert or update an account in `accounts.toml` (triggers full ledger validation & recompute).
     pub fn upsert_account(&self, account: RawAccount) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
@@ -4251,6 +4283,7 @@ fn missing_transaction_catalog(
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
             })
             .collect(),
         projects: projects

@@ -344,6 +344,7 @@ pub struct Account {
     pub close_date: Option<NaiveDate>,
     pub allowed_currencies: Option<Vec<CurrencyId>>,
     pub on_budget: bool,
+    pub favourite: bool,
     /// `true` for implicitly registered `Equity:Trading:<CCY>` accounts.
     pub is_system_trading: bool,
 }
@@ -750,6 +751,8 @@ pub struct RawAccount {
     pub allowed_currencies: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub on_budget: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub favourite: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

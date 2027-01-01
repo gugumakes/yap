@@ -33,10 +33,10 @@ macro_rules! check_fields {
 #[test]
 fn command_names_are_unique_and_partitioned() {
     use std::collections::HashSet;
-    assert_eq!(SYNC_COMMANDS.len(), 45);
+    assert_eq!(SYNC_COMMANDS.len(), 46);
     assert_eq!(ASYNC_COMMANDS.len(), 6);
     let names: HashSet<_> = SYNC_COMMANDS.iter().chain(ASYNC_COMMANDS).collect();
-    assert_eq!(names.len(), 51);
+    assert_eq!(names.len(), 52);
     assert!(SYNC_COMMANDS.iter().all(|cmd| !is_async_command(cmd)));
     assert!(ASYNC_COMMANDS.iter().all(|cmd| is_async_command(cmd)));
 }
@@ -226,6 +226,10 @@ fn project_and_budget_inputs_preserve_version_checks() {
         args["expectedVersion"] = json!(v);
         stale(cmd, args);
     };
+    write(
+        "set_account_favourite",
+        json!({"name":"Assets:Cash","favourite":true}),
+    );
     write("close_project", json!({"input":close}));
     write(
         "set_accounts_on_budget",

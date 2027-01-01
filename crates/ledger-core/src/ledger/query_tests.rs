@@ -40,6 +40,7 @@ fn ledger(transactions: Vec<RawTransaction>) -> Ledger {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     };
     Ledger::build(LedgerData {
         accounts: vec![

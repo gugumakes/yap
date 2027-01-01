@@ -169,6 +169,7 @@ pub(crate) mod sample {
                 close_date: None,
                 allowed_currencies,
                 on_budget: false,
+                favourite: false,
             })
             .expect("upsert account");
         }
@@ -2201,6 +2202,7 @@ mod analytics {
                     close_date: None,
                     allowed_currencies: None,
                     on_budget: false,
+                    favourite: false,
                 })
                 .unwrap();
         }
@@ -2368,6 +2370,7 @@ mod analytics {
                     close_date: None,
                     allowed_currencies: None,
                     on_budget: false,
+                    favourite: false,
                 })
                 .unwrap();
         }
@@ -2514,6 +2517,7 @@ mod analytics {
                     close_date: None,
                     allowed_currencies: None,
                     on_budget: false,
+                    favourite: false,
                 })
                 .unwrap();
         }

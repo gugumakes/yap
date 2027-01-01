@@ -1397,6 +1397,26 @@ impl Ledger {
         )
     }
 
+    /// Favourites affect navigation only. Keep posting indexes and balances intact.
+    pub fn set_account_favourite(&mut self, name: &str, favourite: bool) -> Result<(), Diagnostic> {
+        let account = self
+            .symbols
+            .get_account(name)
+            .and_then(|id| self.account_by_id.get(&id))
+            .map(|&idx| &mut self.accounts[idx])
+            .filter(|account| !account.is_system_trading)
+            .ok_or_else(|| {
+                Diagnostic::error(
+                    DiagnosticCode::UnknownAccount,
+                    format!("unknown user account '{name}'"),
+                )
+                .with_account(name)
+            })?;
+        Arc::make_mut(&mut self.revision);
+        account.favourite = favourite;
+        Ok(())
+    }
+
     /// Update `on_budget` flags in-place without rebuilding transaction indexes or checkpoints.
     pub fn set_accounts_on_budget(
         &mut self,
@@ -2924,6 +2944,7 @@ impl Ledger {
                         .collect()
                 }),
                 on_budget: a.on_budget,
+                favourite: a.favourite,
             })
             .collect()
     }
@@ -3794,6 +3815,7 @@ fn compile_account(raw: &RawAccount, symbols: &mut SymbolTable) -> Account {
             list.iter().map(|c| symbols.intern_currency(c)).collect()
         }),
         on_budget: raw.on_budget,
+        favourite: raw.favourite,
         is_system_trading: false,
     }
 }
@@ -3933,6 +3955,7 @@ fn system_trading_account(id: AccountId, name: &str) -> Account {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
         is_system_trading: true,
     }
 }

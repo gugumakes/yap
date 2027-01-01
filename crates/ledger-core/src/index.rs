@@ -900,6 +900,7 @@ mod tests {
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
                 is_system_trading: false,
             },
             Account {
@@ -910,6 +911,7 @@ mod tests {
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
                 is_system_trading: false,
             },
             Account {
@@ -920,6 +922,7 @@ mod tests {
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
                 is_system_trading: false,
             },
         ];

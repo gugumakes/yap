@@ -1843,6 +1843,7 @@ mod tests {
             close_date: None,
             allowed_currencies: None,
             on_budget,
+            favourite: false,
         }
     }
 

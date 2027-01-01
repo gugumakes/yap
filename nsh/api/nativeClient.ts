@@ -104,6 +104,8 @@ export class NativeLedgerClient {
     this.modules.Dashboard.read(request);
   readCatalog = async (request?: native.CatalogReadRequestInput) =>
     this.modules.Catalog.read(request);
+  setAccountFavourite = async (name: string, favourite: boolean, expectedVersion: number) =>
+    this.modules.Catalog.setAccountFavourite({ name, favourite, expectedVersion });
   readCashflow = async (request?: native.CashflowAnalyticsRequestInput) =>
     this.modules.Analytics.readCashflow(request);
   readHierarchy = async (request: native.HierarchyBreakdownRequestInput) =>

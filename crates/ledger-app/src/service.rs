@@ -399,6 +399,7 @@ fn fx_currency_cache_is_scoped_to_snapshot_and_display_currency() {
                 close_date: None,
                 allowed_currencies: Some(vec![currency.into()]),
                 on_budget: false,
+                favourite: false,
             }],
             ..Default::default()
         })
@@ -1268,6 +1269,18 @@ pub fn close_project_action(
     mutation_result_from_outcome(manager, outcome)
 }
 
+pub fn update_account_favourite(
+    manager: &WorkspaceManager,
+    expected_version: u64,
+    name: String,
+    favourite: bool,
+) -> Result<MutationResultDto, String> {
+    let outcome = manager
+        .set_account_favourite(expected_version, name, favourite)
+        .map_err(|e| e.to_string())?;
+    mutation_result_from_outcome(manager, outcome)
+}
+
 pub fn update_accounts_on_budget(
     manager: &WorkspaceManager,
     expected_version: u64,
@@ -1895,6 +1908,8 @@ host_commands! {
             with_state(|state| close_project_preview(&state.manager, input));
         close_project(expected_version: u64, input: CloseProjectInputDto) -> MutationResultDto =>
             write(close_project_in_state, close_project_action);
+        set_account_favourite(expected_version: u64, name: String, favourite: bool) -> MutationResultDto =>
+            write(set_account_favourite_in_state, update_account_favourite);
         set_accounts_on_budget(
             expected_version: u64, updates: Vec<AccountOnBudgetUpdateDto>,
             budget_start_date: Option<IsoDate>

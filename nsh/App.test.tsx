@@ -73,19 +73,18 @@ test('the dashboard reports actual ledger totals, native balances and pending en
   await pressAndWait(app, ['id:reset-filters', 'id:month-2026-11'], 'id:register-row-1');
 });
 
-test('back restores the account tree and its search before returning to the dashboard', async () => {
+test('back restores the selected account and previous folder before returning to the dashboard', async () => {
   const app = await dashboard();
   await app.press('id:nav-accounts');
-  await app.type('id:accounts-search', 'cmb');
-  expect(app.shows('id:account-open-Income:Salary')).toBe(true);
-  await app.submit('id:accounts-search');
-  expect(app.shows('id:account-open-Income:Salary')).toBe(false);
-  await app.submit('id:accounts-search');
-  await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:account-statement');
+  await app.type('id:accounts-search', 'bkcmb');
+  await app.keyboard.press('enter');
+  const leaf = 'id:account-open-Assets:Bank:CMB';
+  expect(app.accessibility(leaf)?.selected).toBe(true);
+  await pressAndWait(app, leaf, 'id:account-statement');
   await keyAndWait(app, 'ctrl+left', 'id:accounts-search');
-  expect(app.value('id:accounts-search')).toBe('cmb');
+  expect(app.accessibility(leaf)?.selected).toBe(true);
   await app.keyboard.press('ctrl+left');
-  expect(app.value('id:accounts-search')).toBe('');
+  expect(app.accessibility(leaf)?.selected).toBe(false);
   await keyAndWait(app, 'ctrl+left', 'id:dashboard-total');
   await app.keyboard.press('ctrl+left');
   expect(app.shows('id:dashboard-total')).toBe(true);

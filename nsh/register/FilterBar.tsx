@@ -1,5 +1,6 @@
 import { cleanup, computed, View, type InputRef } from 'nsh';
 import { Row, Caption } from '../primitives';
+import { AccountPicker } from '../AccountPicker';
 import { Input } from 'nsh/base';
 import { formatPostingLinkLabel } from '../lib/ledger/links';
 import type { Message } from '../i18n';
@@ -94,7 +95,6 @@ function filterSpec(
   return { catalog, id, placeholder, label, prefix };
 }
 const filters = {
-  accountPrefix: filterSpec('accounts', 'account', 'All Accounts', 'Filter by Account'),
   project: filterSpec('projects', 'project', 'All Projects', 'Filter by Project'),
   payee: filterSpec('payees', 'payee', 'All Payees', 'Filter by Payee', '@'),
   tag: filterSpec('tags', 'tag', 'All Tags', 'Filter by Tag', '#'),
@@ -206,7 +206,13 @@ export function FilterBar(props: { visible: boolean }) {
           <DateFilter field="dateTo" />
         </View>
         <View style={{ width: cell(144, 128) }}>
-          <CatalogFilter field="accountPrefix" />
+          <AccountPicker
+            filter
+            value={ledger.filter.accountPrefix ?? ''}
+            boxClass={filterBox(ledger.filter.accountPrefix)}
+            inputClass={filterInput(ledger.filter.accountPrefix)}
+            onPick={(name) => void ledger.setFilter({ accountPrefix: name || null })}
+          />
         </View>
         <View style={{ width: cell(144, 120) }}>
           <CatalogFilter field="project" />

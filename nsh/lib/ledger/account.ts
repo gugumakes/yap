@@ -1,16 +1,12 @@
 import { t, currentLocale } from '../../i18n';
 import type { AccountRootType, IsoDate, RegisterFilter, RegisterRowDto } from '../../api/types';
-import { negExact, type ExactDecimal } from '../decimal';
-
-export const OWNER_TAB_ALL = '__all__';
-export const OWNER_TAB_OTHER = '__other__';
 
 export const ROOT_ORDER: readonly AccountRootType[] = [
   'assets',
   'liabilities',
-  'equity',
-  'income',
   'expenses',
+  'income',
+  'equity',
 ];
 
 export const ROOT_LABEL: Readonly<Record<AccountRootType, string>> = {
@@ -49,17 +45,6 @@ export function accountRootType(
 
 export function isDisplaySignFlipped(rootType: AccountRootType): boolean {
   return DISPLAY_NEGATED_ROOTS.has(rootType);
-}
-
-export function applyAccountSign(
-  val: ExactDecimal,
-  rootType: AccountRootType,
-  showRawSign: boolean,
-): ExactDecimal {
-  if (!showRawSign && isDisplaySignFlipped(rootType)) {
-    return negExact(val);
-  }
-  return val;
 }
 
 export function rootLabel(rootType: AccountRootType): string {

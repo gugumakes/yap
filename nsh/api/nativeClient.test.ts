@@ -57,6 +57,7 @@ test('each client operation calls its typed method once and propagates failure',
     getWorkspaceWritable: [Workspace.getWritable],
     readDashboard: [Dashboard.read],
     readCatalog: [Catalog.read],
+    setAccountFavourite: [Catalog.setAccountFavourite, 'Assets:Cash', true, 2],
     readCashflow: [Analytics.readCashflow],
     readHierarchy: [Analytics.readHierarchy, { rootType: 'assets' }],
     readNetWorth: [Analytics.readNetWorth, { groupBy: 'owner' }],
@@ -301,7 +302,7 @@ test('workspace changes discard stale Git results, drafts and previous subscript
   await store.navigate('accounts');
   await store.navigate('dashboard');
   store.overlay = 'palette';
-  store.accountTreeSearch = 'Cash';
+  store.accountPaths = { Assets: 'Assets:Cash' };
   store.registerViewPref = 'days';
   store.theme = 'dark';
   defer = true;
@@ -318,7 +319,7 @@ test('workspace changes discard stale Git results, drafts and previous subscript
   expect(store.overlay).toBe(null);
   await store.goBack();
   expect(store.pages.routes().map((route) => route.page)).toEqual(['dashboard']);
-  expect(store.accountTreeSearch).toBe('');
+  expect(store.accountPaths).toEqual({});
   expect(store.registerViewPref).toBe('days');
   expect(store.theme).toBe('dark');
   expect(removed).toEqual([1]);

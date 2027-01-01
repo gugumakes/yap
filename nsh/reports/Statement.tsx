@@ -20,7 +20,6 @@ import {
   computeRowDisplayRunningBalance,
   findAccountTreeNode,
   inferRootTypeFromName,
-  isDisplaySignFlipped,
   isFlowAccount,
 } from './accountAnalysis';
 import { nudgeIsoDate } from '../lib/date';
@@ -31,7 +30,7 @@ import { choices, ledger, resetOn, t } from '../store';
 import { Swatch, rootColor, ToolButton, compact, contentWidth, Icon, Modal, Section } from '../ui';
 import { ReportLabel, Choices, Gauge } from './parts';
 
-export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: () => void }) {
+export function Statement(props: { prefix: string }) {
   const showDetails = resetOn(() => props.prefix, false);
   const lifetime = resetOn(() => props.prefix, false);
   // Estimate the header and filter bar until the actual bounds arrive.
@@ -78,7 +77,6 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
   );
   const account = computed<StatementAccount>(() => ({
     prefix: props.prefix,
-    raw: props.raw,
     includeOpening: exact() && (!flow() || lifetime()),
     opening: opening(),
     rootType: root(),
@@ -91,30 +89,21 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
     return count;
   });
   const metrics = computed(() => {
-    const { rootType, raw, opening, includeOpening } = account();
+    const { rootType, opening, includeOpening } = account();
     return computeAccountPeriodMetrics(
       ledger.registerAccountStats,
       rootType,
-      raw,
       opening,
       includeOpening,
     );
   });
   const balances = computed(() => {
-    const current = (props.raw ? node()?.rollupBalances : node()?.displayRollupBalances) ?? [];
+    const current = node()?.rollupBalances ?? [];
     const net =
       !ledger.registerAccountStats && ledger.registerFinalBalance?.length
-        ? computeRowDisplayRunningBalance(
-            ledger.registerFinalBalance,
-            account().opening,
-            false,
-            root(),
-            props.raw,
-          )
+        ? computeRowDisplayRunningBalance(ledger.registerFinalBalance)
         : metrics().netByCurrency;
-    const opening = formatCurrencyMap(account().opening, {
-      negateForDisplay: !props.raw && isDisplaySignFlipped(root()),
-    });
+    const opening = formatCurrencyMap(account().opening);
     return { current, net, opening };
   });
   const progress = () => loaded() + ' / ' + ledger.registerTotalCount;
@@ -237,13 +226,6 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
               <Cumulative lifetime={lifetime} />
             </If>
             <ToolButton
-              label={props.raw ? t('Raw ±') : t('Display ±')}
-              tone={props.raw ? 'selected' : 'default'}
-              testID="statement-sign"
-              onPress={props.onToggleRaw}
-              accessibilityLabel={t('Toggle Display Sign vs Raw Double-Entry Sign')}
-            />
-            <ToolButton
               when={chartFits()}
               label={iconButtons() ? '' : showChart() ? t('Hide chart') : t('Show chart')}
               icon="chart-no-axes-combined"
@@ -265,15 +247,6 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
               testID="statement-days"
               icon="list"
               onPress={() => void ledger.drillToTransactions({ accountPrefix: props.prefix })}
-            />
-            <ToolButton
-              when={!flow() && node() && !node()!.isVirtual}
-              label={small() ? '' : t('Assert EOD')}
-              icon="scale"
-              testID="statement-assert"
-              accessibilityLabel={t('Add End-of-Day Balance Assertion for {0}', props.prefix)}
-              disabled={ledger.isMutationsLocked}
-              onPress={() => ledger.openNewBalanceAssertion(props.prefix)}
             />
             <ToolButton
               label={small() ? '' : flow() ? t('Record Flow') : t('Record Entry')}
@@ -426,9 +399,7 @@ export function Statement(props: { prefix: string; raw: boolean; onToggleRaw: ()
                   onPress={() => open(child().name)}
                 >
                   <Body class="font-medium flex-1">{child().segment}</Body>
-                  <Meta class="tabular-nums max-w-[60%]">
-                    {amounts(props.raw ? child().rollupBalances : child().displayRollupBalances)}
-                  </Meta>
+                  <Meta class="tabular-nums max-w-[60%]">{amounts(child().rollupBalances)}</Meta>
                   <Icon name="chevron-right" size={14} tone="accent" />
                 </Row>
               )}

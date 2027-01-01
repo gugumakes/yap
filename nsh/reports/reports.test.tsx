@@ -33,24 +33,104 @@ test('arrow keys activate report tabs and the next group of exclusive choices', 
   expect(assets?.checked).toBe('true');
 });
 
-test('account owner tabs filter the account list from the keyboard', async () => {
+test('owner icons, persisted favourites and fuzzy results are shared by jump and filter', async () => {
   const bridge = mockLedgerModule();
   const summary = bridge['Workspace.getSummary'];
   bridge['Workspace.getSummary'] = () => ({
     ...summary(),
     ownerMode: true,
-    ownerEmojis: { Bank: 'B' },
+    ownerEmojis: { Bank: '🏦' },
   });
   const app = await openDemo({ bridge });
-  await pressAndWait(app, 'id:nav-accounts', 'id:account-open-Income:Salary');
-  await app.type('id:accounts-search', 'Salary');
-  await app.submit('id:accounts-search');
-  await app.keyboard.press('shift+tab');
-  await app.keyboard.press('right');
-  expect(app.accessibility('id:accounts-owner-Bank')?.selected).toBe(true);
-  expect(app.shows('id:account-open-Income:Salary')).toBe(false);
-  await keyAndWait(app, 'home', 'id:account-open-Income:Salary');
-  expect(app.accessibility('id:accounts-owner-__all__')?.selected).toBe(true);
+  const account = 'Assets:Bank:CMB';
+  await pressAndWait(app, 'id:nav-accounts', 'id:account-open-' + account);
+  expect(app.texts('id:account-folder-Assets:Bank').join('')).toContain('🏦');
+  await app.hover('id:account-open-' + account);
+  await pressAndWait(
+    app,
+    'id:account-favourite-' + account,
+    'label:Remove ' + account + ' from favourites',
+  );
+  for (const id of ['accounts-search', 'filter-account']) {
+    const input = 'id:' + id;
+    await pressAndWait(app, input, input + '-star-' + account);
+    expect(app.texts(input + '-result-' + account).join('')).toContain('🏦');
+    expect(app.shows(input + '-result-Assets:Bank:USD')).toBe(false);
+    await app.type(input, 'bk');
+    await app.waitFor(input + '-star-' + account);
+    await app.type(input, 'ud');
+    await app.waitFor(input + '-result-Assets:Bank:USD');
+    expect(app.shows(input + '-star-Assets:Bank:USD')).toBe(false);
+    expect(app.shows(input + '-result-' + account)).toBe(false);
+    await app.keyboard.press('enter');
+    if (id === 'accounts-search') {
+      expect(app.accessibility('id:account-open-Assets:Bank:USD')?.selected).toBe(true);
+      expect(app.shows('id:account-statement')).toBe(false);
+    } else {
+      await app.waitFor('id:account-statement');
+      expect(app.value(input)).toBe('Assets:Bank:USD');
+    }
+  }
+});
+
+test('no owner decorations when disabled and empty favourites stay searchable', async () => {
+  const app = await report('accounts');
+  await pressAndWait(app, 'id:accounts-search', 'No favourites yet. Type to search accounts.');
+  await app.type('id:accounts-search', 'dning');
+  await app.waitFor('id:accounts-search-result-Expenses:Food:Dining');
+  await app.keyboard.press('enter');
+  await app.waitFor('id:account-open-Expenses:Food:Dining');
+  expect(app.accessibility('id:account-toggle-Expenses')?.expanded).toBe(true);
+  expect(app.accessibility('id:account-open-Expenses:Food:Dining')?.selected).toBe(true);
+});
+
+test('a favourite beyond the fuzzy limit can be reached in a collapsed, virtualized folder', async () => {
+  const bridge = mockLedgerModule();
+  const read = bridge['Dashboard.read'];
+  const catalog = bridge['Catalog.read'];
+  const names = Array.from({ length: 92 }, (_, i) => 'Assets:Bank:Saving' + i);
+  bridge['Catalog.read'] = (req) => {
+    const res = catalog(req);
+    const items = res.autocompleteCatalog?.accounts;
+    if (items) items.push(...names.map((name) => ({ ...items[0], name, favourite: true })));
+    return res;
+  };
+  bridge['Dashboard.read'] = (req) => {
+    const res = read(req);
+    const bank = res.accountTree
+      ?.find((root) => root.name === 'Assets')
+      ?.children.find((node) => node.segment === 'Bank');
+    if (bank)
+      bank.children.push(
+        ...names.map((name) => ({ ...bank.children[0], name, segment: name.split(':').at(-1)! })),
+      );
+    return res;
+  };
+  const app = await openDemo({ bridge });
+  await pressAndWait(app, 'id:nav-accounts', 'id:account-folder-Assets:Bank');
+  await pressAll(app, 'id:account-toggle-Assets', 'id:accounts-search');
+  await app.waitFor('id:accounts-search-star-' + names[0]);
+  await app.keyboard.press('up');
+  await app.keyboard.press('enter');
+  const last = 'id:account-open-' + names.at(-1);
+  await app.waitFor(last);
+  expect(app.accessibility(last)?.selected).toBe(true);
+  expect(app.layout(last)?.clipped).toBe(false);
+});
+
+test('a favourite can be removed and the next opening starts with a fresh query', async () => {
+  const bridge = mockLedgerModule();
+  const name = 'Assets:Bank:CMB';
+  bridge['Catalog.setAccountFavourite']({ name, favourite: true, expectedVersion: 1 });
+  const app = await openDemo({ bridge });
+  await pressAndWait(app, 'id:nav-accounts', 'id:account-open-' + name);
+  await app.press('id:accounts-search');
+  await app.type('id:accounts-search', 'zxyzz');
+  await pressAndWait(app, 'id:accounts-search-close', { gone: 'SEARCH RESULTS' });
+  await pressAndWait(app, 'id:accounts-search', 'id:accounts-search-star-' + name);
+  await app.keyboard.press('enter');
+  await pressAndWait(app, 'id:account-favourite-' + name, 'label:Add ' + name + ' to favourites');
+  await pressAndWait(app, 'id:filter-account', 'No favourites yet. Type to search accounts.');
 });
 
 test('Chinese reports translate totals and periods while keeping account names intact', async () => {
@@ -65,7 +145,7 @@ test('Chinese reports translate totals and periods while keeping account names i
   for (const label of ['30 天', '90 天', '今年至今', '全部']) expect(app.texts()).toContain(label);
 });
 
-test('large trees expand every level by default and recycle offscreen accounts', async () => {
+test('large folders recycle offscreen accounts and keep siblings accessible', async () => {
   const bridge = mockLedgerModule();
   const read = bridge['Dashboard.read'];
   bridge['Dashboard.read'] = (req) => {
@@ -90,41 +170,82 @@ test('large trees expand every level by default and recycle offscreen accounts',
   };
   const app = await openDemo({ bridge, height: 920 });
   await app.press('id:nav-accounts');
-  const toggle = 'id:account-toggle-Assets:Bank';
   const leaf = 'id:account-open-Assets:Bank:CMB';
   const first = 'id:account-open-Assets:Bank:Reserve:Extra0';
   const last = 'id:account-open-Assets:Bank:Reserve:Extra95';
   await app.waitFor(first);
   expect(app.shows('id:accounts-toolbar')).toBe(true);
-  expect(app.shows('As of 2026-12-20')).toBe(false);
-  for (const name of ['Assets', 'Assets:Bank', 'Assets:Bank:Reserve']) {
-    expect(app.accessibility('id:account-toggle-' + name)?.expanded).toBe(true);
-  }
   expect(app.layout(last)).toBe(null);
-  await app.scroll('id:accounts-page', 10000);
+  await app.scroll('id:account-column-Assets:Bank:Reserve', 10000);
   await app.waitFor(last);
   expect(app.accessibility(last)?.label).toBe('Assets:Bank:Reserve:Extra95');
   expect(app.texts(last).join('')).toContain('Extra95');
   expect(app.shows(first)).toBe(false);
-  await app.scroll('id:accounts-page', -10000);
+  await app.scroll('id:account-column-Assets:Bank:Reserve', -10000);
   await app.waitFor(first);
-  await app.press(toggle);
+  await pressAndWait(app, 'id:account-folder-Assets:Cash', 'id:account-open-Assets:Cash:EUR');
   expect(app.shows(leaf)).toBe(false);
-  expect(app.shows(first)).toBe(false);
-  await app.type('id:accounts-search', 'cmb');
-  await app.submit('id:accounts-search');
-  await app.waitFor(leaf);
-  expect(app.enabled(toggle)).toBe(false);
-  await app.press('id:accounts-clear');
-  expect(app.shows(leaf)).toBe(false);
-  await pressAndWait(app, toggle, leaf);
+  await pressAndWait(app, 'id:account-folder-Assets:Bank', leaf);
   await pressAll(app, 'id:account-toggle-Assets', 'id:account-toggle-Assets');
   expect(app.shows(leaf)).toBe(true);
-  await pressAndWait(app, 'id:account-assert-Assets:Bank:CMB', 'id:assertion-account');
-  expect(app.value('id:assertion-account')).toBe('Assets:Bank:CMB');
+  await app.hover(leaf);
+  expect(app.layout('id:account-assert-Assets:Bank:CMB')).toBe(null);
+  expect(app.shows('id:account-favourite-Assets:Bank:CMB')).toBe(true);
 });
 
-test('compact accounts stack both columns and open the account bound after scrolling', async () => {
+test('folder actions share the name line and only empty leaves show a dash', async () => {
+  const bridge = mockLedgerModule();
+  const read = bridge['Dashboard.read'];
+  const name = 'Assets:Bank:CMB';
+  bridge['Dashboard.read'] = (req) => {
+    const res = read(req);
+    const assets = res.accountTree?.find((root) => root.name === 'Assets');
+    if (!assets) return res;
+    const bank = assets.children.find((row) => row.segment === 'Bank')!;
+    const cmb = bank.children.find((row) => row.name === name)!;
+    assets.rollupBalances = [];
+    bank.rollupBalances = [];
+    cmb.children = [
+      {
+        ...cmb,
+        name: name + ':Empty',
+        segment: 'Empty',
+        rollupBalances: [],
+        latestAssertion: null,
+      },
+    ];
+    return res;
+  };
+  const app = await openDemo({ bridge });
+  const folder = 'id:account-folder-' + name;
+  const favourite = 'id:account-favourite-' + name;
+  const open = 'id:account-open-' + name;
+  await pressAndWait(app, 'id:nav-accounts', folder);
+  expect(app.texts('id:account-toggle-Assets').join('').includes('—')).toBe(false);
+  expect(app.texts('id:account-folder-Assets:Bank').join('').includes('—')).toBe(false);
+  expect(app.texts(open + ':Empty').join('')).toContain('—');
+  await app.hover(folder);
+  const star = app.layout(favourite)!;
+  const arrow = app.layout(open)!;
+  expect(arrow.x).toBeGreaterThan(star.x);
+  expect(arrow.y + arrow.height / 2).toBe(star.y + star.height / 2);
+  const row = app.layout(folder)!;
+  expect(row.y + row.height / 2).toBeGreaterThan(arrow.y + arrow.height / 2);
+  await pressAndWait(app, favourite, 'label:Remove ' + name + ' from favourites');
+  await pressAndWait(app, open, 'id:account-statement');
+});
+
+test('account classes follow book order and show unmodified credit balances', async () => {
+  const app = await report('accounts');
+  const roots = ['Assets', 'Liabilities', 'Expenses', 'Income', 'Equity'];
+  const positions = roots.map((root) => app.layout('id:account-toggle-' + root)!.y);
+  for (let i = 1; i < positions.length; i++) expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+  for (const root of ['Liabilities', 'Income', 'Equity']) {
+    expect(app.texts('id:account-toggle-' + root).join('')).toContain('-');
+  }
+});
+
+test('compact accounts scroll across columns and open the account bound after scrolling', async () => {
   const app = await report('accounts', 390);
   const salary = 'id:account-open-Income:Salary';
   await app.scroll('id:accounts-page', 975);
@@ -162,16 +283,17 @@ test('amount display preserves exact signs, scale, invalid inputs and i128 limit
   expect(formatAmountDisplay(amount, { minDecimals: 2 })).toBe('1,234.50');
 });
 
-test('the account tree preserves a search across drill-in, reconciles openings, and respects sign mode', async () => {
+test('the account tree preserves the selected path across drill-in, reconciles openings, and retains raw signs', async () => {
   const app = await report('accounts');
-  await app.press('id:accounts-collapse');
+  await pressAll(app, 'id:accounts-expand', 'id:accounts-collapse');
   expect(app.shows('id:account-open-Assets:Bank:CMB')).toBe(false);
   await app.type('id:accounts-search', 'cmb');
-  await app.submit('id:accounts-search');
+  await app.keyboard.press('enter');
   await app.waitFor('id:account-open-Assets:Bank:CMB');
-  expect(app.shows('id:account-open-Assets:Broker')).toBe(false);
+  expect(app.shows('id:account-folder-Assets:Broker')).toBe(true);
   await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:transaction-register');
   await app.waitFor('228,005.00 CNY');
+  expect(app.layout('id:statement-assert')).toBe(null);
   expect(app.shows('id:statement-kpi')).toBe(true);
   await app.press('id:statement-chart-toggle');
   expect(app.shows('id:statement-chart')).toBe(false);
@@ -193,11 +315,14 @@ test('the account tree preserves a search across drill-in, reconciles openings, 
   expect(app.texts()).toContain('204,505.00 CNY');
   expect(app.texts()).toContain('+23,500.00 CNY');
   await pressAll(app, 'label:Close', 'id:account-back');
-  expect(app.value('id:accounts-search')).toBe('cmb');
-  await pressAll(app, 'id:accounts-clear', 'id:accounts-expand', 'id:accounts-sign');
+  expect(app.accessibility('id:account-open-Assets:Bank:CMB')?.selected).toBe(true);
+  await app.hover('id:accounts-toolbar');
+  expect(app.layout('id:accounts-sign')).toBe(null);
+  expect(app.layout('id:accounts-assert')).toBe(null);
+  await app.press('id:accounts-expand');
   expect(app.texts('id:account-open-Income:Salary').join('')).toContain('-38,500.00');
   await pressAndWait(app, 'id:account-open-Income:Salary', 'id:statement-cumulative-all');
-  await pressAndWait(app, ['id:statement-cumulative-all', 'id:statement-sign'], '38,500.00 CNY');
+  await pressAndWait(app, 'id:statement-cumulative-all', '-38,500.00 CNY');
   expect(app.shows('TOP PAYEES')).toBe(true);
   await pressAndWait(app, 'id:statement-days', 'Statement view');
   expect(app.shows('id:account-statement')).toBe(false);

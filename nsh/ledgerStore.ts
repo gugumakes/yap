@@ -45,12 +45,7 @@ import {
 } from './api/types';
 import { clampFilterToMonth } from './register/registerLayout';
 import { currentMonthIso, isValidIsoDate, monthDateRange, todayIso } from './lib/date';
-import {
-  detectKnownOwners,
-  getRowDate,
-  hasTransactionFilter,
-  OWNER_TAB_ALL,
-} from './lib/ledger/account';
+import { detectKnownOwners, getRowDate, hasTransactionFilter } from './lib/ledger/account';
 import { draftRefund, buildTransactionInput } from './lib/ledger/links';
 
 export { REGISTER_VIEW_STORAGE_KEY };
@@ -198,7 +193,8 @@ class LedgerState {
 
   readonly pages = createNavStack<Route>([{ page: 'dashboard' }]);
   accountTreeExpanded: Record<string, boolean> = {};
-  accountsOwnerTab: string = OWNER_TAB_ALL;
+  accountPaths: Record<string, string> = {};
+  hideEmptyAccounts = false;
   analyticsTab: AnalyticsTab = 'cashflow';
   dashboard = new DashboardOptions();
   analyticsLoading: boolean = false;
@@ -217,7 +213,6 @@ class LedgerState {
 
   // Discard unsubmitted input even when the committed filter is already empty.
   filterResetSeq: number = 0;
-  accountTreeSearch = '';
   dayRowLimits: Record<string, number> = {};
   sortDirection: 'desc' | 'asc' = 'desc';
 
@@ -345,6 +340,14 @@ export class LedgerStore extends LedgerState {
 
   get knownOwners() {
     return this.computeKnownOwners();
+  }
+
+  private readonly computeFavourites = computed(
+    () => new Set(this.catalog.accounts.filter((a) => a.favourite).map((a) => a.name)),
+  );
+
+  get favouriteAccounts() {
+    return this.computeFavourites();
   }
 
   get registerCutoff() {
@@ -741,7 +744,9 @@ export class LedgerStore extends LedgerState {
     this.toasts = [];
 
     this.returning.set(null);
-    this.accountTreeSearch = '';
+    this.accountPaths = {};
+    this.accountTreeExpanded = {};
+    this.hideEmptyAccounts = false;
 
     this.registerFrame.cancel();
     this.analyticsFrame.cancel();
@@ -1669,7 +1674,11 @@ export class LedgerStore extends LedgerState {
       version: this.summary?.snapshotVersion,
       view:
         page === 'accounts'
-          ? { accountTreeSearch: this.accountTreeSearch, accountsOwnerTab: this.accountsOwnerTab }
+          ? {
+              accountPaths: this.accountPaths,
+              accountTreeExpanded: this.accountTreeExpanded,
+              hideEmptyAccounts: this.hideEmptyAccounts,
+            }
           : page === 'analytics'
             ? { analyticsTab: this.analyticsTab, analytics: this.analytics }
             : page === 'dashboard'
@@ -1813,9 +1822,9 @@ export class LedgerStore extends LedgerState {
   }
 
   async resetAccountTreeFilter(): Promise<void> {
-    if (!this.accountTreeSearch && !this.filter.accountPrefix) return;
+    if (!this.filter.accountPrefix && !Object.keys(this.accountPaths).length) return;
     this.pushRoute();
-    this.accountTreeSearch = '';
+    this.accountPaths = {};
     if (this.filter.accountPrefix) await this.applyFilter({ ...this.filter, accountPrefix: null });
   }
 
@@ -2713,6 +2722,19 @@ export class LedgerStore extends LedgerState {
       'success',
       () => t('Balance assertion recorded for {0} ({1})', input.account, input.date),
       t('Balance assertion was saved, but view refresh failed'),
+    );
+  }
+
+  async setAccountFavourite(name: string, favourite: boolean) {
+    if (this.isMutationsLocked) return;
+    await this.runMutation(
+      () => this.api.setAccountFavourite(name, favourite, this.mutationVersion()),
+      'success',
+      () =>
+        favourite ? t('Added {0} to favourites', name) : t('Removed {0} from favourites', name),
+      t('Favourite saved, but view refresh failed'),
+      undefined,
+      { refreshOnStale: () => true },
     );
   }
 

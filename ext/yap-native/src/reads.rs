@@ -1,10 +1,11 @@
 //! Typed in-process `Dashboard`, `Catalog`, `Analytics`, and `Budgets` NSH modules.
 //!
-//! All methods call `ledger_app::WorkspaceHost::read_*` directly without
+//! Methods call `ledger_app::WorkspaceHost` directly without
 //! `dispatch_sync` or JSON serialization.
 
 use std::collections::BTreeMap;
 
+use crate::transactions::MutationResult;
 use crate::wire::{SafeU64, try_all};
 use ledger_app::{dto as app, mapper::format_iso_date};
 use nsh_core::{
@@ -190,6 +191,7 @@ native_objects! {
         allowed_currencies: Vec<String>,
         #[prop(nullable)] autofill_currency: Option<String>,
         on_budget: bool,
+        favourite: bool,
         usage_count: u32,
         #[prop(nullable)] last_used_date: Option<String>,
     }
@@ -250,6 +252,13 @@ wire_object! {
     }
 }
 
+native_objects! {
+    writes {
+        /// Request payload for `Catalog.setAccountFavourite`.
+        SetAccountFavouriteRequestInput { name: String, favourite: bool }
+    }
+}
+
 host_methods! {
     /// Typed in-process catalog module exported to TSX.
     Catalog(host);
@@ -257,6 +266,10 @@ host_methods! {
     /// Read filter options and/or autocomplete catalog from one workspace snapshot.
     fn read(request: Option<CatalogReadRequestInput>) -> CatalogReadResponse
         => host.read_catalog(request.unwrap_or_default().try_into()?);
+
+    /// Update the favourite marker of a registered account.
+    fn set_account_favourite(request: SetAccountFavouriteRequestInput) -> MutationResult
+        => host.set_account_favourite(request.expected_version.0, request.name, request.favourite);
 }
 
 // Analytics Module

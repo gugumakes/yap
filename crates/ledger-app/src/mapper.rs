@@ -1337,6 +1337,7 @@ pub fn build_autocomplete_catalog(
                     .unwrap_or_default(),
                 autofill_currency,
                 on_budget: a.on_budget,
+                favourite: a.favourite,
                 usage_count: usage.map_or(0, |s| s.count),
                 last_used_date: usage.map(|s| format_iso_date(s.last)),
             }

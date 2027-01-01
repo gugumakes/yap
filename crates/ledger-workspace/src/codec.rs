@@ -915,7 +915,15 @@ pub fn parse_accounts_file(content: &str) -> WorkspaceResult<AccountsFile> {
         let ctx = format!("account[{idx}]");
         reject_unknown_keys(
             tbl,
-            &["name", "type", "open", "close", "currencies", "on_budget"],
+            &[
+                "name",
+                "type",
+                "open",
+                "close",
+                "currencies",
+                "on_budget",
+                "favourite",
+            ],
             ACCOUNTS_TOML,
             &ctx,
         )?;
@@ -968,6 +976,7 @@ pub fn parse_accounts_file(content: &str) -> WorkspaceResult<AccountsFile> {
             close_date,
             allowed_currencies,
             on_budget,
+            favourite: opt_bool(tbl, "favourite", ACCOUNTS_TOML, &ctx)?,
         });
     }
     Ok(AccountsFile {
@@ -1619,6 +1628,9 @@ pub fn format_accounts_file(file: &AccountsFile) -> String {
             sorted.sort();
             sorted.dedup();
             let _ = writeln!(out, "currencies = {}", format_inline_str_array(&sorted));
+        }
+        if acc.favourite {
+            out.push_str("favourite = true\n");
         }
         if acc.on_budget {
             out.push_str("on_budget = true\n");

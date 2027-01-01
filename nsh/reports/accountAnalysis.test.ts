@@ -117,9 +117,6 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
     const running = computeRowDisplayRunningBalance(
       [{ currency: 'AUD', amount: '-108.14' }],
       opening,
-      true,
-      'assets',
-      false,
     );
     // 14820.45 - 2626.78 = 12193.67; 12193.67 - 108.14 = 12085.53
     expect(running).toEqual([{ currency: 'AUD', amount: '12085.53' }]);
@@ -171,7 +168,7 @@ describe('accountAnalysis — Stock vs Flow & 1:1 / 1:N / M:N topology', () => {
       limit: 1,
       includeAccountStats: true,
     });
-    const metrics = computeAccountPeriodMetrics(accountStats, 'expenses', false, new Map(), false);
+    const metrics = computeAccountPeriodMetrics(accountStats, 'expenses', new Map(), false);
 
     expect(metrics.primaryCurrency).toBe('USD');
     expect(metrics.netByCurrency).toEqual([{ currency: 'USD', amount: '138.00' }]);

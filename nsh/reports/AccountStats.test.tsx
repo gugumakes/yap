@@ -28,8 +28,8 @@ function split(): UpsertTransactionInput {
   };
 }
 
-function metrics(stats: RegisterAccountStatsDto, raw = false) {
-  return computeAccountPeriodMetrics(stats, 'income', raw, new Map(), false);
+function metrics(stats: RegisterAccountStatsDto) {
+  return computeAccountPeriodMetrics(stats, 'income', new Map(), false);
 }
 
 test('account stats original posting offsets survive hidden auto-trading legs', () => {
@@ -89,7 +89,7 @@ async function statement(transactions: UpsertTransactionInput[], payee: string) 
 test('account stats statement displays filtered delta, full detail and only one matched leg', async () => {
   const app = await statement([split()], 'A');
   await app.type('id:accounts-search', 'Dining');
-  await app.submit('id:accounts-search');
+  await app.keyboard.press('enter');
   await pressAndWait(app, 'id:account-open-' + food, 'id:register-row-0');
   const row = app.texts('id:register-row-0').join(' ');
   expect(row).toContain('+10.00 USD');
@@ -103,7 +103,7 @@ test('account stats statement displays filtered delta, full detail and only one 
   expect(detail.join(' ')).toContain('Assets:Bank:USD');
 });
 
-test('account stats statement toggles raw income for a full period with only 200 rows loaded', async () => {
+test('account stats statement shows raw income for a full period with only 200 rows loaded', async () => {
   // 1000 x 0.09 plus two 5.00 deposits, all from the same source.
   const transactions = Array.from({ length: 1002 }, (_, index) => {
     const amount = index < 1000 ? '0.09' : '5';
@@ -117,14 +117,13 @@ test('account stats statement toggles raw income for a full period with only 200
   });
   const app = await statement(transactions, 'Employer');
   await app.type('id:accounts-search', 'Salary');
-  await app.submit('id:accounts-search');
+  await app.keyboard.press('enter');
   await pressAndWait(app, 'id:account-open-Income:Salary', 'id:register-row-0');
   const kpi = () => app.texts('id:statement-kpi').join(' ');
   const chart = () => app.texts('id:statement-chart').join(' ');
   expect(kpi()).toContain('200 / 1002');
   expect(kpi()).toContain('1002 POSTINGS');
-  expect(chart()).toContain('2026-12 · 100.00 CNY');
-  await app.press('id:statement-sign');
+  expect(app.layout('id:statement-sign')).toBe(null);
   expect(chart()).toContain('2026-12 · -100.00 CNY');
   expect(kpi().replace(/\s/g, '')).toContain('Monthlyavg-100.00CNY');
   await pressAndWait(app, 'label:Next page', 'id:register-row-1000');
@@ -158,11 +157,11 @@ test('account stats signs preserve tiny and negative monthly amounts and full-pe
       },
     ],
   };
-  expect(metrics(stats).monthlyAvgFormatted).toBe('0.0001');
-  expect(metrics(stats, true).monthlyAvg).toBe(-0.0001);
-  expect(metrics(stats).monthlyBars.at(-1)?.value).toBe(-99.999);
-  expect(metrics(stats, true).topPayees[0].sharePct).toBe(100);
-  expect(metrics(stats, true).topPayees[0].amount).toBe('-100.00');
+  expect(metrics(stats).monthlyAvgFormatted).toBe('-0.0001');
+  expect(metrics(stats).monthlyAvg).toBe(-0.0001);
+  expect(metrics(stats).monthlyBars.at(-1)?.value).toBe(99.999);
+  expect(metrics(stats).topPayees[0].sharePct).toBe(100);
+  expect(metrics(stats).topPayees[0].amount).toBe('-100.00');
 });
 
 // The test launcher makes and removes the parent directory and T00 fixture.
@@ -178,13 +177,7 @@ storeTest(
     expect(result.rows[0].matchedPostingIndices).toEqual([0]);
     expect(result.rows[0].matchedNet).toEqual([{ currency: 'CNY', amount: '10' }]);
     expect(result.rows[0].runningBalance).toEqual(result.finalBalance);
-    const meals = computeAccountPeriodMetrics(
-      result.accountStats!,
-      'expenses',
-      false,
-      new Map(),
-      false,
-    );
+    const meals = computeAccountPeriodMetrics(result.accountStats!, 'expenses', new Map(), false);
     expect(meals.monthlyBars[0].value).toBe(10);
     expect(meals.netByCurrency[0].amount).toBe('10.00');
     for (const sortDirection of ['asc', 'desc'] as const) {
@@ -201,20 +194,12 @@ storeTest(
       const stats = cash.accountStats!;
       expect(stats.txCount).toBe(2);
       expect(cash.totalCount).toBe(3);
-      const points = computeAccountPeriodMetrics(
-        stats,
-        'assets',
-        false,
-        new Map(),
-        false,
-      ).stepPoints;
+      const points = computeAccountPeriodMetrics(stats, 'assets', new Map(), false).stepPoints;
       expect(points.map((p) => p.value)).toEqual([30, 30]);
       expect(points[1].assertion).toBe('pass');
       const opening = new Map([['CNY', parseExactDecimal('5')!]]);
       expect(
-        computeAccountPeriodMetrics(stats, 'assets', false, opening, true).stepPoints.map(
-          (p) => p.value,
-        ),
+        computeAccountPeriodMetrics(stats, 'assets', opening, true).stepPoints.map((p) => p.value),
       ).toEqual([35, 30]);
     }
 
@@ -253,14 +238,12 @@ storeTest(
       ...page,
       filter: { ...EMPTY_REGISTER_FILTER, accountPrefix: 'Income', payee: 'Employer' },
     });
-    for (const raw of [false, true]) {
-      const view = metrics(income.accountStats!, raw);
-      expect(view.inflowByCurrency[0].amount).toBe(raw ? '-100.00' : '100.00');
-      expect(view.refundByCurrency).toEqual([]);
-      expect(view.monthlyAvg).toBe(raw ? -100 : 100);
-      expect(view.monthlyBars[0].value).toBe(view.monthlyAvg);
-      expect(view.monthlyAvgFormatted).toBe(view.inflowByCurrency[0].amount);
-    }
+    const view = metrics(income.accountStats!);
+    expect(view.inflowByCurrency[0].amount).toBe('-100.00');
+    expect(view.refundByCurrency).toEqual([]);
+    expect(view.monthlyAvg).toBe(-100);
+    expect(view.monthlyBars[0].value).toBe(view.monthlyAvg);
+    expect(view.monthlyAvgFormatted).toBe(view.inflowByCurrency[0].amount);
     store.asOfDate = date;
     store.filter = {
       ...store.filter,
