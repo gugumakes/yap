@@ -18,6 +18,12 @@ The desktop workspace is a folder of plain-text files. Choose the directory cont
 
 YAP discovers journals and price files by filename. Keep the four-digit year and the two-digit month, for example `journals/2026-03.toml`.
 
+## Monthly journal cache
+
+The TOML files hold the complete ledger. When opening a writable workspace, YAP checks each journal’s contents and reuses parsed records in `.ledger-state/cache/`. Saves and undo operations leave the cache untouched. The next open rebuilds entries for changed months and replaces missing or damaged entries.
+
+The cache contains unencrypted transaction data. Exclude this directory from sync and backups. You can safely delete the cache directory while YAP is closed.
+
 ## Example workspace settings
 
 ```toml

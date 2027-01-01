@@ -1,0 +1,304 @@
+import { trackScroll } from '../runtime';
+import { computed, Scroll, linkedSignal, View, type JSX } from 'nsh';
+import { NavPage, NavStack } from 'nsh/base';
+import { Block, Row, Body, Caption, Note, Problem } from '../primitives';
+import { todayIso } from '../lib/date';
+import { isValidPersistedIsoDate } from '../lib/ledger/budget';
+import { DayInput } from '../controls';
+import { t } from '../store';
+import { PaperTabs, Button, ToolButton, compact, contentWidth, Empty } from '../ui';
+import { budget, type OpenBudgetDialog, type Snapshot } from './session';
+import { Payments, PaymentDialog } from './Payments';
+import { History } from './History';
+import { Cash } from './Cash';
+import { DetailPage } from './Detail';
+import { EditTool, EditButton, Editor } from './controls';
+import { CloseProject, ProjectForm } from './ProjectForm';
+import { AllocationForm } from './AllocationForm';
+import { EnvelopeForm } from './EnvelopeForm';
+import { AccountsForm, Settings } from './Settings';
+import { Pools, Register } from './Register';
+
+function Dialogs(props: { dialog: OpenBudgetDialog }) {
+  function render(dialog: OpenBudgetDialog) {
+    switch (dialog.kind) {
+      case 'allocation':
+        return <AllocationForm dialog={dialog} />;
+      case 'payment':
+        return <PaymentDialog id={dialog.id} />;
+      case 'project':
+        return <ProjectForm project={dialog.project} />;
+      case 'close':
+        return <CloseProject project={dialog.project} />;
+      case 'envelope':
+        return <EnvelopeForm dialog={dialog} />;
+      case 'settings':
+        return <Settings />;
+      case 'accounts':
+        return <AccountsForm />;
+      case 'confirm':
+        return (
+          <Editor destructive title={dialog.title} label={t('Delete')} submit={dialog.submit}>
+            <Body>{dialog.message}</Body>
+          </Editor>
+        );
+      default:
+        return null;
+    }
+  }
+  return <>{render(props.dialog)}</>;
+}
+
+function AsOfDate() {
+  const session = budget();
+  const date = linkedSignal(() => session.asOfDate());
+  const apply = () => {
+    if (isValidPersistedIsoDate(date())) void session.setAsOfDate(date());
+  };
+  return (
+    <Row class="flex-wrap gap-1.5">
+      <Caption>{t('As of')}</Caption>
+      <DayInput
+        class="w-[132px]"
+        boxClass="h-[26px] flex-row items-center rounded-[2px] border border-line bg-slip pl-2 pr-1 focus-within:border-accent"
+        testID="budget-as-of"
+        model={date}
+        accessibilityLabel={t('As of')}
+      />
+      <ToolButton
+        when={date() !== session.asOfDate()}
+        class="h-[26px]"
+        testID="apply-budget-date"
+        label={t('Apply')}
+        tone="selected"
+        onPress={apply}
+        disabled={!isValidPersistedIsoDate(date())}
+      />
+      <ToolButton
+        when={date() !== todayIso()}
+        class="h-[26px]"
+        tone="ghost"
+        label={t('Today')}
+        onPress={() => {
+          date.set(todayIso());
+          apply();
+        }}
+      />
+    </Row>
+  );
+}
+
+function Toolbar(props: { snapshot: Snapshot }) {
+  const session = budget();
+  const pending = computed(() =>
+    Object.values(props.snapshot.pendingCounts).reduce((n, v) => n + v, 0),
+  );
+  return (
+    <View
+      testID="budget-toolbar"
+      class="shrink-0 flex-row flex-wrap-reverse items-start justify-between border-b border-line px-3.5 pt-1.5 gap-1"
+    >
+      <PaperTabs
+        variant="budget"
+        id="budget"
+        label={t('Budgets')}
+        value={session.pane()}
+        onChange={session.show}
+        options={[
+          ['envelopes', t('Envelopes')],
+          ['cash', t('Cash flow')],
+          ['payments', t('Payments{0}', pending() ? ' · ' + pending() : '')],
+          ['history', t('History')],
+        ]}
+      />
+      <Row class="flex-wrap max-w-full gap-1 pb-1">
+        <AsOfDate />
+        <ToolButton
+          class="h-[26px]"
+          icon="settings"
+          accessibilityLabel={t('Budget settings')}
+          testID="budget-settings"
+          onPress={() => session.open({ kind: 'settings' })}
+        />
+        <EditTool
+          class="h-[26px]"
+          label={compact() ? '' : t('Allocate')}
+          accessibilityLabel={t('Allocate')}
+          icon="arrow-left-right"
+          testID="allocate"
+          onPress={() => session.allocate()}
+        />
+        <Row class="gap-1">
+          <EditTool
+            class="h-[26px] px-1 gap-1"
+            label={t('Project')}
+            icon="plus"
+            accessibilityLabel={t('New project')}
+            testID="new-project"
+            onPress={() => session.open({ kind: 'project' })}
+          />
+          <EditTool
+            class="h-[26px] px-1 gap-1"
+            label={t('New envelope')}
+            icon="plus"
+            tone="primary"
+            testID="new-envelope"
+            onPress={() => session.newEnvelope()}
+          />
+        </Row>
+      </Row>
+    </View>
+  );
+}
+
+function BudgetScroll(props: { name: string; snapshot: Snapshot; children: JSX.Element }) {
+  const session = budget();
+  const position = trackScroll(props.name);
+  return (
+    <Scroll
+      testID="budgets-scroll"
+      {...position}
+      class="flex-1 min-w-0"
+      contentClass={compact() ? 'gap-2 px-1.5 pt-2 pb-8' : 'gap-2 px-3.5 pt-2 pb-8'}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Block when={!props.snapshot.onBudgetAccounts.length} class="gap-2 border-b border-line pb-2">
+        <Body class="font-semibold">{t('Define Your On-Budget Cash & Credit Card Boundary')}</Body>
+        <EditButton
+          tone="primary"
+          label={t('Choose On-Budget Accounts')}
+          onPress={() => session.open({ kind: 'accounts' })}
+        />
+      </Block>
+      {props.children}
+    </Scroll>
+  );
+}
+
+function BudgetPages(props: { snapshot: Snapshot; wide: boolean }) {
+  const session = budget();
+  return (
+    <NavStack state={session.stack} class={session.pane() === 'cash' ? 'hidden' : 'flex-1 min-w-0'}>
+      {(route) => (
+        <NavPage
+          animation="none"
+          contentBackground={false}
+          headerVisible={false}
+          popOnBack={false}
+          onBackPress={() => {
+            if (session.canNavigate()) session.back();
+          }}
+        >
+          {/* Cash stays mounted in the wide sidebar when it switches to full width. */}
+          {route !== 'cash' && (
+            <BudgetScroll
+              name={typeof route === 'number' ? 'budget-detail' : route}
+              snapshot={props.snapshot}
+            >
+              {route === 'envelopes' ? (
+                <>
+                  <If when={!props.wide}>
+                    <Pools snapshot={props.snapshot} />
+                  </If>
+                  <Register snapshot={props.snapshot} />
+                </>
+              ) : route === 'payments' ? (
+                <Payments snapshot={props.snapshot} />
+              ) : route === 'history' ? (
+                <History snapshot={props.snapshot} />
+              ) : (
+                <If when={props.snapshot.envelopes.find((env) => env.id === route)}>
+                  {(env) => (
+                    <Each of={[props.snapshot.asOfDate]}>
+                      {() => <DetailPage env={env()} snapshot={props.snapshot} />}
+                    </Each>
+                  )}
+                </If>
+              )}
+            </BudgetScroll>
+          )}
+        </NavPage>
+      )}
+    </NavStack>
+  );
+}
+
+function Screen(props: { snapshot: Snapshot }) {
+  const session = budget();
+  const wide = () => contentWidth() >= 960;
+  const cash = () => session.pane() === 'cash';
+  const cashPosition = trackScroll('budget-cash');
+
+  return (
+    <>
+      <Toolbar snapshot={props.snapshot} />
+      <View class="flex-row flex-1 min-h-0">
+        <If when={wide() || cash()}>
+          <Scroll
+            testID="budget-cash-pane"
+            {...cashPosition}
+            class={cash() ? 'flex-1' : 'shrink-0'}
+            style={{
+              width: cash() ? undefined : Math.max(305, Math.min(340, contentWidth() * 0.31)),
+            }}
+            contentClass="px-3.5 pt-2 pb-6 gap-2"
+            keyboardShouldPersistTaps="handled"
+          >
+            <Pools snapshot={props.snapshot} />
+            <Cash snapshot={props.snapshot} condensed={!cash()} />
+          </Scroll>
+        </If>
+        <Block
+          when={wide() && !cash()}
+          testID="budget-spine"
+          class="w-[3px] shrink-0 border-l border-r border-line"
+        />
+        <BudgetPages snapshot={props.snapshot} wide={wide()} />
+      </View>
+    </>
+  );
+}
+
+function StaleBudget() {
+  const session = budget();
+  const loaded = () => session.overview()?.asOfDate;
+  const wrongDate = () => loaded() && loaded() !== session.asOfDate();
+  return (
+    <Row class="flex-wrap gap-2 rounded-[3px] bg-paper p-3" testID="budget-stale">
+      <View class="min-w-[162px] flex-1 gap-1">
+        <Problem role="alert">
+          {session.error()
+            ? t('Failed to evaluate budgets for {0}: {1}', session.asOfDate(), session.error()!)
+            : t('Refresh the budget to see the latest projections.')}
+        </Problem>
+        <Note when={wrongDate()}>
+          {t('Viewing balances as of')} {loaded()}
+        </Note>
+      </View>
+      <Button label={t('Retry')} onPress={() => void session.refreshOverview()} />
+      <Button
+        when={wrongDate() || session.asOfDate() !== todayIso()}
+        label={t('Reset Date ({0})', wrongDate() ? loaded() : t('Today'))}
+        onPress={() => void session.setAsOfDate(wrongDate() ? loaded()! : todayIso())}
+      />
+    </Row>
+  );
+}
+
+export function Budgets() {
+  const session = budget();
+  return (
+    <View class="flex-1" testID="budgets-page">
+      <If when={session.isStale() && !session.loading()}>
+        <StaleBudget />
+      </If>
+      <If
+        when={session.overview()}
+        else={<Empty text={session.loading() ? t('Loading…') : t('Budgets')} />}
+      >
+        {(snapshot) => <Screen snapshot={snapshot()} />}
+      </If>
+      <If when={session.dialog()}>{(dialog) => <Dialogs dialog={dialog()} />}</If>
+    </View>
+  );
+}

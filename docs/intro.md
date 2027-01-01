@@ -14,8 +14,7 @@ The desktop app works offline. It writes one text file per month in a folder you
 
 - A manual exchange-rate update sends your display currency code to the quote service. Your transaction details stay local.
 - If you enable [remote Git sync](./workspace), the remote receives ledger data and its history. Use a private repository you control.
-- The browser demo uses sample data in memory. Reloading discards your changes.
 
 ## Choose a language
 
-Open the workspace menu in the upper left and select **Language**. Choose English, 简体中文 or the system language. This choice follows you across workspaces on this device. Account names and notes keep the text you entered.
+Open **Settings** below Git in the sidebar and select **Language**. Choose English, 简体中文 or the system language. This choice follows you across workspaces on this device. Account names and notes keep the text you entered.

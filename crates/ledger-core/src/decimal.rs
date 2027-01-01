@@ -720,12 +720,11 @@ impl<'de> Deserialize<'de> for PostingAmount {
     }
 }
 
-/// Explicit string wrapper for Tauri IPC / wire boundary (`WireDecimal(String)`).
+/// Explicit string wrapper for the wire format (`WireDecimal(String)`).
 ///
 /// Guarantees decimal amounts cross Rust <-> TypeScript strictly as decimal strings
 /// and never touch IEEE-754 `f64` / JS `Number`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(transparent)]
 pub struct WireDecimal(pub String);
 
@@ -771,6 +770,12 @@ impl From<String> for WireDecimal {
     #[inline]
     fn from(value: String) -> Self {
         Self(value)
+    }
+}
+
+impl From<WireDecimal> for String {
+    fn from(value: WireDecimal) -> Self {
+        value.into_inner()
     }
 }
 

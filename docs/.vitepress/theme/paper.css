@@ -1,11 +1,11 @@
 @font-face {
   font-family: 'Special Elite';
-  src: url('../../../public/fonts/special-elite-latin-400.woff2');
+  src: url('../../../assets/fonts/special-elite-latin-400.woff2');
   font-display: swap;
 }
 @font-face {
   font-family: 'Courier Prime';
-  src: url('../../../public/fonts/courier-prime-latin-400.woff2');
+  src: url('../../../assets/fonts/courier-prime-latin-400.woff2');
   font-display: swap;
 }
 :root {

@@ -1,0 +1,6 @@
+schema_version = 1
+
+[[project]]
+name = "Trip"
+status = "active"
+start_date = 2026-04-01

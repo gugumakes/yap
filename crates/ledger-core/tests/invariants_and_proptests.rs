@@ -28,6 +28,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: Some(vec!["CNY".into()]),
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Assets:Bank:USD".into(),
@@ -36,6 +37,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: Some(vec!["USD".into()]),
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Assets:Cash".into(),
@@ -44,6 +46,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Liabilities:Card:Chase".into(),
@@ -52,6 +55,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: Some(vec!["USD".into()]),
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Equity:Opening".into(),
@@ -60,6 +64,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Income:Salary".into(),
@@ -68,6 +73,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Expenses:Food:Groceries".into(),
@@ -76,6 +82,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
         RawAccount {
             name: "Expenses:Home:Supplies".into(),
@@ -84,6 +91,7 @@ fn base_accounts() -> Vec<RawAccount> {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         },
     ]
 }
@@ -143,6 +151,7 @@ fn account_tree_keeps_preorder_overflow_at_decimal_limits() {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         })
         .collect();
     let transactions = rows
@@ -411,6 +420,7 @@ fn account_lifecycle_currency_whitelist_and_duplicate_id_checks() {
         close_date: Some(d(2026, 3, 31)),
         allowed_currencies: Some(vec!["USD".into()]),
         on_budget: false,
+        favourite: false,
     });
 
     // 1. Before open_date -> AccountNotOpen
@@ -1285,6 +1295,7 @@ fn regression_p1_4_reject_manual_trading_account_declaration() {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         });
         let errs = Ledger::build(LedgerData {
             accounts: accs,
@@ -1486,6 +1497,7 @@ fn regression_p2_suite() {
         close_date: None,
         allowed_currencies: Some(vec![]),
         on_budget: false,
+        favourite: false,
     });
     let errs_empty_wl = Ledger::build(LedgerData {
         accounts: accs.clone(),

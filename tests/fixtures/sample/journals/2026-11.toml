@@ -1,0 +1,186 @@
+schema_version = 1
+
+[[tx]]
+id = 2026110132400301
+date = 2026-11-01
+kind = "standard"
+status = "cleared"
+tags = ["shared/family"]
+memo = "November apartment rent"
+postings = [
+  { account = "Assets:Bank:CMB", amount = "-9200.00", currency = "CNY", payee = "Landlord Chen" },
+  { account = "Expenses:Housing:Rent", amount = "9200.00", currency = "CNY", payee = "Landlord Chen", tags = ["daily"], memo = "Nov 2026" },
+]
+
+[[tx]]
+id = 2026110343200302
+date = 2026-11-03
+kind = "standard"
+status = "cleared"
+project = "Home Renovation 2026"
+tags = ["shared/family"]
+memo = "Renovation supplies & household groceries split"
+postings = [
+  { account = "Liabilities:Card:Chase", amount = "-120.50", currency = "USD", payee = "Costco" },
+  { account = "Expenses:Home:Supplies", amount = "40.00", currency = "USD", payee = "Costco", tags = ["materials"], memo = "Putty & masking tape" },
+  { account = "Expenses:Food:Groceries", amount = "80.50", currency = "USD", payee = "Costco", tags = ["daily"], memo = "Weekly pantry" },
+]
+
+[[tx]]
+id = 2026110639600303
+date = 2026-11-06
+kind = "standard"
+status = "cleared"
+tags = ["tax-deductible"]
+memo = "Architecture advisory retainer (Nov)"
+postings = [
+  { account = "Assets:Bank:USD", amount = "2400.00", currency = "USD", payee = "Northstar Studio", memo = "Invoice #2026-11" },
+  { account = "Income:Consulting", amount = "-2400.00", currency = "USD", payee = "Northstar Studio" },
+]
+
+[[tx]]
+id = 2026110850400304
+date = 2026-11-08
+kind = "standard"
+status = "cleared"
+project = "Home Renovation 2026"
+memo = "Oak desk lamp & acoustic panels"
+postings = [
+  { account = "Liabilities:Card:CMB", amount = "-2680.00", currency = "CNY", payee = "IKEA" },
+  { account = "Expenses:Home:Supplies", amount = "2680.00", currency = "CNY", payee = "IKEA", tags = ["materials"], memo = "Study lighting & wall panels" },
+]
+
+[[tx]]
+id = 2026111061200305
+date = 2026-11-10
+kind = "standard"
+status = "cleared"
+memo = "Cloud servers & domain renewal"
+postings = [
+  { account = "Liabilities:Card:Chase", amount = "-68.40", currency = "USD", payee = "Cloudflare" },
+  { account = "Expenses:Tech:Cloud", amount = "48.40", currency = "USD", payee = "Fly.io", tags = ["reimbursable"], memo = "Production compute" },
+  { account = "Expenses:Tech:Cloud", amount = "20.00", currency = "USD", payee = "Cloudflare", memo = "Domain renewals" },
+]
+
+[[tx]]
+id = 2026111436420306
+date = 2026-11-14
+kind = "exchange"
+status = "cleared"
+tags = ["fx-transfer"]
+memo = "USD to CNY conversion via Wise"
+postings = [
+  { account = "Assets:Bank:USD", amount = "-1000.00", currency = "USD", payee = "Wise", memo = "Wire out" },
+  { account = "Assets:Bank:CMB", amount = "7205.00", currency = "CNY", payee = "Wise", memo = "Settled CNY" },
+  { account = "Equity:Trading:USD", amount = "1000.00", currency = "USD", auto = true },
+  { account = "Equity:Trading:CNY", amount = "-7205.00", currency = "CNY", auto = true },
+]
+
+[[tx]]
+id = 2026111645000307
+date = 2026-11-16
+kind = "standard"
+status = "cleared"
+tags = ["daily"]
+memo = "Fresh market & specialty coffee beans"
+postings = [
+  { account = "Assets:Wallet:Alipay", amount = "-346.80", currency = "CNY", payee = "Hema Fresh" },
+  { account = "Expenses:Food:Groceries", amount = "258.80", currency = "CNY", payee = "Hema Fresh", tags = ["shared/family"], memo = "Produce & seafood" },
+  { account = "Expenses:Food:Dining", amount = "88.00", currency = "CNY", payee = "Manner Coffee", memo = "Single-origin beans" },
+]
+
+[[tx]]
+id = 2026111955200308
+date = 2026-11-19
+kind = "standard"
+status = "cleared"
+memo = "Monthly metro & airport express passes"
+postings = [
+  { account = "Assets:Wallet:Alipay", amount = "-240.00", currency = "CNY", payee = "Shanghai Metro" },
+  { account = "Expenses:Transport:Transit", amount = "240.00", currency = "CNY", payee = "Shanghai Metro", tags = ["daily"] },
+]
+
+[[tx]]
+id = 2026112266800309
+date = 2026-11-22
+kind = "standard"
+status = "cleared"
+project = "Home Renovation 2026"
+tags = ["materials"]
+memo = "Custom walnut shelving installation"
+postings = [
+  { account = "Liabilities:Card:CMB", amount = "-4850.00", currency = "CNY", payee = "CraftWood Studio" },
+  { account = "Expenses:Home:Supplies", amount = "4650.00", currency = "CNY", payee = "CraftWood Studio", tags = ["shared/family"], memo = "Walnut boards" },
+  { account = "Expenses:Finance:Fees", amount = "200.00", currency = "CNY", payee = "Lalamove", memo = "Freight delivery" },
+]
+
+[[tx]]
+id = 2026112536000310
+date = 2026-11-25
+kind = "standard"
+status = "cleared"
+memo = "November payroll deposit"
+postings = [
+  { account = "Assets:Bank:CMB", amount = "38500.00", currency = "CNY", payee = "Acme Tech Ltd", memo = "Net salary" },
+  { account = "Income:Salary", amount = "-38500.00", currency = "CNY", payee = "Acme Tech Ltd" },
+]
+
+[[tx]]
+id = 2026112641000311
+date = 2026-11-26
+kind = "standard"
+status = "cleared"
+memo = "Monthly ETF dollar-cost averaging"
+postings = [
+  { account = "Assets:Bank:CMB", amount = "-15000.00", currency = "CNY", payee = "ChinaAMC" },
+  { account = "Assets:Broker:IndexFund", amount = "15000.00", currency = "CNY", payee = "ChinaAMC", memo = "CSI 300 Index" },
+]
+
+[[tx]]
+id = 2026112770200312
+date = 2026-11-27
+kind = "standard"
+status = "cleared"
+tags = ["shared/family"]
+memo = "Weekend bistro dinner"
+postings = [
+  { account = "Liabilities:Card:CMB", amount = "-528.00", currency = "CNY", payee = "Bistro Le Petit" },
+  { account = "Expenses:Food:Dining", amount = "528.00", currency = "CNY", payee = "Bistro Le Petit" },
+]
+
+[[tx]]
+id = 2026112839000313
+date = 2026-11-28
+kind = "standard"
+status = "pending"
+tags = ["reimbursable"]
+memo = "Team offsite lunch (awaiting receipt settlement)"
+postings = [
+  { account = "Liabilities:Card:Chase", amount = "-145.00", currency = "USD", payee = "Blue Bottle & Tartine" },
+  { account = "Expenses:Food:Dining", amount = "145.00", currency = "USD", payee = "Blue Bottle & Tartine", memo = "Pending reimbursement" },
+]
+
+[[tx]]
+id = 2026112861000314
+date = 2026-11-28
+kind = "standard"
+status = "cleared"
+memo = "Money market savings interest"
+postings = [
+  { account = "Assets:Bank:USD", amount = "42.18", currency = "USD", payee = "Mercury Savings" },
+  { account = "Income:Interest", amount = "-42.18", currency = "USD", payee = "Mercury Savings" },
+]
+
+[[balance]]
+id = 2026112878912441
+date = 2026-11-28
+account = "Assets:Bank:CMB"
+amount = "228005.00"
+currency = "CNY"
+
+[[balance]]
+id = 2026112878912442
+date = 2026-11-28
+account = "Liabilities:Card:Chase"
+amount = "-333.90"
+currency = "USD"

@@ -1,0 +1,105 @@
+schema_version = 1
+
+[[allocation]]
+id = 2026090281000101
+date = 2026-09-02
+currency = "CNY"
+to_envelope = 2026090180000104
+amount = "80000.00"
+memo = "Seed emergency reserve"
+
+[[allocation]]
+id = 2026091581000102
+date = 2026-09-15
+currency = "CNY"
+to_envelope = 2026090180000201
+amount = "20000.00"
+memo = "Initial kitchen & study renovation budget"
+
+[[allocation]]
+id = 2026091581000103
+date = 2026-09-15
+currency = "CNY"
+to_envelope = 2026090180000202
+amount = "1500.00"
+memo = "Freight & installation allowance"
+
+[[allocation]]
+id = 2026091581000104
+date = 2026-09-15
+currency = "USD"
+to_envelope = 2026090180000203
+amount = "600.00"
+memo = "Imported hardware allocation"
+
+[[allocation]]
+id = 2026110181000201
+date = 2026-11-01
+currency = "CNY"
+to_envelope = 2026090180000101
+amount = "9200.00"
+memo = "November apartment rent"
+
+[[allocation]]
+id = 2026110181000202
+date = 2026-11-01
+currency = "CNY"
+to_envelope = 2026090180000102
+amount = "3500.00"
+memo = "November groceries & dining"
+
+[[allocation]]
+id = 2026110181000203
+date = 2026-11-01
+currency = "CNY"
+to_envelope = 2026090180000105
+amount = "15000.00"
+memo = "November CSI 300 DCA plan"
+
+[[allocation]]
+id = 2026110181000204
+date = 2026-11-01
+currency = "USD"
+to_envelope = 2026090180000106
+amount = "150.00"
+memo = "November server budget"
+
+[[allocation]]
+id = 2026110181000205
+date = 2026-11-01
+currency = "USD"
+to_envelope = 2026090180000107
+amount = "400.00"
+memo = "November USD dining"
+
+[[allocation]]
+id = 2026111681000206
+date = 2026-11-16
+currency = "CNY"
+to_envelope = 2026090180000103
+amount = "300.00"
+memo = "Bi-weekly transit funding"
+
+[[allocation]]
+id = 2026120181000301
+date = 2026-12-01
+currency = "CNY"
+to_envelope = 2026090180000101
+amount = "9200.00"
+memo = "December rent reserve"
+
+[[allocation]]
+id = 2026120181000302
+date = 2026-12-01
+currency = "CNY"
+to_envelope = 2026090180000102
+amount = "2000.00"
+memo = "December dining initial funding"
+
+[[allocation]]
+id = 2026120181000303
+date = 2026-12-01
+currency = "USD"
+to_envelope = 2026090180000106
+amount = "150.00"
+memo = "December cloud servers"

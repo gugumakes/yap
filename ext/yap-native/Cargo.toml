@@ -1,0 +1,16 @@
+[package]
+name = "yap-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nsh-core = "=0.12.0"
+ledger-app.workspace = true
+ledger-core.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "time"] }
+
+[dev-dependencies]
+futures-executor = "0.3"
+serde_json.workspace = true
+tempfile.workspace = true

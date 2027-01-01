@@ -24,12 +24,13 @@ use ledger_core::model::{
 };
 
 use crate::atomic::ensure_dir_synced;
+use crate::codec::cache::JournalCache;
 use crate::codec::{
     format_budget_settlements_file,
     compute_managed_file_hashes, discover_canonical_budget_allocations, format_accounts_file,
     format_budget_allocations_file, format_budget_envelopes_slices, format_journal_file,
     format_journal_records, format_prices_file, format_projects_file, format_tags_file,
-    format_workspace_config, load_raw_workspace, parse_budget_allocations_file, parse_prices_file,
+    format_workspace_config, load_workspace, parse_budget_allocations_file, parse_prices_file,
     validate_balance_record_for_codec, validate_budget_allocation_for_codec,
     validate_budget_envelope_for_codec, validate_price_record_for_codec,
     validate_project_budget_cap_for_codec, validate_project_record_for_codec, validate_tag_name,
@@ -74,7 +75,6 @@ impl Default for OpenOptions {
 
 /// Unified snapshot of workspace validity, diagnostics (errors + warnings), and sync-conflict state.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceStatus {
     pub is_valid: bool,
@@ -322,13 +322,17 @@ impl WorkspaceManager {
         file_lock: Option<WorkspaceFileLock>,
     ) -> WorkspaceResult<Self> {
         let read_only = !options.acquire_lock;
-        let initial_state = match load_workspace_from_disk(root, read_only) {
+        let cache = options.acquire_lock.then(|| JournalCache::new(root));
+        let initial_state = match load_workspace_from_disk(root, read_only, cache.as_ref()) {
             DiskLoadResult::Valid {
                 ledger,
                 config,
                 file_hashes,
                 warnings,
             } => {
+                if let Some(cache) = cache {
+                    cache.publish(&file_hashes);
+                }
                 let status = build_workspace_status(true, Some(&ledger), Vec::new(), &warnings);
                 WorkspaceState {
                     version: 1,
@@ -514,7 +518,7 @@ impl WorkspaceManager {
                 .read()
                 .expect("external_write_lock poisoned")
                 .is_some();
-        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only);
+        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only, None);
 
         let mut guard = self.inner.state.write().expect("state poisoned");
         let (next_version, now_valid, _diag_count, _conflict_count) =
@@ -596,7 +600,7 @@ impl WorkspaceManager {
                 .read()
                 .expect("external_write_lock poisoned")
                 .is_some();
-        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only);
+        let loaded = load_workspace_from_disk(&self.inner.root, effective_read_only, None);
 
         let mut guard = self.inner.state.write().expect("state poisoned");
 
@@ -888,11 +892,18 @@ impl WorkspaceManager {
     /// Insert or update an End-of-Day `BalanceAssertion`.
     pub fn upsert_balance_assertion(
         &self,
+        bal: RawBalanceAssertion,
+    ) -> WorkspaceResult<MutationOutcome> {
+        self.upsert_balance_assertion_checked(bal, None)
+    }
+
+    pub fn upsert_balance_assertion_checked(
+        &self,
         mut bal: RawBalanceAssertion,
+        expected_version: Option<u64>,
     ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         let (is_update, before_bal, prepared, plan) = {
             let st = self.inner.state.read().expect("state poisoned");
@@ -916,9 +927,9 @@ impl WorkspaceManager {
             } else {
                 LedgerDelta::InsertBalanceAssertion(bal.clone())
             };
-            let prepared = ledger
-                .prepare_delta(&delta)
-                .map_err(|diags| WorkspaceError::ValidationFailed(format_core_diagnostics(&diags)))?;
+            let prepared = ledger.prepare_delta(&delta).map_err(|diags| {
+                WorkspaceError::ValidationFailed(format_core_diagnostics(&diags))
+            })?;
 
             let before_bal = existing_ba.map(|prev| ledger.balance_assertion_to_raw(prev));
 
@@ -993,12 +1004,18 @@ impl WorkspaceManager {
 
     /// Delete an existing End-of-Day `BalanceAssertion` by ID.
     pub fn delete_balance_assertion(&self, id: u64) -> WorkspaceResult<MutationOutcome> {
-        self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        self.delete_balance_assertion_checked(id, None)
+    }
 
-        let eid = EntityId::new(id)
-            .map_err(|e| WorkspaceError::ValidationFailed(e.to_string()))?;
+    pub fn delete_balance_assertion_checked(
+        &self,
+        id: u64,
+        expected_version: Option<u64>,
+    ) -> WorkspaceResult<MutationOutcome> {
+        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
+
+        let eid = EntityId::new(id).map_err(|e| WorkspaceError::ValidationFailed(e.to_string()))?;
 
         let (before_bal, prepared, plan) = {
             let st = self.inner.state.read().expect("state poisoned");
@@ -1014,7 +1031,9 @@ impl WorkspaceManager {
 
             let prepared = ledger
                 .prepare_delta(&LedgerDelta::DeleteBalanceAssertion(eid))
-                .map_err(|diags| WorkspaceError::ValidationFailed(format_core_diagnostics(&diags)))?;
+                .map_err(|diags| {
+                    WorkspaceError::ValidationFailed(format_core_diagnostics(&diags))
+                })?;
 
             let mut jf = build_journal_file_for_path(ledger, &rel_path);
             jf.balances.retain(|b| b.id != eid);
@@ -1063,6 +1082,38 @@ impl WorkspaceManager {
             tx_id,
             entity_id: Some(id),
         })
+    }
+
+    pub fn set_account_favourite(
+        &self,
+        expected_version: u64,
+        name: String,
+        favourite: bool,
+    ) -> WorkspaceResult<MutationOutcome> {
+        let _io = self.lock_for_mutation(expected_version)?;
+        self.commit_catalog_edit(
+            ACCOUNTS_TOML,
+            format!("Update favourite for {name}"),
+            |ledger| {
+                let mut accounts = ledger.raw_accounts();
+                let account = accounts
+                    .iter_mut()
+                    .find(|a| a.name == name)
+                    .ok_or_else(|| WorkspaceError::NotFound(format!("account {name}")))?;
+                let before = std::mem::replace(&mut account.favourite, favourite);
+                Ok((
+                    format_accounts_file(&AccountsFile {
+                        schema_version: CURRENT_SCHEMA_VERSION,
+                        accounts,
+                    }),
+                    CatalogEdit::Favourite {
+                        name,
+                        before,
+                        after: favourite,
+                    },
+                ))
+            },
+        )
     }
 
     /// Insert or update an account in `accounts.toml` (triggers full ledger validation & recompute).
@@ -1150,9 +1201,16 @@ impl WorkspaceManager {
 
     /// Insert or update a project in `metadata/projects.toml`.
     pub fn upsert_project(&self, project: RawProject) -> WorkspaceResult<MutationOutcome> {
+        self.upsert_project_checked(project, None)
+    }
+
+    pub fn upsert_project_checked(
+        &self,
+        project: RawProject,
+        expected_version: Option<u64>,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         validate_project_record_for_codec(&project, PROJECTS_TOML)?;
 
@@ -1187,11 +1245,19 @@ impl WorkspaceManager {
     pub fn upsert_project_with_caps(
         &self,
         project: RawProject,
+        caps: Vec<RawProjectBudgetCap>,
+    ) -> WorkspaceResult<MutationOutcome> {
+        self.upsert_project_with_caps_checked(project, caps, None)
+    }
+
+    pub fn upsert_project_with_caps_checked(
+        &self,
+        project: RawProject,
         mut caps: Vec<RawProjectBudgetCap>,
+        expected_version: Option<u64>,
     ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         validate_project_record_for_codec(&project, PROJECTS_TOML)?;
 
@@ -2121,11 +2187,18 @@ impl WorkspaceManager {
     /// Insert or update a per-currency project budget cap in `budgets/envelopes.toml`.
     pub fn upsert_project_budget_cap(
         &self,
+        cap: RawProjectBudgetCap,
+    ) -> WorkspaceResult<MutationOutcome> {
+        self.upsert_project_budget_cap_checked(cap, None)
+    }
+
+    pub fn upsert_project_budget_cap_checked(
+        &self,
         mut cap: RawProjectBudgetCap,
+        expected_version: Option<u64>,
     ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         cap.project = cap.project.trim().to_owned();
         cap.currency = cap.currency.trim().to_ascii_uppercase();
@@ -2151,7 +2224,9 @@ impl WorkspaceManager {
                     ledger.budget_envelopes(),
                     ledger.budget_allocations(),
                 )
-                .map_err(|diags| WorkspaceError::ValidationFailed(format_core_diagnostics(&diags)))?;
+                .map_err(|diags| {
+                    WorkspaceError::ValidationFailed(format_core_diagnostics(&diags))
+                })?;
 
             let bytes = format_budget_envelopes_slices(
                 CURRENT_SCHEMA_VERSION,
@@ -2211,9 +2286,17 @@ impl WorkspaceManager {
         project: &str,
         currency: &str,
     ) -> WorkspaceResult<MutationOutcome> {
+        self.delete_project_budget_cap_checked(project, currency, None)
+    }
+
+    pub fn delete_project_budget_cap_checked(
+        &self,
+        project: &str,
+        currency: &str,
+        expected_version: Option<u64>,
+    ) -> WorkspaceResult<MutationOutcome> {
         self.require_writable()?;
-        let _io = self.inner.io_lock.lock().expect("io_lock poisoned");
-        self.require_writable()?;
+        let _io = self.lock_for_mutation(expected_version)?;
 
         let norm_proj = project.trim();
         let norm_ccy = currency.trim().to_ascii_uppercase();
@@ -2228,9 +2311,7 @@ impl WorkspaceManager {
                 .find(|c| c.project == norm_proj && c.currency == norm_ccy)
                 .cloned()
                 .ok_or_else(|| {
-                    WorkspaceError::NotFound(format!(
-                        "project budget cap {norm_proj} ({norm_ccy})"
-                    ))
+                    WorkspaceError::NotFound(format!("project budget cap {norm_proj} ({norm_ccy})"))
                 })?;
             let mut after_caps = ledger.raw_budget_project_caps();
             after_caps.retain(|c| !(c.project == norm_proj && c.currency == norm_ccy));
@@ -3737,7 +3818,7 @@ impl WorkspaceManager {
                 (out_version, events)
             }
             MetaUndoKind::FullReload => {
-                let loaded = load_workspace_from_disk(&self.inner.root, false);
+                let loaded = load_workspace_from_disk(&self.inner.root, false, None);
                 let mut guard = self.inner.state.write().expect("state poisoned");
                 let (next_version, now_valid, _diag_count, _conflict_count) =
                     install_disk_load_result(&mut guard, loaded);
@@ -3796,11 +3877,14 @@ impl WorkspaceManager {
     /// Check the preview version inside the same critical section as the write.
     fn lock_for_mutation(
         &self,
-        expected_version: u64,
+        expected_version: impl Into<Option<u64>>,
     ) -> WorkspaceResult<std::sync::MutexGuard<'_, ()>> {
         let io = self.inner.io_lock.lock().expect("io_lock poisoned");
         self.require_writable()?;
-        if expected_version != self.version() {
+        if expected_version
+            .into()
+            .is_some_and(|expected| expected != self.version())
+        {
             return Err(WorkspaceError::ValidationFailed(
                 "STALE_SNAPSHOT refresh before saving".into(),
             ));
@@ -4199,6 +4283,7 @@ fn missing_transaction_catalog(
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
             })
             .collect(),
         projects: projects
@@ -4638,7 +4723,11 @@ enum DiskLoadResult {
     },
 }
 
-fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
+fn load_workspace_from_disk(
+    root: &Path,
+    read_only: bool,
+    cache: Option<&JournalCache<'_>>,
+) -> DiskLoadResult {
     let warnings: Vec<Diagnostic> = scan_sync_conflicts(root)
         .unwrap_or_default()
         .into_iter()
@@ -4655,7 +4744,7 @@ fn load_workspace_from_disk(root: &Path, read_only: bool) -> DiskLoadResult {
             None
         };
 
-        let raw = match load_raw_workspace(root) {
+        let raw = match load_workspace(root, cache) {
             Ok(r) => r,
             Err(err) => {
                 if read_only && attempt + 1 < max_attempts {

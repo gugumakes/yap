@@ -7,13 +7,11 @@
   "trailingComma": "all",
   "printWidth": 100,
   "endOfLine": "lf",
-  "svelte": true,
   "sortPackageJson": false,
   "ignorePatterns": [
     "node_modules/**",
     "dist/**",
     "target/**",
-    "src-tauri/**",
     "crates/**",
     "workspace/**",
     ".ledger-state/**",

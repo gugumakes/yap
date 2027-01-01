@@ -39,13 +39,10 @@
 .stamp i { width: 42%; height: 32px; background: repeating-linear-gradient(90deg,#332f29 0 2px,transparent 2px 4px,#332f29 4px 5px,transparent 5px 7px,#332f29 7px 11px,transparent 11px 14px,#332f29 14px 15px, transparent 15px 17px) }
 .stamp span { color: #006348; border: 3px double; transform: rotate(-12deg); padding: 4px 8px 0; letter-spacing: .08em; font: 19px/1.4 var(--type) }
 .cover h2 { font-family: var(--type); font-weight: 500; font-size: 27px; line-height: 1.4 }
-.caption { border-top: 1px solid var(--vp-c-divider); padding: 20px 0 6px; gap: 10px; flex-wrap: wrap }
-.controls { display: flex; gap: 16px; align-items: center; font-size: 14px; font-weight: 500 }
-.controls a { background: var(--vp-c-brand-1); color: var(--vp-c-bg); padding: 6px 12px; border-radius: 5px }
-.controls button:hover, .controls a:hover { text-decoration: underline }
-.preview p { margin-bottom: 18px; font-size: 15px; color: var(--vp-c-text-2) }
-.frame { position: relative; aspect-ratio: 1200 / 750; overflow: hidden; border-radius: 6px; box-shadow: 0 0 0 1px var(--vp-c-divider), 0 12px 30px #38250b15 }
-.frame iframe { position: absolute; inset: 0; max-width: none; border: 0; transform-origin: top left }
+.caption { border-top: 1px solid var(--vp-c-divider); padding: 20px 0 16px; gap: 10px; flex-wrap: wrap }
+.caption a { color: var(--vp-c-brand-1); font-size: 15px }
+.caption a:hover { text-decoration: underline }
+.preview img { width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--vp-c-divider), 0 12px 30px #38250b15 }
 .topics { margin: 72px 0 }
 .topics h2 { margin-bottom: 20px }
 .topics a { display: flex; align-items: center; border-top: 1px solid var(--vp-c-divider); padding: 18px 0; font-size: 18px }

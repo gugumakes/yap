@@ -729,7 +729,6 @@ impl InvertedIndexes {
 
 /// Scope controlling how [`RegisterFilter::tag`] matches transaction vs posting tags.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum TagFilterScope {
     /// Match postings whose effective tags (`tx.tags ∪ posting.tags`) contain the tag.
@@ -743,14 +742,11 @@ pub enum TagFilterScope {
 
 /// Multi-dimensional filter criteria for the virtualized transaction register (§6.2).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterFilter {
     #[serde(default)]
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub date_from: Option<NaiveDate>,
     #[serde(default)]
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub date_to: Option<NaiveDate>,
     /// Account name or parent prefix (matches entire subtree via Euler `[enter, exit]`).
     #[serde(default)]
@@ -904,6 +900,7 @@ mod tests {
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
                 is_system_trading: false,
             },
             Account {
@@ -914,6 +911,7 @@ mod tests {
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
                 is_system_trading: false,
             },
             Account {
@@ -924,6 +922,7 @@ mod tests {
                 close_date: None,
                 allowed_currencies: None,
                 on_budget: false,
+                favourite: false,
                 is_system_trading: false,
             },
         ];

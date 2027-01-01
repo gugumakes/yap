@@ -1,15 +1,16 @@
 # Keyboard shortcuts
 
-These shortcuts apply inside YAP. Use **⌘** on macOS or **Ctrl** on Windows and Linux for **Mod**. Some shortcuts are reserved by the browser in demo mode.
+These shortcuts apply inside YAP. Use **⌘** on macOS or **Ctrl** on Windows and Linux for **Mod**.
 
 ## Navigate
 
 | Press | Action |
 | --- | --- |
 | `?` | Show keyboard help |
-| `Mod ←` | Return one step, including filters and selection |
+| `Mod ←` | Go back through visited views, restoring filters and selection at each step |
 | `Mod K` | Open the command palette |
-| `/` | Focus search |
+| `Mod /` | Expand or collapse the sidebar |
+| `/` | Focus search, then press Enter to apply |
 | `g d` / `g t` | Dashboard / Transactions |
 | `g b` / `g a` / `g r` | Budgets / Accounts / Analytics |
 

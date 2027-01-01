@@ -6,11 +6,11 @@
 
 A desktop application for multi-currency, double-entry bookkeeping. YAP stores your ledger on your computer as plain-text TOML files, with one journal per month. Its account hierarchy and balance checks draw on [Beancount](https://github.com/beancount/beancount).
 
-**Contents** · [Features](#features) · [Budget upgrades](#budget-upgrades) · [Running from source](#running-from-source) · [Roadmap](#roadmap) · [License](#license) · [Credits](#credits)
+**Contents** · [Features](#features) · [Running from source](#running-from-source) · [License](#license) · [Credits](#credits)
 
 ## Features
 
-- **Interface language.** Open the workspace menu at the top left and choose **Language**. Select English, 简体中文, or follow the system language. The choice is saved locally across workspaces.
+- **Interface language.** Open **Settings** below Git in the sidebar and choose **Language**. Select English, 简体中文, or follow the system language. The choice is saved locally across workspaces.
 - **Transaction entry.** Create and edit transactions in a form with one row per posting. Split a payment across accounts or currencies and check that the entries balance in each currency.
 - **Installments, repeats, and refunds.** Split a purchase into dated installments with optional interest, generate a series of rent payments, or record a full or partial refund linked to the original purchase.
 - **Multi-currency budgets.** Fund recurring envelopes automatically at each period opening, adjust allocations by hand, and review shortfalls on the dashboard. Split foreign payments across envelopes and preview how settlements and refunds change your reserves.
@@ -19,47 +19,35 @@ A desktop application for multi-currency, double-entry bookkeeping. YAP stores y
 - **Git backups.** Save local commits or sync with your own private remote. See [Backup and sync](https://yap.gugumakes.com/workspace.html).
 - **Local storage.** Read, edit, and search your ledger offline. Open a monthly journal in a text editor or copy the workspace folder to back it up. An optional exchange-rate update sends the display currency code to a quote service. Transaction details stay local.
 
-
 ## Running from source
 
 <a id="quick-start"></a>
 
-**Browser demo.** Install Bun and run the following from the repository root. Open `http://localhost:1420` to try a sample ledger. The demo keeps edits in memory.
+<a id="desktop"></a>
+
+YAP uses [Native Shell](https://nsh.dev/) and an in-process Rust ledger. Install [Bun](https://bun.sh/), [Rust](https://rustup.rs/) and the [platform dependencies](https://nsh.dev/docs/installation), then run these commands from the repository root.
 
 ```sh
 bun install --frozen-lockfile
 bun run dev
 ```
 
-<a id="desktop"></a>
+Open **Settings** below Git in the sidebar and choose **Switch workspace**. Select a folder containing `workspace.toml` to open a ledger, or an empty folder to create one. YAP remembers your choice. A launch with `YAP_WORKSPACE` overrides that choice for the session.
 
-**Desktop app.** Install Bun, Rust, and the WebView development dependencies for your platform. From the repository root, install the Tauri CLI and frontend dependencies.
-
-```sh
-cargo install tauri-cli --version '^2' --locked
-cargo tauri --version
-bun install --frozen-lockfile
-```
-
-If the browser demo is already running on port 1420, leave it open and start the desktop app in a second terminal. The override skips starting a second Vite server.
+To explore [the sample ledger](tests/fixtures/sample) in a temporary directory, run the following in a POSIX shell.
 
 ```sh
-cargo tauri dev --config '{"build":{"beforeDevCommand":""}}'
+sample="$(mktemp -d)"
+cp -R tests/fixtures/sample/. "$sample/"
+YAP_WORKSPACE="$sample" bun run preview
 ```
 
-If port 1420 is free, start both Vite and the desktop app with `cargo tauri dev`.
-
-Click the workspace name in the upper-left corner and choose **Switch workspace…**. Select a folder containing `workspace.toml` to open a ledger, or an empty folder to create one. YAP remembers your selection the next time you open the app.
-
-Setting `YAP_WORKSPACE` explicitly overrides the remembered folder for that launch. On first use, the app saves the ledger under `workspace` in its application data directory. Existing ledgers in the previous default directory are opened in place when the new default has no ledger.
-
-On macOS, run `cargo tauri build` and open `target/release/bundle/macos/YAP.app` in Finder. Use `cargo tauri build --bundles app` to build just the `.app`.
-
+See [Development](docs/development.md) for checks, benchmarks and desktop packaging.
 
 ## Screenshots
 
-![transaction-list](assets/screenshot-create.png)
-![transaction-dashboard](assets/screenshot-dashboard.png)
+![Dashboard with net worth, cash flow and exchange rates](assets/screenshot-dashboard.png)
+![A balanced 35 CNY transaction](assets/screenshot-create.png)
 
 ## License
 

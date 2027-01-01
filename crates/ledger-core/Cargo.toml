@@ -6,17 +6,12 @@ license.workspace = true
 authors.workspace = true
 description = "Pure-Rust zero-IO, zero-rounding double-entry accounting engine"
 
-[features]
-default = []
-specta = ["dep:specta"]
-
 [dependencies]
 chrono.workspace = true
 nucleo-matcher.workspace = true
 roaring.workspace = true
 serde.workspace = true
 sha2.workspace = true
-specta = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]

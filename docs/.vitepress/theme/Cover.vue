@@ -1,23 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useData, withBase } from 'vitepress'
+import dashboard from '../../../assets/screenshot-dashboard.png'
+import dashboardZh from '../../../assets/screenshot-dashboard-zh-CN.png'
+
 const { lang } = useData()
 const zh = computed(() => lang.value === 'zh-CN')
-const demoUrl = computed(() => withBase('/demo/?lang=' + (zh.value ? 'zh-CN' : 'en-US')))
-const frame = ref<HTMLElement>()
-const scale = ref(1)
-const session = ref(0)
-let resize: ResizeObserver
-
-// Give the desktop app a stable viewport, even on narrow screens.
-onMounted(() => {
-  resize = new ResizeObserver(([entry]) => {
-    scale.value = entry.contentRect.width / 1200
-  })
-  resize.observe(frame.value!)
-})
-onUnmounted(() => resize.disconnect())
-
 const page = (slug: string) => withBase((zh.value ? '/zh/' : '/') + slug + '.html')
 const topics = [
   ['accounts', 'How accounts work', '读懂账户余额'],
@@ -35,8 +23,8 @@ const topics = [
         <h1>Yet Another<br><span>Penny.</span></h1>
         <p class="lede">{{ zh ? '一本留在自己电脑上的多币种复式账本。每个月的流水，都是一个可以直接打开的纯文本文件。' : 'Double-entry bookkeeping across currencies. Your ledger stays on your computer, one plain-text file per month.' }}</p>
         <div class="actions">
-          <a href="#demo">{{ zh ? '在线试用' : 'Try the demo' }} <span>↓</span></a>
-          <a :href="page('start')">{{ zh ? '快速开始' : 'Get started' }}</a>
+          <a :href="page('start')">{{ zh ? '快速开始' : 'Get started' }} <span>→</span></a>
+          <a href="#ledger">{{ zh ? '查看示例账本' : 'View sample ledger' }}</a>
         </div>
       </section>
       <div class="desk">
@@ -51,26 +39,15 @@ const topics = [
         </a>
       </div>
     </div>
-    <section id="demo" class="preview" aria-labelledby="demo-title">
+    <section id="ledger" class="preview" aria-labelledby="ledger-title">
       <div class="caption">
-        <h2 id="demo-title">{{ zh ? '在线试用' : 'Live demo' }}</h2>
-        <div class="controls">
-          <button type="button" @click="session++">{{ zh ? '重置示例' : 'Reset demo' }}</button>
-          <a :href="demoUrl" target="_blank" rel="noopener">{{ zh ? '新窗口试用' : 'Open in new tab' }} ↗</a>
-        </div>
+        <h2 id="ledger-title">{{ zh ? '示例账本' : 'Sample ledger' }}</h2>
+        <a :href="page('start') + '#sample'">{{ zh ? '在本机打开副本' : 'Open a local copy' }} →</a>
       </div>
-      <p>{{ zh ? '试着记一笔午餐费。请用虚构数据，刷新或重置后修改会清空。' : 'Try recording lunch. Use sample data only. Reloading or resetting clears your edits.' }}</p>
-      <div ref="frame" class="frame">
-        <iframe
-          :key="session"
-          :src="demoUrl"
-          :title="zh ? 'YAP 交互式示例账本' : 'Interactive YAP sample ledger'"
-          width="1200"
-          height="750"
-          loading="lazy"
-          :style="{ transform: 'scale(' + scale + ')' }"
-        />
-      </div>
+      <a :href="page('reports')">
+        <img :src="zh ? dashboardZh : dashboard" width="1360" height="860" loading="lazy"
+          :alt="zh ? '查看净资产、现金流和汇率报告' : 'Explore net worth, cash flow and exchange rates'">
+      </a>
     </section>
     <section class="topics">
       <h2>{{ zh ? '常用指南' : 'From the manual' }}</h2>

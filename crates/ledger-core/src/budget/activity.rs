@@ -55,8 +55,10 @@ fn legs(
     envs: &[RawBudgetEnvelope],
     scope: &Scope<'_>,
 ) -> Result<(Vec<BudgetLeg>, Vec<BudgetLeg>, bool), DecimalError> {
-    let mut payments = Vec::new();
-    let mut expenses = Vec::new();
+    // Most transactions have one payment and one expense. These are large
+    // structs, so avoid keeping four slots per leg in full-history queries.
+    let mut payments = Vec::with_capacity(1);
+    let mut expenses = Vec::with_capacity(1);
     let mut equity = HashMap::new();
     let mut income = HashSet::new();
     let mut traded = HashSet::new();
@@ -152,7 +154,7 @@ fn automatic(
     by_id: &HashMap<EntityId, usize>,
     envs: &[RawBudgetEnvelope],
 ) -> Result<Vec<ResolutionPart>, DecimalError> {
-    let mut parts = vec![];
+    let mut parts = Vec::with_capacity(expenses.len());
     let one_currency = payments.iter().all(|p| p.currency == payments[0].currency);
     let simple = one_currency
         && expenses
@@ -454,41 +456,20 @@ pub(super) fn collect(
             .or_default()
             .push(r.clone())
     }
-    let mut items = vec![];
-    let mut originals = HashMap::new();
-    for tx in ledger.activity_transactions() {
-        if tx.date > as_of && (periods.is_none() || histories.contains_key(&tx.id)) {
-            continue;
-        }
+    let resolve = |tx: &Transaction, history: Vec<RawBudgetResolution>| {
         let project = tx.project_id.and_then(|id| ledger.symbols.project_name(id));
         let (payments, expenses, ambiguous) =
             legs(ledger, tx, envs, scopes.get(&project).unwrap_or(&empty))?;
-        if tx.date <= as_of {
-            currencies.extend(payments.iter().map(|p| p.currency.clone()))
-        }
-        let mut history = histories.remove(&tx.id).unwrap_or_default();
-        if expenses.is_empty() && history.is_empty() {
-            continue;
-        }
-        history.sort_by_key(|r| (r.date, r.id));
-        let parts = automatic(ambiguous, &payments, &expenses, by_id, envs)?;
-        if tx.date > as_of {
-            for p in parts {
-                if let (Some(id), Some(value)) = (p.envelope_id, p.target_amount) {
-                    let i = by_id[&id];
-                    let (start, end) = periods.unwrap()[i];
-                    if start.is_none_or(|s| s <= tx.date) && end.is_none_or(|e| e >= tx.date) {
-                        events[i].scheduled_in_period =
-                            events[i].scheduled_in_period.checked_add(value)?;
-                    }
-                }
-            }
-            continue;
-        }
-        let mut item = ResolutionItem {
+        let parts = if expenses.is_empty() && history.is_empty() {
+            Vec::new()
+        } else {
+            automatic(ambiguous, &payments, &expenses, by_id, envs)?
+        };
+        Ok::<_, DecimalError>(ResolutionItem {
             transaction_id: tx.id,
             date: tx.date,
-            source_hash: resolution::source_hash_in_view(ledger, tx),
+            // Automatic entries need a hash only when returned to the caller.
+            source_hash: String::new(),
             payments,
             expenses,
             parts,
@@ -496,7 +477,37 @@ pub(super) fn collect(
             statuses: vec![],
             conflict: None,
             refunded: BTreeMap::new(),
+        })
+    };
+
+    // Only persisted parts have IDs and can be referenced by refunds. Resolve
+    // these first, including same-day originals with later transaction IDs.
+    let mut saved = Vec::with_capacity(histories.len());
+    let mut originals = HashMap::new();
+    let mut items = Vec::new();
+    let mut missing = HashSet::new();
+    for (transaction_id, mut history) in histories {
+        history.sort_by_key(|r| (r.date, r.id));
+        let Some(tx) = ledger.transaction_by_id(transaction_id).filter(|tx| {
+            tx.date <= as_of && ledger.start_date.is_none_or(|start| start <= tx.date)
+        }) else {
+            missing.insert(transaction_id);
+            items.push(ResolutionItem {
+                transaction_id,
+                date: history[0].date,
+                source_hash: String::new(),
+                payments: vec![],
+                expenses: vec![],
+                parts: vec![],
+                history,
+                statuses: vec!["needsReview".into()],
+                conflict: Some("SOURCE_CHANGED source missing or outside budget".into()),
+                refunded: BTreeMap::new(),
+            });
+            continue;
         };
+        let mut item = resolve(tx, history)?;
+        item.source_hash = resolution::source_hash_in_view(ledger, tx);
         if let Some(r) = item.history.last() {
             if r.source_hash != item.source_hash || r.date < tx.date {
                 item.conflict = Some("SOURCE_CHANGED transaction changed".into())
@@ -524,27 +535,12 @@ pub(super) fn collect(
                 }
             }
         }
-        items.push(item);
+        saved.push(item);
     }
-    for (transaction_id, mut history) in histories {
-        history.sort_by_key(|r| (r.date, r.id));
-        items.push(ResolutionItem {
-            transaction_id,
-            date: history.iter().map(|r| r.date).min().unwrap(),
-            source_hash: String::new(),
-            payments: vec![],
-            expenses: vec![],
-            parts: vec![],
-            history,
-            statuses: vec![],
-            conflict: Some("SOURCE_CHANGED source missing or outside budget".into()),
-            refunded: BTreeMap::new(),
-        })
-    }
-    items.sort_by_key(|i| (i.date, i.transaction_id));
     // Validate each refund transaction atomically against earlier refunds.
-    for item in &mut items {
-        if item.history.is_empty() || item.conflict.is_some() {
+    saved.sort_unstable_by_key(|i| (i.date, i.transaction_id));
+    for item in &mut saved {
+        if item.conflict.is_some() {
             continue;
         }
         let mut updates = HashMap::new();
@@ -558,30 +554,47 @@ pub(super) fn collect(
             originals.extend(updates)
         }
     }
-    for item in &mut items {
-        let tx = item.transaction_id;
-        let date = item.date;
-        if item.conflict.is_some() {
-            item.statuses.push("needsReview".into());
-            let affected: BTreeSet<_> = item
-                .history
-                .last()
-                .into_iter()
-                .flat_map(|r| &r.parts)
-                .filter_map(|p| p.envelope_id)
-                .chain(
-                    item.expenses
-                        .iter()
-                        .flat_map(|e| e.candidates.iter().copied()),
-                )
-                .collect();
-            for id in affected {
-                if let Some(&i) = by_id.get(&id) {
-                    events[i].pending("needsReview", true)
+    for item in &items {
+        mark_conflict(item, events, by_id);
+    }
+
+    // The overlay already yields canonical (date, id) order. Apply every
+    // transaction before deciding whether to retain its settlement details.
+    let mut saved = saved.into_iter().peekable();
+    for source in ledger.activity_transactions() {
+        let tx = source.id;
+        let date = source.date;
+        if date > as_of && (periods.is_none() || missing.contains(&tx)) {
+            continue;
+        }
+        let mut item = match saved.next_if(|i| i.transaction_id == tx) {
+            Some(item) => item,
+            None => resolve(source, Vec::new())?,
+        };
+        if date > as_of {
+            for p in item.parts {
+                if let (Some(id), Some(value)) = (p.envelope_id, p.target_amount) {
+                    let i = by_id[&id];
+                    let (start, end) = periods.unwrap()[i];
+                    if start.is_none_or(|s| s <= date) && end.is_none_or(|e| e >= date) {
+                        events[i].scheduled_in_period =
+                            events[i].scheduled_in_period.checked_add(value)?;
+                    }
                 }
             }
             continue;
         }
+        currencies.extend(item.payments.iter().map(|p| p.currency.clone()));
+        if item.expenses.is_empty() && item.history.is_empty() {
+            continue;
+        }
+        if item.conflict.is_some() {
+            item.statuses.push("needsReview".into());
+            mark_conflict(&item, events, by_id);
+            items.push(item);
+            continue;
+        }
+        item.statuses.reserve_exact(item.parts.len());
         let mut marked = HashSet::new();
         for p in &item.parts {
             let expense = item
@@ -671,7 +684,46 @@ pub(super) fn collect(
             }
             item.statuses.push(status.into());
         }
+        if date >= ledger.details_from
+            || item
+                .statuses
+                .iter()
+                .any(|s| matches!(s.as_str(), "needsSplit" | "needsValue"))
+        {
+            if item.history.is_empty() {
+                item.source_hash = resolution::source_hash_in_view(ledger, source);
+            }
+            items.push(item);
+        }
+    }
+    debug_assert!(saved.next().is_none());
+    if !missing.is_empty() {
+        items.sort_unstable_by_key(|i| (i.date, i.transaction_id));
     }
     items.reverse();
     Ok(items)
+}
+
+fn mark_conflict(
+    item: &ResolutionItem,
+    events: &mut [EnvelopeDatedEvents],
+    by_id: &HashMap<EntityId, usize>,
+) {
+    let affected: BTreeSet<_> = item
+        .history
+        .last()
+        .into_iter()
+        .flat_map(|r| &r.parts)
+        .filter_map(|p| p.envelope_id)
+        .chain(
+            item.expenses
+                .iter()
+                .flat_map(|e| e.candidates.iter().copied()),
+        )
+        .collect();
+    for id in affected {
+        if let Some(&i) = by_id.get(&id) {
+            events[i].pending("needsReview", true)
+        }
+    }
 }

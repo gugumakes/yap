@@ -2,7 +2,7 @@
 
 ## My changes disappeared after a refresh
 
-The browser demo uses memory. For persistent records, [start the desktop app](./start). On desktop, check the workspace path, date range and filters. If the app reported that saving succeeded but refreshing failed, reload and look for the entry before submitting it again.
+If you opened the [sample ledger](./start#sample), edits are in your temporary copy. Check the workspace path, date range and filters. If the app reported that saving succeeded but refreshing failed, reload and look for the entry before submitting it again.
 
 ## My transaction will not balance
 

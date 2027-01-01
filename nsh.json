@@ -1,0 +1,30 @@
+{
+  "name": "YAP",
+  "id": "app.yap.ledger",
+  "version": "1.0.0",
+  "build": 1,
+  "entry": "nsh/App.tsx",
+  "locales": ["zh-CN"],
+  "theme": "nsh/theme.json",
+  "tailwind": {
+    "fontFamily": {
+      "display": "Special Elite, Courier Prime, STFangsong, FangSong, FangSong_GB2312, Noto Serif SC, Songti SC, STSong, serif"
+    }
+  },
+  "icon": "assets/icon.png",
+  "window": {
+    "title": "YAP — Yet Another Penny",
+    "defaultSize": {
+      "width": 1360,
+      "height": 860
+    }
+  },
+  "dependencies": {
+    "yap-native": {
+      "path": "ext/yap-native"
+    }
+  },
+  "watch": {
+    "ignore": ["dist", "target", "docs", "crates", "workspace", ".ledger-state"]
+  }
+}

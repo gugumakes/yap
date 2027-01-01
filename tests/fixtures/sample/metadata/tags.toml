@@ -1,0 +1,31 @@
+schema_version = 1
+
+[[tag]]
+name = "shared/family"
+color = "#0ea5e9"
+description = "Shared household spending"
+
+[[tag]]
+name = "materials"
+color = "#f59e0b"
+description = "Renovation materials"
+
+[[tag]]
+name = "daily"
+color = "#10b981"
+description = "Routine essentials"
+
+[[tag]]
+name = "reimbursable"
+color = "#8b5cf6"
+description = "Pending reimbursement"
+
+[[tag]]
+name = "tax-deductible"
+color = "#ec4899"
+description = "Deductible expenses"
+
+[[tag]]
+name = "fx-transfer"
+color = "#6366f1"
+description = "Cross-currency FX settlement"

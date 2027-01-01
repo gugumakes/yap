@@ -42,6 +42,7 @@ fn ledger(rows: &[(u32, u32, &str, &str)]) -> Ledger {
             close_date: None,
             allowed_currencies: None,
             on_budget: false,
+            favourite: false,
         })
         .collect();
     let transactions = rows

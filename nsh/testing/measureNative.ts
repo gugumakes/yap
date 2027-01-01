@@ -1,0 +1,148 @@
+// "bun run nsh bench" copies this to a .test.ts only in the isolated test app.
+import { mkdir, readFile, writeFile } from 'fs/promises';
+import { expect, open, test, type App } from 'nsh/test';
+import process from 'process';
+import { Workspace } from 'yap-native';
+
+const warmups = 5;
+const samples = 30;
+
+async function seed(dir: string, size: number) {
+  const root = dir + '/' + size;
+  await mkdir(root + '/journals', { recursive: true });
+  for (const file of ['workspace.toml', 'accounts.toml']) {
+    await writeFile(root + '/' + file, await readFile(dir + '-fixture/' + file));
+  }
+  let state = 673;
+  let id = 0;
+  // Keep the visible date density constant. Dense days cause the horizontal
+  // virtualizer to fetch page two before the selection has crossed into it.
+  const perMonth = 200;
+  for (let back = size / perMonth - 1; back >= 0; back--) {
+    const period = new Date(Date.UTC(2026, 4 - back, 1)).toISOString().slice(0, 7);
+    const lines = ['schema_version = 1'];
+    for (let i = 0; i < perMonth; i++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      const amount = (state % 97) + 1;
+      const day = String(1 + (i % 19)).padStart(2, '0');
+      const payee = i % 2 ? 'Cafe' : 'Bakery';
+      id++;
+      lines.push(`[[tx]]
+id = ${id}
+date = ${period}-${day}
+status = "cleared"
+memo = "Receipt ${id}"
+postings = [
+  { account = "Expenses:Food", amount = "${amount}", currency = "CNY", payee = "${payee}" },
+  { account = "Assets:Cash", amount = "-${amount}", currency = "CNY" },
+]`);
+    }
+    await writeFile(root + '/journals/' + period + '.toml', lines.join('\n'));
+  }
+  return root;
+}
+
+interface Sample {
+  ms: number;
+  sync: number;
+  calls: number;
+  retries: number;
+  writes: number;
+}
+
+function summarize([cold, ...rest]: Sample[]) {
+  const hot = rest.slice(warmups);
+  expect(hot).toHaveLength(samples);
+  function stats(field: keyof Sample) {
+    const values = hot.map((s) => s[field]).sort((a, b) => a - b);
+    const middle = values.length / 2;
+    return {
+      median: (values[middle - 1] + values[middle]) / 2,
+      p95: values[Math.ceil(0.95 * values.length) - 1],
+      min: values[0],
+      max: values[values.length - 1],
+    };
+  }
+  return {
+    cold,
+    ms: stats('ms'),
+    sync: stats('sync'),
+    calls: stats('calls'),
+    retries: stats('retries'),
+    writes: stats('writes'),
+  };
+}
+
+async function measure(size: number) {
+  const results = new Map<string, Sample[]>();
+  function driver(app: App) {
+    let step = 0;
+    return async (action: string, record = true) => {
+      const start = performance.now();
+      await app.press('id:' + action);
+      const done = 'done-' + ++step;
+      // The dashboard can be usable while the initial async Git read is pending.
+      await app.waitFor(action === 'dashboard' ? 'id:dashboard-total' : done);
+      const ms = performance.now() - start;
+      if (action === 'dashboard') await app.waitFor(done);
+      if (!record) return;
+      await app.press('id:collect');
+      const sample: Sample = { ...JSON.parse(app.texts('id:result')[0]), ms };
+      expect(sample.writes).toBe(action === 'write' ? 1 : 0);
+      expect(sample.calls).toBeGreaterThan(0);
+      expect(sample.sync).toBeGreaterThan(0);
+      if (!results.has(action)) results.set(action, []);
+      results.get(action)?.push(sample);
+    };
+  }
+  const startApp = () =>
+    open('./NativeBench.tsx', {
+      width: 1360,
+      height: 860,
+      platform: 'linux',
+      reducedMotion: true,
+    });
+  // Each write starts with fresh rows and an independent app VM.
+  const reads = ['dashboard', 'register', 'selection', 'books', 'archive', 'filter', 'analytics'];
+  for (const actions of [reads, ['dashboard', 'register', 'write']]) {
+    for (let i = 0; i <= warmups + samples; i++) {
+      const app = await startApp();
+      try {
+        const run = driver(app);
+        for (const action of actions)
+          await run(action, actions === reads ? action !== 'books' : action === 'write');
+      } finally {
+        app.dispose();
+      }
+    }
+  }
+  expect(Workspace.getSummary().txCount).toBe(size);
+  expect(results.size).toBe(7);
+  return Object.fromEntries([...results].map(([name, rows]) => [name, summarize(rows)]));
+}
+
+for (const size of [1000, 10000]) {
+  test(
+    'native baseline ' + size,
+    async () => {
+      const dir = process.env.YAP_TEST_DIR;
+      if (!dir) throw Error('Run bun run nsh bench');
+      const root = await seed(dir, size);
+      const data = dir + '/prefs-' + size;
+      await mkdir(data);
+      try {
+        const start = performance.now();
+        Workspace.openAt(root, 'CNY', data + '/workspace.json');
+        const openMs = performance.now() - start;
+        const results = await measure(size);
+        await writeFile(
+          dir + '/' + size + '.json',
+          JSON.stringify({ path: 'typed', size, warmups, samples, openMs, results }),
+        );
+      } finally {
+        Workspace.reset();
+      }
+    },
+    600000,
+  );
+}

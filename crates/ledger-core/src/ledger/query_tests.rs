@@ -40,6 +40,7 @@ fn ledger(transactions: Vec<RawTransaction>) -> Ledger {
         close_date: None,
         allowed_currencies: None,
         on_budget: false,
+        favourite: false,
     };
     Ledger::build(LedgerData {
         accounts: vec![
@@ -181,4 +182,40 @@ fn account_date_window_clips_posting_slots_before_projection() {
     filter.date_from = Some(date(11));
     filter.date_to = None;
     assert!(ledger.query_transactions(&filter).is_empty());
+}
+
+#[test]
+fn register_matches_original_indices_and_applies_tag_scope_on_the_same_leg() {
+    let mut tx = transaction(1);
+    let mut other = tx.postings[1].clone();
+    other.amount = PostingAmount::parse("20").unwrap();
+    other.tags.clear();
+    other.payee = Some("Other".into());
+    tx.postings[0].amount = PostingAmount::parse("-30").unwrap();
+    tx.postings.insert(1, other);
+    let ledger = ledger(vec![tx]);
+    let tx = ledger.transaction(TxIdx(0)).unwrap();
+    let check = |scope, payee: Option<&str>, indices: &[u32], net: &str| {
+        let filter = RegisterFilter {
+            account_prefix: Some("Expenses".into()),
+            tag: Some("lunch".into()),
+            tag_scope: scope,
+            link: Some("^rf-1".into()),
+            payee: payee.map(str::to_owned),
+            ..Default::default()
+        };
+        let totals = ledger
+            .register_account_balances(&filter, [tx].into_iter(), [tx.id].into_iter())
+            .unwrap()
+            .unwrap();
+        let matched = &totals.matches[&tx.id];
+        assert_eq!(matched.indices, indices);
+        assert_eq!(matched.net[0].amount.0, net);
+        assert_eq!(totals.by_transaction[&tx.id], matched.net);
+        assert_eq!(totals.final_balance, matched.net);
+    };
+    check(TagFilterScope::Effective, None, &[1, 2], "30");
+    check(TagFilterScope::Transaction, None, &[1, 2], "30");
+    check(TagFilterScope::Posting, None, &[2], "10");
+    check(TagFilterScope::Effective, Some("Cafe"), &[2], "10");
 }

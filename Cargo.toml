@@ -1,11 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/ledger-app",
     "crates/ledger-core",
     "crates/ledger-workspace",
     "crates/ledger-cli",
-    "src-tauri",
+    "ext/yap-native",
 ]
+exclude = [".nsh"]
 
 [workspace.package]
 version = "1.0.0"
@@ -14,6 +16,7 @@ license = "Apache-2.0"
 authors = ["YAP Contributors"]
 
 [workspace.dependencies]
+ledger-app = { path = "crates/ledger-app" }
 ledger-core = { path = "crates/ledger-core" }
 ledger-workspace = { path = "crates/ledger-workspace" }
 
@@ -33,4 +36,3 @@ rand = "0.8"
 tempfile = "3"
 libc = "0.2"
 clap = { version = "4", features = ["derive"] }
-specta = { version = "=2.0.0-rc.22", features = ["derive", "function"] }

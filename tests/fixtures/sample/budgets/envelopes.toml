@@ -1,0 +1,146 @@
+schema_version = 1
+
+[[project_cap]]
+project = "Home Renovation 2026"
+currency = "CNY"
+target = "30000.00"
+
+[[project_cap]]
+project = "Home Renovation 2026"
+currency = "USD"
+target = "1000.00"
+
+[[envelope]]
+id = 2026090180000101
+name = "Housing & Rent"
+currency = "CNY"
+categories = ["Expenses:Housing"]
+match_all_outflows = false
+target = "9200.00"
+archived = false
+
+[envelope.cadence]
+kind = "months"
+count = 1
+anchor = 2026-09-01
+
+[[envelope]]
+id = 2026090180000102
+name = "Food & Dining"
+currency = "CNY"
+categories = ["Expenses:Food"]
+match_all_outflows = false
+target = "3500.00"
+archived = false
+
+[envelope.cadence]
+kind = "months"
+count = 1
+anchor = 2026-09-01
+
+[[envelope]]
+id = 2026090180000103
+name = "Commute & Transit"
+currency = "CNY"
+categories = ["Expenses:Transport"]
+match_all_outflows = false
+target = "300.00"
+archived = false
+
+[envelope.cadence]
+kind = "weeks"
+count = 2
+anchor = 2026-11-02
+
+[[envelope]]
+id = 2026090180000104
+name = "Emergency Reserve"
+currency = "CNY"
+categories = []
+match_all_outflows = false
+target = "100000.00"
+archived = false
+
+[envelope.cadence]
+kind = "total"
+
+[[envelope]]
+id = 2026090180000105
+name = "Index Fund DCA"
+currency = "CNY"
+categories = ["Assets:Broker:IndexFund"]
+match_all_outflows = false
+target = "15000.00"
+archived = false
+
+[envelope.cadence]
+kind = "months"
+count = 1
+anchor = 2026-09-01
+
+[[envelope]]
+id = 2026090180000106
+name = "Cloud & Infrastructure"
+currency = "USD"
+categories = ["Expenses:Tech"]
+match_all_outflows = false
+target = "150.00"
+archived = false
+
+[envelope.cadence]
+kind = "months"
+count = 1
+anchor = 2026-09-01
+
+[[envelope]]
+id = 2026090180000107
+name = "US Dining & Travel"
+currency = "USD"
+categories = ["Expenses:Food"]
+match_all_outflows = false
+target = "400.00"
+archived = false
+
+[envelope.cadence]
+kind = "months"
+count = 1
+anchor = 2026-09-01
+
+[[envelope]]
+id = 2026090180000201
+name = "Materials & Furnishings"
+project = "Home Renovation 2026"
+currency = "CNY"
+categories = ["Expenses:Home:Supplies"]
+match_all_outflows = false
+target = "25000.00"
+archived = false
+
+[envelope.cadence]
+kind = "total"
+
+[[envelope]]
+id = 2026090180000202
+name = "Delivery & Logistics"
+project = "Home Renovation 2026"
+currency = "CNY"
+categories = ["Expenses:Finance:Fees"]
+match_all_outflows = false
+target = "2000.00"
+archived = false
+
+[envelope.cadence]
+kind = "total"
+
+[[envelope]]
+id = 2026090180000203
+name = "US Hardware & Supplies"
+project = "Home Renovation 2026"
+currency = "USD"
+categories = []
+match_all_outflows = true
+target = "1000.00"
+archived = false
+
+[envelope.cadence]
+kind = "total"

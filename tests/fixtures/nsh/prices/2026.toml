@@ -1,0 +1,7 @@
+schema_version = 1
+
+[[price]]
+date = 2026-04-30
+base = "USD"
+quote = "CNY"
+rate = "7"

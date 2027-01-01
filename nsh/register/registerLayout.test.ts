@@ -1,0 +1,588 @@
+import { transaction } from '../testing/fixture';
+import { shelfLayout, sidePad } from './shelfLayout';
+import { describe, expect, test } from 'nsh/test';
+import {
+  EMPTY_REGISTER_FILTER,
+  type RegisterMonthBucketDto,
+  type RegisterRowDto,
+} from '../api/types';
+import {
+  buildBookshelfLedgerItems,
+  buildHorizontalLedgerItems,
+  buildRegisterDayBlocks,
+  clampFilterToMonth,
+  computePrinterAndTargetLayout,
+  createWheelArbitrationState,
+  DAY_COLUMN_GAP_PX,
+  detectKnownOwners,
+  estimateHorizontalItemStride,
+  findBlockIndexForDate,
+  findBookshelfItemIndexForMonth,
+  findHorizontalItemIndexForRow,
+  formatHeroAmount,
+  monthDateBounds,
+  OPENED_BOOK_COVER_WIDTH_PX,
+  OPENED_BOOK_ENDCAP_WIDTH_PX,
+  parsePostingAccountDisplay,
+  resolveBookSpineWidth,
+  resolveDayColumnWidth,
+  resolveHorizontalWheelGesture,
+  WHEEL_BOUNDARY_BREAKOUT_PX,
+} from './registerLayout';
+
+function txRow(id: number, date: string): RegisterRowDto {
+  return {
+    kind: 'transaction',
+    transaction: { ...transaction(date, ''), id, postings: [] },
+    balanceAssertion: null,
+  };
+}
+
+function balRow(id: number, date: string): RegisterRowDto {
+  return {
+    kind: 'balance',
+    transaction: null,
+    balanceAssertion: {
+      id,
+      date,
+      account: 'Assets:Bohan:Bank:Commonwealth',
+      currency: 'AUD',
+      expected: '12450.00',
+      actual: '12450.00',
+      difference: '0.00',
+      passed: true,
+    },
+  };
+}
+
+describe('registerLayout helpers', () => {
+  test('detectKnownOwners extracts 2nd-level multi-root owners and configured emojis while ignoring Trading and demo categories', () => {
+    const realAccounts = [
+      { name: 'Assets:Bohan:Bank:Commonwealth' },
+      { name: 'Expenses:Bohan:Food:Coffee' },
+      { name: 'Assets:Family:Bank:3985' },
+      { name: 'Expenses:Family:Food:Raw' },
+      { name: 'Assets:Gugucool:Bank:Wechat' },
+      { name: 'Expenses:Gugucool:Travel:Souvenir' },
+      { name: 'Equity:Trading:USD' },
+      { name: 'Expenses:Trading:FX' },
+    ];
+    const detected = detectKnownOwners(realAccounts, { ExtraOwner: '✨' });
+    expect([...detected].sort()).toEqual(['Bohan', 'ExtraOwner', 'Family', 'Gugucool']);
+
+    const demoAccounts = [
+      { name: 'Assets:Bank:CMB' },
+      { name: 'Assets:Cash:JPY' },
+      { name: 'Liabilities:Card:Chase' },
+      { name: 'Expenses:Food:Groceries' },
+      { name: 'Income:Salary' },
+      { name: 'Equity:OpeningBalances' },
+    ];
+    expect(detectKnownOwners(demoAccounts, {}).size).toBe(0);
+  });
+
+  test('parsePostingAccountDisplay extracts per-posting owner emoji, fallback initial, and compact readable names', () => {
+    const owners = new Set(['Bohan', 'Family', 'Gugucool']);
+    const emojis = { Bohan: '🧑‍💻', Family: '🏠' };
+
+    const coles = parsePostingAccountDisplay('Expenses:Family:Food:Raw', owners, emojis);
+    expect(coles.rootType).toBe('expenses');
+    expect(coles.owner).toBe('Family');
+    expect(coles.ownerEmoji).toBe('🏠');
+    expect(coles.ownerFallback).toBeNull();
+    expect(coles.shortName).toBe('Food:Raw');
+
+    const bank = parsePostingAccountDisplay('Assets:Bohan:Bank:Commonwealth', owners, emojis);
+    expect(bank.rootType).toBe('assets');
+    expect(bank.owner).toBe('Bohan');
+    expect(bank.ownerEmoji).toBe('🧑‍💻');
+    expect(bank.shortName).toBe('Commonwealth');
+
+    const unconfigured = parsePostingAccountDisplay('Assets:Gugucool:Bank:Wechat', owners, emojis);
+    expect(unconfigured.owner).toBe('Gugucool');
+    expect(unconfigured.ownerEmoji).toBeNull();
+    expect(unconfigured.ownerFallback).toBe('G');
+    expect(unconfigured.shortName).toBe('Bank:Wechat');
+
+    const cjk = parsePostingAccountDisplay('Expenses:Family:Food:早中晚餐及夜宵', owners, emojis);
+    expect(cjk.shortName).toBe('早中晚餐及夜宵');
+
+    const credit = parsePostingAccountDisplay(
+      'Liabilities:Bohan:CreditCard:蚂蚁花呗',
+      owners,
+      emojis,
+    );
+    expect(credit.rootType).toBe('liabilities');
+    expect(credit.shortName).toBe('蚂蚁花呗');
+
+    const trading = parsePostingAccountDisplay('Equity:Trading:USD', owners, emojis);
+    expect(trading.isTrading).toBe(true);
+    expect(trading.owner).toBeNull();
+    expect(trading.ownerEmoji).toBeNull();
+    expect(trading.shortName).toBe('Trading:USD');
+  });
+
+  test('formatHeroAmount preserves exact decimals, flags zero fractions, and exposes raw expressions', () => {
+    const pos = formatHeroAmount('67.92', 'AUD');
+    expect(pos).toMatchObject({
+      sign: '+',
+      intPart: '67',
+      fracPart: '.92',
+      fracIsZero: false,
+      exprText: null,
+      tone: 'positive',
+      plainText: '+67.92',
+    });
+
+    const whole = formatHeroAmount('-15', 'CNY');
+    expect(whole).toMatchObject({
+      sign: '-',
+      intPart: '15',
+      fracPart: '.00',
+      fracIsZero: true,
+      tone: 'negative',
+      plainText: '-15.00',
+    });
+
+    const jpy = formatHeroAmount('-52000', 'JPY');
+    expect(jpy).toMatchObject({
+      sign: '-',
+      intPart: '52,000',
+      fracPart: '',
+      fracIsZero: false,
+      tone: 'negative',
+    });
+
+    const expr = formatHeroAmount('22.3 + 22.4', 'USD');
+    expect(expr).toMatchObject({
+      sign: '+',
+      intPart: '44',
+      fracPart: '.70',
+      fracIsZero: false,
+      exprText: '22.3 + 22.4',
+      tone: 'positive',
+    });
+  });
+
+  test('buildRegisterDayBlocks groups same-day rows, preserves balance/tx order, chunks skeletons, and locates unloaded rows', () => {
+    const rows = new Map<number, RegisterRowDto>([
+      [0, balRow(10, '2026-11-22')],
+      [1, txRow(11, '2026-11-22')],
+      [2, txRow(12, '2026-11-22')],
+      [3, txRow(13, '2026-11-18')],
+    ]);
+
+    const blocks = buildRegisterDayBlocks(10, rows, 4);
+    expect(blocks).toHaveLength(4);
+
+    const day1 = blocks[0]!;
+    expect(day1.kind).toBe('day');
+    if (day1.kind === 'day') {
+      expect(day1.date).toBe('2026-11-22');
+      expect(day1.startIndex).toBe(0);
+      expect(day1.endIndex).toBe(2);
+      expect(day1.balanceCount).toBe(1);
+      expect(day1.txCount).toBe(2);
+      expect(day1.items.map(({ row }) => row.kind)).toEqual([
+        'balance',
+        'transaction',
+        'transaction',
+      ]);
+    }
+
+    const day2 = blocks[1]!;
+    expect(day2.kind).toBe('day');
+    if (day2.kind === 'day') {
+      expect(day2.date).toBe('2026-11-18');
+      expect(day2.startIndex).toBe(3);
+      expect(day2.endIndex).toBe(3);
+    }
+
+    expect(blocks[2]).toMatchObject({ kind: 'skeleton', startIndex: 4, endIndex: 7, count: 4 });
+    expect(blocks[3]).toMatchObject({ kind: 'skeleton', startIndex: 8, endIndex: 9, count: 2 });
+
+    const items = buildHorizontalLedgerItems(blocks);
+    expect([0, 2, 3, 6, 9, 10].map((i) => findHorizontalItemIndexForRow(items, i))).toEqual([
+      0, 0, 1, 2, 3, -1,
+    ]);
+  });
+
+  test('resolveDayColumnWidth and estimateHorizontalItemStride return exact folio column and month-divider widths', () => {
+    expect(resolveDayColumnWidth('compact')).toBe(292);
+    expect(resolveDayColumnWidth('standard')).toBe(324);
+    expect(resolveDayColumnWidth('wide')).toBe(368);
+
+    expect(
+      estimateHorizontalItemStride(
+        { kind: 'month-divider', key: 'm', yearMonth: '2026-10', label: '2026 · 10' },
+        'standard',
+      ),
+    ).toBe(40); // 28px divider + 12px desk gap
+    expect(
+      estimateHorizontalItemStride({ kind: 'draft-day', key: 'd', date: '2026-11-20' }, 'standard'),
+    ).toBe(336); // 324px folio + 12px desk gap
+  });
+
+  test('buildHorizontalLedgerItems inserts cross-month dividers, slots in-range draft-day columns by sortDirection, and locates dates', () => {
+    const rows = new Map<number, RegisterRowDto>([
+      [0, txRow(1, '2026-11-22')],
+      [1, txRow(2, '2026-11-18')],
+      [2, txRow(3, '2026-10-30')],
+    ]);
+    const blocks = buildRegisterDayBlocks(3, rows, 4);
+
+    // Without draftDate: 2026-11-22, 2026-11-18, month-divider(2026 · 10), 2026-10-30
+    const baseItems = buildHorizontalLedgerItems(blocks, null, 'desc');
+    expect(baseItems.map((i) => i.kind)).toEqual(['day', 'day', 'month-divider', 'day']);
+    const divider = baseItems[2]!;
+    expect(divider.kind).toBe('month-divider');
+    if (divider.kind === 'month-divider') {
+      expect(divider.label).toBe('2026 · 10');
+    }
+    expect(findBlockIndexForDate(baseItems, '2026-11-18')).toBe(1);
+    expect(findBlockIndexForDate(baseItems, '2026-10-30')).toBe(3);
+    expect(findHorizontalItemIndexForRow(baseItems, 2)).toBe(3);
+
+    // Existing date does NOT duplicate as draft-day
+    const existingItems = buildHorizontalLedgerItems(blocks, '2026-11-18', 'desc');
+    expect(existingItems.filter((i) => i.kind === 'draft-day')).toHaveLength(0);
+
+    // In-span empty date (2026-11-20) slots cleanly between 2026-11-22 and 2026-11-18 in desc order
+    const withDraftDesc = buildHorizontalLedgerItems(blocks, '2026-11-20', 'desc');
+    expect(
+      withDraftDesc.map((i) =>
+        i.kind === 'month-divider' ? i.label : `${i.kind}:${'date' in i ? i.date : ''}`,
+      ),
+    ).toEqual([
+      'day:2026-11-22',
+      'draft-day:2026-11-20',
+      'day:2026-11-18',
+      '2026 · 10',
+      'day:2026-10-30',
+    ]);
+    expect(findBlockIndexForDate(withDraftDesc, '2026-11-20')).toBe(1);
+
+    // Ascending order slots draft-day (2026-11-05) after month-divider into November before 2026-11-18
+    const ascRows = new Map<number, RegisterRowDto>([
+      [0, txRow(3, '2026-10-30')],
+      [1, txRow(2, '2026-11-18')],
+      [2, txRow(1, '2026-11-22')],
+    ]);
+    const ascBlocks = buildRegisterDayBlocks(3, ascRows, 4);
+    const withDraftAsc = buildHorizontalLedgerItems(ascBlocks, '2026-11-05', 'asc');
+    expect(
+      withDraftAsc.map((i) =>
+        i.kind === 'month-divider' ? i.label : `${i.kind}:${'date' in i ? i.date : ''}`,
+      ),
+    ).toEqual([
+      'day:2026-10-30',
+      '2026 · 11',
+      'draft-day:2026-11-05',
+      'day:2026-11-18',
+      'day:2026-11-22',
+    ]);
+
+    // Out-of-span date (2026-12-15) is NOT inserted without expanded bounds
+    const outOfSpan = buildHorizontalLedgerItems(blocks, '2026-12-15', 'desc');
+    expect(findBlockIndexForDate(outOfSpan, '2026-12-15')).toBe(-1);
+
+    // Date falling into unloaded older rows on the current page does NOT insert a false empty draft-day
+    const unloadedOlder = buildHorizontalLedgerItems(blocks, '2026-09-15', 'desc', {
+      minDate: null,
+      maxDate: '2026-12-31',
+      hasUnloadedOlderRows: true,
+    });
+    expect(findBlockIndexForDate(unloadedOlder, '2026-09-15')).toBe(-1);
+  });
+
+  test('a day column absorbs inertia but allows horizontal paging on a deliberate push', () => {
+    function wheel(
+      deltaX: number,
+      deltaY: number,
+      scrollTop: number | null,
+      scrollHeight = 900,
+      shiftKey = false,
+    ) {
+      return resolveHorizontalWheelGesture(createWheelArbitrationState(), {
+        deltaX,
+        deltaY,
+        shiftKey,
+        colKey: 'day',
+        nowMs: 1,
+        columnMetrics: scrollTop === null ? null : { scrollTop, clientHeight: 400, scrollHeight },
+      }).action;
+    }
+    expect(wheel(48, 12, 50)).toBe('native-horizontal');
+    expect(wheel(0, 60, 0, 320)).toBe('pan-horizontal');
+    expect(wheel(0, 60, 120)).toBe('native-vertical');
+    expect(wheel(0, 60, 500)).toBe('absorb-boundary');
+    expect(wheel(0, -60, 500)).toBe('native-vertical');
+    expect(wheel(0, 60, 120, 900, true)).toBe('pan-horizontal');
+    expect(wheel(0, 60, null)).toBe('pan-horizontal');
+
+    function gesture() {
+      const state = createWheelArbitrationState();
+      return (nowMs: number, deltaY: number, scrollTop = 500) =>
+        resolveHorizontalWheelGesture(state, {
+          deltaX: 0,
+          deltaY,
+          shiftKey: false,
+          colKey: '2026-11-22',
+          nowMs,
+          columnMetrics: { scrollTop, clientHeight: 400, scrollHeight: 900 },
+        });
+    }
+    const stroke = gesture();
+    expect(stroke(1000, 70, 460)).toEqual({ action: 'native-vertical', stretchPx: 0 });
+
+    // Decaying momentum stream slamming into bottom (scrollTop = 500) over 200px+ total delta
+    for (const [dt, dy] of [
+      [16, 58],
+      [32, 46],
+      [48, 35],
+      [64, 24],
+      [80, 14],
+    ] as const) {
+      const dec = stroke(1000 + dt, dy);
+      expect(dec.action).toBe('absorb-boundary');
+      expect(dec.stretchPx).toBeLessThan(0);
+    }
+
+    // After gesture pause (>160ms), intentional push past WHEEL_BOUNDARY_BREAKOUT_PX stretches then breaks out to horizontal pan
+    const push1 = stroke(1400, 60);
+    expect(push1.action).toBe('absorb-boundary');
+    expect(push1.stretchPx).toBeLessThan(0);
+
+    const push2 = stroke(1440, WHEEL_BOUNDARY_BREAKOUT_PX - 40);
+    expect(push2).toEqual({ action: 'pan-horizontal', stretchPx: 0 });
+
+    // Top boundary upward push gives positive downward stretch before breaking out leftward
+    const topPush = stroke(1800, -50, 0);
+    expect(topPush.action).toBe('absorb-boundary');
+    expect(topPush.stretchPx).toBeGreaterThan(0);
+
+    // Gradually decaying OS inertial tail (~3-4% per 16ms frame: 52 -> 50 -> 48 -> 46 -> 44 -> 42) never breaks out horizontally
+    const gradual = gesture();
+    expect(gradual(3000, 52, 460)).toEqual({ action: 'native-vertical', stretchPx: 0 });
+
+    for (const [step, dy] of [50, 48, 46, 44, 42, 40, 38, 36].entries()) {
+      const dec = gradual(3000 + (step + 1) * 16, dy);
+      expect(dec.action).toBe('absorb-boundary');
+      expect(dec.stretchPx).toBeLessThan(0);
+    }
+  });
+
+  test('bookshelf layout helpers: spine widths, leap-year month bounds, filter clamping, and inline single-month book expansion', () => {
+    expect(resolveBookSpineWidth(5)).toBe(68);
+    expect(resolveBookSpineWidth(24)).toBe(68);
+    expect(resolveBookSpineWidth(25)).toBe(78);
+    expect(resolveBookSpineWidth(59)).toBe(78);
+    expect(resolveBookSpineWidth(60)).toBe(88);
+
+    expect(monthDateBounds('2024-02')).toEqual({ start: '2024-02-01', end: '2024-02-29' });
+    expect(monthDateBounds('2026-02')).toEqual({ start: '2026-02-01', end: '2026-02-28' });
+    expect(monthDateBounds('invalid')).toBeNull();
+
+    expect(
+      clampFilterToMonth(
+        { ...EMPTY_REGISTER_FILTER, dateFrom: '2026-10-10', dateTo: '2026-11-15' },
+        '2026-10',
+      ),
+    ).toMatchObject({ dateFrom: '2026-10-10', dateTo: '2026-10-31' });
+    expect(
+      clampFilterToMonth(
+        { ...EMPTY_REGISTER_FILTER, dateFrom: '2026-10-10', dateTo: '2026-11-15' },
+        '2026-11',
+      ),
+    ).toMatchObject({ dateFrom: '2026-11-01', dateTo: '2026-11-15' });
+
+    const buckets: RegisterMonthBucketDto[] = [
+      {
+        year: 2026,
+        month: 11,
+        yearMonth: '2026-11',
+        txCount: 10,
+        balanceCount: 2,
+        dayCount: 6,
+        pendingCount: 1,
+        failedAssertionCount: 0,
+      },
+      {
+        year: 2026,
+        month: 10,
+        yearMonth: '2026-10',
+        txCount: 30,
+        balanceCount: 0,
+        dayCount: 12,
+        pendingCount: 0,
+        failedAssertionCount: 0,
+      },
+    ];
+
+    const shelf = {
+      yearMonths: buckets,
+      openMonthLoading: false,
+      sortDirection: 'desc',
+      activeYear: 2026,
+    } as const;
+    const closedShelf = buildBookshelfLedgerItems({
+      ...shelf,
+      openMonth: null,
+      openMonthDayBlocks: [],
+      draftDate: '2026-12-05',
+    });
+    expect(closedShelf.map((i) => `${i.kind}:${'yearMonth' in i ? i.yearMonth : ''}`)).toEqual([
+      'closed-spine:2026-12',
+      'closed-spine:2026-11',
+      'closed-spine:2026-10',
+    ]);
+    expect(closedShelf[0]?.kind === 'closed-spine' && closedShelf[0].isDraftVolume).toBe(true);
+    expect(estimateHorizontalItemStride(closedShelf[1], 'standard')).toBe(68 + DAY_COLUMN_GAP_PX);
+    expect(estimateHorizontalItemStride(closedShelf[2], 'standard')).toBe(78 + DAY_COLUMN_GAP_PX);
+
+    const openRows = new Map<number, RegisterRowDto>([
+      [0, txRow(1, '2026-11-28')],
+      [1, txRow(2, '2026-11-12')],
+    ]);
+    const openBlocks = buildRegisterDayBlocks(2, openRows, 4);
+    const expandedShelf = buildBookshelfLedgerItems({
+      ...shelf,
+      openMonth: '2026-11',
+      openMonthDayBlocks: openBlocks,
+      draftDate: '2026-11-20',
+      openMonthBounds: { minDate: '2026-11-01', maxDate: '2026-11-30' },
+    });
+    expect(
+      expandedShelf.map((i) =>
+        i.kind === 'day' || i.kind === 'draft-day'
+          ? `${i.kind}:${i.date}`
+          : `${i.kind}:${'yearMonth' in i ? i.yearMonth : ''}`,
+      ),
+    ).toEqual([
+      'opened-book-cover:2026-11',
+      'day:2026-11-28',
+      'draft-day:2026-11-20',
+      'day:2026-11-12',
+      'opened-book-endcap:2026-11',
+      'closed-spine:2026-10',
+    ]);
+    expect(estimateHorizontalItemStride(expandedShelf[0], 'standard')).toBe(
+      OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    );
+    expect(estimateHorizontalItemStride(expandedShelf[4], 'standard')).toBe(
+      OPENED_BOOK_ENDCAP_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    );
+    expect(findBookshelfItemIndexForMonth(expandedShelf, '2026-11')).toBe(0);
+    expect(findBookshelfItemIndexForMonth(expandedShelf, '2026-10')).toBe(5);
+
+    const { cover, end } = shelfLayout(expandedShelf, 'standard', 1360);
+    expect(cover?.item).toMatchObject({ yearMonth: '2026-11' });
+    expect(cover?.x).toBe(sidePad);
+    expect(end!.x - cover!.x).toBe(
+      OPENED_BOOK_COVER_WIDTH_PX +
+        DAY_COLUMN_GAP_PX +
+        3 * (resolveDayColumnWidth('standard') + DAY_COLUMN_GAP_PX),
+    );
+    expect(shelfLayout(closedShelf, 'standard', 1360).cover).toBeUndefined();
+
+    // Opened book error state renders opened-book-error between cover and endcap
+    const errShelf = buildBookshelfLedgerItems({
+      ...shelf,
+      openMonth: '2026-11',
+      openMonthDayBlocks: [],
+      openMonthError: 'Disk read failed',
+      draftDate: null,
+    });
+    expect(errShelf.map((i) => i.kind)).toEqual([
+      'opened-book-cover',
+      'opened-book-error',
+      'opened-book-endcap',
+      'closed-spine',
+    ]);
+  });
+
+  test('P1 #1: buildRegisterDayBlocks bounds horizontal skeletons for busy single days and 100k-row months', () => {
+    // 1. 1,200 rows all on one day with 200 rows loaded and maxSkeletonBlocks=0 emits 1 day block & 0 skeletons
+    const singleDayRows = new Map<number, RegisterRowDto>();
+    for (let i = 0; i < 200; i++) {
+      singleDayRows.set(i, txRow(i + 1, '2026-11-15'));
+    }
+    const singleDayBlocks = buildRegisterDayBlocks(1200, singleDayRows, 4, 0, 1200, 0);
+    expect(singleDayBlocks).toHaveLength(1);
+    expect(singleDayBlocks[0]?.kind).toBe('day');
+
+    // 2. 100,000-row month across 28 days with 201 rows loaded across 2 days emits <= 28 blocks (NOT 24,954!)
+    const hugeMonthRows = new Map<number, RegisterRowDto>();
+    for (let i = 0; i < 200; i++) {
+      hugeMonthRows.set(i, txRow(i + 1, '2026-02-28'));
+    }
+    hugeMonthRows.set(200, txRow(201, '2026-02-27'));
+    const hugeBlocks = buildRegisterDayBlocks(100_000, hugeMonthRows, 4, 0, 100_000, 26);
+    expect(hugeBlocks.length).toBeLessThanOrEqual(28);
+    expect(hugeBlocks.filter((b) => b.kind === 'day')).toHaveLength(2);
+    const skeletons = hugeBlocks.filter((b) => b.kind === 'skeleton');
+    expect(skeletons.length).toBeLessThanOrEqual(26);
+    expect(skeletons[0]?.startIndex).toBe(201);
+    expect(skeletons.at(-1)?.endIndex).toBe(99_999);
+
+    // 3. Default budget caps even an unbounded 100,000-row flat gap to <= 32 skeletons
+    const defaultCapped = buildRegisterDayBlocks(100_000, hugeMonthRows, 4);
+    expect(defaultCapped.filter((b) => b.kind === 'skeleton').length).toBeLessThanOrEqual(32);
+  });
+
+  test('computePrinterAndTargetLayout centers NO.80 PRESS, aligns day flush left without overlap on wide/medium screens, and centers full day on narrow screens', () => {
+    // 1. Wide desktop (1440px, Standard 356px): printer dead-center (508..932), day flush left (136..492), 0px overlap
+    const wide = computePrinterAndTargetLayout({
+      viewportWidth: 1440,
+      targetItemWidth: 356,
+    });
+    expect(wide.mode).toBe('left-of-center-printer');
+    expect(wide.printerWidthPx).toBe(424);
+    expect(wide.printerShiftFromCenterPx).toBe(0);
+    expect(wide.printerLeftPx).toBe(508);
+    expect(wide.targetLeftPx).toBe(136);
+    expect(wide.targetLeftPx + 356 + 16).toBe(wide.printerLeftPx);
+    expect(wide.leadingSlackPx).toBe(124);
+    expect(wide.trailingSlackPx).toBe(936);
+
+    // 2. Main design size (1360px) with open-book sticky spine (56 + 12 = 68px reserve): still fits dead-center!
+    const designSizeOpenBook = computePrinterAndTargetLayout({
+      viewportWidth: 1360,
+      targetItemWidth: 356,
+      stickyLeftReserve: OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    });
+    expect(designSizeOpenBook.mode).toBe('left-of-center-printer');
+    expect(designSizeOpenBook.printerShiftFromCenterPx).toBe(0);
+    expect(designSizeOpenBook.targetLeftPx).toBe(96);
+    expect(designSizeOpenBook.targetLeftPx).toBeGreaterThanOrEqual(
+      12 + OPENED_BOOK_COVER_WIDTH_PX + DAY_COLUMN_GAP_PX,
+    );
+
+    // 3. Minimum desktop window (1024px, Standard 356px): minimal right nudge keeps full day unobstructed on left (12..368) & printer near center (384..780)
+    const medium = computePrinterAndTargetLayout({
+      viewportWidth: 1024,
+      targetItemWidth: 356,
+    });
+    expect(medium.mode).toBe('paired-center');
+    expect(medium.printerWidthPx).toBe(396);
+    expect(medium.targetLeftPx).toBe(12);
+    expect(medium.printerLeftPx).toBe(384);
+    expect(medium.printerShiftFromCenterPx).toBe(70);
+    expect(medium.printerLeftPx + medium.printerWidthPx).toBeLessThanOrEqual(1024 - 12);
+
+    // 4. Half-screen narrow viewport (760px, Standard 356px): side-by-side cannot fit -> both printer and day center horizontally with zero edge clipping
+    const narrow = computePrinterAndTargetLayout({
+      viewportWidth: 760,
+      targetItemWidth: 356,
+    });
+    expect(narrow.mode).toBe('center-overlap');
+    expect(narrow.printerShiftFromCenterPx).toBe(0);
+    expect(narrow.targetLeftPx).toBe(202);
+    expect(narrow.targetLeftPx + 356).toBeLessThanOrEqual(760 - 12);
+
+    // 5. Zero-width unmeasured fallback stays finite and non-negative
+    const zero = computePrinterAndTargetLayout({ viewportWidth: 0, targetItemWidth: 356 });
+    expect(zero.printerShiftFromCenterPx).toBe(0);
+    expect(zero.targetLeftPx).toBe(12);
+  });
+});

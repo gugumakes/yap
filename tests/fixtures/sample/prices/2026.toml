@@ -1,0 +1,31 @@
+schema_version = 1
+
+[[price]]
+date = 2026-10-01
+base = "USD"
+quote = "CNY"
+rate = "7.1800"
+
+[[price]]
+date = 2026-11-27
+base = "USD"
+quote = "CNY"
+rate = "7.2450"
+
+[[price]]
+date = 2026-10-01
+base = "JPY"
+quote = "CNY"
+rate = "0.0482"
+
+[[price]]
+date = 2026-11-26
+base = "JPY"
+quote = "CNY"
+rate = "0.0476"
+
+[[price]]
+date = 2026-11-05
+base = "EUR"
+quote = "CNY"
+rate = "7.6820"

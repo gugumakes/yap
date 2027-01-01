@@ -1,0 +1,119 @@
+schema_version = 1
+
+[[account]]
+name = "Assets:Bank:CMB"
+type = "assets"
+open = 2025-01-01
+currencies = ["CNY"]
+on_budget = true
+
+[[account]]
+name = "Assets:Bank:USD"
+type = "assets"
+open = 2025-01-01
+currencies = ["USD"]
+on_budget = true
+
+[[account]]
+name = "Assets:Wallet:Alipay"
+type = "assets"
+open = 2025-01-01
+currencies = ["CNY"]
+on_budget = true
+
+[[account]]
+name = "Assets:Cash:JPY"
+type = "assets"
+open = 2025-01-01
+currencies = ["JPY"]
+on_budget = false
+
+[[account]]
+name = "Assets:Cash:EUR"
+type = "assets"
+open = 2025-01-01
+currencies = ["EUR"]
+on_budget = false
+
+[[account]]
+name = "Assets:Broker:IndexFund"
+type = "assets"
+open = 2025-01-01
+currencies = ["CNY", "USD"]
+on_budget = false
+
+[[account]]
+name = "Liabilities:Card:Chase"
+type = "liabilities"
+open = 2025-01-01
+currencies = ["USD"]
+on_budget = true
+
+[[account]]
+name = "Liabilities:Card:CMB"
+type = "liabilities"
+open = 2025-01-01
+currencies = ["CNY"]
+on_budget = true
+
+[[account]]
+name = "Equity:OpeningBalances"
+type = "equity"
+open = 2025-01-01
+
+[[account]]
+name = "Income:Salary"
+type = "income"
+open = 2025-01-01
+currencies = ["CNY", "USD"]
+
+[[account]]
+name = "Income:Consulting"
+type = "income"
+open = 2025-01-01
+currencies = ["USD", "CNY"]
+
+[[account]]
+name = "Income:Interest"
+type = "income"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Food:Groceries"
+type = "expenses"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Food:Dining"
+type = "expenses"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Housing:Rent"
+type = "expenses"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Home:Supplies"
+type = "expenses"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Transport:Transit"
+type = "expenses"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Travel:Lodging"
+type = "expenses"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Tech:Cloud"
+type = "expenses"
+open = 2025-01-01
+
+[[account]]
+name = "Expenses:Finance:Fees"
+type = "expenses"
+open = 2025-01-01
