@@ -226,7 +226,7 @@ function RegisterInfo(props: { showAuto: Signal<boolean>; density: Signal<DayCol
   const group = () => (compact() ? 'gap-x-[5px]' : 'gap-x-2');
 
   return (
-    <Row class={'justify-between ' + group()}>
+    <Row class={contentWidth() < 375 ? 'flex-col gap-1' : 'justify-between ' + group()}>
       <Row class={group()}>
         <Text class="text-[13px] font-bold text-ink">
           {count() === 1 ? t('1 entry') : t('{0} entries', count())}
@@ -306,13 +306,14 @@ export function Register() {
   const density = signal<DayColumnDensity>(savedDensity(initial));
 
   return (
-    <View class="min-h-0 flex-1 bg-canvas" testID="transaction-register">
+    <View class="min-h-0 flex-1" testID="transaction-register">
       <Shelf density={density()} showAuto={showAuto()} />
       <Scroll
         horizontal
         scrollbar={false}
         testID="register-footer"
-        class="h-[35px] shrink-0 border-t border-line bg-paper"
+        class="shrink-0 border-t border-line bg-paper"
+        style={{ height: contentWidth() < 375 ? 60 : 35 }}
         contentClass={compact() ? 'grow px-1.5 justify-center' : 'grow px-3 justify-center'}
       >
         <RegisterInfo showAuto={showAuto} density={density} />

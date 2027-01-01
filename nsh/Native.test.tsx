@@ -44,7 +44,7 @@ async function checkRegister(data: string, ...memos: string[]) {
   });
   try {
     await app.waitFor('id:dashboard-total');
-    expect(app.texts('id:workspace-menu-trigger')).toContain('first');
+    expect(app.texts('id:workspace-label')).toContain('first');
     await pressAll(app, 'id:nav-transactions', 'id:month-2026-05');
     for (const memo of memos) await app.waitFor(memo);
   } finally {

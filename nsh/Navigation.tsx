@@ -1,14 +1,27 @@
-import { token, computed, Image, Scroll, signal, Text, View } from 'nsh';
+import {
+  token,
+  computed,
+  Image,
+  reduceMotion,
+  Scroll,
+  signal,
+  Text,
+  View,
+  windowSize,
+  type ViewRef,
+} from 'nsh';
 import { Block, Row, ConditionalText } from './primitives';
-import { Button as Pressable } from 'nsh/base';
+import { Button as Pressable, Tab, Tabs } from 'nsh/base';
 import logo from '../assets/yap_black.svg';
+import { collapsed, drawerOpen, railWidth, sidebarWidth, toggleSidebar } from './sidebar';
 import { primary } from './lib/shortcuts';
-import { actions, readOnly, showOverlay } from './actions';
+import { bindKeys } from './controls';
+import { actions, readOnly } from './actions';
 import type { GitBackupStatusDto } from './api/types';
 import type { AppPage } from './ledgerStore';
 import { FilterBar } from './register';
 import { ledger, t } from './store';
-import { PaperTabs, Swatch, ToolButton, compact, contentWidth, Hint, Icon } from './ui';
+import { ToolButton, compact, Hint, Icon } from './ui';
 
 export const pages = [
   { id: 'dashboard', name: 'Dashboard', icon: 'dashboard', chord: 'd' },
@@ -25,96 +38,9 @@ export function workspaceName() {
 }
 
 export function navigate(page: AppPage) {
+  drawerOpen.set(false);
   filters.set(false);
   void ledger.navigate(page);
-}
-
-function PageTabs() {
-  const wrapped = () => contentWidth() <= 920;
-  return (
-    <Scroll
-      horizontal
-      scrollbar={false}
-      class={wrapped() ? 'h-[34px]' : 'flex-1 h-[42px]'}
-      contentClass="flex-row items-end gap-[3px] pb-px"
-    >
-      <View role="navigation">
-        <PaperTabs
-          variant="page"
-          id="nav"
-          label={t('Navigation')}
-          value={ledger.activePage}
-          options={pages.map((p) => [p.id, t(p.name), p.chord] as const)}
-          onChange={navigate}
-        />
-      </View>
-    </Scroll>
-  );
-}
-
-function WorkspaceButton() {
-  return (
-    <Pressable
-      testID="workspace-menu-trigger"
-      accessibilityLabel={t('Workspace menu')}
-      onPress={() => showOverlay('workspace')}
-      class="flex-row items-center gap-[6px] rounded-[3px] px-[5px] py-[3px] hover:bg-hover min-w-0 shrink"
-      style={{
-        maxWidth:
-          contentWidth() <= 920 ? contentWidth() * 0.55 : Math.min(380, contentWidth() * 0.21),
-      }}
-    >
-      <Image src={logo} class="size-6" style={{ tintColor: token('ink') }} />
-      <Text class="text-ink font-bold text-[15px] shrink truncate">
-        {ledger.switchingWorkspace ? t('Switching workspace…') : workspaceName()}
-      </Text>
-      <Icon name="chevron-down" size={12} tone="muted" />
-    </Pressable>
-  );
-}
-
-function stamp(tone: 'negative' | 'warning' | 'accent' | 'secondary') {
-  const color =
-    tone === 'negative'
-      ? 'border-negative/60 bg-negative-soft'
-      : tone === 'warning'
-        ? 'border-warning/60 bg-warning-soft'
-        : 'border-strong bg-slip';
-  return `h-[24px] flex-row items-center gap-[5px] rounded-[1.5px] border border-dashed px-2 hover:opacity-80 focus-visible:ring-1 focus-visible:ring-accent ${color}`;
-}
-const stampText = 'text-[11px] font-bold tracking-[0.06em] tabular-nums';
-
-function DiagnosticsStamp() {
-  const locked = () => ledger.isMutationsLocked || ledger.health?.isValid === false;
-  const conflicts = () => ledger.health?.syncConflictFiles.length ?? 0;
-  const diagnostics = () => ledger.health?.diagnostics.length ?? 0;
-  const tone = () => (locked() || diagnostics() ? 'negative' : 'warning');
-  const label = computed(() => {
-    if (locked()) return t('Workspace locked');
-    if (ledger.refreshError) return t('Refresh Error');
-    if (conflicts()) return t('{0} Conflict', conflicts());
-    if (diagnostics()) return t('{0} Diag', diagnostics());
-    return '';
-  });
-  return (
-    <If when={label()}>
-      <Pressable
-        testID="toolbar-diagnostics-trigger"
-        accessibilityLabel={t('Workspace Diagnostics')}
-        onPress={() => showOverlay('health')}
-        class={stamp(tone())}
-      >
-        <Text
-          role="alert"
-          class={stampText}
-          classList={{ uppercase: !locked() }}
-          style={{ color: token(tone()) }}
-        >
-          {label()}
-        </Text>
-      </Pressable>
-    </If>
-  );
 }
 
 function backupLabel(status: GitBackupStatusDto) {
@@ -142,115 +68,356 @@ function backupLabel(status: GitBackupStatusDto) {
   }
 }
 
-function GitBackupBadge(props: { status: GitBackupStatusDto }) {
-  const status = () => props.status;
-  const busy = () => ledger.gitBackupBusy || status().phase === 'syncing';
-  const tone = computed(() => {
-    const { phase, mutationsLocked } = status();
-    if (mutationsLocked || phase === 'diverged-conflict') return 'negative';
-    if (!['idle', 'local-only', 'syncing', 'needs-upstream'].includes(phase)) return 'warning';
-    return busy() ? 'accent' : 'secondary';
-  });
-  const pending = () => status().hasUncommittedChanges || status().ahead || status().behind;
+const short = () => windowSize().height < 650;
+const item = () =>
+  (short() ? 'h-[32px]' : 'h-[40px]') +
+  ' shrink-0 flex-row items-center gap-[5px] rounded-[3px] px-[10px] active:opacity-70 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-accent';
+const secondary = () => item() + ' hover:bg-hover';
+
+function WorkspaceLabel() {
+  const label = () => (ledger.switchingWorkspace ? t('Switching workspace…') : workspaceName());
+  return (
+    <View
+      testID="workspace-label"
+      accessibilityLabel={label()}
+      classList={{ 'h-[36px] my-1': short(), 'h-[46px] my-[10px]': !short() }}
+      class="flex-row gap-[10px] px-[6px] items-center"
+    >
+      <Image src={logo} class="size-[28px]" style={{ tintColor: token('ink') }} />
+      <ConditionalText when={!collapsed()} class="text-ink font-bold text-[15px] flex-1 truncate">
+        {label()}
+      </ConditionalText>
+    </View>
+  );
+}
+
+function QuickAction(props: {
+  action: typeof actions.create;
+  id: string;
+  label: string;
+  primary?: boolean;
+  disabled?: boolean;
+}) {
+  const hint = props.action.hint;
   return (
     <Pressable
-      testID="git-backup-badge"
-      accessibilityLabel={t('Git backup')}
-      tooltip={<Hint text={status().lastError ?? backupLabel(status())} />}
-      onPress={actions.git.run}
-      class={stamp(tone())}
+      testID={props.id}
+      accessibilityLabel={props.action.value}
+      disabled={props.disabled}
+      onPress={props.action.run}
+      tooltip={
+        <Hint placement="right" text={props.action.value + (hint ? ' (' + hint + ')' : '')} />
+      }
+      class={props.primary ? item() + ' bg-ink hover:opacity-90' : secondary()}
+      classList={{ 'pr-[5px]': !collapsed() }}
     >
-      <Swatch color={token(tone() !== 'secondary' ? tone() : pending() ? 'warning' : 'positive')} />
-      <Icon name={busy() ? 'refresh' : 'git-branch'} size={11} tone={tone()} />
-      <Text class={stampText + ' uppercase'} style={{ color: token(tone()) }}>
-        {contentWidth() >= 1100 ? backupLabel(status()) : 'Git'}
-      </Text>
+      <Icon name={props.action.icon} size={20} tone={props.primary ? 'slip' : 'ink'} />
+      <If when={!collapsed()}>
+        <Text
+          class="text-[14px] flex-1 truncate"
+          classList={{ 'font-bold text-slip': props.primary, 'text-ink': !props.primary }}
+        >
+          {props.label}
+        </Text>
+        <ConditionalText
+          when={hint}
+          class={props.primary ? 'text-canvas text-[12px]' : 'text-muted text-[12px]'}
+        >
+          {hint}
+        </ConditionalText>
+      </If>
     </Pressable>
   );
 }
 
-export function Header() {
-  const wrapped = () => contentWidth() <= 920;
-  const showFilters = () => ledger.activePage !== 'budgets';
-  const visible = computed(() => showFilters() && (!compact() || filters()));
-  const mounted = computed<boolean>((previous) => previous || visible());
+function PageTabs() {
+  return (
+    <View
+      role="navigation"
+      class="border-t border-line"
+      classList={{ 'mt-1.5 pt-1.5': short(), 'mt-[13px] pt-[14px]': !short() }}
+    >
+      <Tabs orientation="vertical" accessibilityLabel={t('Navigation')} class="gap-[4px]">
+        <Each of={pages} key={(page) => page.id}>
+          {(page) => {
+            const active = () => ledger.activePage === page().id;
+            const hint = () => 'g ' + page().chord;
+            return (
+              <Tab
+                testID={'nav-' + page().id}
+                accessibilityLabel={t(page().name)}
+                selected={active()}
+                onPress={() => navigate(page().id)}
+                tooltip={<Hint placement="right" text={t(page().name) + ' (' + hint() + ')'} />}
+                class={item()}
+                classList={{
+                  'bg-slip': active(),
+                  'hover:bg-hover': !active(),
+                  'pr-[5px]': !collapsed(),
+                }}
+              >
+                <Block
+                  when={active()}
+                  class="absolute inset-y-0 left-0 w-[3px] rounded-l-[2px] bg-ink"
+                />
+                <Icon name={page().icon} size={20} />
+                <If when={!collapsed()}>
+                  <Text
+                    class="flex-1 text-[14px] truncate"
+                    classList={{ 'font-bold text-ink': active(), 'text-secondary': !active() }}
+                  >
+                    {t(page().name)}
+                  </Text>
+                  <Text class="text-[12px] text-muted">{hint()}</Text>
+                </If>
+              </Tab>
+            );
+          }}
+        </Each>
+      </Tabs>
+    </View>
+  );
+}
+
+function DiagnosticsStamp() {
+  const locked = () => ledger.isMutationsLocked || ledger.health?.isValid === false;
+  const label = computed(() => {
+    const conflicts = ledger.health?.syncConflictFiles.length ?? 0;
+    const diagnostics = ledger.health?.diagnostics.length ?? 0;
+    if (locked()) return t('Workspace locked');
+    if (ledger.refreshError) return t('Refresh Error');
+    if (conflicts) return t('{0} Conflict', conflicts);
+    if (diagnostics) return t('{0} Diag', diagnostics);
+    return '';
+  });
+  const tone = () => (locked() || ledger.health?.diagnostics.length ? 'negative' : 'warning');
+  return (
+    <If when={label()}>
+      <Pressable
+        testID="toolbar-diagnostics-trigger"
+        accessibilityLabel={actions.diagnostics.value}
+        accessibilityHint={label()}
+        onPress={actions.diagnostics.run}
+        tooltip={<Hint text={label()} placement="right" />}
+        class={item() + ' hover:opacity-80'}
+        classList={{
+          'bg-negative-soft': tone() === 'negative',
+          'bg-warning-soft': tone() === 'warning',
+        }}
+      >
+        <Icon name="circle-alert" size={20} tone={tone()} />
+        <ConditionalText
+          when={!collapsed()}
+          role="alert"
+          class="text-[12px] font-bold shrink truncate"
+          style={{ color: token(tone()) }}
+        >
+          {label()}
+        </ConditionalText>
+      </Pressable>
+    </If>
+  );
+}
+
+function GitBackupBadge(props: { status: GitBackupStatusDto }) {
+  const status = () => props.status;
+  const busy = () => ledger.gitBackupBusy || status().phase === 'syncing';
+  const tone = computed(() => {
+    const { phase, mutationsLocked, hasUncommittedChanges, ahead, behind } = status();
+    if (mutationsLocked || phase === 'diverged-conflict') return 'negative';
+    if (busy()) return 'accent';
+    if (phase !== 'idle' || hasUncommittedChanges || ahead || behind) return 'warning';
+    return 'positive';
+  });
+  return (
+    <Pressable
+      testID="git-backup-badge"
+      accessibilityLabel={actions.git.value}
+      accessibilityHint={backupLabel(status())}
+      tooltip={<Hint placement="right" text={status().lastError ?? backupLabel(status())} />}
+      onPress={actions.git.run}
+      class={secondary()}
+    >
+      <Icon name={busy() ? 'refresh' : 'git-branch'} size={20} />
+      <ConditionalText when={!collapsed()} class="flex-1 truncate text-[13px] text-secondary">
+        {backupLabel(status())}
+      </ConditionalText>
+      <View
+        class="size-[7px] rounded-full"
+        classList={{ 'absolute top-[6px] right-[6px]': collapsed() }}
+        style={{ backgroundColor: token(tone()) }}
+      />
+    </Pressable>
+  );
+}
+
+const showFilters = () => ledger.activePage !== 'budgets';
+const filtersVisible = () => showFilters() && (!compact() || filters());
+
+function HistoryButtons() {
+  return (
+    <Row
+      when={ledger.summary?.canUndo || ledger.summary?.canRedo}
+      class="rounded-[2px] self-center bg-slip border border-line"
+      classList={{ 'flex-col': collapsed() && !filtersVisible() }}
+    >
+      <ToolButton
+        tone="ghost"
+        icon={actions.undo.icon}
+        accessibilityLabel={actions.undo.value}
+        disabled={!ledger.summary?.canUndo || ledger.busy || ledger.isMutationsLocked}
+        onPress={actions.undo.run}
+      />
+      <ToolButton
+        tone="ghost"
+        icon={actions.redo.icon}
+        accessibilityLabel={actions.redo.value}
+        disabled={!ledger.summary?.canRedo || ledger.busy || ledger.isMutationsLocked}
+        onPress={actions.redo.run}
+      />
+    </Row>
+  );
+}
+
+export function Sidebar() {
+  let sidebar: ViewRef | undefined;
+  const toggle = () => {
+    if (!reduceMotion()) sidebar?.animateLayout({ type: 'easeOut', duration: 180 });
+    toggleSidebar();
+  };
+  bindKeys({ when: 'always' }, () => {
+    if (ledger.activeModal.kind !== 'none' || ledger.switchingWorkspace || ledger.hasPageModal)
+      return;
+    return { 'mod+/': toggle };
+  });
+  const label = () => (collapsed() ? t('Expand sidebar') : t('Collapse sidebar'));
   return (
     <>
-      <View class="bg-canvas" testID="top-nav" style={{ paddingHorizontal: wrapped() ? 8 : 11 }}>
-        {/* Put the rule behind the tabs so the active ear covers it within the scroll clip. */}
-        <View class="absolute bottom-0 inset-x-0 h-px bg-line" />
-        <Row class="gap-[8px]" style={{ height: wrapped() ? 38 : 42 }}>
-          <WorkspaceButton />
-          <If when={!wrapped()} else={<View class="grow" />}>
-            <PageTabs />
-          </If>
-          <Row class="gap-[5px]">
-            <If
-              when={!compact() && ledger.gitBackup?.phase !== 'disabled' ? ledger.gitBackup : null}
-            >
-              {(status) => <GitBackupBadge status={status()} />}
-            </If>
-            <DiagnosticsStamp />
-            <Row
-              when={(ledger.summary?.canUndo || ledger.summary?.canRedo) && contentWidth() >= 480}
-              class="h-[26px] rounded-[1.5px] border border-line bg-slip"
-            >
-              <ToolButton
-                tone="ghost"
-                icon={actions.undo.icon}
-                accessibilityLabel={actions.undo.value}
-                disabled={!ledger.summary?.canUndo || ledger.busy || ledger.isMutationsLocked}
-                onPress={actions.undo.run}
-              />
-              <View class="w-px self-stretch bg-line" />
-              <ToolButton
-                tone="ghost"
-                icon={actions.redo.icon}
-                accessibilityLabel={actions.redo.value}
-                disabled={!ledger.summary?.canRedo || ledger.busy || ledger.isMutationsLocked}
-                onPress={actions.redo.run}
-              />
-            </Row>
-            <ToolButton
-              when={compact() && showFilters()}
-              tone={ledger.hasActiveFilter || filters() ? 'selected' : 'default'}
-              icon="sliders"
-              testID="filter-toggle"
-              accessibilityLabel={t('Filters')}
-              onPress={() => filters.set(!filters())}
+      <Block
+        when={drawerOpen()}
+        class="absolute inset-0 bg-scrim/15 z-10"
+        focusable={false}
+        onPress={() => drawerOpen.set(false)}
+      />
+      <View
+        testID="sidebar"
+        ref={(node: ViewRef) => {
+          sidebar = node;
+        }}
+        class="shrink-0 bg-subtle"
+        classList={{ 'z-20': drawerOpen() }}
+        style={{
+          width: sidebarWidth(),
+          marginRight: drawerOpen() ? railWidth - sidebarWidth() : 0,
+        }}
+      >
+        <Scroll
+          class="flex-1 min-h-0"
+          contentClass="px-[10px] grow"
+          scrollbar={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <WorkspaceLabel />
+          <View class="gap-[5px]">
+            <QuickAction
+              action={actions.create}
+              id="new-transaction"
+              label={t('New entry')}
+              primary
+              disabled={readOnly()}
             />
+            <QuickAction
+              action={actions.assertion}
+              id="new-balance-assertion"
+              label={t('New assertion')}
+              disabled={readOnly()}
+            />
+            <QuickAction
+              action={actions.palette}
+              id="command-palette-trigger"
+              label={t('Command')}
+            />
+          </View>
+          <PageTabs />
+          <If when={compact() && showFilters()}>
             <Pressable
-              testID="command-palette-trigger"
-              accessibilityLabel={t('Command')}
-              onPress={actions.palette.run}
-              tooltip={<Hint text={t('Command Palette ({0}K)', primary)} />}
-              class="h-[26px] px-[8px] flex-row gap-[4px] items-center border border-line bg-slip hover:bg-hover rounded-[3px]"
+              testID="filter-toggle"
+              class={secondary()}
+              classList={{ 'bg-selected': ledger.hasActiveFilter || filters() }}
+              accessibilityLabel={t('Filters')}
+              expanded={filters()}
+              tooltip={<Hint text={t('Filters')} placement="right" />}
+              onPress={() => {
+                drawerOpen.set(false);
+                filters.set(!filters());
+              }}
             >
-              <Icon name="search" size={12} tone="secondary" />
-              <ConditionalText when={!compact()} class="text-[14px] text-secondary">
-                {t('Command')}
+              <Icon
+                name="sliders"
+                size={20}
+                tone={ledger.hasActiveFilter || filters() ? 'accent' : 'ink'}
+              />
+              <ConditionalText when={!collapsed()} class="text-[14px] text-ink">
+                {t('Filters')}
               </ConditionalText>
             </Pressable>
-            <Pressable
-              testID="new-transaction"
-              accessibilityLabel={t('New Transaction')}
-              disabled={readOnly()}
-              onPress={actions.create.run}
-              tooltip={<Hint text={t('New Transaction ({0}N)', primary)} />}
-              class="h-[26px] px-[8px] flex-row gap-[4px] items-center border border-ink bg-ink hover:opacity-90 disabled:opacity-40 rounded-[3px]"
-            >
-              <Icon name="plus" size={13} tone="slip" />
-              <Text class="text-[14px] text-slip font-bold">{t('New')}</Text>
-            </Pressable>
-          </Row>
-        </Row>
-        <If when={wrapped()}>
-          <PageTabs />
-        </If>
+          </If>
+          <View class="grow min-h-[14px]" />
+          <View class="gap-[5px] pb-[8px]">
+            <If when={!filtersVisible()}>
+              <HistoryButtons />
+            </If>
+            <DiagnosticsStamp />
+          </View>
+        </Scroll>
+        <View class="mx-[10px] gap-[5px] pb-[8px]">
+          <If
+            when={ledger.gitBackup?.phase !== 'disabled' ? ledger.gitBackup : null}
+            else={
+              <QuickAction id="git-backup-badge" action={actions.git} label={actions.git.value} />
+            }
+          >
+            {(status) => <GitBackupBadge status={status()} />}
+          </If>
+          <QuickAction
+            id="sidebar-settings"
+            action={actions.settings}
+            label={actions.settings.value}
+          />
+        </View>
+        <View
+          class="mx-[10px] border-t border-line"
+          classList={{ 'py-1': short(), 'py-[10px]': !short() }}
+        >
+          <Pressable
+            testID="sidebar-toggle"
+            expanded={!collapsed()}
+            accessibilityLabel={label()}
+            tooltip={<Hint text={label() + ' (' + primary + '/)'} placement="right" />}
+            class={secondary() + ' justify-center'}
+            onPress={toggle}
+          >
+            <Icon
+              name={collapsed() ? 'chevron-right' : 'chevron-left'}
+              size={20}
+              tone="secondary"
+            />
+          </Pressable>
+        </View>
       </View>
-      <Block when={mounted()} classList={{ hidden: !visible() }}>
-        <FilterBar visible={visible()} />
-      </Block>
     </>
+  );
+}
+
+export function PageTools() {
+  const mounted = computed<boolean>((previous) => previous || filtersVisible());
+  return (
+    <Block when={mounted()} classList={{ hidden: !filtersVisible() }}>
+      <FilterBar visible={filtersVisible()}>
+        <If when={filtersVisible()}>
+          <HistoryButtons />
+        </If>
+      </FilterBar>
+    </Block>
   );
 }

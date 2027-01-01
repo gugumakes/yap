@@ -137,10 +137,10 @@ Colors are organized by physical material and accounting function. Every core to
 
 | Descriptive Name | Light Hex | Dark Hex | CSS Token | Role |
 | :--- | :--- | :--- | :--- | :--- |
-| **Warm Parchment Desk** | `#e2dcd0` | `#11100f` | `--bg-desk` / `--bg-canvas` | Outer workbench canvas, top navigation bar, and backdrop behind open ledger sheets |
+| **Warm Parchment Desk** | `#e2dcd0` | `#11100f` | `--bg-desk` / `--bg-canvas` | Outer workbench canvas and backdrop behind open ledger sheets |
 | **Cotton Ledger Paper** | `#f6f2e7` | `#181715` | `--bg-paper` / `--bg-surface` | Primary report sheets, day folio columns, filter bar, and active folder tab surfaces |
 | **Cream Carbon Slip** | `#fcfaf3` | `#211f1c` | `--bg-slip` | Elevated transaction slips, budget envelope cards, form inputs, modals, and popovers |
-| **Sandstone Wash** | `#ede8dc` | `#1e1c19` | `--bg-surface-subtle` | Inactive badges, `.kbd` keycaps, skeleton shimmers, archived envelopes, and subtle chip fills |
+| **Sandstone Wash** | `#ede8dc` | `#1e1c19` | `--bg-surface-subtle` | Navigation sidebar, inactive badges, `.kbd` keycaps, skeleton shimmers, archived envelopes, and subtle chip fills |
 | **Pressed Linen Hover** | `#e6e0d2` | `#272420` | `--bg-surface-hover` | Hover feedback on buttons, menu items, and interactive rows |
 | **Raw Linen Bookcloth** | `#ebe4d5` | `#24211e` | `--book-cloth` | Closed monthly ledger spines and opened book endcaps (`#f1ebdd` / `#2c2824` on hover) |
 | **Bound Cover Charcoal** | `#282522` | `#efe9dc` | `--book-open-cover` | Opened monthly ledger sticky spine cover (paired with `--book-open-ink`: `#fcfaf3` / `#181715`) |
@@ -207,8 +207,8 @@ YAP defines a bespoke 11-step pixel type scale in `@theme` so font legibility st
 | `--text-amount` | `19px` | Special Elite / Courier Prime | 400 / 700 | `0` to `-0.04em` / `1.2` | Account root titles, upcoming expenses total, budget envelope available balance |
 | `--text-section` | `17px` | Special Elite | 400 | `0` / `1.35` | Modal titles, cashflow summary values, transaction memo input |
 | `--text-lead` | `16px` | Special Elite | 400 | `0` / `1.35` | Transaction slip memo headings (`line-clamp-2`), owner tab emoji |
-| `--text-body` | `15px` | Courier Prime | 400 / 700 | `0` / `1.45` | Default document body, navigation folder tabs, combobox inputs, menu rows |
-| `--text-compact` | `14px` | Courier Prime | 400 / 700 | `0` / `1.4` | Top bar action buttons, filter search input, upcoming expense rows |
+| `--text-body` | `15px` | Courier Prime | 400 / 700 | `0` / `1.45` | Default document body, workspace name, combobox inputs, menu rows |
+| `--text-compact` | `14px` | Courier Prime | 400 / 700 | `0` / `1.4` | Sidebar navigation and actions, filter search input, upcoming expense rows |
 | `--text-note` | `13px` | Courier Prime | 400 / 700 | `0` / `1.45` | Date inputs, filter dropdowns, balance assertions, toolbar toggles, printer keys |
 | `--text-caption` | `12px` | Courier Prime | 700 | `+0.06em`–`+0.14em` / `1.3` | Uppercase section kickers, status stamps, chart axes, `.kbd` keycaps, folio numbers |
 | `--text-stamp` | `11px` | Courier Prime | 700 | `+0.08em` / `1.0` | Micro valuation warnings, book spine year labels, currency prefixes on envelopes |
@@ -239,20 +239,19 @@ Elevation is quiet and paper-thin: soft warm ambient shadows (`0 1px 2px rgba(28
 - **Cotton Ledger Report Sheet:** `rounded-[3px] border border-border bg-paper` enhanced with `.ledger-spine` (18px left padding, 14px subtle spine shading, and 1px vermilion margin line) and `.accounting-double-rule` (`3px double var(--border-default)`) separating major financial sections.
 - **Transaction Receipt Slip:** `rounded-[2px] border border-border border-t-2 border-t-ink bg-slip px-2.5 py-2` with a distinctive `2px` dark ink top bar. Hovering strengthens the border; selecting applies `.register-selected` (`bg-surface-selected`, `border-accent`, `1px` accent ring). Headerless slips reveal an inline corner-docked action strip on hover.
 - **Pinned Memo Slip (`.memo-slip-card`):** Ruled cream card (`rounded-[2px] border border-border bg-slip` with 24px ruled lines) topped with an SVG brushed-metal `.memo-paperclip` overhanging the top-right edge (`top: -10px; right: 14px`) with a crisp drop shadow.
-- **Modals (`ModalShell`):** Centered over a flat `bg-black/40` scrim (no blur) with `rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip shadow-xl` and `max-h-[90vh]`. Popover menus (such as the workspace menu) mirror this exact `border-t-2 border-t-ink bg-slip` recipe.
+- **Modals (`ModalShell`):** Centered over a flat `bg-black/40` scrim (no blur) with `rounded-[3px] border border-border-strong border-t-2 border-t-ink bg-slip shadow-xl` and `max-h-[90vh]`. Popover menus mirror this exact `border-t-2 border-t-ink bg-slip` recipe.
 - **Toasts:** Anchored bottom-right (`right-4 bottom-4 z-50`), `rounded-[3px] border border-t-2 px-3 py-2 shadow-lg`, color-coded via semantic soft fills (`positive-soft`, `warning-soft`, `negative-soft`, or `slip` with `border-t-ink`).
 
 ### Navigation
 
-- **Top Workbench Bar (`TopNav`):** `42px` tall `bg-desk` strip with `border-b border-border`. Left cluster pairs the custom geometric **YAP** receipt-cat mascot logo (`YapLogo`, 24px monochrome `currentColor`), workspace switcher popover, and **Folder Index Ear-Tabs**.
-- **Folder Index Ear-Tabs:** Five primary routes (`Dashboard`, `Transactions`, `Budgets`, `Accounts`, `Analytics`) plus local sub-tabs (Owner tabs on Accounts, 4 report tabs on Analytics). Tabs use `rounded-t-[3px]`; the active tab pulls down `-mb-px` with `border-t-2 border-t-ink border-b-paper bg-paper font-bold text-ink` so the tab physically fuses into the cotton paper sheet below.
-- **Responsive Collapse:** Below `920px`, `TopNav` shifts into a 2-row CSS Grid (`38px` top brand/actions row + `34px` full-width scrollable tab row with fluid `clamp()` padding and typography).
-- **Right Utility Cluster:** Houses `GitBackupBadge`, `DiagnosticsBanner`, linked Undo/Redo split button, `Command` palette trigger (`⌘K`), and solid ink `+ New` button (`⌘N`).
+- **Left sidebar:** A `196px` sandstone column shows the logo and workspace name above the New Transaction, New Balance Assertion and Command buttons, then the five main pages. The selected page has a cream slip background and a `3px` ink rule on its left. Local report and budget tabs retain the horizontal folder styling.
+- **Collapsed sidebar:** Click the icon-only chevron or press `⌘ /` (Windows and Linux `Ctrl+/`) to switch between the full sidebar and a `60px` icon column. Keep the icons and their order stable. Tooltips show names and shortcuts. Remember the desktop choice across launches. A narrow window below `600px` opens labels over the page without changing the desktop preference.
+- **Status and editing:** Keep Git and Settings above the chevron, in that order. Settings contains workspace operations, language, appearance and keyboard help. The logo and workspace name are static. Undo and Redo follow the global filters when available and move to the sidebar when the filters are hidden.
 
 ### Inputs & Forms
 
 - **Standard Field Geometry:** Compact `h-[26px]` in filter bars (`rounded-[1.5px] border border-border bg-slip text-compact`), transitioning to `border-accent` on focus with a crisp `1.5px solid var(--accent-primary)` `focus-visible` outline (`outline-offset: 1px`).
-- **Global Filter Bar (`FilterBar`):** Persistent `bg-paper border-b border-border` strip below `TopNav` (hidden on Budgets) containing debounced search, `YYYY-MM-DD → YYYY-MM-DD` split date range, and 6 fuzzy comboboxes (`Account`, `Project`, `Tag` + scope, `Payee`, `Status`, `Kind`), plus removable dashed filter chips.
+- **Global Filter Bar (`FilterBar`):** Persistent `bg-paper border-b border-border` strip at the top of the page (hidden on Budgets) containing submitted search, `YYYY-MM-DD → YYYY-MM-DD` split date range, and 6 fuzzy comboboxes (`Account`, `Project`, `Tag` + scope, `Payee`, `Status`, `Kind`), plus removable dashed filter chips.
 - **Fuzzy Combobox & Floating Listbox:** Typeahead inputs backed by `@floating-ui/dom` portaled dropdowns (`FloatingListbox`) with keyboard arrow/enter navigation, usage-weighted ranking, and instant blur dismissal.
 - **Receipt Memo & Posting Editors:** Inside the thermal ticket, the memo field renders borderless (`border-transparent bg-transparent`) in `17px` `Special Elite` until hovered or focused (`focus:border-accent focus:bg-paper/45`), while posting rows stack with dashed `border-border/85` dividers and an inline dashed `+ Add Row` strip.
 
@@ -283,14 +282,15 @@ Elevation is quiet and paper-thin: soft warm ambient shadows (`0 1px 2px rgba(28
 
 ### Grid & Structure
 
-- **Locked Application Shell:** Root viewport is `h-screen w-screen flex-col overflow-hidden` (`TopNav` → optional `FilterBar` → `main` page canvas), keeping desk scrolling strictly inside each page's content plane.
-- **Centered Ledger Reports (Dashboard, Analytics, Accounts):** Scrollable `bg-desk` canvas framing centered cotton paper sheets:
+- **Locked Application Shell:** The sidebar and page column share the viewport. The optional filter bar sits above the page stack. Each page uses the remaining width for its breakpoints and owns its scroll position.
+- **Shared ledger paper.** Dashboard, Accounts, Analytics, Budgets and the day view of Transactions share one fixed cotton paper surface around the toolbar and page stack. The sheet has a `12px` desk margin, a thin border, a soft shadow and a `14px` binding strip on the left. Below `740px` of workspace width the margin shrinks to `5px` and the binding is hidden. Scroll the contents within this frame.
+- **Centered report content**
   - *Dashboard:* `max-w-[1260px] p-4`, 2-column grid `lg:grid-cols-[minmax(0,1.55fr)_300px]` pairing the main ledger report with a `300px` right rail of clipped memo notes and audit cards.
   - *Accounts (Chart of Accounts):* `max-w-[1320px] p-3.5`, 2-column open ledger book (`lg:grid-cols-2`) split by a `3px` double-line center spine (`Assets / Liabilities / Equity` on the left; `Income / Expenses` on the right).
-  - *Analytics:* `max-w-[1260px] p-4`, single full-width cotton ledger sheet with folder sub-tabs and vertically stacked dashed-border `ChartFrame` bands.
+  - *Analytics:* `max-w-[1260px] p-4`, folder sub-tabs and vertically stacked dashed-border `ChartFrame` bands.
 - **Account statement:** Keep the column headings fixed while entries scroll vertically. The headings and rows pan together below 864px. Hover reveals actions without moving amounts. Selection keeps the actions visible. Pressing a split or exchange reveals the journal below that row, and pressing again collapses it. Use immediate layout changes and native scrolling, including under reduced motion.
-- **Horizontal Virtualized Folio Track (Transactions):** `@tanstack/svelte-virtual` horizontal shelf over `bg-desk` with `12px` horizontal padding and `12px` inter-column gap (`DAY_COLUMN_GAP_PX`), where each day column scrolls vertically inside its own hidden-scrollbar rubber-band track.
-- **Master-Detail Split Workspace (Budgets):** Full-bleed `bg-paper` two-pane grid (`clamp(340px, 31vw, 540px) minmax(0, 1fr)`) separated by a `3px double var(--border-strong)` spine between cash pools/activity on the left and the envelope card register on the right.
+- **Horizontal Virtualized Folio Track (Transactions).** Books sit directly on the desk. Day cards sit on the shared sheet. Both use `12px` horizontal padding and `12px` inter-column gap (`DAY_COLUMN_GAP_PX`), where each day column scrolls vertically inside its own hidden-scrollbar rubber-band track.
+- **Master-Detail Split Workspace (Budgets):** At `960px` of page width, a `3px` double rule separates the cash column (305 to 340px) from the envelope register. Both panes scroll on the same paper.
 
 ### Whitespace Strategy
 
@@ -311,7 +311,7 @@ Elevation is quiet and paper-thin: soft warm ambient shadows (`0 1px 2px rgba(28
   - `1200px` — NO.80 PRESS widens from `396px` to `424px`; FilterBar switches to `xl` sizing (`1150px` wraps search to `basis-[70%]`).
   - `1024px` (`lg:`) — Dashboard 2-column split and Accounts 2-column open ledger book collapse to single-column vertical flow.
   - `960px` / `970px` — Budget workspace sidebar narrows to `305px` and gutter tightens to `12px`.
-  - `920px` — `TopNav` splits into a 2-row header with fluid horizontally scrollable folder tabs.
+  - Below `1024px` window width the sidebar defaults to icons until a desktop preference is saved. Below `700px` of available page width the sidebar offers a filter toggle.
   - `760px` / `740px` — Budgets switches from 2-pane split to single-pane tabbed switcher (`44px` minimum touch-target height on pane buttons and dropdown options).
   - `430px` — Modal label-value grids (`86px 1fr`) stack vertically.
 - **Reduced Motion:** Global `@media (prefers-reduced-motion: reduce)` collapses all animation and transition durations to `0.01ms !important` and disables WAAPI slip flight.

@@ -33,7 +33,8 @@ test('desktop budgets keep one toolbar and a separate cash column while navigati
   expect(toolbar.height <= 40).toBe(true);
   expect(app.layout('id:new-envelope')!.height).toBe(26);
   expect(spine.width).toBe(3);
-  expect(spine.x >= 305 && spine.x <= 340).toBe(true);
+  const poolWidth = spine.x - app.layout('id:budgets-page')!.x;
+  expect(poolWidth >= 305 && poolWidth <= 340).toBe(true);
   expect(app.layout('id:pool-CNY')!.x < spine.x).toBe(true);
   expect(app.layout('id:budget-search')!.x > spine.x).toBe(true);
   checkGrid(app, 3);
@@ -51,8 +52,8 @@ test('desktop budgets keep one toolbar and a separate cash column while navigati
 });
 
 test('envelope grids fit two or four columns according to the measured paper width', async () => {
-  checkGrid(await budgets(960), 2);
-  checkGrid(await budgets(1600), 4);
+  checkGrid(await budgets(960 + 196 + 40), 2);
+  checkGrid(await budgets(1600 + 196 + 40), 4);
 });
 
 test('mounted envelope tracks follow the workspace theme', async () => {
@@ -62,7 +63,7 @@ test('mounted envelope tracks follow the workspace theme', async () => {
   expect(color('track')).toBe('#d9d3c5ff');
   expect(color('spent')).toBe('#b4552bff');
   expect(color('target')).toBe('#655c50ff');
-  await pressAll(app, 'id:workspace-menu-trigger', 'id:theme-dark', 'label:Close');
+  await pressAll(app, 'id:sidebar-settings', 'id:theme-dark', 'label:Close');
   expect(color('track')).toBe('#49453fff');
   expect(color('spent')).toBe('#d67745ff');
   expect(color('target')).toBe('#ded5c2ff');

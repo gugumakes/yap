@@ -240,7 +240,7 @@ export function Shelf(props: { density: DayColumnDensity; showAuto: boolean }) {
   });
   return (
     <View
-      class="min-h-0 flex-1 overflow-hidden bg-canvas"
+      class="min-h-0 flex-1 overflow-hidden"
       onLayout={({ bounds }) => {
         viewport.set(bounds.size.width);
         height.set(bounds.size.height);

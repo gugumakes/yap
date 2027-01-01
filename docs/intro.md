@@ -17,4 +17,4 @@ The desktop app works offline. It writes one text file per month in a folder you
 
 ## Choose a language
 
-Open the workspace menu in the upper left and select **Language**. Choose English, 简体中文 or the system language. This choice follows you across workspaces on this device. Account names and notes keep the text you entered.
+Open **Settings** below Git in the sidebar and select **Language**. Choose English, 简体中文 or the system language. This choice follows you across workspaces on this device. Account names and notes keep the text you entered.

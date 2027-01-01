@@ -3,7 +3,7 @@ import { Block, Row, Body, Caption, Note, Problem, Warning } from './primitives'
 import { languagePreference, languages, setLanguage } from './i18n';
 import { formatCalendarDate, parseCompleteNativeDate, todayIso } from './lib/date';
 import { workspaceName } from './Navigation';
-import { actions, readOnly, overlay, showOverlay } from './actions';
+import { actions, overlay, showOverlay } from './actions';
 import { DayInput } from './controls';
 import { Choices } from './reports/parts';
 import { choices, ledger, t } from './store';
@@ -52,6 +52,19 @@ function Settings() {
         <ToolButton {...item('diagnostics', 'stay')} />
         <WorkspaceTools />
       </Row>
+      <Row class="flex-wrap gap-[5px]">
+        <ToolButton
+          icon="calendar"
+          label={
+            t('As of') +
+            ' ' +
+            formatCalendarDate(new Date(ledger.asOfDate + 'T00:00:00Z'), 'fullDate')
+          }
+          testID="workspace-as-of"
+          onPress={() => showOverlay('date')}
+        />
+        <ToolButton {...item('rates', 'stay')} />
+      </Row>
       <View class="h-px bg-line" />
       <Section title={t('Language')}>
         <Choices
@@ -73,25 +86,8 @@ function Settings() {
           }}
         />
       </Section>
-      <View class="h-px bg-line" />
-      <Row class="flex-wrap gap-[5px]">
-        <ToolButton {...item('assertion')} disabled={readOnly()} />
-        <ToolButton
-          icon="calendar"
-          label={
-            t('As of') +
-            ' ' +
-            formatCalendarDate(new Date(ledger.asOfDate + 'T00:00:00Z'), 'fullDate')
-          }
-          testID="workspace-as-of"
-          onPress={() => showOverlay('date')}
-        />
-        <ToolButton {...item('rates', 'stay')} />
-        <ToolButton {...item('git')} testID="workspace-menu-git-backup" />
-        <ToolButton {...item('palette')} />
+      <Row>
         <ToolButton {...item('shortcuts')} />
-        <ToolButton {...item('undo')} disabled={readOnly() || !ledger.summary?.canUndo} />
-        <ToolButton {...item('redo')} disabled={readOnly() || !ledger.summary?.canRedo} />
       </Row>
     </Modal>
   );
@@ -195,7 +191,7 @@ function AsOf() {
 export function WorkspaceDialogs() {
   return (
     <>
-      <If when={overlay() === 'workspace'}>
+      <If when={overlay() === 'settings'}>
         <Settings />
       </If>
       <If when={overlay() === 'date'}>

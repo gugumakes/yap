@@ -11,15 +11,12 @@ import {
   Tooltip,
 } from 'nsh/base';
 import { Icon } from './icons';
+import { contentWidth } from './WorkspacePaper';
 import { t } from './store';
 
 import type { AccountRootType } from './api/types';
 
-export { Icon };
-
-export function contentWidth() {
-  return windowSize().width;
-}
+export { Icon, contentWidth };
 
 export function compact() {
   return contentWidth() < 700;
@@ -47,9 +44,12 @@ export function Swatch(props: { color: string; fixed?: boolean }) {
   );
 }
 
-export function Hint(props: { text: string }) {
+export function Hint(props: { text: string; placement?: 'right' }) {
   return (
-    <Tooltip class="px-2.5 py-1.5 max-w-[340px] rounded-[3px] bg-ink shadow-lg">
+    <Tooltip
+      placement={props.placement}
+      class="px-2.5 py-1.5 max-w-[340px] rounded-[3px] bg-ink shadow-lg"
+    >
       <Text class="text-xs text-paper">{props.text}</Text>
     </Tooltip>
   );
@@ -64,19 +64,15 @@ type Options<K extends string | number> = {
 };
 
 export function PaperTabs<K extends string | number>(
-  props: Options<K> & { variant?: 'page' | 'budget'; borderless?: boolean },
+  props: Options<K> & { variant?: 'budget'; borderless?: boolean },
 ) {
-  const page = props.variant === 'page';
   const budget = props.variant === 'budget';
   const narrow = () => contentWidth() < (budget ? 400 : 350);
   function style(active: boolean) {
-    if (page)
-      return { height: active ? 34 : 31, paddingHorizontal: Math.min(9, contentWidth() * 0.01) };
     if (budget) return { height: 30, paddingHorizontal: narrow() ? 3 : 8 };
     return { height: active ? 32 : 28, paddingHorizontal: narrow() ? 6 : 10 };
   }
   function size() {
-    if (page) return Math.max(11, Math.min(15, contentWidth() * 0.03));
     if (budget) return narrow() ? 11 : 12;
     return compact() ? 13 : 14;
   }
@@ -84,10 +80,8 @@ export function PaperTabs<K extends string | number>(
     <Tabs
       orientation="horizontal"
       accessibilityLabel={props.label}
-      class="flex-row items-end"
+      class="flex-row items-end flex-wrap max-w-full"
       classList={{
-        'gap-[3px]': page,
-        'flex-wrap max-w-full': !page,
         'border-b border-line': !props.variant && !props.borderless,
         'gap-0.5': !props.variant && narrow(),
         'gap-1': !props.variant && !narrow(),
@@ -109,7 +103,6 @@ export function PaperTabs<K extends string | number>(
               }
               class="rounded-t-[3px] border items-center justify-center focus-visible:ring-2 focus-visible:ring-accent"
               classList={{
-                'shrink-0': page,
                 '-mb-px border-line border-t-2 border-t-ink border-b-paper bg-paper': active(),
                 'border-transparent hover:bg-hover': !active(),
               }}

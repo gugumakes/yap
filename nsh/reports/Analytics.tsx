@@ -43,89 +43,79 @@ export function Analytics() {
     JSON.stringify([ledger.snapshotVersion, ledger.effectiveAsOfDate, ledger.filter]),
   );
   return (
-    <Scroll
-      class="flex-1 bg-canvas"
-      testID="analytics-page"
-      {...scroll}
-      contentClass="items-center"
-    >
-      <View class="w-full max-w-[1260px]" style={{ padding: compact() ? 10 : 16 }}>
-        <View
-          class="rounded-[3px] border border-line bg-paper py-4 shadow-sm"
-          style={{ paddingLeft: 18, paddingRight: compact() ? 12 : 20 }}
-        >
-          <View class="absolute top-0 bottom-0 left-0 w-[14px] bg-linear-to-r from-ink/5 to-transparent border-r border-margin pointer-events-none" />
-          <View class="gap-3">
-            <View class="flex-row flex-wrap items-baseline justify-between gap-2">
-              <View class="flex-row flex-wrap items-baseline gap-2.5 min-w-0 shrink">
-                <Text class="font-display text-[22px] text-ink" role="header">
-                  {t('Analytics')}
-                </Text>
-                <FinePrint class="uppercase tabular-nums tracking-[0.72px]">
-                  {t(
-                    '{0} · as of {1}',
-                    ledger.summary?.displayCurrency ?? '',
-                    ledger.effectiveAsOfDate,
-                  )}
-                </FinePrint>
-              </View>
-              <Row class="gap-2">
-                <Block
-                  when={ledger.hasActiveFilter}
-                  testID="analytics-filtered-stamp"
-                  class="rounded-[1.5px] border border-dashed border-accent/60 bg-selected px-1.5 py-[1px]"
-                >
-                  <ReportLabel tone="accent">{t('FILTERED SCOPE')}</ReportLabel>
-                </Block>
-                <Block
-                  when={ledger.analyticsLoading}
-                  class="rounded-[1.5px] border border-dashed border-strong bg-subtle px-1.5 py-[1px]"
-                >
-                  <ReportLabel role="status">{t('COMPUTING…')}</ReportLabel>
-                </Block>
-              </Row>
-            </View>
-            <Choices
-              id="analytics-tab"
-              label={t('Analytics views')}
-              tabs
-              options={choices({
-                cashflow: 'Cashflow',
-                breakdown: 'Breakdown',
-                networth: 'Net Worth',
-                activity: compact() ? 'Activity' : 'Activity & Projects',
-              })}
-              value={ledger.analyticsTab}
-              onChange={(tab) => ledger.openAnalytics(tab)}
-            />
-            <If
-              when={ledger.analyticsError}
-              else={
-                <PlotAppearScope id={scope()} role="tabpanel" class="gap-1">
-                  <If when={ledger.analyticsTab === 'cashflow' ? ledger.cashflowAnalytics : null}>
-                    {(data) => <Cashflow data={data()} />}
-                  </If>
-                  <If when={ledger.analyticsTab === 'breakdown' ? ledger.hierarchyBreakdown : null}>
-                    {(data) => <Breakdown data={data()} />}
-                  </If>
-                  <If when={ledger.analyticsTab === 'networth' ? ledger.netWorthAnalytics : null}>
-                    {(data) => <NetWorth data={data()} />}
-                  </If>
-                  <If when={ledger.analyticsTab === 'activity' ? ledger.activityAnalytics : null}>
-                    {(data) => <Activity data={data()} />}
-                  </If>
-                </PlotAppearScope>
-              }
-            >
-              <Row class="justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2">
-                <Problem role="alert" class="flex-1">
-                  {t('Failed to compute analytics report: {0}', ledger.analyticsError)}
-                </Problem>
-                <ToolButton label={t('Retry')} onPress={() => ledger.refreshActiveAnalytics()} />
-              </Row>
-            </If>
+    <Scroll class="flex-1" testID="analytics-page" {...scroll} contentClass="items-center">
+      <View
+        class="w-full max-w-[1260px] gap-3 py-4"
+        style={{ paddingHorizontal: compact() ? 10 : 14 }}
+      >
+        <View class="flex-row flex-wrap items-baseline justify-between gap-2">
+          <View class="flex-row flex-wrap items-baseline gap-2.5 min-w-0 shrink">
+            <Text class="font-display text-[22px] text-ink" role="header">
+              {t('Analytics')}
+            </Text>
+            <FinePrint class="uppercase tabular-nums tracking-[0.72px]">
+              {t(
+                '{0} · as of {1}',
+                ledger.summary?.displayCurrency ?? '',
+                ledger.effectiveAsOfDate,
+              )}
+            </FinePrint>
           </View>
+          <Row class="gap-2">
+            <Block
+              when={ledger.hasActiveFilter}
+              testID="analytics-filtered-stamp"
+              class="rounded-[1.5px] border border-dashed border-accent/60 bg-selected px-1.5 py-[1px]"
+            >
+              <ReportLabel tone="accent">{t('FILTERED SCOPE')}</ReportLabel>
+            </Block>
+            <Block
+              when={ledger.analyticsLoading}
+              class="rounded-[1.5px] border border-dashed border-strong bg-subtle px-1.5 py-[1px]"
+            >
+              <ReportLabel role="status">{t('COMPUTING…')}</ReportLabel>
+            </Block>
+          </Row>
         </View>
+        <Choices
+          id="analytics-tab"
+          label={t('Analytics views')}
+          tabs
+          options={choices({
+            cashflow: 'Cashflow',
+            breakdown: 'Breakdown',
+            networth: 'Net Worth',
+            activity: compact() ? 'Activity' : 'Activity & Projects',
+          })}
+          value={ledger.analyticsTab}
+          onChange={(tab) => ledger.openAnalytics(tab)}
+        />
+        <If
+          when={ledger.analyticsError}
+          else={
+            <PlotAppearScope id={scope()} role="tabpanel" class="gap-1">
+              <If when={ledger.analyticsTab === 'cashflow' ? ledger.cashflowAnalytics : null}>
+                {(data) => <Cashflow data={data()} />}
+              </If>
+              <If when={ledger.analyticsTab === 'breakdown' ? ledger.hierarchyBreakdown : null}>
+                {(data) => <Breakdown data={data()} />}
+              </If>
+              <If when={ledger.analyticsTab === 'networth' ? ledger.netWorthAnalytics : null}>
+                {(data) => <NetWorth data={data()} />}
+              </If>
+              <If when={ledger.analyticsTab === 'activity' ? ledger.activityAnalytics : null}>
+                {(data) => <Activity data={data()} />}
+              </If>
+            </PlotAppearScope>
+          }
+        >
+          <Row class="justify-between gap-3 rounded-[3px] border border-dashed border-negative/65 bg-negative-soft px-3 py-2">
+            <Problem role="alert" class="flex-1">
+              {t('Failed to compute analytics report: {0}', ledger.analyticsError)}
+            </Problem>
+            <ToolButton label={t('Retry')} onPress={() => ledger.refreshActiveAnalytics()} />
+          </Row>
+        </If>
       </View>
     </Scroll>
   );

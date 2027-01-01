@@ -10,7 +10,7 @@ Before downgrading, save a copy of the current folder and restore the complete p
 
 ## Set up Git history on desktop
 
-Install the Git CLI and configure your commit name and email. From the workspace menu choose **Git backup & sync…**. Check the folder and repository status. Choose **Initialize Git Backup** for a new repository, then enable backups and save settings.
+Install the Git CLI and configure your commit name and email. Click the Git button near the bottom of the sidebar. Check the folder and repository status. Choose **Initialize Git Backup** for a new repository, then enable backups and save settings.
 
 - **Local only** keeps commits on this computer. Keep another copy on separate storage.
 - **Remote sync** requires a private remote, an upstream branch and working Git credentials. Configure these with Git, review the destination, then choose **Sync Now**. Never use the public YAP code repository for financial data.

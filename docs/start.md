@@ -27,7 +27,7 @@ Set the viewing date to `2026-11-30` and try [recording lunch](./transactions). 
 
 ## Open or create a ledger {#workspace}
 
-1. Click the workspace name in the upper left, then **Switch workspace…**.
+1. Open **Settings** below Git in the sidebar and choose **Switch workspace**.
 2. Choose an empty directory to create a ledger, or the folder containing `workspace.toml` to reopen one. Keep it outside the application source tree.
 3. Check the workspace name before [adding your first transaction](./transactions). Quit and reopen YAP to verify it remembers the folder.
 

@@ -20,8 +20,8 @@ async function report(page: 'analytics' | 'accounts', width = 1360, language = '
 
 test('arrow keys activate report tabs and the next group of exclusive choices', async () => {
   const app = await report('analytics', 390);
-  // The compact header has workspace, filters, command, new and the page tab stop.
-  for (let i = 0; i < 5; i++) await app.keyboard.press('tab');
+  // Create actions, commands, page tabs, filters, Git, settings and the toggle.
+  for (let i = 0; i < 8; i++) await app.keyboard.press('tab');
   await app.keyboard.press('tab');
   await keyAndWait(app, 'right', 'id:breakdown-map');
   expect(app.accessibility('id:analytics-tab-breakdown')?.selected).toBe(true);

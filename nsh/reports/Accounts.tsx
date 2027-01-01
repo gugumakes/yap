@@ -79,80 +79,74 @@ function AccountBook() {
     scroller.scrollTo({ y: offsets.get(root) ?? 0, animated: false });
   }
   return (
-    <View class="flex-1 min-h-0 bg-canvas py-2.5" style={{ paddingHorizontal: compact() ? 6 : 20 }}>
-      <View
-        class="flex-1 min-h-0 w-full max-w-[1320px] self-center rounded-[3px] border border-strong bg-paper shadow-sm"
-        style={{ paddingHorizontal: compact() ? 7 : 21, paddingBottom: compact() ? 8 : 25 }}
-      >
-        <View
-          class="absolute top-0 bottom-0 left-0 w-[13px] bg-linear-to-r from-ink/5 to-transparent border-r border-margin pointer-events-none"
-          classList={{ hidden: compact() }}
-        />
-        <Row testID="accounts-toolbar" class="h-[54px] gap-2.5">
-          <View class="flex-1 min-w-0 max-w-[352px]">
-            <AccountPicker
-              boxClass="h-7 flex-row items-center gap-[7px] rounded-[1.5px] bg-slip border border-strong px-2 focus-within:border-accent"
-              inputClass="flex-1 min-w-0 text-sm text-ink placeholder:text-muted"
-              onPick={jump}
-            />
-          </View>
-          <Button
-            testID={all() ? 'accounts-collapse' : 'accounts-expand'}
-            accessibilityLabel={all() ? t('Collapse all') : t('Expand all')}
-            onPress={toggleAll}
-            class="size-7 items-center justify-center rounded-[2px] bg-slip border border-line hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <Image
-              src={all() ? collapse : expand}
-              class="size-[18px]"
-              style={{ tintColor: token('secondary') }}
-            />
-          </Button>
-          <Checkbox
-            testID="accounts-hide-empty"
-            checked={ledger.hideEmptyAccounts}
-            onChange={({ checked }) => {
-              ledger.hideEmptyAccounts = checked;
-            }}
-            class="ml-auto flex-row h-[30px] items-center gap-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
-            classList={{ 'w-[111px]': !compact() }}
-            indicatorClass="size-[15px] items-center justify-center border border-strong rounded-[2px] bg-slip"
-            indicator={
-              <If when={ledger.hideEmptyAccounts}>
-                <Icon name="check" size={13} tone="accent" />
-              </If>
-            }
-          >
-            <Text class="text-[13px] text-secondary">{t('Hide empty')}</Text>
-          </Checkbox>
-        </Row>
-        <Scroll
-          testID="accounts-page"
-          class="flex-1 min-h-0"
-          ref={(node: ScrollRef) => {
-            scroller = node;
-            scroll.ref(node);
-          }}
-          onScroll={scroll.onScroll}
+    <View
+      class="flex-1 min-h-0 w-full max-w-[1320px] self-center"
+      style={{ paddingHorizontal: compact() ? 7 : 14, paddingBottom: compact() ? 8 : 14 }}
+    >
+      <Row testID="accounts-toolbar" class="h-[54px] gap-2.5">
+        <View class="flex-1 min-w-0 max-w-[352px]">
+          <AccountPicker
+            boxClass="h-7 flex-row items-center gap-[7px] rounded-[1.5px] bg-slip border border-strong px-2 focus-within:border-accent"
+            inputClass="flex-1 min-w-0 text-sm text-ink placeholder:text-muted"
+            onPick={jump}
+          />
+        </View>
+        <Button
+          testID={all() ? 'accounts-collapse' : 'accounts-expand'}
+          accessibilityLabel={all() ? t('Collapse all') : t('Expand all')}
+          onPress={toggleAll}
+          class="size-7 items-center justify-center rounded-[2px] bg-slip border border-line hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
         >
-          <If when={!roots().length}>
-            <Empty text={t('No accounts')} />
-          </If>
-          <Each of={roots()} key={(root) => root.name}>
-            {(root) => (
-              <View
-                class="mb-2 bg-slip border border-line rounded-[2px] shadow-xs"
-                onLayout={({ bounds }) => offsets.set(root().name, bounds.origin.y)}
-              >
-                <RootHeader root={root()} />
-                <If when={expanded(root())}>
-                  <Folders root={root()} />
-                </If>
-              </View>
-            )}
-          </Each>
-        </Scroll>
-      </View>
+          <Image
+            src={all() ? collapse : expand}
+            class="size-[18px]"
+            style={{ tintColor: token('secondary') }}
+          />
+        </Button>
+        <Checkbox
+          testID="accounts-hide-empty"
+          checked={ledger.hideEmptyAccounts}
+          onChange={({ checked }) => {
+            ledger.hideEmptyAccounts = checked;
+          }}
+          class="ml-auto flex-row h-[30px] items-center gap-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+          classList={{ 'w-[111px]': !compact() }}
+          indicatorClass="size-[15px] items-center justify-center border border-strong rounded-[2px] bg-slip"
+          indicator={
+            <If when={ledger.hideEmptyAccounts}>
+              <Icon name="check" size={13} tone="accent" />
+            </If>
+          }
+        >
+          <Text class="text-[13px] text-secondary">{t('Hide empty')}</Text>
+        </Checkbox>
+      </Row>
+      <Scroll
+        testID="accounts-page"
+        class="flex-1 min-h-0"
+        ref={(node: ScrollRef) => {
+          scroller = node;
+          scroll.ref(node);
+        }}
+        onScroll={scroll.onScroll}
+      >
+        <If when={!roots().length}>
+          <Empty text={t('No accounts')} />
+        </If>
+        <Each of={roots()} key={(root) => root.name}>
+          {(root) => (
+            <View
+              class="mb-2 bg-slip border border-line rounded-[2px] shadow-xs"
+              onLayout={({ bounds }) => offsets.set(root().name, bounds.origin.y)}
+            >
+              <RootHeader root={root()} />
+              <If when={expanded(root())}>
+                <Folders root={root()} />
+              </If>
+            </View>
+          )}
+        </Each>
+      </Scroll>
     </View>
   );
 }

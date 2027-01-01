@@ -246,7 +246,7 @@ class LedgerState {
 
   /** Form modals stay mounted even while Command Palette or Shortcuts Help is toggled on top (P1.7) */
   activeModal: ActiveModal = { kind: 'none' };
-  overlay: 'workspace' | 'rates' | 'date' | 'health' | 'palette' | 'shortcuts' | 'backup' | null =
+  overlay: 'settings' | 'rates' | 'date' | 'health' | 'palette' | 'shortcuts' | 'backup' | null =
     null;
   gitBackup: GitBackupStatusDto | null = null;
   gitBackupBusy: boolean = false;

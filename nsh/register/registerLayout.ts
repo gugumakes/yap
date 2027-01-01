@@ -23,10 +23,17 @@ export const PRINTER_WIDTH_COMPACT_PX = 396;
 export const PRINTER_WIDE_BREAKPOINT_PX = 1200;
 export const PRINTER_DOCK_GAP_PX = 16;
 
+export function printerWidth(windowWidth: number) {
+  return windowWidth >= PRINTER_WIDE_BREAKPOINT_PX
+    ? PRINTER_WIDTH_WIDE_PX
+    : PRINTER_WIDTH_COMPACT_PX;
+}
+
 // Keep the printer centered when possible. Otherwise nudge it just enough
 // to fit the selected day, or center both if the pair cannot fit.
 export function computePrinterAndTargetLayout(params: {
   viewportWidth: number;
+  windowWidth?: number;
   targetItemWidth: number;
   scrollerPadX?: number;
   stickyLeftReserve?: number;
@@ -52,8 +59,7 @@ export function computePrinterAndTargetLayout(params: {
     };
   }
 
-  const basePrinterW =
-    viewportWidth >= PRINTER_WIDE_BREAKPOINT_PX ? PRINTER_WIDTH_WIDE_PX : PRINTER_WIDTH_COMPACT_PX;
+  const basePrinterW = printerWidth(params.windowWidth ?? viewportWidth);
   const printerWidthPx = Math.min(basePrinterW, Math.max(0, viewportWidth - scrollerPadX * 2));
   const centeredPrinterLeft = Math.max(
     scrollerPadX,

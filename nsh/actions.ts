@@ -13,7 +13,7 @@ const create = () =>
     ledger.filter.accountPrefix,
   );
 
-// The palette, menu and header share commands. Translate on read so a live
+// The palette, menu and sidebar share commands. Translate on read so a live
 // menu follows changes to the language preference.
 export function command(name: Message, icon: string, run: () => void, hint?: string) {
   return {
@@ -31,7 +31,8 @@ export const actions = {
   undo: command('Undo', 'undo', () => ledger.undo(), primary + 'Z'),
   redo: command('Redo', 'redo', () => ledger.redo(), primary + 'Shift+Z'),
   git: command('Git backup', 'git-branch', () => ledger.openGitBackupModal()),
-  palette: command('Commands', 'command', () => showOverlay('palette')),
+  palette: command('Commands', 'command', () => showOverlay('palette'), primary + 'K'),
+  settings: command('Settings', 'settings', () => showOverlay('settings')),
   shortcuts: command('Shortcuts', 'help', () => showOverlay('shortcuts'), '?'),
   rates: command('Exchange rates', 'globe', () => showOverlay('rates')),
   diagnostics: command('Workspace Diagnostics', 'circle-check', () => showOverlay('health')),

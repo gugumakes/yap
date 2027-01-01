@@ -4,6 +4,7 @@ import { Button as Pressable, Dialog, Command as CommandList } from 'nsh/base';
 import { accountRootType } from './lib/ledger/account';
 import { type FuzzyItem, rankFuzzyItems } from './lib/fuzzy';
 import { escapeSequence, primary } from './lib/shortcuts';
+import { drawerOpen } from './sidebar';
 import { filters, navigate, pages } from './Navigation';
 import { actions, readOnly, overlay, showOverlay, command } from './actions';
 import { focusSearch } from './register';
@@ -31,6 +32,7 @@ const edit = () => selected('openEditTransaction');
 
 function search() {
   if (ledger.activePage === 'budgets') navigate('transactions');
+  drawerOpen.set(false);
   if (compact()) filters.set(true);
   setTimeout(focusSearch, 0);
 }
@@ -88,7 +90,9 @@ export function bindCommands() {
       if (escape.press()) void ledger.resetAccountTreeFilter();
       else void ledger.resetFilter();
     }
-    if (ledger.activePage !== 'budgets')
+    if (drawerOpen())
+      cleanup(keymap.bind('escape', () => drawerOpen.set(false), { when: 'always' }));
+    else if (ledger.activePage !== 'budgets')
       cleanup(keymap.bind('escape', clearFilters, { when: 'always' }));
     if (!ledger.isRegisterActive) return;
     function day(direction: 1 | -1) {
@@ -130,7 +134,7 @@ function commands(): Command[] {
     command(ledger.theme === 'dark' ? 'Light mode' : 'Dark mode', 'moon', () =>
       ledger.toggleTheme(),
     ),
-    command('Settings', 'settings', () => showOverlay('workspace')),
+    actions.settings,
   ];
   if (!readOnly()) {
     list.unshift(
@@ -284,6 +288,7 @@ export function Shortcuts() {
         items={[
           [primary + '←', t('Return to previous view')],
           [primary + 'K', t('Commands')],
+          [primary + '/', t('Toggle sidebar')],
           ['/', t('Search transactions')],
           ['?', t('Keyboard shortcuts')],
           [primary + 'N', t('New Transaction')],

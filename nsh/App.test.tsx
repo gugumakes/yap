@@ -16,24 +16,119 @@ async function input(app: App, id: string, value: string) {
   await replaceInput(app, 'id:' + id, value);
 }
 
-test('the desktop header keeps the tabs above a full-width filter row', async () => {
+test('the sidebar reflows the page without losing the active filter or adding a visit', async () => {
   const app = await dashboard();
-  const header = app.layout('id:top-nav')!;
+  const sidebar = () => app.layout('id:sidebar')!;
+  const filters = () => app.layout('id:register-filter-bar')!;
   const tabs = app.layout('id:nav-transactions')!;
-  const bar = app.layout('id:register-filter-bar')!;
-  expect(header.width).toBe(1360);
   const active = app.layout('id:nav-dashboard')!;
-  expect(active.clipped).toBe(false);
-  expect(active.y + active.height).toBe(header.height);
-  expect(tabs.y + tabs.height <= header.height + 1).toBe(true);
-  expect(bar.width).toBe(header.width);
-  expect(bar.y).toBe(header.height);
-  expect(bar.height <= 38).toBe(true);
+  expect(sidebar().width).toBe(196);
+  expect(sidebar().height).toBe(860);
+  expect(tabs.y >= active.y + active.height).toBe(true);
+  expect(filters().x).toBe(sidebar().width + 27);
+  expect(filters().width).toBe(1124);
+  expect(filters().y).toBe(13);
+  expect(filters().height <= 38).toBe(true);
   expect(app.layout('id:filter-kind')?.clipped).toBe(false);
   const sheet = app.layout('id:dashboard-ledger')!;
   const notes = app.layout('id:upcoming-expenses-note')!;
   expect(sheet.x + sheet.width < notes.x).toBe(true);
   expect(Math.abs(sheet.y - notes.y) <= 1).toBe(true);
+  await app.type('id:global-filter-search', 'lunch');
+  await app.submit('id:global-filter-search');
+  await app.waitFor('id:dashboard-filtered-impact');
+  await app.press('id:sidebar-toggle');
+  expect(sidebar().width).toBe(60);
+  expect(filters().width).toBe(1260);
+  expect(app.storage()['ledger-sidebar']).toBe('collapsed');
+  expect(app.value('id:global-filter-search')).toBe('lunch');
+  expect(app.accessibility('id:nav-dashboard')?.selected).toBe(true);
+  await keyAndWait(app, 'ctrl+left', 'id:dashboard-net-worth');
+  expect(sidebar().width).toBe(60);
+  await app.press('id:sidebar-toggle');
+  expect(sidebar().width).toBe(196);
+  expect(app.storage()['ledger-sidebar']).toBe('expanded');
+});
+
+test('settings below Git owns the workspace controls and the logo is a static label', async () => {
+  const app = await dashboard();
+  const git = app.layout('id:git-backup-badge')!;
+  expect(app.layout('id:sidebar-settings')!.y >= git.y + git.height).toBe(true);
+  expect(app.texts('id:sidebar-toggle').join('')).toBe('');
+  await app.setViewport(1360, 520);
+  for (const id of ['nav-analytics', 'git-backup-badge', 'sidebar-settings', 'sidebar-toggle']) {
+    expect(app.layout('id:' + id)?.clipped).toBe(false);
+  }
+  expect(app.shows('id:workspace-label')).toBe(true);
+  expect(app.accessibility('id:workspace-label')?.role === 'button').toBe(false);
+  await pressAndWait(app, 'id:sidebar-settings', 'label:Switch workspace');
+  expect(app.shows('id:theme-dark')).toBe(true);
+  expect(app.shows('id:workspace-as-of')).toBe(true);
+  await app.keyboard.press('ctrl+/');
+  expect(app.layout('id:sidebar')!.width).toBe(196);
+  await app.press('label:Close');
+  await app.keyboard.press('ctrl+/');
+  expect(app.layout('id:sidebar')!.width).toBe(60);
+  await pressAndWait(app, 'id:sidebar-settings', 'id:language-system');
+  await app.press('label:Close');
+  await app.keyboard.press('ctrl+/');
+  expect(app.layout('id:sidebar')!.width).toBe(196);
+});
+
+test('the same paper stays behind every page except the book shelf', async () => {
+  const app = await dashboard();
+  function paper() {
+    const { x, y, width, height } = app.layout('id:workspace-paper')!;
+    return { x, y, width, height, color: app.viewStyle('id:workspace-paper')?.backgroundColor };
+  }
+  const initial = paper();
+  expect(initial.color).toBe('#f6f2e7ff');
+  expect(initial.x).toBe(208);
+  expect(initial.y).toBe(12);
+  for (const page of ['budgets', 'accounts', 'analytics', 'dashboard']) {
+    await pressAndWait(app, 'id:nav-' + page, 'id:' + page + '-page');
+    expect(paper()).toEqual(initial);
+  }
+  await pressAndWait(app, 'id:nav-transactions', 'id:month-2026-11');
+  expect(paper().x).toBe(196);
+  expect(paper().y).toBe(0);
+  await pressAndWait(app, 'id:view-days', 'id:register-row-0');
+  expect(paper()).toEqual(initial);
+});
+
+test('the assertion shortcut sits below New and opens the filtered account in either mode', async () => {
+  const app = await openDemo({ entry: './App.tsx', storage: { 'ledger-sidebar': 'collapsed' } });
+  expect(app.layout('id:sidebar')?.width).toBe(60);
+  await app.type('id:filter-account', 'Bank:CMB');
+  await app.keyboard.press('enter');
+  await app.waitFor('id:dashboard-filtered-impact');
+  for (const width of [40, 176]) {
+    const create = app.layout('id:new-transaction')!;
+    const assertion = app.layout('id:new-balance-assertion')!;
+    expect(assertion.width).toBe(width);
+    expect(assertion.y >= create.y + create.height).toBe(true);
+    expect(assertion.y < app.layout('id:command-palette-trigger')!.y).toBe(true);
+    await pressAndWait(app, 'id:new-balance-assertion', 'id:assertion-date');
+    expect(app.value('id:assertion-account')).toBe('Assets:Bank:CMB');
+    await pressAndWait(app, 'Cancel', { gone: 'id:assertion-date' });
+    await app.press('id:sidebar-toggle');
+  }
+});
+
+test('narrow drawer overlays the page, dismisses on Escape and leaves desktop settings alone', async () => {
+  const app = await dashboard(390, 800);
+  const width = () => app.layout('id:dashboard-page')!.width;
+  expect(width()).toBe(318);
+  await app.press('id:sidebar-toggle');
+  expect(app.layout('id:sidebar')?.width).toBe(196);
+  expect(width()).toBe(318);
+  await app.keyboard.press('escape');
+  expect(app.layout('id:sidebar')?.width).toBe(60);
+  await pressAndWait(app, ['id:sidebar-toggle', 'id:new-balance-assertion'], 'id:assertion-date');
+  expect(app.layout('id:sidebar')?.width).toBe(60);
+  await app.press('Cancel');
+  await app.setViewport(1360, 860);
+  expect(app.layout('id:sidebar')?.width).toBe(196);
 });
 
 test('the page tab stop selects and opens pages with arrows, Home and End', async () => {
@@ -41,9 +136,9 @@ test('the page tab stop selects and opens pages with arrows, Home and End', asyn
   const tab = (page: string) => app.accessibility('id:nav-' + page);
   expect(app.count('role:navigation >> role:tablist >> role:tab')).toBe(5);
   expect(tab('dashboard')?.selected).toBe(true);
-  await app.keyboard.press('tab'); // workspace menu
-  await app.keyboard.press('tab'); // selected page
-  await keyAndWait(app, 'right', 'id:transaction-register');
+  // Two create actions, command palette, selected page.
+  for (let i = 0; i < 4; i++) await app.keyboard.press('tab');
+  await keyAndWait(app, 'down', 'id:transaction-register');
   expect(tab('dashboard')?.selected).toBe(false);
   expect(tab('transactions')?.selected).toBe(true);
   await keyAndWait(app, 'end', 'id:cashflow-plot');
@@ -150,7 +245,7 @@ test('commands support fuzzy catalog search and page chords, with no draft loss'
 });
 
 test('the palette scrolls through commands with the search field fixed', async () => {
-  const app = await dashboard(760, 560);
+  const app = await dashboard(780, 560);
   await app.press('id:command-palette-trigger');
   const top = app.layout('label:Search commands, accounts, tags and payees')!.y;
   const list = app.layout('id:command-results >> role:listbox')!;
@@ -178,19 +273,20 @@ test('switching workspaces resets navigation and locks writes until a healthy re
   const app = await dashboard(1360, 860, '/tmp/locked');
   await pressAll(app, 'id:nav-analytics', 'id:nav-dashboard');
   await pressAndWait(app, 'id:dashboard-pending-attention', 'id:register-row-0');
-  await app.press('id:workspace-menu-trigger');
+  await app.press('id:sidebar-settings');
   expect(app.shows('label:Open folder')).toBe(true);
   expect(app.shows('label:Open terminal')).toBe(true);
   await pressAndWait(app, 'label:Switch workspace', 'Workspace locked');
   const stamp = app.layout('id:toolbar-diagnostics-trigger')!;
-  expect(stamp.y + stamp.height <= app.layout('id:top-nav')!.height).toBe(true);
-  expect(stamp.x + stamp.width <= app.layout('id:command-palette-trigger')!.x).toBe(true);
+  expect(stamp.y + stamp.height <= app.layout('id:sidebar-toggle')!.y).toBe(true);
+  expect(stamp.x + stamp.width <= app.layout('id:sidebar')!.width).toBe(true);
   await app.waitFor('id:dashboard-total');
   expect(app.shows('id:dashboard-filtered-impact')).toBe(false);
   await app.keyboard.press('ctrl+left');
   await app.keyboard.press('ctrl+left');
   expect(app.shows('id:dashboard-total')).toBe(true);
   expect(app.enabled('id:new-transaction')).toBe(false);
+  expect(app.enabled('id:new-balance-assertion')).toBe(false);
   await pressAll(app, 'label:Workspace Diagnostics', 'label:Reload workspace', 'label:Close');
   await app.waitUntil(() => app.enabled('id:new-transaction'));
 });
@@ -198,14 +294,14 @@ test('switching workspaces resets navigation and locks writes until a healthy re
 test('cancelling the native folder picker leaves the current register intact', async () => {
   const app = await dashboard();
   await pressAndWait(app, 'id:dashboard-pending-attention', 'id:register-row-0');
-  await pressAll(app, 'id:workspace-menu-trigger', 'label:Switch workspace');
+  await pressAll(app, 'id:sidebar-settings', 'label:Switch workspace');
   await app.waitFor('id:register-row-0');
   expect(app.shows('id:dashboard-total')).toBe(false);
 });
 
 test('Git backup validates intervals and confirms initialization before the simulated write', async () => {
   const app = await dashboard();
-  await pressAll(app, 'id:workspace-menu-trigger', 'id:workspace-menu-git-backup');
+  await pressAll(app, 'id:git-backup-badge');
   await app.waitFor('id:git-init-btn');
   await pressAll(app, 'id:git-init-btn', 'label:Cancel');
   expect(app.shows('id:git-init-btn')).toBe(true);
@@ -216,7 +312,7 @@ test('Git backup validates intervals and confirms initialization before the simu
   await app.press('id:git-save-settings-btn');
   await app.waitUntil(() => app.enabled('id:git-sync-now-btn'));
   await pressAndWait(app, 'id:git-sync-now-btn', '0 ahead · 0 behind · Clean');
-  await pressAll(app, 'label:Close', 'id:workspace-menu-trigger', 'id:workspace-menu-git-backup');
+  await pressAll(app, 'label:Close', 'id:git-backup-badge');
   expect(app.value('id:git-debounce')).toBe('15');
 });
 
@@ -225,8 +321,8 @@ test('mobile layout keeps filters, settings, language and page navigation access
   expect(app.shows('id:global-filter-search')).toBe(false);
   await pressAndWait(app, 'id:filter-toggle', 'id:global-filter-search');
   await app.press('id:filter-toggle');
-  await pressAll(app, 'id:workspace-menu-trigger', 'id:theme-dark', 'id:language-zh-CN');
-  await app.waitFor('工作区诊断');
+  await pressAll(app, 'id:sidebar-settings', 'id:theme-dark', 'id:language-zh-CN');
+  await app.waitFor('设置');
   expect(app.shows('概览')).toBe(true);
   await pressAll(app, 'id:language-en-US', 'label:Close', 'id:nav-budgets');
   await app.waitFor('id:budgets-page');
@@ -279,9 +375,9 @@ test('saved preferences restore the theme, language and register view, including
     },
   });
   expect(app.shows('概览')).toBe(true);
-  await app.press('id:workspace-menu-trigger');
+  await app.press('id:sidebar-settings');
   expect(app.texts('id:workspace-as-of').join('')).toContain('2026年12月');
-  await pressAndWait(app, ['id:theme-light', 'id:language-system'], 'Workspace Diagnostics');
+  await pressAndWait(app, ['id:theme-light', 'id:language-system'], 'Settings');
   await pressAndWait(app, ['label:Close', 'id:nav-transactions'], 'id:register-row-0');
   await app.press('id:view-books');
   await app.waitUntil(() => app.storage()['ledger-register-view-mode'] === 'books');
@@ -320,7 +416,7 @@ test('warm page switches keep local state and reuse only matching snapshots and 
   await pressAndWait(app, 'id:nav-budgets', 'id:pool-CNY');
   expect(app.layout('id:register-filter-bar')).toBe(null);
   expect(app.shows('label:Global filter bar')).toBe(false);
-  expect(app.layout('id:budgets-page')?.y).toBe(app.layout('id:top-nav')?.height);
+  expect(app.layout('id:budgets-page')?.y).toBe(13);
   await app.type('id:budget-search', 'cloud');
   await app.submit('id:budget-search');
   await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');
@@ -340,7 +436,7 @@ test('warm page switches keep local state and reuse only matching snapshots and 
   expect(count('Analytics.readCashflow')).toBe(4);
   await app.press('id:nav-budgets');
   expect(count('Budgets.readOverview')).toBe(1);
-  await pressAll(app, 'id:workspace-menu-trigger', 'label:Switch workspace');
+  await pressAll(app, 'id:sidebar-settings', 'label:Switch workspace');
   await app.waitFor('id:dashboard-total');
   await pressAndWait(app, 'id:nav-budgets', 'id:pool-CNY');
   expect(app.value('id:budget-search')).toBe('');
@@ -397,7 +493,7 @@ test('a new budget date and a published snapshot invalidate cached reads once', 
   await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');
   await app.press('id:nav-budgets');
   expect(count('Budgets.readOverview')).toBe(2);
-  await pressAll(app, 'id:nav-dashboard', 'id:workspace-menu-trigger', 'label:Reload workspace');
+  await pressAll(app, 'id:nav-dashboard', 'id:sidebar-settings', 'label:Reload workspace');
   await app.waitFor('Workspace reloaded');
   await pressAndWait(app, 'id:nav-budgets', '126,905.00');
   await pressAndWait(app, 'id:nav-analytics', 'id:cashflow-plot');

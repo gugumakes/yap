@@ -1,4 +1,4 @@
-import { cleanup, computed, View, type InputRef } from 'nsh';
+import { cleanup, computed, View, type JSX, type InputRef } from 'nsh';
 import { Row, Caption } from '../primitives';
 import { AccountPicker } from '../AccountPicker';
 import { Input } from 'nsh/base';
@@ -16,7 +16,7 @@ export function focusSearch() {
 const barPadding = 11;
 const dateWidth = 274;
 const gap = 5;
-const singleLine = () => contentWidth() > 1150;
+const singleLine = () => contentWidth() >= 1100;
 const barWidth = () => contentWidth() - 2 * barPadding;
 
 function RegisterSearch(props: { visible: boolean }) {
@@ -42,7 +42,7 @@ function RegisterSearch(props: { visible: boolean }) {
         'border-line bg-slip': !committed(),
         'bg-accent-soft border-accent': !!committed(),
         'w-full': compact(),
-        'flex-1 min-w-[116px]': singleLine(),
+        'flex-1 min-w-[100px]': singleLine(),
       }}
       style={{ width: !compact() && !singleLine() ? barWidth() - dateWidth - gap : undefined }}
     >
@@ -184,7 +184,7 @@ function DateFilter(props: { field: 'dateFrom' | 'dateTo' }) {
   );
 }
 
-export function FilterBar(props: { visible: boolean }) {
+export function FilterBar(props: { visible: boolean; children?: JSX.Element }) {
   const sliceSize = () => ledger.filter.txIds?.length ?? 0;
   const cell = (wide: number, narrow: number) => {
     if (singleLine()) return contentWidth() >= 1280 ? wide : narrow;
@@ -239,6 +239,7 @@ export function FilterBar(props: { visible: boolean }) {
         <View style={{ width: cell(108, 100) }}>
           <FilterChoice field="kind" label={t('Filter by Kind')} />
         </View>
+        {props.children}
         <ToolButton
           when={ledger.filter.link}
           label={formatPostingLinkLabel(ledger.filter.link ?? '')}

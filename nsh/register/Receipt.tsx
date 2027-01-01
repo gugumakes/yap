@@ -24,7 +24,9 @@ import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { escapeSequence } from '../lib/shortcuts';
 import { blocked } from '../controls';
 import { ledger, t } from '../store';
-import { Hint, Icon } from '../ui';
+import { contentWidth, Hint, Icon } from '../ui';
+import { pageCenterOffset } from '../WorkspacePaper';
+import { printerWidth } from './registerLayout';
 
 type Mode = Extract<ActiveModal, { kind: 'transaction' }>['mode'];
 
@@ -268,12 +270,16 @@ export function Receipt(
     );
     return () => cancelAnimationFrame(frame);
   });
-  const width = () => Math.min(windowSize().width >= 1200 ? 424 : 396, windowSize().width - 16);
-  const left = () =>
-    Math.floor(
-      (windowSize().width - width()) / 2 +
-        (ledger.activePage === 'transactions' ? ledger.printerHorizontalShiftPx : 0),
+  const width = () => Math.min(printerWidth(windowSize().width), windowSize().width - 16);
+  const left = () => {
+    // The shelf positions its selected day relative to the page, not the window.
+    const centered = (windowSize().width - width()) / 2;
+    if (ledger.activePage !== 'transactions' || contentWidth() < width() + 24)
+      return Math.floor(centered);
+    return Math.floor(
+      centered + pageCenterOffset(windowSize().width) + ledger.printerHorizontalShiftPx,
     );
+  };
   const dock = createMotion({
     enter: { keyframes: { translateY: [78, 0], opacity: [0.7, 1] }, duration: 180 },
   });

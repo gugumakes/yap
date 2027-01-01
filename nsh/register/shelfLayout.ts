@@ -1,3 +1,4 @@
+import { windowSize } from 'nsh';
 import * as layout from './registerLayout';
 import { ledger } from '../store';
 
@@ -98,6 +99,7 @@ export function shelfLayout(
   const targetItem = items[target];
   const dock = layout.computePrinterAndTargetLayout({
     viewportWidth: viewport,
+    windowWidth: windowSize().width,
     targetItemWidth: targetItem ? widthFor(targetItem) : dayWidth,
     scrollerPadX: sidePad,
     stickyLeftReserve:

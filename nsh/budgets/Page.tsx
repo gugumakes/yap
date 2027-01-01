@@ -96,7 +96,7 @@ function Toolbar(props: { snapshot: Snapshot }) {
   return (
     <View
       testID="budget-toolbar"
-      class="shrink-0 flex-row flex-wrap-reverse items-start justify-between bg-paper border-b border-line px-3.5 pt-1.5 gap-1"
+      class="shrink-0 flex-row flex-wrap-reverse items-start justify-between border-b border-line px-3.5 pt-1.5 gap-1"
     >
       <PaperTabs
         variant="budget"
@@ -158,8 +158,8 @@ function BudgetScroll(props: { name: string; snapshot: Snapshot; children: JSX.E
     <Scroll
       testID="budgets-scroll"
       {...position}
-      class="flex-1 min-w-0 bg-paper"
-      contentClass="gap-2 px-3.5 pt-2 pb-8"
+      class="flex-1 min-w-0"
+      contentClass={compact() ? 'gap-2 px-1.5 pt-2 pb-8' : 'gap-2 px-3.5 pt-2 pb-8'}
       keyboardShouldPersistTaps="handled"
     >
       <Block when={!props.snapshot.onBudgetAccounts.length} class="gap-2 border-b border-line pb-2">
@@ -182,6 +182,7 @@ function BudgetPages(props: { snapshot: Snapshot; wide: boolean }) {
       {(route) => (
         <NavPage
           animation="none"
+          contentBackground={false}
           headerVisible={false}
           popOnBack={false}
           onBackPress={() => {
@@ -236,7 +237,7 @@ function Screen(props: { snapshot: Snapshot }) {
           <Scroll
             testID="budget-cash-pane"
             {...cashPosition}
-            class={cash() ? 'bg-slip flex-1' : 'bg-slip shrink-0'}
+            class={cash() ? 'flex-1' : 'shrink-0'}
             style={{
               width: cash() ? undefined : Math.max(305, Math.min(340, contentWidth() * 0.31)),
             }}
@@ -287,7 +288,7 @@ function StaleBudget() {
 export function Budgets() {
   const session = budget();
   return (
-    <View class="flex-1 bg-paper" testID="budgets-page">
+    <View class="flex-1" testID="budgets-page">
       <If when={session.isStale() && !session.loading()}>
         <StaleBudget />
       </If>

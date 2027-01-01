@@ -313,10 +313,9 @@ type Series = { key: string; color: string; label: string } & (
 );
 export type ChartRow = { month: string; [key: string]: string | number | null };
 
-// Seed plots with the width inside Analytics' outer padding, border and paper
-// margins. Native layout remains authoritative for resizing and scrollbars.
+// Seed plots with the analytics content box until native layout reports its width.
 export function reportWidth() {
-  return Math.min(contentWidth(), 1260) - (compact() ? 20 + 2 + 18 + 12 : 32 + 2 + 18 + 20);
+  return Math.min(contentWidth(), 1260) - (compact() ? 20 : 28);
 }
 
 /** A native plot handles hover, keyboard exploration and the two scales. The stepper

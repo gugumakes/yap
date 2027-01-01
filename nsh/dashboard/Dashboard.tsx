@@ -212,12 +212,7 @@ function Sheet(props: Data) {
     return t('{0} Flow', formatShortMonth(data.month));
   };
   return (
-    <View
-      testID="dashboard-ledger"
-      class="min-w-0 rounded-[3px] border border-line bg-paper py-[15.5px] pl-[18px] pr-[15.5px] shadow-sm"
-      classList={{ 'flex-1': sideBySide() }}
-    >
-      <View class="absolute top-0 bottom-0 left-0 w-[14px] bg-linear-to-r from-ink/5 to-transparent border-r border-margin pointer-events-none" />
+    <View testID="dashboard-ledger" class="min-w-0" classList={{ 'flex-1': sideBySide() }}>
       <Summary data={props.data} title={title()} />
       <If when={props.data.monthlySeries.length}>
         <Trends data={props.data} />
@@ -232,25 +227,17 @@ const sideBySide = () => contentWidth() >= 1024;
 export function Dashboard() {
   const scroll = trackScroll('dashboard');
   return (
-    <Scroll
-      class="flex-1 bg-canvas"
-      testID="dashboard-page"
-      {...scroll}
-      contentClass="items-center"
-    >
+    <Scroll class="flex-1" testID="dashboard-page" {...scroll} contentClass="items-center">
       <View
         testID="dashboard-overview"
-        class="w-full max-w-[1260px] p-[12.5px] gap-[13px]"
+        class="w-full max-w-[1260px] px-3.5 py-4 gap-4"
         classList={{ 'flex-row items-start': sideBySide() }}
       >
         <If
           when={ledger.overview}
           else={
             <>
-              <View
-                class="rounded-[3px] border border-line bg-paper p-4 gap-[13px]"
-                classList={{ 'flex-1': sideBySide() }}
-              >
+              <View class="gap-[13px]" classList={{ 'flex-1': sideBySide() }}>
                 <View class="h-[75px] bg-subtle" />
                 <View class="h-[138px] bg-subtle" />
               </View>
