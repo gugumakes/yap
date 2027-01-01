@@ -92,8 +92,13 @@ test('account stats statement displays filtered delta, full detail and only one 
   await app.keyboard.press('enter');
   await pressAndWait(app, 'id:account-open-' + food, 'id:register-row-0');
   const row = app.texts('id:register-row-0').join(' ');
-  expect(row).toContain('+10.00 USD');
-  expect(row).toContain('Cumul 10.00 USD');
+  const header = app.texts('id:statement-header').join('');
+  for (const label of ['PAYEE & DETAIL', 'SPLIT', 'PAID FROM', 'EXPENSE', 'PERIOD CUMUL'])
+    expect(header).toContain(label);
+  expect(row.split('10.00 USD').length - 1).toBe(2);
+  expect(row).toContain('@A');
+  expect(row).toContain('Bank:USD');
+  expect(app.shows('id:entry-detail')).toBe(false);
   expect(app.texts('id:statement-kpi').join(' ')).toContain('1 POSTINGS');
   expect(app.texts('id:statement-chart').join(' ')).toContain('10.00 USD');
   await app.press('id:register-row-0');
@@ -101,6 +106,35 @@ test('account stats statement displays filtered delta, full detail and only one 
   expect(detail.join(' ').split('THIS').length - 1).toBe(1);
   expect(detail.join(' ')).toContain('20.00 USD');
   expect(detail.join(' ')).toContain('Assets:Bank:USD');
+});
+
+test('grouped postings retain their own payees and amounts below one net and balance', async () => {
+  const bridge = mockLedgerModule();
+  bridge['Transactions.createBatch']({ input: { transactions: [split()] }, expectedVersion: 1 });
+  const app = await openDemo({ bridge, height: 920, date });
+  await app.press('id:nav-accounts');
+  await app.type('id:accounts-search', 'Dining');
+  await app.keyboard.press('enter');
+  await pressAndWait(app, 'id:account-open-' + food, 'id:register-row-0');
+  const first = 'id:register-row-0';
+  const text = app.texts(first).join(' ');
+  for (const value of [
+    '2 postings',
+    '@A',
+    '@B',
+    '10.00 USD',
+    '20.00 USD',
+    '30.00 USD',
+    '1→2',
+    'Bank:USD',
+  ])
+    expect(text).toContain(value);
+  expect(app.shows('id:entry-detail')).toBe(false);
+  await pressAndWait(app, first, 'id:entry-detail');
+  expect(app.texts('id:entry-detail').join('').split('THIS').length - 1).toBe(2);
+  await pressAndWait(app, 'label:Collapse Journal Entry', { gone: 'id:entry-detail' });
+  await pressAndWait(app, 'id:edit-transaction', 'id:transaction-form');
+  expect(app.value('id:transaction-memo')).toBe('Split meal');
 });
 
 test('account stats statement shows raw income for a full period with only 200 rows loaded', async () => {
@@ -119,6 +153,10 @@ test('account stats statement shows raw income for a full period with only 200 r
   await app.type('id:accounts-search', 'Salary');
   await app.keyboard.press('enter');
   await pressAndWait(app, 'id:account-open-Income:Salary', 'id:register-row-0');
+  expect(app.texts('id:statement-header').join('')).toContain('DEPOSITED TO');
+  const headerY = app.layout('id:statement-header')!.y;
+  await app.scroll('id:register-list', 1200);
+  expect(app.layout('id:statement-header')!.y).toBe(headerY);
   const kpi = () => app.texts('id:statement-kpi').join(' ');
   const chart = () => app.texts('id:statement-chart').join(' ');
   expect(kpi()).toContain('200 / 1002');

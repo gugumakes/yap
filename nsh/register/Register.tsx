@@ -9,18 +9,18 @@ import {
   untracked,
   View,
   type Signal,
+  type JSX,
   type ListRef,
-  type ScrollRef,
   type ReadonlyListSource,
 } from 'nsh';
 import { Block, Row, Caption, FinePrint, Meta, Note, Secondary } from '../primitives';
 import type { RegisterRowDto } from '../api/types';
-import { formatIsoWeekday } from '../lib/date';
-import { getRowDate } from '../lib/ledger/account';
-import { choices, ledger, t } from '../store';
+import { choices, ledger, resetOn, t } from '../store';
 import { Choices, Button, ToolButton, compact, contentWidth, Empty, Icon } from '../ui';
 import { bindKeys } from '../controls';
-import { EntryDetail, EntryRow, type StatementAccount } from './Entry';
+import type { StatementAccount } from './Entry';
+import { isFlowAccount } from '../reports/accountAnalysis';
+import { StatementHeader, StatementRow } from './StatementRow';
 
 import { Checkbox } from 'nsh/base';
 import { readPreference, writePreference, DENSITY_KEY } from '../lib/preferences';
@@ -31,8 +31,6 @@ import { afterLast, ensureRows, first, selectedIndex } from './shelfLayout';
 interface IndexedRow {
   index: number;
   row?: RegisterRowDto;
-  date: string;
-  firstOfDay: boolean;
 }
 
 function Pager(props: { years?: number[] }) {
@@ -73,10 +71,12 @@ function Pager(props: { years?: number[] }) {
 function RowList(props: { account: StatementAccount; showAuto: boolean }) {
   const position = trackScroll('register');
   let list: ListRef | undefined;
-  let detail: ScrollRef | undefined;
-  const narrow = () => contentWidth() < 860;
-  const selected = computed(() => ledger.getSelectedRow());
-  const expanded = signal(false);
+  const expanded = resetOn(() => props.account.prefix, new Set<number>());
+  function toggle(id: number) {
+    const next = new Set(expanded());
+    if (!next.delete(id)) next.add(id);
+    expanded.set(next);
+  }
   const rows = computed<ReadonlyListSource<IndexedRow>>(() => {
     const start = first();
     const items = ledger.registerRows;
@@ -84,35 +84,14 @@ function RowList(props: { account: StatementAccount; showAuto: boolean }) {
       length: Math.max(0, afterLast() - start),
       at(local: number) {
         const index = start + local;
-        const row = items.get(index);
-        const date = row ? (getRowDate(row) ?? '') : '';
-        const previous = items.get(index - 1);
-        return {
-          row,
-          index,
-          date,
-          firstOfDay: local === 0 || !previous || getRowDate(previous) !== date,
-        };
+        return { index, row: items.get(index) };
       },
     };
-  });
-  function pick(index: number) {
-    const wasSelected = index === selectedIndex();
-    ledger.selectedRowIndex = index;
-    expanded.set(!wasSelected || !expanded());
-    if (narrow() && expanded()) {
-      list?.scrollToIndex({ index: index - first(), animated: false, viewPosition: 0 });
-    }
-  }
-  effect(() => {
-    void selectedIndex();
-    detail?.scrollTo({ y: 0, animated: false });
   });
   let firstVisible = first(),
     lastVisible = first();
   effect(() => {
     void ledger.selectionNavSeq;
-
     void ledger.sortDirection;
     untracked(() => {
       const i = selectedIndex();
@@ -128,8 +107,13 @@ function RowList(props: { account: StatementAccount; showAuto: boolean }) {
     });
   });
   return (
-    <View class="min-h-0 flex-1 flex-row gap-4">
-      <View class="min-w-0 flex-1 overflow-hidden rounded-[3px] border border-line bg-paper">
+    <Scroll horizontal testID="statement-table" class="flex-1 min-h-0" contentClass="grow">
+      <View
+        class="grow min-w-[864px] bg-paper"
+        role="grid"
+        accessibilityLabel={t('Account Statement')}
+      >
+        <StatementHeader account={props.account} />
         <List
           ref={(node: ListRef) => {
             list = node;
@@ -139,7 +123,7 @@ function RowList(props: { account: StatementAccount; showAuto: boolean }) {
           onScroll={position.onScroll}
           class="flex-1"
           each={rows()}
-          estimatedItemSize={62}
+          estimatedItemSize={44}
           keyExtractor={(item) => String(item.index)}
           onViewableItemsChange={({ viewableItems }) => {
             if (viewableItems.length === 0) return;
@@ -151,23 +135,6 @@ function RowList(props: { account: StatementAccount; showAuto: boolean }) {
         >
           {(item) => (
             <View>
-              <Row
-                when={item().firstOfDay && narrow() && item().date}
-                class="justify-between border-b border-line bg-subtle px-4 py-2"
-              >
-                <Caption class="font-semibold tabular-nums">
-                  {item().date} {formatIsoWeekday(item().date)}
-                </Caption>
-                <ToolButton
-                  icon="plus"
-                  tone="ghost"
-                  accessibilityLabel={t('New Transaction') + ' ' + item().date}
-                  disabled={ledger.isMutationsLocked}
-                  onPress={() =>
-                    ledger.openNewTransaction(item().date, ledger.filter.accountPrefix)
-                  }
-                />
-              </Row>
               <If
                 when={item().row}
                 else={
@@ -182,53 +149,22 @@ function RowList(props: { account: StatementAccount; showAuto: boolean }) {
                 }
               >
                 {(row) => (
-                  <>
-                    <EntryRow
-                      row={row()}
-                      account={props.account}
-                      showAuto={props.showAuto}
-                      narrow={narrow()}
-                      selected={selectedIndex() === item().index}
-                      expanded={expanded() && selectedIndex() === item().index}
-                      testID={'register-row-' + item().index}
-                      onPress={() => pick(item().index)}
-                    />
-                    <Block
-                      when={narrow() && expanded() && selectedIndex() === item().index}
-                      class="border-b border-line p-4"
-                    >
-                      <EntryDetail
-                        inline
-                        row={row()}
-                        account={props.account}
-                        showAuto={props.showAuto}
-                      />
-                    </Block>
-                  </>
+                  <StatementRow
+                    row={row()}
+                    index={item().index}
+                    account={props.account}
+                    showAuto={props.showAuto}
+                    selected={selectedIndex() === item().index}
+                    expanded={!!row().transaction && expanded().has(row().transaction!.id)}
+                    toggle={toggle}
+                  />
                 )}
               </If>
             </View>
           )}
         </List>
       </View>
-      <Block
-        when={!narrow()}
-        class="overflow-hidden rounded-[3px] border border-line bg-paper"
-        style={{ width: Math.min(440, Math.round(contentWidth() * 0.37)) }}
-      >
-        <Scroll
-          ref={(node: ScrollRef) => {
-            detail = node;
-          }}
-          class="flex-1"
-          contentClass="p-5"
-        >
-          <If when={selected()} else={<Empty text={t('Loading...')} />}>
-            {(row) => <EntryDetail row={row()} account={props.account} showAuto={props.showAuto} />}
-          </If>
-        </Scroll>
-      </Block>
-    </View>
+    </Scroll>
   );
 }
 
@@ -266,7 +202,19 @@ function TradingToggle(props: TradingOptions) {
   );
 }
 
-function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity> }) {
+function SortButton() {
+  return (
+    <ToolButton
+      testID="register-sort"
+      accessibilityLabel={t('Toggle chronological sort order')}
+      icon={ledger.sortDirection === 'desc' ? 'arrow-down' : 'arrow-up'}
+      label={!narrowFooter() ? t(ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest') : ''}
+      onPress={() => void ledger.toggleSortDirection()}
+    />
+  );
+}
+
+function RegisterInfo(props: { showAuto: Signal<boolean>; density: Signal<DayColumnDensity> }) {
   function setDensity(value: DayColumnDensity) {
     props.density.set(value);
     writePreference(DENSITY_KEY, value);
@@ -275,9 +223,7 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
   const count = () =>
     books() ? (ledger.archiveIndex?.totalCount ?? 0) : ledger.registerTotalCount;
   const months = () => ledger.activeArchiveYearMonths().length;
-  const group = () =>
-    (props.account ? 'max-w-full flex-wrap gap-y-1 ' : '') +
-    (compact() ? 'gap-x-[5px]' : 'gap-x-2');
+  const group = () => (compact() ? 'gap-x-[5px]' : 'gap-x-2');
 
   return (
     <Row class={'justify-between ' + group()}>
@@ -289,7 +235,7 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
           {'· ' + months() + ' ' + t(months() === 1 ? 'book' : 'books')}
         </FinePrint>
         <ToolButton
-          when={!props.account && ledger.filter.accountPrefix}
+          when={ledger.filter.accountPrefix}
           label={t('Statement view')}
           onPress={() => void ledger.openAccountView(ledger.filter.accountPrefix!)}
         />
@@ -300,42 +246,30 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
           <Pager />
         </If>
         <ToolButton
-          when={!props.account && ledger.isArchiveAutoFlattened}
+          when={ledger.isArchiveAutoFlattened}
           testID="auto-flatten-pill"
           tone="selected"
           class="border-dashed"
           label={t('Auto-expanded') + ' · ' + t('View books')}
           onPress={() => void ledger.setRegisterViewPref('books')}
         />
-        <If when={!props.account && contentWidth() > 1200}>
+        <If when={contentWidth() > 1200}>
           <Each of={Object.entries(ledger.ownerEmojis)} key={(owner) => owner[0]}>
             {(owner) => <Secondary>{owner()[1] + ' ' + owner()[0]}</Secondary>}
           </Each>
         </If>
       </Row>
       <Row class={group()}>
-        <If when={!props.account}>
-          <Choices
-            size="footer"
-            label={t('Register view mode')}
-            id="view"
-            options={choices({ books: 'Books', days: 'Days' })}
-            value={books() ? 'books' : 'days'}
-            onChange={(mode) => void ledger.setRegisterViewPref(mode)}
-          />
-        </If>
-        <ToolButton
-          testID="register-sort"
-          accessibilityLabel={t('Toggle chronological sort order')}
-          icon={ledger.sortDirection === 'desc' ? 'arrow-down' : 'arrow-up'}
-          label={
-            props.account || !narrowFooter()
-              ? t(ledger.sortDirection === 'desc' ? 'Newest' : 'Oldest')
-              : ''
-          }
-          onPress={() => void ledger.toggleSortDirection()}
+        <Choices
+          size="footer"
+          label={t('Register view mode')}
+          id="view"
+          options={choices({ books: 'Books', days: 'Days' })}
+          value={books() ? 'books' : 'days'}
+          onChange={(mode) => void ledger.setRegisterViewPref(mode)}
         />
-        <Row when={!props.account} class="rounded-[1.5px] bg-subtle">
+        <SortButton />
+        <Row class="rounded-[1.5px] bg-subtle">
           <FinePrint when={!compact()} class="px-[5px] uppercase font-bold">
             {t('Folio')}
           </FinePrint>
@@ -349,16 +283,13 @@ function RegisterInfo(props: TradingOptions & { density: Signal<DayColumnDensity
             onChange={setDensity}
           />
         </Row>
-        <TradingToggle {...props} />
+        <TradingToggle account={false} showAuto={props.showAuto} />
       </Row>
     </Row>
   );
 }
 
-export function Register(props: { account?: StatementAccount }) {
-  const showAuto = signal(false);
-  const initial = readPreference(DENSITY_KEY);
-  const density = signal<DayColumnDensity>(savedDensity(initial));
+function bindRegisterKeys() {
   bindKeys({ when: 'notEditing' }, () => {
     if (ledger.activeModal.kind !== 'none' || ledger.switchingWorkspace) return;
     return {
@@ -366,48 +297,110 @@ export function Register(props: { account?: StatementAccount }) {
       end: () => ledger.moveSelection(afterLast() - 1 - selectedIndex()),
     };
   });
+}
+
+export function Register() {
+  bindRegisterKeys();
+  const showAuto = signal(false);
+  const initial = readPreference(DENSITY_KEY);
+  const density = signal<DayColumnDensity>(savedDensity(initial));
 
   return (
-    <View
-      class="min-h-0 flex-1"
-      classList={{ 'gap-2': !!props.account, 'bg-canvas': !props.account }}
-      testID="transaction-register"
-    >
-      <If
-        when={props.account}
-        else={
-          <>
-            <Shelf density={density()} showAuto={showAuto()} />
-            <Scroll
-              horizontal
-              scrollbar={false}
-              testID="register-footer"
-              class="h-[35px] shrink-0 border-t border-line bg-paper"
-              contentClass={compact() ? 'grow px-1.5 justify-center' : 'grow px-3 justify-center'}
-            >
-              <RegisterInfo account={false} showAuto={showAuto} density={density} />
-            </Scroll>
-          </>
-        }
+    <View class="min-h-0 flex-1 bg-canvas" testID="transaction-register">
+      <Shelf density={density()} showAuto={showAuto()} />
+      <Scroll
+        horizontal
+        scrollbar={false}
+        testID="register-footer"
+        class="h-[35px] shrink-0 border-t border-line bg-paper"
+        contentClass={compact() ? 'grow px-1.5 justify-center' : 'grow px-3 justify-center'}
       >
-        {(account) => (
-          <>
-            <RegisterInfo account showAuto={showAuto} density={density} />
-            <Empty when={ledger.loading} text={t('Loading...')} />
-            <Block when={!ledger.loading && ledger.registerTotalCount === 0} class="items-center">
-              <Empty text={t('No matching register entries')} />
-              <Button
-                when={ledger.hasActiveFilter}
-                label={t('Clear all filters')}
-                onPress={() => void ledger.resetFilter()}
-              />
-            </Block>
-            <If when={!ledger.loading && ledger.registerTotalCount > 0}>
-              <RowList account={account()} showAuto={showAuto()} />
-            </If>
-          </>
-        )}
+        <RegisterInfo showAuto={showAuto} density={density} />
+      </Scroll>
+    </View>
+  );
+}
+
+export function StatementRegister(props: {
+  account: StatementAccount;
+  exact: boolean;
+  lifetime: Signal<boolean>;
+  children: JSX.Element;
+}) {
+  bindRegisterKeys();
+  const showAuto = signal(false);
+  const flow = () => isFlowAccount(props.account.rootType);
+  const count = () => ledger.registerTotalCount;
+  const hint = () => {
+    if (!props.exact) return t('Filtered activity cumulative (from 0)');
+    if (!flow()) return t('Exact running balance · Click split/M:N rows to inspect full journal');
+    return props.lifetime()
+      ? t('All-time cumulative · Exact native')
+      : t('Period cumulative from 0 · Click M:N or split rows to inspect pool');
+  };
+  return (
+    <View class="min-h-0 flex-1" testID="transaction-register">
+      <Row testID="statement-toolbar" class="flex-wrap px-4 py-1.5 gap-2">
+        <Text class="text-[13px] font-bold text-ink">
+          {count() === 1 ? t('1 entry') : t('{0} entries', count())}
+        </Text>
+        <View class="flex-1 min-w-0">
+          <Caption when={contentWidth() > 900} class="truncate">
+            {hint()}
+          </Caption>
+        </View>
+        <If when={flow() && props.exact}>
+          <Choices
+            size="footer"
+            id="statement-cumulative"
+            label={t('Running balance')}
+            value={props.lifetime() ? 'all' : 'period'}
+            options={choices({ period: 'Period Cumul', all: 'All-Time' })}
+            onChange={(key) => props.lifetime.set(key === 'all')}
+          />
+        </If>
+        <SortButton />
+        <TradingToggle account showAuto={showAuto} />
+        <Choices
+          size="footer"
+          id="statement"
+          label={t('Account view mode')}
+          options={choices({ statement: 'Statement', days: 'Day Cards' })}
+          value="statement"
+          onChange={(key) => {
+            if (key === 'days')
+              void ledger.drillToTransactions({ accountPrefix: props.account.prefix });
+          }}
+        />
+      </Row>
+      <Empty when={ledger.loading} text={t('Loading...')} />
+      <Block when={!ledger.loading && ledger.registerTotalCount === 0} class="items-center">
+        <Empty text={t('No matching register entries')} />
+        <Button
+          when={ledger.hasActiveFilter}
+          label={t('Clear all filters')}
+          onPress={() => void ledger.resetFilter()}
+        />
+      </Block>
+      <If when={!ledger.loading && ledger.registerTotalCount > 0}>
+        <RowList account={props.account} showAuto={showAuto()} />
       </If>
+
+      <Row
+        when={!ledger.loading && count() > 0}
+        testID="statement-footer"
+        class="h-8 border-t border-line bg-subtle/50 px-4 gap-2"
+      >
+        <Scroll horizontal scrollbar={false} class="flex-1 min-w-0 h-7">
+          <Row class="gap-2">{props.children}</Row>
+        </Scroll>
+        <If
+          when={ledger.registerTotalPages > 1}
+          else={<FinePrint when={!compact()}>{t('Exact BigInt · Zero Rounding')}</FinePrint>}
+        >
+          <Pager />
+        </If>
+      </Row>
     </View>
   );
 }

@@ -1,4 +1,4 @@
 export { FilterBar, focusSearch } from './FilterBar';
-export { Register } from './Register';
+export { Register, StatementRegister } from './Register';
 export type { StatementAccount } from './Entry';
 export { EntryDialogs } from './EntryDialogs';

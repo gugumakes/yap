@@ -1,5 +1,5 @@
 import { computeAccountPeriodMetrics, type AccountPeriodMetrics } from './period';
-import { token, computed, resource, signal, Text, View, windowSize, type Signal } from 'nsh';
+import { token, computed, resource, signal, Text, View, windowSize } from 'nsh';
 import {
   Block,
   Row,
@@ -25,7 +25,7 @@ import {
 import { nudgeIsoDate } from '../lib/date';
 import { formatCompactCurrencyList as amounts, formatCurrencyMap } from '../lib/ledger/currency';
 import { hasTransactionFilter, parsePostingAccountDisplay, rootLabel } from '../lib/ledger/account';
-import { Register, type StatementAccount } from '../register';
+import { StatementRegister, type StatementAccount } from '../register';
 import { choices, ledger, resetOn, t } from '../store';
 import { Swatch, rootColor, ToolButton, compact, contentWidth, Icon, Modal, Section } from '../ui';
 import { ReportLabel, Choices, Gauge } from './parts';
@@ -222,9 +222,6 @@ export function Statement(props: { prefix: string }) {
           </View>
           <Row class="flex-wrap gap-1.5">
             <Period />
-            <If when={flow() && exact() && !small()}>
-              <Cumulative lifetime={lifetime} />
-            </If>
             <ToolButton
               when={chartFits()}
               label={iconButtons() ? '' : showChart() ? t('Hide chart') : t('Show chart')}
@@ -240,13 +237,6 @@ export function Statement(props: { prefix: string }) {
               accessibilityLabel={t('Account details')}
               testID="statement-details"
               onPress={() => showDetails.set(true)}
-            />
-            <ToolButton
-              label={iconButtons() ? '' : t('Day Cards')}
-              accessibilityLabel={t('Day Cards')}
-              testID="statement-days"
-              icon="list"
-              onPress={() => void ledger.drillToTransactions({ accountPrefix: props.prefix })}
             />
             <ToolButton
               label={small() ? '' : flow() ? t('Record Flow') : t('Record Entry')}
@@ -327,9 +317,24 @@ export function Statement(props: { prefix: string }) {
       >
         <History metrics={metrics()} flow={flow()} includeOpening={account().includeOpening} />
       </Block>
-      <View class="flex-1 min-h-0 px-3 py-2">
-        <Register account={account()} />
-      </View>
+      <StatementRegister account={account()} lifetime={lifetime} exact={exact()}>
+        <If
+          when={!flow() && exact()}
+          else={
+            <>
+              <Meta>{t(flow() ? 'Period Total:' : 'Filtered Net:')}</Meta>
+              <Figure class="font-bold">{amounts(balances().net)}</Figure>
+            </>
+          }
+        >
+          <Meta>{t('Opening')}</Meta>
+          <Figure class="font-bold">{amounts(balances().opening)}</Figure>
+          <Meta>+ {t('Period Δ')}</Meta>
+          <Figure class="font-bold">{amounts(balances().net, { showPlus: true })}</Figure>
+          <Meta>= {t('Closing')}</Meta>
+          <Figure class="font-bold">{amounts(balances().current)}</Figure>
+        </If>
+      </StatementRegister>
       <If when={showDetails()}>
         <Modal title={t('Account details')} onClose={() => showDetails.set(false)} width={585}>
           <View class="gap-1">
@@ -365,9 +370,6 @@ export function Statement(props: { prefix: string }) {
               <Amount title={t('Opening balance')} items={balances().opening} />
             </If>
             <Amount title={t('Net Δ')} items={balances().net} signed />
-            <Block when={flow() && exact()} class="items-start">
-              <Cumulative lifetime={lifetime} />
-            </Block>
           </View>
           <View class="border-t border-dashed border-line pt-3 gap-2">
             <Caption class="font-medium">
@@ -432,18 +434,6 @@ function Period() {
       onChange={(key) =>
         void ledger.setFilter({ dateFrom: start()[key], dateTo: ledger.defaultDateTo })
       }
-    />
-  );
-}
-
-function Cumulative(props: { lifetime: Signal<boolean> }) {
-  return (
-    <Choices
-      id="statement-cumulative"
-      label={t('Running balance')}
-      value={props.lifetime() ? 'all' : 'period'}
-      options={choices({ period: 'Period', all: 'Lifetime' })}
-      onChange={(key) => props.lifetime.set(key === 'all')}
     />
   );
 }

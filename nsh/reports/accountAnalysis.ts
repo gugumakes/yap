@@ -85,7 +85,8 @@ export function analyzeTransactionForAccount(
     }))
     .filter(({ posting }) => showAutoTrading || !posting.autoTrading);
   const selfPostings = analyzed.filter((a) => a.isSelf);
-  const others = analyzed.length - selfPostings.length;
+  const otherPostings = analyzed.filter((a) => !a.isSelf);
+  const others = otherPostings.length;
   const sources = analyzed.filter((a) => isNegativeExact(a.exactAmount));
   const allocations = analyzed.filter((a) => isPositiveExact(a.exactAmount));
   const currencies = new Set(analyzed.map((a) => a.posting.currency));
@@ -114,6 +115,9 @@ export function analyzeTransactionForAccount(
     topology,
     visiblePostings: analyzed.map((a) => a.posting),
     selfPostings,
+    otherPostings,
+    sources,
+    allocations,
     coSideCount,
     oppositeCount,
     selfNetByCurrency: sumByCurrency(selfPostings),

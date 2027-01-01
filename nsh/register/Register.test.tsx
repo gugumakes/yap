@@ -79,8 +79,9 @@ test('an account link opens its statement and back preserves the book selection'
   const app = await register();
   await pressAll(app, 'id:register-row-3', 'id:register-row-2 >> Bank:USD');
   await app.waitFor('id:account-statement');
-  await app.waitFor('id:entry-detail');
-  expect(app.texts('id:entry-detail').join('')).toContain('Assets:Bank:USD');
+  await app.waitFor('id:register-row-0');
+  expect(app.texts('id:statement-header').join('')).toContain('RUNNING BAL');
+  expect(app.shows('id:entry-detail')).toBe(false);
   expect(app.texts('id:register-row-0').join('')).toContain('15,942.18 USD');
   await keyAndWait(app, 'ctrl+left', 'id:day-2026-11-28');
   expect(app.accessibility('id:register-row-3')?.selected).toBe(true);

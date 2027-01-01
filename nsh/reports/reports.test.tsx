@@ -245,6 +245,33 @@ test('account classes follow book order and show unmodified credit balances', as
   }
 });
 
+test('stock statements align the header, assertion, entries and inline FX journal', async () => {
+  const app = await report('accounts');
+  await pressAndWait(app, 'id:account-open-Assets:Bank:CMB', 'id:register-row-3');
+  const header = app.texts('id:statement-header').join('');
+  for (const title of ['DATE', 'COUNTERPARTY & MEMO', 'META', 'DELTA', 'RUNNING BAL'])
+    expect(header).toContain(title);
+  const balance = app.texts('id:register-row-0').join('');
+  expect(balance).toContain('EOD PASS');
+  expect(balance).toContain('Exp 228,005.00');
+  expect(balance).toContain('Δ 0.00');
+  const row = 'id:register-row-3';
+  expect(app.layout(row)!.width).toBe(app.layout('id:statement-header')!.width);
+  expect(app.layout('id:statement-days')?.clipped).toBe(false);
+  expect(app.layout('id:register-sort')?.clipped).toBe(false);
+  expect(app.texts(row).join('')).toContain('+7,205.00 CNY');
+  await pressAndWait(app, row, 'id:entry-detail');
+  expect(app.texts('id:entry-detail').join('')).toContain('Assets:Bank:USD');
+  expect(app.texts('id:entry-detail').join('').includes('Trading')).toBe(false);
+  await app.press('id:show-trading');
+  expect(app.texts('id:entry-detail').join('')).toContain('Trading');
+  await pressAndWait(app, 'label:Collapse Journal Entry', { gone: 'id:entry-detail' });
+  await app.setViewport(390, 850);
+  await app.scroll('id:statement-table', 800);
+  expect(app.layout('id:statement-header')!.x).toBe(app.layout(row)!.x);
+  expect(app.layout('id:edit-transaction')?.clipped).toBe(false);
+});
+
 test('compact accounts scroll across columns and open the account bound after scrolling', async () => {
   const app = await report('accounts', 390);
   const salary = 'id:account-open-Income:Salary';

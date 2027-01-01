@@ -1,13 +1,16 @@
 import { token, computed, inputModality, signal, Text, View } from 'nsh';
-import { Block, Row, ConditionalText, FinePrint, Meta, Secondary } from '../primitives';
+import { Block, Row, ConditionalText, FinePrint, Meta } from '../primitives';
 import { Button as Pressable } from 'nsh/base';
 import type * as api from '../api/types';
 import { defaultDisplayDecimals, formatAmountDisplay } from '../lib/decimal';
 import { formatHeroAmount } from '../lib/ledger/currency';
-import { formatPostingLinkLabel } from '../lib/ledger/links';
 import { ledger, t } from '../store';
 import { Swatch, rootColor, Icon, Hint } from '../ui';
 import {
+  Payee,
+  Tag,
+  LinkBadge,
+  Project,
   accountInfo,
   accountName,
   EntryActions,
@@ -39,26 +42,6 @@ function Account(props: { account: string; small?: boolean; active: boolean }) {
         </Text>
       </Pressable>
     </Row>
-  );
-}
-
-function Tag(props: { name: string; posting?: boolean }) {
-  return (
-    <Pressable
-      class="max-w-full shrink rounded-[1.5px] px-[3px] py-px hover:bg-selected focus-visible:ring-1 focus-visible:ring-accent"
-      classList={{
-        'bg-subtle': props.posting,
-        'border border-line bg-paper hover:border-strong': !props.posting,
-      }}
-      onPress={() =>
-        void ledger.setFilter({
-          tag: props.name,
-          tagScope: props.posting ? 'posting' : 'effective',
-        })
-      }
-    >
-      <Text class="text-[12px] text-secondary truncate">{'#' + props.name}</Text>
-    </Pressable>
   );
 }
 
@@ -110,32 +93,9 @@ function Posting(props: { item: api.PostingDto; width: number; active: boolean }
         }
         class="flex-wrap pl-[11px] gap-x-1 gap-y-[4px] pb-[3px]"
       >
-        <If when={props.item.payee}>
-          {(payee) => (
-            <Pressable
-              class="max-w-full shrink rounded-[1.5px] hover:bg-selected focus-visible:ring-1 focus-visible:ring-accent"
-              accessibilityLabel={t('Filter by payee: {0}', payee())}
-              onPress={() => void ledger.setFilter({ payee: payee() })}
-            >
-              <Secondary class="truncate">{'@' + payee()}</Secondary>
-            </Pressable>
-          )}
-        </If>
+        <If when={props.item.payee}>{(payee) => <Payee name={payee()} />}</If>
         <Each of={props.item.tags}>{(tag) => <Tag name={tag()} posting />}</Each>
-        <Each of={props.item.links ?? []}>
-          {(link) => (
-            <Pressable
-              class="px-[3px] rounded-[1.5px] border border-dashed border-accent/60 hover:bg-hover focus-visible:ring-1 focus-visible:ring-accent"
-              classList={{ 'bg-selected': ledger.filter.link === link() }}
-              accessibilityLabel={'^' + link()}
-              onPress={() => void ledger.filterByLink(link())}
-            >
-              <Text class="text-[12px] font-bold text-accent">
-                {formatPostingLinkLabel(link())}
-              </Text>
-            </Pressable>
-          )}
-        </Each>
+        <Each of={props.item.links ?? []}>{(link) => <LinkBadge name={link()} />}</Each>
         <Meta when={props.item.memo} class="shrink">
           {props.item.memo}
         </Meta>
@@ -156,20 +116,7 @@ function Footer(props: { tx: api.TransactionDto }) {
     <Row class="flex-wrap gap-1 mt-[4px] pt-[4px] border-t border-line border-dashed">
       <Each of={props.tx.tags}>{(tag) => <Tag name={tag()} />}</Each>
       <View class="flex-1" />
-      <If when={props.tx.project}>
-        {(project) => (
-          <Pressable
-            class="max-w-full min-w-0 shrink flex-row gap-1 px-1 py-px items-center rounded-[1.5px] bg-selected border border-accent/60 hover:border-accent focus-visible:ring-1 focus-visible:ring-accent border-dashed"
-            tooltip={<Hint text={t('Transaction-level Project: {0}', project())} />}
-            onPress={() => void ledger.setFilter({ project: project() })}
-          >
-            <Icon name="folder" size={11} tone="accent" />
-            <Text class="min-w-0 shrink truncate text-[12px] text-accent font-bold">
-              {project()}
-            </Text>
-          </Pressable>
-        )}
-      </If>
+      <If when={props.tx.project}>{(project) => <Project name={project()} />}</If>
     </Row>
   );
 }
